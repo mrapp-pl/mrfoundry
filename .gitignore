@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Środowisko i tajemnice
+.env
+.env.*
+*.key
+.claude/settings.local.json
+
+# Edytory i system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Pliki CAD i projekty: blokowane globalnie (dane klientów)
+*.stl
+*.STL
+*.step
+*.STEP
+*.stp
+*.STP
+*.iges
+*.igs
+*.sldprt
+*.SLDPRT
+*.sldasm
+*.x_t
+*.mrcast
+*.h5
+
+# Wyjątek: zanonimizowane geometrie testowe z licencją w MANIFEST.csv
+!tests/fixtures/**/*.stl
+!tests/fixtures/**/*.step
+!tests/fixtures/**/*.stp
