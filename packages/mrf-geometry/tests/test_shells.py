@@ -153,6 +153,25 @@ def test_inverted_shell_crossing_a_body_is_reported(box_first: bool) -> None:
     assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
 
 
+def _fine_sphere(radius_m: float, *, inward: bool = False) -> Part:
+    """A sphere of 20,480 triangles, sorted by height: the top cap comes last."""
+    sphere = trimesh.creation.icosphere(subdivisions=5, radius=radius_m)
+    vertices, faces = np.asarray(sphere.vertices), np.asarray(sphere.faces)
+    faces = faces[np.argsort(vertices[faces][:, :, 2].mean(axis=1), kind="stable")]
+    return vertices, faces[:, ::-1] if inward else faces
+
+
+def test_fine_shells_are_tested_beyond_the_first_test_points() -> None:
+    # Only the top cap of the sphere reaches into the box, and no test point of the box lies
+    # in the sphere: the overlap shows in the last test points of the sphere.
+    mesh = _mesh(_fine_sphere(0.05), _box([-0.06, -0.06, 0.045], [0.06, 0.06, 0.1]))
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    hollow = _mesh(_fine_sphere(0.05), _fine_sphere(0.04, inward=True))
+    structure = find_shells(hollow)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert overlapping_shells(hollow, structure) == ()
+
+
 def test_crossing_bars_are_reported() -> None:
     # No corner of either bar lies inside the other: only their surfaces cross.
     mesh = _mesh(

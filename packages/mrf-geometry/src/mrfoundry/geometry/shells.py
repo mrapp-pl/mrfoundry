@@ -78,6 +78,9 @@ _PIERCE_TOLERANCE_FRACTION: Final = 1e-9
 # on the cell entries of its broad phase. Software limits on memory use.
 _PAIR_CHUNK: Final = 2_000_000
 _MAX_CELL_ENTRIES: Final = 4_000_000
+# Test points of a shell that the overlap test tries first, before all the others: most
+# overlaps show in them, and the test stops there. A software limit, for speed only.
+_FIRST_POINTS: Final = 4096
 
 
 class ShellRole(StrEnum):
@@ -232,26 +235,32 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
     found: set[int] = set()
     # The test points first: they also catch flush faces and coincident surfaces.
     for k, shell in enumerate(shells):
-        points = _test_points(shell_triangles[k], shell.volume_m3, diagonal)
-        count = np.zeros(len(points), dtype=np.int64)
-        inside: dict[int, NDArray[np.bool_]] = {}
-        for j in range(len(shells)):
-            if j != k and meeting[k, j]:
+        others = [j for j in range(len(shells)) if j != k and meeting[k, j]]
+        if not others:
+            continue
+        all_points = _test_points(shell_triangles[k], shell.volume_m3, diagonal)
+        body = shell.role is ShellRole.BODY
+        for points in (all_points[:_FIRST_POINTS], all_points[_FIRST_POINTS:]):
+            count = np.zeros(len(points), dtype=np.int64)
+            inside: dict[int, NDArray[np.bool_]] = {}
+            for j in others:
                 inside[j] = _inside(points, shell_triangles[j], diagonal)
                 count += shells[j].role_sign * inside[j]
-        # A body must not reach into material, a void must stay inside it.
-        body = shell.role is ShellRole.BODY
-        wrong = count >= 1 if body else count <= 0
-        if not wrong.any():
-            continue
-        found.add(k)
-        # A body is reported with the bodies its test points reach into, a void with the
-        # bodies it lies in partly.
-        found.update(
-            j
-            for j, mask in inside.items()
-            if shells[j].role is ShellRole.BODY and bool(np.any((mask & wrong) if body else mask))
-        )
+            # A body must not reach into material, a void must stay inside it.
+            wrong = count >= 1 if body else count <= 0
+            if not wrong.any():
+                continue
+            found.add(k)
+            # A body is reported with the bodies its test points reach into, a void with
+            # the bodies it lies in partly. Bodies missed by stopping here are found by
+            # their own test points or by the crossing test below.
+            found.update(
+                j
+                for j, mask in inside.items()
+                if shells[j].role is ShellRole.BODY
+                and bool(np.any((mask & wrong) if body else mask))
+            )
+            break
     for i, j in np.argwhere(np.triu(meeting, k=1)).tolist():
         if i in found and j in found:
             continue
@@ -322,8 +331,15 @@ def _inside(
 
     The rays are shifted slightly in x and y so that they miss edges and vertices.
     """
+    result = np.zeros(len(points), dtype=bool)
     if len(points) == 0 or len(triangles) == 0:
-        return np.zeros(len(points), dtype=bool)
+        return result
+    # A point outside the bounding box of a closed shell is outside it.
+    corners = triangles.reshape(-1, 3)
+    near = np.all((points >= corners.min(axis=0)) & (points <= corners.max(axis=0)), axis=1)
+    if not near.all():
+        result[near] = _inside(points[near], triangles, diagonal_m)
+        return result
     px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
     py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
     # Broad phase in the xy plane: a ray meets a triangle only where their xy boxes meet.
@@ -394,6 +410,8 @@ def _box_pairs(
     if len(keep_a) == 0 or len(keep_b) == 0:
         return
     a, b = boxes_a[keep_a], boxes_b[keep_b]
+    # Point boxes without a tolerance lie in one cell each: no pair can come twice.
+    single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
     sizes = np.concatenate([(a[:, 1] - a[:, 0]).max(axis=1), (b[:, 1] - b[:, 0]).max(axis=1)])
     # Point boxes (the test points of a point-in-shell test) do not set the cell size.
     sizes = sizes[sizes > 0.0]
@@ -425,8 +443,9 @@ def _box_pairs(
         local = np.arange(int(reps.sum())) - np.repeat(np.cumsum(reps) - reps, reps)
         pa = np.repeat(owner_a[start:stop], reps)
         pb = owner_b[first + local]
-        pairs = np.unique(pa * len(b) + pb)
-        pa, pb = pairs // len(b), pairs % len(b)
+        if not single_cells:
+            pairs = np.unique(pa * len(b) + pb)
+            pa, pb = pairs // len(b), pairs % len(b)
         meet = np.all(
             (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
         )
