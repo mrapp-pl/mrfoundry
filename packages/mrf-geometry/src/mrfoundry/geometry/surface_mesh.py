@@ -10,8 +10,10 @@ overall size (a common sign of a wrong length unit) and watertightness.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 
 import numpy as np
@@ -21,11 +23,13 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import ValidityRange
 
 __all__ = [
+    "MESH_SUFFIXES",
     "PLAUSIBLE_DIAGONAL_RANGE_M",
     "ImportWarning",
     "ImportWarningCode",
     "SurfaceMesh",
     "check_surface_mesh",
+    "load_mesh",
 ]
 
 PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
@@ -226,3 +230,43 @@ def _count_open_edges(faces: NDArray[np.int64]) -> int:
     edges = np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
     _, counts = np.unique(edges, axis=0, return_counts=True)
     return int(np.count_nonzero(counts != 2))
+
+
+MESH_SUFFIXES = frozenset({".stl", ".obj", ".ply", ".off"})
+"""File suffixes that :func:`load_mesh` reads through trimesh."""
+
+
+def load_mesh(path: str | Path, *, unit_m: float) -> trimesh.Trimesh:
+    """Load a surface mesh file and convert its coordinates to meters.
+
+    Mesh files carry no reliable length unit, so the caller states it explicitly, for
+    example ``unit_m=1e-3`` for a file in millimeters.
+
+    Args:
+        path: Path to an STL, OBJ, PLY or OFF file.
+        unit_m: Length of one file unit in meters.
+
+    Returns:
+        The surface mesh, scaled to meters.
+
+    Raises:
+        ValueError: For an unsupported suffix (STEP goes through ``mrf-cad``), an invalid
+            unit or a file without triangles.
+    """
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix not in MESH_SUFFIXES:
+        raise ValueError(
+            f"unsupported mesh format {suffix!r}; supported: {sorted(MESH_SUFFIXES)}. "
+            "STEP and other CAD formats are loaded by mrf-cad."
+        )
+    if not (math.isfinite(unit_m) and unit_m > 0.0):
+        raise ValueError(f"unit_m must be positive and finite, got {unit_m!r}")
+    loaded = trimesh.load(path, force="mesh")
+    if not isinstance(loaded, trimesh.Trimesh) or len(loaded.faces) == 0:
+        raise ValueError(f"{path} contains no triangle mesh")
+    return trimesh.Trimesh(
+        vertices=np.asarray(loaded.vertices, dtype=np.float64) * unit_m,
+        faces=np.asarray(loaded.faces),
+        process=False,
+    )

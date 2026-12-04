@@ -1,0 +1,144 @@
+"""Tests of the VoxelGrid type: immutability, provenance and reproducibility."""
+
+import json
+
+import numpy as np
+import pytest
+
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import (
+    GENERATOR_NAME,
+    GENERATOR_VERSION,
+    Alignment,
+    PlanePlacement,
+    ReferencePlane,
+    VoxelGrid,
+    generate_voxel_grid,
+)
+
+
+def _small_grid() -> VoxelGrid:
+    mask = np.zeros((4, 3, 2), dtype=bool)
+    mask[1:3, 1, :] = True
+    return VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.1, 0.2, 0.3))
+
+
+def test_grid_is_immutable() -> None:
+    source = np.ones((2, 2, 2), dtype=bool)
+    grid = VoxelGrid(mask=source, origin_m=0.0, spacing_m=0.5)  # type: ignore[arg-type]
+    source[0, 0, 0] = False  # the grid keeps its own copy
+    assert grid.mask.all()
+    with pytest.raises(ValueError, match="read-only"):
+        grid.mask[0, 0, 0] = False
+    with pytest.raises(AttributeError):
+        grid.spacing_m = (1.0, 1.0, 1.0)  # type: ignore[misc]
+    assert grid.origin_m == (0.0, 0.0, 0.0)
+    assert grid.spacing_m == (0.5, 0.5, 0.5)
+
+
+def test_grid_properties() -> None:
+    grid = _small_grid()
+    assert grid.shape == (4, 3, 2)
+    assert grid.cell_count == 24
+    assert grid.inside_count == 4
+    assert grid.voxel_volume_m3 == pytest.approx(0.006)
+    assert grid.volume_m3 == pytest.approx(0.024)
+    assert grid.max_spacing_m == pytest.approx(0.3)
+    np.testing.assert_allclose(grid.centers_m(1), [0.1, 0.3, 0.5])
+
+
+def test_grid_rejects_invalid_input() -> None:
+    with pytest.raises(ValueError, match="3-D"):
+        VoxelGrid(mask=np.ones((2, 2), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1, 1, 1))
+    with pytest.raises(ValueError, match="empty"):
+        VoxelGrid(mask=np.ones((0, 2, 2), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1, 1, 1))
+    with pytest.raises(ValueError, match="positive"):
+        VoxelGrid(mask=np.ones((1, 1, 1), dtype=bool), origin_m=(0, 0, 0), spacing_m=(1, 0, 1))
+    with pytest.raises(ValueError, match="finite"):
+        VoxelGrid(
+            mask=np.ones((1, 1, 1), dtype=bool),
+            origin_m=(0, float("inf"), 0),
+            spacing_m=(1, 1, 1),
+        )
+
+
+def test_equality_and_hash() -> None:
+    a, b = _small_grid(), _small_grid()
+    assert a == b
+    assert hash(a) == hash(b)
+    assert a.mask_sha256 == b.mask_sha256
+    changed = np.array(a.mask)
+    changed[0, 0, 0] = True
+    c = VoxelGrid(mask=changed, origin_m=a.origin_m, spacing_m=a.spacing_m)
+    assert a != c
+    assert a.same_layout(c)
+    assert a.mask_sha256 != c.mask_sha256
+    shifted = VoxelGrid(mask=a.mask, origin_m=(0.1, 0.0, 0.0), spacing_m=a.spacing_m)
+    assert a != shifted
+    assert not a.same_layout(shifted)
+    assert a != "not a grid"
+
+
+PARTING = ReferencePlane("parting_plane", "z", 0.0013, PlanePlacement.VOXEL_FACES)
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "alignment"),
+    [
+        (None, Alignment.with_bounding_box()),
+        (0.004, Alignment.none()),
+        ((0.004, 0.005, 0.003), Alignment.with_bounding_box()),
+        (0.004, Alignment.reference_planes(PARTING)),
+    ],
+    ids=["auto-bbox", "explicit-none", "anisotropic-bbox", "explicit-plane"],
+)
+def test_same_input_gives_identical_grid_and_provenance(
+    spacing_m: float | tuple[float, float, float] | None, alignment: Alignment
+) -> None:
+    """Reproducibility (ADR 0007): same input and parameters, same grid and provenance."""
+    first = generate_voxel_grid(
+        t0.t_junction(0.02, 0.12, 0.08, 0.1).mesh, spacing_m, alignment=alignment
+    )
+    second = generate_voxel_grid(
+        t0.t_junction(0.02, 0.12, 0.08, 0.1).mesh, spacing_m, alignment=alignment
+    )
+    assert first.grid == second.grid
+    assert first.to_provenance() == second.to_provenance()
+    text = json.dumps(first.to_provenance(), sort_keys=True, allow_nan=False)
+    assert json.loads(text) == first.to_provenance()
+
+
+def test_provenance_records_the_grid_parameters() -> None:
+    generated = generate_voxel_grid(
+        t0.cube(0.1).mesh,
+        0.01,
+        alignment=Alignment.with_bounding_box(ReferencePlane("mid_plane", "z", 0.0)),
+    )
+    provenance = generated.to_provenance()
+    grid = generated.grid
+    assert provenance["kind"] == "voxel_grid"
+    assert provenance["generator"]["name"] == GENERATOR_NAME
+    assert provenance["generator"]["version"] == GENERATOR_VERSION
+    assert provenance["generator"]["package"] == "mrf-mesh"
+    assert provenance["origin_m"] == list(grid.origin_m)
+    assert provenance["spacing_m"] == list(grid.spacing_m)
+    assert provenance["shape"] == list(grid.shape)
+    assert provenance["padding_voxels"] == 1
+    assert provenance["alignment"]["kind"] == "bounding_box+reference_planes"
+    assert provenance["inside_cells"] == grid.inside_count
+    assert provenance["mask_sha256"] == grid.mask_sha256
+    assert provenance["generation"]["spacing_mode"] == "explicit"
+    assert provenance["generation"]["requested_spacing_m"] == [0.01, 0.01, 0.01]
+    assert provenance["generation"]["warnings"] == []
+
+
+def test_different_parameters_give_different_provenance() -> None:
+    mesh = t0.cube(0.1).mesh
+    base = generate_voxel_grid(mesh, 0.01).to_provenance()
+    assert generate_voxel_grid(mesh, 0.011).to_provenance() != base
+    assert (
+        generate_voxel_grid(
+            mesh, 0.01, alignment=Alignment.reference_planes(PARTING)
+        ).to_provenance()["alignment"]
+        != base["alignment"]
+    )

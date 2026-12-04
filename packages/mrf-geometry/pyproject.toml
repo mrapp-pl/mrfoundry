@@ -1,13 +1,11 @@
 [project]
 name = "mrf-geometry"
 version = "0.0.0"
-description = "Geometry import, voxelization and distance transforms."
+description = "Surface models of castings: T0 reference solids and surface mesh loading."
 requires-python = ">=3.13"
 dependencies = [
     "numpy>=2.2",
-    "scipy>=1.14",
     "trimesh>=4.5",
-    "edt>=3.0",
     "mrf-core",
 ]
 

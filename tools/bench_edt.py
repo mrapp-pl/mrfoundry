@@ -79,7 +79,7 @@ DEFAULT_VOXEL_MM = (2.0, 1.0)
 DEFAULT_T0_SIZE_MM = 300.0
 DEFAULT_ESTIMATE_BBOX_MM = (1000.0, 800.0, 600.0)
 PADDING_VOXELS = 1
-"""Empty voxel layers on each side of the grid (the default of ``voxelize``)."""
+"""Empty voxel layers on each side of the grid (the default of ``layout_voxel_grid``)."""
 
 # Wall thickness of the plate-like T0 solids as a fraction of the characteristic size.
 # A shape parameter of the benchmark, not a physical constant.
@@ -96,7 +96,7 @@ T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "t_junction")
 def estimated_bytes_per_voxel() -> int:
     """Approximate peak bytes per voxel of the current voxelization + EDT pipeline.
 
-    Derived from the array data types of ``mrfoundry.geometry.voxelize.voxelize`` and
+    Derived from the array data types of ``mrfoundry.mesh.voxelize.voxelize`` and
     ``mrfoundry.analysis.edt_field.distance_field_m``:
 
     * voxelization, chunk phase: the int64 crossing-count array, the int64 per-chunk
@@ -120,7 +120,11 @@ def estimated_bytes_per_voxel() -> int:
 
 
 def estimate_grid(bbox_m: Sequence[float], voxel_m: float) -> tuple[tuple[int, int, int], int]:
-    """Grid shape and voxel count for a bounding box, as ``voxelize`` would build it."""
+    """Grid shape and voxel count for a bounding box, as the benchmark lays it out.
+
+    Matches ``mrfoundry.mesh.layout_voxel_grid`` with ``Alignment.none()`` (plain bounding
+    box, the requested spacing kept exactly).
+    """
     if not (math.isfinite(voxel_m) and voxel_m > 0.0):
         raise ValueError(f"voxel size must be positive and finite, got {voxel_m!r}")
     if len(bbox_m) != 3 or not all(math.isfinite(v) and v > 0.0 for v in bbox_m):
@@ -179,7 +183,8 @@ def _t0_mesh(name: str, size_m: float) -> Any:
 def run_case(spec: CaseSpec) -> dict[str, Any]:
     """Voxelize and transform one case and return the measurements."""
     from mrfoundry.analysis.edt_field import distance_field_m
-    from mrfoundry.geometry.voxelize import load_mesh, voxelize
+    from mrfoundry.geometry.surface_mesh import load_mesh
+    from mrfoundry.mesh import Alignment, layout_voxel_grid, voxelize
 
     if spec.t0_solid is not None:
         mesh = _t0_mesh(spec.t0_solid, spec.t0_size_m)
@@ -192,9 +197,14 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
     tracemalloc.start()
     try:
         t_start = time.perf_counter()
-        grid = voxelize(mesh, spec.voxel_m)
+        # The plain layout and the fill alone, without the thinnest-wall check of
+        # generate_voxel_grid, so the time is that of the voxelization itself.
+        layout = layout_voxel_grid(
+            mesh.bounds, spec.voxel_m, Alignment.none(), padding_voxels=PADDING_VOXELS
+        )
+        grid = voxelize(mesh, layout)
         t_voxelized = time.perf_counter()
-        field = distance_field_m(grid.mask, grid.spacing_m, parallel=spec.threads)
+        field = distance_field_m(grid, parallel=spec.threads).values_m
         t_done = time.perf_counter()
         _, traced_peak = tracemalloc.get_traced_memory()
     finally:
