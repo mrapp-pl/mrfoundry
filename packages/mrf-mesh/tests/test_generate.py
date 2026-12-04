@@ -2,6 +2,7 @@
 
 import math
 
+import edt
 import numpy as np
 import pytest
 import trimesh
@@ -222,3 +223,13 @@ def test_voxels_across_wall_rejects_bad_input() -> None:
         voxels_across_wall(0.01, -0.001)
     with pytest.raises(ValueError, match="min_voxels"):
         voxels_across_wall(0.01, 0.001, min_voxels=math.nan)
+
+
+def test_thinnest_wall_estimate_reuses_a_precomputed_distance_field() -> None:
+    grid = generate_voxel_grid(t0.plate(PLATE_THICKNESS_M, 0.1, 0.08).mesh, 0.004).grid
+    field = edt.edt(
+        np.array(grid.mask, order="C"), anisotropy=grid.spacing_m, black_border=True
+    ).astype(np.float64)
+    assert estimate_thinnest_wall(grid, distance_m=field) == estimate_thinnest_wall(grid)
+    with pytest.raises(ValueError, match="shape"):
+        estimate_thinnest_wall(grid, distance_m=field[:-1])

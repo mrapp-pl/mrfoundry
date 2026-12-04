@@ -219,13 +219,28 @@ def _smallest_ridge_value(field: NDArray[np.float64], grid: VoxelGrid) -> float:
     raise AssertionError("no ridge point found")  # pragma: no cover
 
 
-def estimate_thinnest_wall(grid: VoxelGrid) -> WallEstimate | None:
+def estimate_thinnest_wall(
+    grid: VoxelGrid, *, distance_m: NDArray[np.float64] | None = None
+) -> WallEstimate | None:
     """Estimate the thinnest wall of the solid in a voxel grid.
+
+    Args:
+        grid: The voxel grid.
+        distance_m: The Euclidean distance field of ``grid`` (distance from each inside
+            voxel center to the nearest outside voxel center, grid border outside), when the
+            caller has already computed it; ``None`` computes it here.
 
     Returns:
         The estimate, or ``None`` when the grid has no voxel inside the solid.
+
+    Raises:
+        ValueError: If ``distance_m`` does not have the shape of the grid.
     """
+    if distance_m is not None and np.shape(distance_m) != grid.shape:
+        raise ValueError(
+            f"distance field shape {np.shape(distance_m)} does not match grid shape {grid.shape}"
+        )
     if not grid.mask.any():
         return None
-    field = _distance_field(grid)
+    field = _distance_field(grid) if distance_m is None else np.asarray(distance_m, np.float64)
     return WallEstimate(_smallest_ridge_value(field, grid), grid.max_spacing_m)
