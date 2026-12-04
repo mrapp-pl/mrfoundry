@@ -257,6 +257,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
     </message>
     <message>
+        <source>Log file: {path}</source>
+        <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
         <translation>Projekty mrFOUNDRY (*.mrcast)</translation>
     </message>
