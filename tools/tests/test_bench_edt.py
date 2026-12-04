@@ -42,6 +42,12 @@ def test_estimate_grid_matches_voxelize_layout() -> None:
     assert shape == (1002, 802, 602)
     assert count == 1002 * 802 * 602
 
+    from mrfoundry.mesh import Alignment, layout_voxel_grid
+
+    bounds = [[0.0, 0.0, 0.0], [0.1234, 0.05, 0.0731]]
+    layout = layout_voxel_grid(bounds, 2e-3, Alignment.none(), padding_voxels=tool.PADDING_VOXELS)
+    assert tool.estimate_grid(bounds[1], 2e-3) == (layout.shape, layout.cell_count)
+
 
 def test_estimate_grid_rejects_invalid_input() -> None:
     tool = _load_tool()

@@ -7,6 +7,7 @@ dependencies = [
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
+    "mrf-mesh",
     "mrf-analysis",
     "mrf-rules",
     "mrf-cad",
@@ -41,6 +42,7 @@ exclude = ["packages/mrf-native", "packages/mrf-solid"]
 mrf-core = { workspace = true }
 mrf-project = { workspace = true }
 mrf-geometry = { workspace = true }
+mrf-mesh = { workspace = true }
 mrf-analysis = { workspace = true }
 mrf-rules = { workspace = true }
 mrf-cad = { workspace = true }
@@ -85,6 +87,7 @@ mypy_path = [
     "packages/mrf-core/src",
     "packages/mrf-project/src",
     "packages/mrf-geometry/src",
+    "packages/mrf-mesh/src",
     "packages/mrf-analysis/src",
     "packages/mrf-rules/src",
     "packages/mrf-cad/src",
@@ -95,6 +98,7 @@ mypy_path = [
     "packages/mrf-core/tests",
     "packages/mrf-project/tests",
     "packages/mrf-geometry/tests",
+    "packages/mrf-mesh/tests",
     "packages/mrf-analysis/tests",
     "packages/mrf-rules/tests",
     "packages/mrf-cad/tests",
@@ -114,7 +118,7 @@ disallow_incomplete_defs = true
 
 # Third-party packages without type information.
 [[tool.mypy.overrides]]
-module = ["edt"]
+module = ["edt", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 # --strict level for the core types and the rules engine.
@@ -151,6 +155,7 @@ root_packages = [
     "mrfoundry.core",
     "mrfoundry.project",
     "mrfoundry.geometry",
+    "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.rules",
     "mrfoundry.cad",
@@ -162,13 +167,14 @@ root_packages = [
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layers: core -> project -> geometry -> analysis/rules -> workflow -> cad/report/assistant -> app"
+name = "Layers: core -> project -> geometry -> mesh -> analysis/rules -> workflow -> cad/report/assistant -> app"
 type = "layers"
 layers = [
     "mrfoundry.app",
     "mrfoundry.cad : mrfoundry.report : mrfoundry.assistant",
     "mrfoundry.workflow",
     "mrfoundry.analysis | mrfoundry.rules",
+    "mrfoundry.mesh",
     "mrfoundry.geometry",
     "mrfoundry.project",
     "mrfoundry.core",
@@ -181,6 +187,7 @@ source_modules = ["mrfoundry.rules"]
 forbidden_modules = [
     "mrfoundry.project",
     "mrfoundry.geometry",
+    "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.cad",
     "mrfoundry.workflow",
@@ -199,6 +206,7 @@ source_modules = ["mrfoundry.core"]
 forbidden_modules = [
     "mrfoundry.project",
     "mrfoundry.geometry",
+    "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.rules",
     "mrfoundry.cad",
@@ -218,6 +226,7 @@ source_modules = [
     "mrfoundry.core",
     "mrfoundry.project",
     "mrfoundry.geometry",
+    "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.rules",
     "mrfoundry.workflow",
