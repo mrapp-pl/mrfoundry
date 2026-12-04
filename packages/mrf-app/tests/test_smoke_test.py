@@ -87,3 +87,18 @@ def test_smoke_test_renders_a_frame_under_xvfb(tmp_path: Path) -> None:
     code, log = _run_smoke_test(tmp_path, env, prefix=xvfb)
     assert code == 0, log
     assert "first frame rendered" in log
+
+
+@pytest.mark.gui
+def test_opengl_probe_reports_a_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.opengl import probe_opengl
+
+    assert QApplication.instance() or QApplication([])
+    status = probe_opengl()
+    assert status.reason
+    monkeypatch.setenv(DISABLE_3D_VIEW_ENV, "1")
+    disabled = probe_opengl()
+    assert not disabled.available
+    assert DISABLE_3D_VIEW_ENV in disabled.reason

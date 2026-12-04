@@ -53,14 +53,17 @@ writes a timestamped log and exits with 0 on success or 1 on failure. A watchdog
 that hangs (for example in a graphics driver) after 120 s. The GUI executable has no console,
 so the log goes to the file.
 
-VTK needs OpenGL 3.2. Without it (a PC or CI runner without a GPU driver offers only the
+The 3D view is a `QOpenGLWidget` in which VTK renders; it needs desktop OpenGL 3.2 with the
+core profile, and the app checks for it with a Qt context of that format before creating the
+view (`mrfoundry.app.opengl`). Without it (a PC or CI runner without a GPU driver offers only the
 Windows built-in OpenGL 1.1) the app starts without the 3D view and says why in its place; the
 smoke test then logs `3D view SKIPPED` with the reason and still passes. The same happens on
 request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
 graphics driver).
 
-CI runs the smoke test on the bundle three ways: with the runner's own OpenGL (no GPU
-driver), with Mesa's llvmpipe software OpenGL (`opengl32.dll` from
+CI runs the smoke test on the bundle four ways: with the runner's own OpenGL (no GPU
+driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has it), with
+Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
 

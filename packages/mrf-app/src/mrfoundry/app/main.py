@@ -82,7 +82,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = QApplication(qt_argv)
     status = probe_opengl()
     if not status.available:
-        _log.warning("3D view disabled: %s %s", status.reason, status.vtk_messages)
+        _log.warning("3D view disabled: %s", status.reason)
     window = create_main_window(app, view_3d=status.available)
     window.show()
     return app.exec()

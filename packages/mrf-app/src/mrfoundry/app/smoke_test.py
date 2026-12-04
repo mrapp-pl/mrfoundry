@@ -101,8 +101,6 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
 
     status = probe_opengl()
     log(f"OpenGL: {status.reason}")
-    if status.vtk_messages:
-        log(f"VTK messages during the OpenGL check: {status.vtk_messages}")
     if not status.available:
         log("3D view SKIPPED: the window is built without it, as on such a computer")
 

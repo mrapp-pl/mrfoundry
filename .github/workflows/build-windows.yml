@@ -74,6 +74,16 @@ jobs:
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
             -Log "$env:RUNNER_TEMP\smoke-runner-gl-warm.log" -Name RUNNER_GL_WARM
 
+      - name: Smoke test of the bundle (QT_OPENGL=software)
+        env:
+          QT_OPENGL: software
+        run: |
+          # Qt's software OpenGL is opengl32sw.dll (Mesa llvmpipe) when the bundle has it.
+          $sw = Get-ChildItem dist\mrfoundry -Recurse -Filter opengl32sw.dll | Select-Object -First 1
+          Write-Host "opengl32sw.dll in the bundle: $(if ($sw) { $sw.FullName } else { 'no' })"
+          & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
+            -Log "$env:RUNNER_TEMP\smoke-qt-software.log" -Name QT_SOFTWARE
+
       - name: Get Mesa llvmpipe (software OpenGL, test only, not shipped)
         id: mesa
         continue-on-error: true
@@ -162,7 +172,7 @@ jobs:
         if: always()
         run: |
           function Show($value) { if ($value) { $value } else { "n/a" } }
-          $gl = Select-String -Path "$env:RUNNER_TEMP\smoke-*.log" -Pattern "OpenGL:|SKIPPED|first frame|renderer string" -ErrorAction SilentlyContinue |
+          $gl = Select-String -Path "$env:RUNNER_TEMP\smoke-*.log" -Pattern "OpenGL:|SKIPPED|first frame|renderer string|FAILED|fatal" -ErrorAction SilentlyContinue |
             ForEach-Object { "    $($_.Filename): $($_.Line)" }
           @"
           ## Windows build
@@ -173,6 +183,7 @@ jobs:
           | Setup .exe size | $(Show $env:SETUP_MB) MB ($(Show $env:SETUP_NAME)) |
           | Smoke test, first start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
           | Smoke test, second start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
+          | Smoke test, QT_OPENGL=software | $(Show $env:SMOKE_QT_SOFTWARE_S) s (exit $(Show $env:SMOKE_QT_SOFTWARE_EXIT)) |
           | Smoke test, Mesa llvmpipe | $(Show $env:SMOKE_MESA_S) s (exit $(Show $env:SMOKE_MESA_EXIT)), $(Show $env:MESA_ARCHIVE) |
           | Smoke test, installed app | $(Show $env:SMOKE_INSTALLED_S) s (exit $(Show $env:SMOKE_INSTALLED_EXIT)) |
           | PyInstaller build | $(Show $env:PYI_BUILD_S) s |
