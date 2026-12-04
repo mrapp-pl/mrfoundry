@@ -1,0 +1,49 @@
+"""Tests for ``tools/check_translations.py``."""
+
+import importlib.util
+import shutil
+from pathlib import Path
+from types import ModuleType
+
+TOOL = Path(__file__).resolve().parents[1] / "check_translations.py"
+
+
+def _load_tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_translations", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _copy_i18n(tool: ModuleType, tmp_path: Path) -> Path:
+    target = tmp_path / "i18n"
+    shutil.copytree(tool.DEFAULT_I18N_DIRS[0], target)
+    return target
+
+
+def test_committed_translations_are_in_sync() -> None:
+    tool = _load_tool()
+    assert tool.main([]) == 0
+
+
+def test_a_stale_qm_file_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _copy_i18n(tool, tmp_path)
+    qm = next(i18n.glob("*.qm"))
+    qm.write_bytes(qm.read_bytes() + b"\x00")
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert "differs" in problems[0]
+    assert tool.main([str(i18n)]) == 1
+
+
+def test_missing_and_orphan_qm_files_are_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _copy_i18n(tool, tmp_path)
+    qm = next(i18n.glob("*.qm"))
+    qm.rename(i18n / "orphan_xx.qm")
+    problems = tool.check_directory(i18n)
+    assert any("missing" in problem for problem in problems)
+    assert any("no .ts source" in problem for problem in problems)

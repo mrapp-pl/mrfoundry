@@ -1,0 +1,212 @@
+name: Build Windows
+
+# Windows build of the desktop app: PyInstaller onedir bundle, start-up smoke test of the
+# bundle, Inno Setup installer, install test. See installer/README.md.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: onedir + installer (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+      SMOKE_TIMEOUT_MS: "300000"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install the workspace and PyInstaller
+        run: uv sync --all-packages --locked --group installer
+
+      - name: Build the onedir bundle (PyInstaller)
+        run: |
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+
+      - name: Write the smoke test script
+        run: |
+          # Runs the bundled GUI exe with --smoke-test, waits with a timeout, prints the log,
+          # records the wall-clock time and fails on a non-zero exit code.
+          @'
+          param([string]$Exe, [string]$Log, [string]$Name)
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath $Exe -ArgumentList @('--smoke-test', '--smoke-test-log', $Log) -PassThru
+          $null = $p.Handle  # keep the handle, so that ExitCode is available afterwards
+          $finished = $p.WaitForExit([int]$env:SMOKE_TIMEOUT_MS)
+          $sw.Stop()
+          if (Test-Path $Log) { Get-Content $Log } else { Write-Host "(no log written)" }
+          if (-not $finished) { $p.Kill(); throw "$Name smoke test did not finish in time" }
+          $seconds = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+          Write-Host "$Name smoke test: exit code $($p.ExitCode), $seconds s"
+          "SMOKE_${Name}_S=$seconds" >> $env:GITHUB_ENV
+          "SMOKE_${Name}_EXIT=$($p.ExitCode)" >> $env:GITHUB_ENV
+          exit $p.ExitCode
+          '@ | Set-Content "$env:RUNNER_TEMP\smoke.ps1"
+
+      - name: Smoke test of the bundle (runner OpenGL, no GPU driver)
+        run: |
+          & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
+            -Log "$env:RUNNER_TEMP\smoke-runner-gl.log" -Name RUNNER_GL
+
+      - name: Second start (warm file cache)
+        run: |
+          & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
+            -Log "$env:RUNNER_TEMP\smoke-runner-gl-warm.log" -Name RUNNER_GL_WARM
+
+      - name: Get Mesa llvmpipe (software OpenGL, test only, not shipped)
+        id: mesa
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = "$env:RUNNER_TEMP\mesa"
+          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --dir $dir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = Get-ChildItem "$dir\*.7z" | Select-Object -First 1
+          Write-Host "Mesa archive: $($archive.Name)"
+          "MESA_ARCHIVE=$($archive.Name)" >> $env:GITHUB_ENV
+          7z x $archive.FullName "-o$dir\x" x64\*.dll -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem "$dir\x\x64" | Format-Table Name, Length
+          $keep = @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll')
+          $copied = @()
+          foreach ($name in $keep) {
+            if (Test-Path "$dir\x\x64\$name") {
+              Copy-Item "$dir\x\x64\$name" dist\mrfoundry\
+              $copied += $name
+            }
+          }
+          if (-not ($copied -contains 'opengl32.dll')) { throw "opengl32.dll not in the archive" }
+          "MESA_DLLS=$($copied -join ',')" >> $env:GITHUB_ENV
+
+      - name: Smoke test of the bundle (Mesa llvmpipe OpenGL)
+        if: steps.mesa.outcome == 'success'
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          & "$env:RUNNER_TEMP\smoke.ps1" -Exe dist\mrfoundry\mrfoundry.exe `
+            -Log "$env:RUNNER_TEMP\smoke-mesa.log" -Name MESA
+
+      - name: Remove the Mesa DLLs from the bundle
+        if: always() && env.MESA_DLLS != ''
+        run: |
+          foreach ($name in $env:MESA_DLLS.Split(',')) { Remove-Item "dist\mrfoundry\$name" }
+
+      - name: Measure the onedir bundle
+        run: |
+          $files = Get-ChildItem dist\mrfoundry -Recurse -File
+          $bytes = ($files | Measure-Object -Property Length -Sum).Sum
+          "ONEDIR_MB=$([math]::Round($bytes / 1MB, 1))" >> $env:GITHUB_ENV
+          "ONEDIR_FILES=$($files.Count)" >> $env:GITHUB_ENV
+          Get-ChildItem dist\mrfoundry\_internal -Directory | ForEach-Object {
+            $size = (Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum
+            [pscustomobject]@{ Dir = $_.Name; MB = [math]::Round($size / 1MB, 1) }
+          } | Sort-Object MB -Descending | Select-Object -First 12 | Format-Table -AutoSize
+
+      - name: Install Inno Setup
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build the setup .exe (Inno Setup)
+        run: |
+          $version = uv run --no-sync python -c "from importlib.metadata import version; print(version('mrf-app'))"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          & $env:ISCC /Q "/DAppVersion=$version" installer\mrfoundry.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem dist\installer\*-setup.exe | Select-Object -First 1
+          "ISCC_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+          "SETUP_EXE=$($setup.FullName)" >> $env:GITHUB_ENV
+          "SETUP_NAME=$($setup.Name)" >> $env:GITHUB_ENV
+          "SETUP_MB=$([math]::Round($setup.Length / 1MB, 1))" >> $env:GITHUB_ENV
+
+      - name: Install silently and smoke-test the installed app
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+          if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          "INSTALL_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+          & "$env:RUNNER_TEMP\smoke.ps1" -Exe "$dir\mrfoundry.exe" `
+            -Log "$env:RUNNER_TEMP\smoke-installed.log" -Name INSTALLED
+
+      - name: Job summary
+        if: always()
+        run: |
+          function Show($value) { if ($value) { $value } else { "n/a" } }
+          $gl = Select-String -Path "$env:RUNNER_TEMP\smoke-*.log" -Pattern "OpenGL:|SKIPPED|first frame|renderer string" -ErrorAction SilentlyContinue |
+            ForEach-Object { "    $($_.Filename): $($_.Line)" }
+          @"
+          ## Windows build
+
+          | Measure | Value |
+          | --- | --- |
+          | Onedir bundle size | $(Show $env:ONEDIR_MB) MB ($(Show $env:ONEDIR_FILES) files) |
+          | Setup .exe size | $(Show $env:SETUP_MB) MB ($(Show $env:SETUP_NAME)) |
+          | Smoke test, first start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_S) s (exit $(Show $env:SMOKE_RUNNER_GL_EXIT)) |
+          | Smoke test, second start, runner OpenGL | $(Show $env:SMOKE_RUNNER_GL_WARM_S) s (exit $(Show $env:SMOKE_RUNNER_GL_WARM_EXIT)) |
+          | Smoke test, Mesa llvmpipe | $(Show $env:SMOKE_MESA_S) s (exit $(Show $env:SMOKE_MESA_EXIT)), $(Show $env:MESA_ARCHIVE) |
+          | Smoke test, installed app | $(Show $env:SMOKE_INSTALLED_S) s (exit $(Show $env:SMOKE_INSTALLED_EXIT)) |
+          | PyInstaller build | $(Show $env:PYI_BUILD_S) s |
+          | Inno Setup build | $(Show $env:ISCC_BUILD_S) s |
+          | Silent install | $(Show $env:INSTALL_S) s |
+
+          Smoke test times are wall-clock, from process start to exit (window built, one frame
+          rendered or the render skipped, language switched, window closed).
+
+          OpenGL lines of the smoke test logs:
+
+          $($gl -join "`n")
+          "@ >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-logs
+          path: ${{ runner.temp }}/smoke-*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload the onedir bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mrfoundry-onedir-windows
+          path: dist/mrfoundry/
+          retention-days: 7
+
+      - name: Upload the setup .exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: mrfoundry-setup-windows
+          path: dist/installer/*-setup.exe
+          compression-level: 0
+          retention-days: 7

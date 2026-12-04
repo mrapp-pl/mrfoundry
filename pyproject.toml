@@ -24,6 +24,10 @@ dev = [
     "hypothesis>=6.120",
     "import-linter>=2.1",
 ]
+# Windows installer build (see installer/README.md); not installed by a plain `uv sync`.
+installer = [
+    "pyinstaller>=6.11",
+]
 
 # ---------------------------------------------------------------------------
 # uv workspace

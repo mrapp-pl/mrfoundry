@@ -1,0 +1,69 @@
+# Windows installer
+
+The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle wrapped in an
+**Inno Setup** installer. CI builds both on every pull request
+([`.github/workflows/build-windows.yml`](../.github/workflows/build-windows.yml)).
+
+| File | Purpose |
+| --- | --- |
+| `mrfoundry.spec` | PyInstaller spec: onedir bundle `dist/mrfoundry/` with `mrfoundry.exe` (GUI, no console) |
+| `mrfoundry_app.py` | Entry script of the bundle (same as the `mrf-app` command) |
+| `mrfoundry.iss` | Inno Setup 6 script: `dist/installer/mrfoundry-cast-design-<version>-setup.exe` |
+
+## Build
+
+From the repository root, on Windows (PowerShell):
+
+```powershell
+uv sync --all-packages --locked --group installer
+uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
+```
+
+Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install innosetup`.
+`ISCC.exe` also takes `/DSourceDir=<onedir>` and `/DOutputDir=<dir>` (paths relative to
+`installer/`).
+
+The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`), which is a
+quick way to check the spec without Windows; run the bundle's smoke test there under
+`xvfb-run -a`.
+
+## What the bundle contains
+
+- The app and its dependencies found by PyInstaller's import analysis, with the hooks of
+  `pyinstaller-hooks-contrib` for PySide6, VTK and pyvista.
+- `mrfoundry/app/i18n/*.qm`: the app's compiled UI translations. They are committed, and CI
+  checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
+  (`tools/check_translations.py`), so the bundle never needs a translation build step.
+  Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
+- The `mrf-app` package metadata (the About dialog shows its version).
+
+Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
+stay out: pyvista loads its mypy plugin when it finds mypy), SciPy, Tk, other Qt bindings and
+VTK-m (Viskores) accelerated filters (about 90 MB). OCP (OpenCASCADE) is not bundled yet,
+because the app does not import `mrfoundry.cad`; add it, and its data files, when the app
+starts reading STEP files.
+
+## Smoke test
+
+`mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
+of the 3D view, switches the UI to Polish (this checks that the `.qm` files are in the bundle),
+writes a timestamped log and exits with 0 on success or 1 on failure. A watchdog ends a run
+that hangs (for example in a graphics driver) after 120 s. The GUI executable has no console,
+so the log goes to the file.
+
+VTK needs OpenGL 3.2. Without it (a PC or CI runner without a GPU driver offers only the
+Windows built-in OpenGL 1.1) the app starts without the 3D view and says why in its place; the
+smoke test then logs `3D view SKIPPED` with the reason and still passes. The same happens on
+request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
+graphics driver).
+
+CI runs the smoke test on the bundle three ways: with the runner's own OpenGL (no GPU
+driver), with Mesa's llvmpipe software OpenGL (`opengl32.dll` from
+[mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
+step only; it is not shipped), and after a silent install of the setup `.exe`.
+
+## Measurements
+
+Sizes and start-up times from CI: [docs/measurements/sprint0-installer.md](../docs/measurements/sprint0-installer.md).

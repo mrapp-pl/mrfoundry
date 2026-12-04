@@ -62,3 +62,9 @@ jobs:
 
       - name: Import contracts (import-linter)
         run: uv run lint-imports
+
+      # The committed .qm files must be exactly what pyside6-lrelease builds from the .ts
+      # sources (the installer bundles the committed files). One OS is enough.
+      - name: Translations check (.qm matches .ts)
+        if: runner.os == 'Linux'
+        run: uv run python tools/check_translations.py
