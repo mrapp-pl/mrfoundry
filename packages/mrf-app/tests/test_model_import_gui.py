@@ -82,7 +82,9 @@ def test_step_file_opens_through_the_workflow_import(
     assert mesh.provenance == result.provenance
     total_height_m = BOX_M[2] + CYLINDER_H_M
     assert mesh.extent_m == pytest.approx([BOX_M[0], BOX_M[1], total_height_m], rel=1e-6)
-    assert window.statusBar().currentMessage() == "Casting model: housing.step"
+    assert window.statusBar().currentMessage() == (
+        "Casting model: housing.step. Without a project, analysis results are not saved."
+    )
     assert "Format: STEP" in window.model_panel.info_text()
 
 
@@ -104,12 +106,12 @@ def test_stl_file_opens_in_the_chosen_unit(
 def test_imported_step_model_is_analyzed(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from mrfoundry.app.field_analysis import run_field_analysis
+    from mrfoundry.workflow import analyze_casting_model
 
     _open_through_the_dialog(window, monkeypatch, _step_file(tmp_path / "part.stp"))
     mesh = window.surface_mesh
     assert mesh is not None
     # What Analyze runs in its worker thread, on the surface mesh the window keeps.
-    result = run_field_analysis(mesh)
-    assert result.generated.grid.inside_count > 0
-    assert result.field.max_m > 0.0
+    result = analyze_casting_model(mesh).analysis
+    assert result.grid.inside_count > 0
+    assert result.max_distance_m > 0.0

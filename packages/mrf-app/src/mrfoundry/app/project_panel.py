@@ -1,0 +1,190 @@
+"""Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
+
+Each stored analysis is one row: when it ran (local time), the voxel spacing and the
+thinnest wall in millimeters, and the number of warnings. The values come in meters from the
+stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
+(rule 1). Selecting a row asks the window to show that analysis's stored distance field.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDockWidget,
+    QLabel,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.field_panel import format_mm
+from mrfoundry.project import AnalysisRecord, Project
+
+__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "ProjectPanel"]
+
+DATE_FORMAT = "%Y-%m-%d %H:%M"
+"""Date and time of an analysis in the list (local time; not translated)."""
+
+DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+"""Date and time of an analysis with seconds, in tool tips and the status bar."""
+
+_PANEL_MIN_WIDTH_PX = 370
+_COLUMN_COUNT = 4
+
+
+class ProjectPanel(QDockWidget):
+    """Dock widget with the project file and the list of its stored analyses.
+
+    Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    analysis_selected = Signal(int)
+    """The user selected a stored analysis: its index in ``Project.analyses``."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("projectPanel")
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self._project: Project | None = None
+        self._path: Path | None = None
+
+        body = QWidget(self)
+        body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
+        layout = QVBoxLayout(body)
+        self.info_label = QLabel(body)
+        self.info_label.setWordWrap(True)
+        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.info_label)
+        self.analyses_label = QLabel(body)
+        layout.addWidget(self.analyses_label)
+        self.analyses_list = QTreeWidget(body)
+        self.analyses_list.setColumnCount(_COLUMN_COUNT)
+        self.analyses_list.setRootIsDecorated(False)
+        self.analyses_list.setUniformRowHeights(True)
+        self.analyses_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.analyses_label.setBuddy(self.analyses_list)
+        layout.addWidget(self.analyses_list, 1)
+        self.setWidget(body)
+
+        self.analyses_list.itemSelectionChanged.connect(self._on_selection_changed)
+        self.retranslate_ui()
+
+    # -- state -------------------------------------------------------------------------
+
+    def set_project(self, project: Project | None, path: Path | None) -> None:
+        """Show ``project`` stored at ``path`` (or nothing) and list its analyses."""
+        self._project = project
+        self._path = path
+        self._fill_list()
+        self.retranslate_ui()
+
+    @property
+    def selected_index(self) -> int | None:
+        """Index of the selected analysis in ``Project.analyses``, or ``None``."""
+        items = self.analyses_list.selectedItems()
+        if not items:
+            return None
+        return self.analyses_list.indexOfTopLevelItem(items[0])
+
+    def select(self, index: int | None, *, notify: bool = True) -> None:
+        """Select the analysis ``index`` (``None`` clears the selection).
+
+        With ``notify=False`` :attr:`analysis_selected` is not emitted, for a selection the
+        window already shows.
+        """
+        self.analyses_list.blockSignals(not notify)
+        try:
+            if index is None:
+                self.analyses_list.clearSelection()
+            else:
+                item = self.analyses_list.topLevelItem(index)
+                if item is not None:
+                    self.analyses_list.setCurrentItem(item)
+        finally:
+            self.analyses_list.blockSignals(False)
+
+    def row_texts(self, index: int) -> list[str]:
+        """Return the texts of the row of analysis ``index``, one per column."""
+        item = self.analyses_list.topLevelItem(index)
+        if item is None:
+            raise IndexError(f"no analysis {index}")
+        return [item.text(column) for column in range(_COLUMN_COUNT)]
+
+    def _fill_list(self) -> None:
+        self.analyses_list.blockSignals(True)
+        try:
+            self.analyses_list.clear()
+            analyses = self._project.analyses if self._project is not None else []
+            for _record in analyses:
+                self.analyses_list.addTopLevelItem(QTreeWidgetItem())
+        finally:
+            self.analyses_list.blockSignals(False)
+
+    def _on_selection_changed(self) -> None:
+        index = self.selected_index
+        if index is not None:
+            self.analysis_selected.emit(index)
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Project"))
+        self.info_label.setText(self.info_text())
+        self.analyses_label.setText(self.tr("Stored &analyses:"))
+        self.analyses_list.setHeaderLabels(
+            [
+                self.tr("Date"),
+                self.tr("Spacing\n[mm]"),
+                self.tr("Thinnest\nwall [mm]"),
+                self.tr("Warnings"),
+            ]
+        )
+        self.analyses_list.setToolTip(
+            self.tr("Select an analysis to show its stored distance field")
+        )
+        analyses = self._project.analyses if self._project is not None else []
+        for index, record in enumerate(analyses):
+            item = self.analyses_list.topLevelItem(index)
+            if item is None:
+                continue
+            for column, text in enumerate(self._row(record)):
+                item.setText(column, text)
+            item.setToolTip(0, record.created_at.astimezone().strftime(DATE_TIME_FORMAT))
+        for column in range(_COLUMN_COUNT):
+            self.analyses_list.resizeColumnToContents(column)
+
+    def info_text(self) -> str:
+        """Return the project name and file, one item per line."""
+        if self._project is None:
+            return self.tr("No project is open.")
+        lines = [self.tr("Project: {name}").format(name=self._project.name)]
+        if self._path is not None:
+            lines.append(self.tr("File: {name}").format(name=self._path.name))
+        if not self._project.analyses:
+            lines.append(self.tr("No analyses yet. Use Analyze to run one."))
+        return "\n".join(lines)
+
+    def _row(self, record: AnalysisRecord) -> list[str]:
+        wall = (
+            format_mm(record.thinnest_wall_m)
+            if record.thinnest_wall_m is not None
+            else self.tr("not found")
+        )
+        return [
+            record.created_at.astimezone().strftime(DATE_FORMAT),
+            format_mm(max(record.spacing_m)),
+            wall,
+            str(len(record.warnings)),
+        ]

@@ -13,7 +13,7 @@ import pytest
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
-    from mrfoundry.app.field_analysis import FieldAnalysisResult
+    from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
 
 pytestmark = pytest.mark.gui
@@ -28,6 +28,7 @@ _WAIT_TIMEOUT_S = 60.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_TIMEOUT_S = 30.0
 _MM_PER_M = 1000.0
+_NOT_SAVED = "Without a project, analysis results are not saved."
 
 
 @pytest.fixture
@@ -101,13 +102,13 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
     return wait
 
 
-def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "FieldAnalysisResult":
+def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis":
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
     window.analyze_action.trigger()
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
     assert finished == [True]
-    result = window.field_result
+    result = window.shown_analysis
     assert result is not None
     return result
 
@@ -117,8 +118,8 @@ def test_analysis_of_the_demo_model_shows_a_slice(
 ) -> None:
     result = _run_analysis(window, wait_until)
 
-    assert result.generated.spacing_mode == "auto"
-    assert result.field.max_m > 0.0
+    assert result.record is None  # no project: nothing is stored
+    assert result.max_distance_m == result.field.max_m > 0.0
     assert window.slice_actor is not None
     assert window.plotter is not None
     assert window.slice_actor in window.plotter.renderer.actors.values()
@@ -128,18 +129,19 @@ def test_analysis_of_the_demo_model_shows_a_slice(
     assert window.progress_bar.isHidden()
     status = window.statusBar().currentMessage()
     assert status.startswith("Distance field ready. Voxel spacing ")
-    assert status.endswith(f" mm, warnings: {len(result.generated.warnings)}.")
+    assert status.endswith(f" mm, warnings: {len(result.warnings)}. {_NOT_SAVED}")
     info = window.field_panel.info_text()
     assert "Voxel spacing: " in info
-    nx, ny, nz = result.generated.grid.shape
+    nx, ny, nz = result.shape
     assert f"Voxel grid: {nx} \u00d7 {ny} \u00d7 {nz} cells" in info
     # The panel shows the one thinnest wall of the analysis, as "mrf analyze" prints it.
     from mrfoundry.app.field_panel import format_mm
 
-    wall_m = result.analysis.thinnest_wall_m
+    wall_m = result.thinnest_wall_m
     assert wall_m is not None
-    assert wall_m == result.generated.thinnest_wall_m
+    assert result.thinnest_wall_source == "estimated"
     assert f"Thinnest wall (estimate): {format_mm(wall_m)} mm" in info
+    assert "Not saved: no project is open." in info
 
 
 def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until: WaitUntil) -> None:
@@ -167,19 +169,20 @@ def test_the_worker_does_not_block_the_event_loop(
 ) -> None:
     from PySide6.QtCore import QTimer
 
-    from mrfoundry.app import field_analysis
+    from mrfoundry.app import analysis_worker
+    from mrfoundry.workflow import CastingModelAnalysis, analyze_casting_model
 
-    real_analysis = field_analysis.run_field_analysis
+    real_analysis = analyze_casting_model
     released_by_gui = threading.Event()
     worker_started = threading.Event()
 
-    def blocking_analysis(*args: object, **kwargs: object) -> "field_analysis.FieldAnalysisResult":
+    def blocking_analysis(*args: object, **kwargs: object) -> CastingModelAnalysis:
         worker_started.set()
         # Only the GUI thread's event loop can release this; a blocked GUI would time out.
         assert released_by_gui.wait(_BLOCK_TIMEOUT_S)
         return real_analysis(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(field_analysis, "run_field_analysis", blocking_analysis)
+    monkeypatch.setattr(analysis_worker, "analyze_casting_model", blocking_analysis)
     ticks: list[int] = []
     timer = QTimer()
     timer.setInterval(1)
@@ -200,7 +203,7 @@ def test_the_worker_does_not_block_the_event_loop(
     finally:
         released_by_gui.set()
         timer.stop()
-    assert window.field_result is not None
+    assert window.shown_analysis is not None
     assert window.slice_actor is not None
 
 
@@ -258,12 +261,12 @@ def test_failed_analysis_shows_a_warning(
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import field_analysis
+    from mrfoundry.app import analysis_worker
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise ValueError("voxelization needs a non-empty watertight surface mesh")
 
-    monkeypatch.setattr(field_analysis, "run_field_analysis", failing_analysis)
+    monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
@@ -293,7 +296,7 @@ def test_loading_a_new_model_discards_the_field(
 
     _run_analysis(window, wait_until)
     window.show_surface(surface_mesh_from_polydata(demo_solid()))
-    assert window.field_result is None
+    assert window.shown_analysis is None
     assert window.slice_actor is None
     assert window.shown_legend_title() is None
     assert window.field_panel.isHidden()
@@ -329,20 +332,22 @@ def test_analysis_without_3d_view_shows_numbers_only(
         assert "Voxel spacing: " in panel.info_text()
         for control in (panel.axis_label, panel.axis_combo, panel.slider, panel.position_label):
             assert control.isHidden()
-        no_view_source = (
-            "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}. "
-            "The 3D view is not available, so no slice is shown."
-        )
+        ready_source = "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
+        no_view_source = "The 3D view is not available, so no slice is shown."
         values = {
-            "spacing": format_mm(result.generated.grid.max_spacing_m),
-            "count": len(result.generated.warnings),
+            "spacing": format_mm(result.max_spacing_m),
+            "count": len(result.warnings),
         }
-        assert window.statusBar().currentMessage() == no_view_source.format(**values)
+        expected = [ready_source.format(**values), no_view_source, _NOT_SAVED]
+        assert window.statusBar().currentMessage() == " ".join(expected)
 
         window.language_actions["pl"].trigger()
-        assert window.statusBar().currentMessage() == ui_translation(
-            "pl", "MainWindow", no_view_source
-        ).format(**values)
+        translated = [
+            ui_translation("pl", "MainWindow", ready_source).format(**values),
+            ui_translation("pl", "MainWindow", no_view_source),
+            ui_translation("pl", "MainWindow", _NOT_SAVED),
+        ]
+        assert window.statusBar().currentMessage() == " ".join(translated)
     finally:
         window.set_language("en")
         window.close()

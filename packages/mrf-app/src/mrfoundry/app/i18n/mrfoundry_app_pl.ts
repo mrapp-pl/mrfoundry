@@ -56,6 +56,14 @@
         <translation>Obliczono w {seconds} s</translation>
     </message>
     <message>
+        <source>Not saved: no project is open.</source>
+        <translation>Nie zapisano: żaden projekt nie jest otwarty.</translation>
+    </message>
+    <message>
+        <source>Stored in the project.</source>
+        <translation>Zapisano w projekcie.</translation>
+    </message>
+    <message>
         <source>No warnings.</source>
         <translation>Brak ostrzeżeń.</translation>
     </message>
@@ -89,14 +97,6 @@
     <message>
         <source>&amp;File</source>
         <translation>&amp;Plik</translation>
-    </message>
-    <message>
-        <source>&amp;Open model...</source>
-        <translation>&amp;Otwórz model...</translation>
-    </message>
-    <message>
-        <source>Open a casting model in STL or STEP format</source>
-        <translation>Otwórz model odlewu w formacie STL lub STEP</translation>
     </message>
     <message>
         <source>&amp;Quit</source>
@@ -139,24 +139,12 @@
         <translation>Analiza: obliczanie pola odległości...</translation>
     </message>
     <message>
-        <source>Distance field ready. Voxel spacing {spacing} mm, warnings: {count}. The 3D view is not available, so no slice is shown.</source>
-        <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}. Widok 3D jest niedostępny, więc przekrój nie jest wyświetlany.</translation>
-    </message>
-    <message>
         <source>Distance field ready. Voxel spacing {spacing} mm, warnings: {count}.</source>
         <translation>Pole odległości gotowe. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
     <message>
         <source>Ready. Showing a demo solid.</source>
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
-    </message>
-    <message>
-        <source>Casting model: {name}. Import warnings: {count}, see the Casting model panel.</source>
-        <translation>Model odlewu: {name}. Ostrzeżenia importu: {count}, zobacz panel Model odlewu.</translation>
-    </message>
-    <message>
-        <source>Casting model: {name}</source>
-        <translation>Model odlewu: {name}</translation>
     </message>
     <message>
         <source>Distance to the surface [mm]</source>
@@ -201,6 +189,90 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Pliki STL (*.stl *.STL)</translation>
     </message>
     <message>
+        <source>&amp;New project from model...</source>
+        <translation>&amp;Nowy projekt z modelu...</translation>
+    </message>
+    <message>
+        <source>Create a project from a casting model in STL or STEP format</source>
+        <translation>Utwórz projekt z modelu odlewu w formacie STL lub STEP</translation>
+    </message>
+    <message>
+        <source>Open &amp;project...</source>
+        <translation>Otwórz &amp;projekt...</translation>
+    </message>
+    <message>
+        <source>Open a project (.mrcast)</source>
+        <translation>Otwórz projekt (.mrcast)</translation>
+    </message>
+    <message>
+        <source>&amp;Save</source>
+        <translation>Zapi&amp;sz</translation>
+    </message>
+    <message>
+        <source>Save the open project</source>
+        <translation>Zapisz otwarty projekt</translation>
+    </message>
+    <message>
+        <source>Open &amp;model...</source>
+        <translation>Otwórz &amp;model...</translation>
+    </message>
+    <message>
+        <source>Open a casting model in STL or STEP format without a project; analysis results are not saved</source>
+        <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
+    </message>
+    <message>
+        <source>Analyzing: reading the casting model of the project...</source>
+        <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
+    </message>
+    <message>
+        <source>Analyzing: saving the results in the project...</source>
+        <translation>Analiza: zapisywanie wyników w projekcie...</translation>
+    </message>
+    <message>
+        <source>Analyzing...</source>
+        <translation>Analiza...</translation>
+    </message>
+    <message>
+        <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
+        <translation>Zapisana analiza z {date}. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
+    </message>
+    <message>
+        <source>The 3D view is not available, so no slice is shown.</source>
+        <translation>Widok 3D jest niedostępny, więc przekrój nie jest wyświetlany.</translation>
+    </message>
+    <message>
+        <source>Project: {name}.</source>
+        <translation>Projekt: {name}.</translation>
+    </message>
+    <message>
+        <source>Casting model: {name}.</source>
+        <translation>Model odlewu: {name}.</translation>
+    </message>
+    <message>
+        <source>Import warnings: {count}, see the Casting model panel.</source>
+        <translation>Ostrzeżenia importu: {count}, zobacz panel Model odlewu.</translation>
+    </message>
+    <message>
+        <source>Without a project, analysis results are not saved.</source>
+        <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
+    </message>
+    <message>
+        <source>mrFOUNDRY projects (*.mrcast)</source>
+        <translation>Projekty mrFOUNDRY (*.mrcast)</translation>
+    </message>
+    <message>
+        <source>New project from model</source>
+        <translation>Nowy projekt z modelu</translation>
+    </message>
+    <message>
+        <source>Save the new project</source>
+        <translation>Zapisz nowy projekt</translation>
+    </message>
+    <message>
+        <source>Open project</source>
+        <translation>Otwórz projekt</translation>
+    </message>
+    <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>
         <translation>Pliki STEP (*.step *.STEP *.stp *.STP)</translation>
     </message>
@@ -223,6 +295,48 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Length unit of the coordinates in {name}:</source>
         <translation>Jednostka długości współrzędnych w pliku {name}:</translation>
+    </message>
+    <message>
+        <source>Project saved: {file}</source>
+        <translation>Zapisano projekt: {file}</translation>
+    </message>
+    <message>
+        <source>Cannot save project</source>
+        <translation>Nie można zapisać projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} could not be saved:
+{reason}</source>
+        <translation>Nie udało się zapisać projektu {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Cannot open project</source>
+        <translation>Nie można otworzyć projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} could not be opened:
+{reason}</source>
+        <translation>Nie udało się otworzyć projektu {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>No distance field</source>
+        <translation>Brak pola odległości</translation>
+    </message>
+    <message>
+        <source>This analysis was stored without its distance field.</source>
+        <translation>Ta analiza została zapisana bez pola odległości.</translation>
+    </message>
+    <message>
+        <source>Cannot show analysis</source>
+        <translation>Nie można wyświetlić analizy</translation>
+    </message>
+    <message>
+        <source>The stored distance field could not be read:
+{reason}</source>
+        <translation>Nie udało się odczytać zapisanego pola odległości:
+{reason}</translation>
     </message>
     <message>
         <source>Analysis failed</source>
@@ -304,6 +418,61 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
         <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
+    </message>
+</context>
+<context>
+    <name>ProjectPanel</name>
+    <message>
+        <source>Project</source>
+        <translation>Projekt</translation>
+    </message>
+    <message>
+        <source>Stored &amp;analyses:</source>
+        <translation>Zapisane &amp;analizy:</translation>
+    </message>
+    <message>
+        <source>Date</source>
+        <translation>Data</translation>
+    </message>
+    <message>
+        <source>Spacing
+[mm]</source>
+        <translation>Rozmiar
+woksela [mm]</translation>
+    </message>
+    <message>
+        <source>Thinnest
+wall [mm]</source>
+        <translation>Najcieńsza
+ścianka [mm]</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>Select an analysis to show its stored distance field</source>
+        <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+    </message>
+    <message>
+        <source>No project is open.</source>
+        <translation>Żaden projekt nie jest otwarty.</translation>
+    </message>
+    <message>
+        <source>Project: {name}</source>
+        <translation>Projekt: {name}</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>No analyses yet. Use Analyze to run one.</source>
+        <translation>Brak analiz. Użyj polecenia Analizuj, aby ją wykonać.</translation>
+    </message>
+    <message>
+        <source>not found</source>
+        <translation>nie znaleziono</translation>
     </message>
 </context>
 </TS>

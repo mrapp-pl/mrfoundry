@@ -7,14 +7,14 @@ import pyvista as pv
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
-    AnalysisStage,
+    ShownAnalysis,
     distance_slice,
     polydata_from_surface_mesh,
-    run_field_analysis,
     slice_position_m,
     surface_mesh_from_polydata,
 )
 from mrfoundry.mesh import VoxelGrid
+from mrfoundry.workflow import analyze_casting_model
 
 _SPACING_M = (0.002, 0.003, 0.004)
 
@@ -79,11 +79,22 @@ def test_surface_mesh_round_trips_through_polydata() -> None:
     assert again.volume_m3 == pytest.approx(surface.volume_m3)
 
 
-def test_analysis_reports_its_stages_in_order() -> None:
+def test_shown_analysis_takes_the_numbers_of_the_workflow_result() -> None:
     box = pv.Box(bounds=(0.0, 0.04, 0.0, 0.03, 0.0, 0.02))
-    stages: list[AnalysisStage] = []
-    result = run_field_analysis(surface_mesh_from_polydata(box), stages.append)
-    assert stages == [AnalysisStage.GENERATING_GRID, AnalysisStage.COMPUTING_FIELD]
-    assert result.field.grid is result.generated.grid
-    assert result.field.max_m > 0.0
-    assert result.elapsed_s >= 0.0
+    result = analyze_casting_model(surface_mesh_from_polydata(box))
+
+    shown = ShownAnalysis.from_model_analysis(result)
+
+    analysis = result.analysis
+    assert shown.field is analysis.field
+    assert shown.spacing_m == analysis.grid.spacing_m
+    assert shown.shape == analysis.grid.shape
+    assert shown.inside_count == analysis.grid.inside_count
+    assert shown.max_distance_m == analysis.max_distance_m
+    assert shown.thinnest_wall_m == analysis.thinnest_wall_m
+    assert shown.thinnest_wall_source == analysis.thinnest_wall_source
+    assert shown.voxels_across_thinnest_wall == analysis.voxels_across_thinnest_wall
+    assert shown.warnings == result.warnings
+    assert shown.elapsed_s == result.total_time_s
+    assert shown.record is None
+    assert shown.created_at is None

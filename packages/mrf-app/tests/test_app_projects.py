@@ -1,0 +1,387 @@
+"""The desktop app creates, opens, analyzes and saves ``.mrcast`` projects.
+
+The STEP and STL models are generated in ``tmp_path``; no CAD files are committed. With a
+project open, Analyze runs ``mrfoundry.workflow.run_distance_analysis`` (as ``mrf analyze``
+does) and stores the analysis in the project; a stored analysis is shown from its results
+file without recomputing it.
+"""
+
+import io
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+WaitUntil = Callable[[Callable[[], bool]], bool]
+Translate = Callable[[str, str, str], str]
+"""(language, context, English source) -> translation."""
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+_NOT_SAVED = "Without a project, analysis results are not saved."
+_BOX_MM = (100.0, 80.0, 50.0)
+
+
+@pytest.fixture
+def qapp() -> "QApplication":
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture
+def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    windows: list[MainWindow] = []
+
+    def make() -> "MainWindow":
+        settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+        window = create_main_window(qapp, settings, language="en")
+        # As in test_field_preview.py: the Windows CI runners cannot create the VTK OpenGL
+        # context, so there the tests check the unshown window.
+        if sys.platform != "win32":
+            window.show()
+        qapp.processEvents()
+        windows.append(window)
+        return window
+
+    yield make
+    for window in windows:
+        # Translators are installed application-wide: leave the next test in English.
+        window.set_language("en")
+        window.close()
+    qapp.processEvents()
+
+
+@pytest.fixture
+def window(make_window: Callable[[], "MainWindow"]) -> "MainWindow":
+    return make_window()
+
+
+@pytest.fixture
+def wait_until(qapp: "QApplication") -> WaitUntil:
+    def wait(condition: Callable[[], bool]) -> bool:
+        deadline = time.monotonic() + _WAIT_TIMEOUT_S
+        while not condition():
+            if time.monotonic() > deadline:
+                return False
+            qapp.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
+        return True
+
+    return wait
+
+
+@pytest.fixture
+def ui_translation() -> Translate:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translators: dict[str, QTranslator] = {}
+
+    def translate(language: str, context: str, source: str) -> str:
+        if language not in translators:
+            translator = QTranslator()
+            assert translator.load(str(translation_binary(language)))
+            translators[language] = translator
+        text = translators[language].translate(context, source)
+        assert text, f"no {language} translation for {source!r}"
+        assert text != source, f"the {language} translation equals the source {source!r}"
+        return text
+
+    return translate
+
+
+@pytest.fixture(scope="module")
+def step_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    path = tmp_path_factory.mktemp("step") / "housing.step"
+    write_step(make_box_with_cylinder(), path)
+    return path
+
+
+def _stl_file(path: Path) -> Path:
+    import trimesh
+
+    trimesh.creation.box(extents=list(_BOX_MM)).export(path, file_type="stl")
+    return path
+
+
+def _analyze(window: "MainWindow", wait_until: WaitUntil) -> None:
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [True]
+
+
+def _new_project(window: "MainWindow", step_file: Path, tmp_path: Path) -> Path:
+    project = tmp_path / "housing.mrcast"
+    assert window.create_project(step_file, None, project)
+    return project
+
+
+def test_project_from_step_is_analyzed_and_stored(
+    window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _new_project(window, step_file, tmp_path)
+    assert project.is_file()
+    assert window.project_path == project
+    assert window.windowTitle() == "housing.mrcast - mrFOUNDRY Cast Design"
+    assert not window.project_panel.isHidden()
+    assert window.project_panel.analyses_list.topLevelItemCount() == 0
+    assert window.save_project_action.isEnabled()
+    assert window.statusBar().currentMessage() == "Project: housing."
+
+    _analyze(window, wait_until)
+
+    loaded = load_project(project)
+    assert len(loaded.project.analyses) == 1
+    record = loaded.project.analyses[0]
+    assert record.results_file is not None
+    assert record.results_file in loaded.files
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == record
+    assert shown.max_distance_m == record.max_distance_m
+    assert shown.thinnest_wall_m == record.thinnest_wall_m
+    panel = window.project_panel
+    assert panel.analyses_list.topLevelItemCount() == 1
+    assert panel.selected_index == 0
+    from mrfoundry.app.field_panel import format_mm
+
+    assert record.thinnest_wall_m is not None
+    row = panel.row_texts(0)
+    assert row[1:] == [
+        format_mm(max(record.spacing_m)),
+        format_mm(record.thinnest_wall_m),
+        str(len(record.warnings)),
+    ]
+    assert "Stored in the project." in window.field_panel.info_text()
+    assert _NOT_SAVED not in window.statusBar().currentMessage()
+    if window.plotter is not None and sys.platform != "win32":
+        assert window.slice_actor is not None
+
+
+def test_reopened_project_lists_and_shows_the_stored_analysis(
+    make_window: Callable[[], "MainWindow"],
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app import analysis_worker
+    from mrfoundry.project import load_project
+    from mrfoundry.workflow import read_distance_field
+
+    first = make_window()
+    project = _new_project(first, step_file, tmp_path)
+    _analyze(first, wait_until)
+    first.close()
+
+    def no_recomputing(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a stored analysis must not be recomputed")
+
+    monkeypatch.setattr(analysis_worker, "run_distance_analysis", no_recomputing)
+    monkeypatch.setattr(analysis_worker, "analyze_casting_model", no_recomputing)
+    window = make_window()
+    assert window.open_project(project)
+
+    panel = window.project_panel
+    assert not panel.isHidden()
+    assert panel.analyses_list.topLevelItemCount() == 1
+    assert window.shown_analysis is None
+    assert window.import_result is not None
+    assert window.import_result.reader == "step"
+
+    panel.select(0)  # as a click on the row
+    shown = window.shown_analysis
+    assert shown is not None
+    loaded = load_project(project)
+    record = loaded.project.analyses[0]
+    assert shown.record == record
+    stored = read_distance_field(loaded, record)
+    np.testing.assert_array_equal(shown.field.values_m, stored["distance_m"])
+    assert shown.field.grid.inside_count == record.grid["inside_cells"]
+    assert not window.field_panel.isHidden()
+    status = window.statusBar().currentMessage()
+    assert status.startswith("Stored analysis of ")
+    if window.plotter is not None and sys.platform != "win32":
+        assert window.slice_actor is not None
+
+
+def test_gui_and_command_show_the_same_numbers(
+    window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    from mrfoundry.app.cli import main as mrf
+    from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.core.units import m_to_mm
+    from mrfoundry.project import load_project
+
+    project = _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    gui_info = window.field_panel.info_text()
+
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert mrf(["analyze", str(project)]) == 0
+
+    gui, command = load_project(project).project.analyses
+    assert gui.thinnest_wall_m is not None
+    assert gui.thinnest_wall_m == command.thinnest_wall_m
+    assert gui.max_distance_m == command.max_distance_m
+    assert gui.spacing_m == command.spacing_m
+    assert gui.grid["shape"] == command.grid["shape"]
+    # What each shows, in millimeters.
+    assert f"Thinnest wall (estimate): {format_mm(gui.thinnest_wall_m)} mm" in gui_info
+    assert f"Maximum distance: {format_mm(gui.max_distance_m)} mm" in gui_info
+    printed = out.getvalue()
+    assert f"thinnest wall: {m_to_mm(command.thinnest_wall_m):.4g} mm" in printed
+    assert f"max distance: {m_to_mm(command.max_distance_m):.4g} mm" in printed
+
+
+def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    from mrfoundry.project import load_project
+
+    model = _stl_file(tmp_path / "block.stl")
+    target = tmp_path / "out" / "block"  # the suffix is added
+    target.parent.mkdir()
+    asked: list[str] = []
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(model), ""))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(target), ""))
+    names = window.stl_unit_names()
+
+    def ask_unit(*args: object) -> tuple[str, bool]:
+        asked.append(str(args[1]))
+        return names[0], True  # millimeters
+
+    monkeypatch.setattr(QInputDialog, "getItem", ask_unit)
+    window.new_project_action.trigger()
+
+    created = target.with_name("block.mrcast")
+    assert asked == ["STL unit"]
+    assert window.project_path == created
+    loaded = load_project(created)
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.original_units == "mm"
+    assert loaded.project.analyses == []
+
+
+def test_save_writes_the_open_project(
+    window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    before = load_project(project)
+    project.unlink()
+
+    window.save_project_action.trigger()
+
+    assert window.statusBar().currentMessage() == "Project saved: housing.mrcast"
+    after = load_project(project)
+    assert after.project == before.project
+    assert after.provenance == before.provenance
+    assert dict(after.files) == dict(before.files)
+
+
+def test_open_model_without_a_project_says_results_are_not_saved(
+    window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    project = _new_project(window, step_file, tmp_path)
+    assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+
+    assert window.project_path is None
+    assert window.project_panel.isHidden()
+    assert not window.save_project_action.isEnabled()
+    assert window.windowTitle() == "mrFOUNDRY Cast Design"
+    assert window.statusBar().currentMessage().endswith(_NOT_SAVED)
+
+    _analyze(window, wait_until)
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record is None
+    assert window.statusBar().currentMessage().endswith(_NOT_SAVED)
+    assert "Not saved: no project is open." in window.field_panel.info_text()
+    from mrfoundry.project import load_project
+
+    assert load_project(project).project.analyses == []
+
+
+def test_unreadable_project_shows_a_warning(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    broken = tmp_path / "broken.mrcast"
+    broken.write_bytes(b"not a zip archive")
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+
+    assert not window.open_project(broken)
+    assert shown == ["Cannot open project"]
+    assert window.project_path is None
+
+
+def test_polish_texts_after_switching(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    ui_translation: Translate,
+) -> None:
+    _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    window.language_actions["pl"].trigger()
+
+    def pl(context: str, source: str) -> str:
+        return ui_translation("pl", context, source)
+
+    assert window.new_project_action.text() == pl("MainWindow", "&New project from model...")
+    assert window.open_project_action.text() == pl("MainWindow", "Open &project...")
+    assert window.save_project_action.text() == pl("MainWindow", "&Save")
+    assert window.open_model_action.text() == pl("MainWindow", "Open &model...")
+    panel = window.project_panel
+    assert panel.windowTitle() == pl("ProjectPanel", "Project")
+    header = panel.analyses_list.headerItem()
+    assert [header.text(column) for column in range(4)] == [
+        pl("ProjectPanel", "Date"),
+        pl("ProjectPanel", "Spacing\n[mm]"),
+        pl("ProjectPanel", "Thinnest\nwall [mm]"),
+        pl("ProjectPanel", "Warnings"),
+    ]
+    assert panel.info_text().startswith(pl("ProjectPanel", "Project: {name}").split("{")[0])
+    assert pl("FieldPanel", "Stored in the project.") in window.field_panel.info_text()
+    assert window.stage_text("results_file") == pl(
+        "MainWindow", "Analyzing: saving the results in the project..."
+    )
+
+    window.language_actions["en"].trigger()
+    assert panel.windowTitle() == "Project"
+    assert window.save_project_action.text() == "&Save"

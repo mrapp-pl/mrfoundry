@@ -16,7 +16,20 @@ On a Linux machine without a display, use `xvfb-run -a uv run mrf-app`, or save 
 uv run python tools/screenshot_app.py app-en.png --language en
 uv run python tools/screenshot_app.py app-pl.png --language pl
 uv run python tools/screenshot_app.py preview-en.png --language en --analyze
+# a project created from a model, analyzed and stored:
+uv run python tools/screenshot_app.py project-en.png --model part.step --project part.mrcast --analyze
 ```
+
+## Projects
+
+The app works with `.mrcast` projects (see `mrf-project`):
+
+- **File > New project from model...** asks for an STL or STEP file (and, for STL, its length unit), then for the project file; the model is imported as below and `mrfoundry.workflow.create_project_from_import` creates the project, as `mrf import` does.
+- **File > Open project...** opens a `.mrcast` file; the stored model is imported again with `mrfoundry.workflow.import_casting_model_from_project`.
+- **File > Save** writes the open project to its file. Analyses are stored when they finish, so the file is normally up to date already.
+- **File > Open model...** shows a model without a project; analysis results are then not saved, and the status bar says so.
+
+The "Project" panel lists the analyses stored in the open project: date, voxel spacing and thinnest wall in millimeters, and the number of warnings. Selecting one shows its stored distance field, read from the results file under `results/` without recomputing it (`mrfoundry.workflow.load_distance_field`).
 
 ## Opening a casting model
 
@@ -24,12 +37,12 @@ uv run python tools/screenshot_app.py preview-en.png --language en --analyze
 
 ## Distance-field preview
 
-**Analysis > Analyze** (also on the tool bar) computes the distance field of the shown casting model (the demo solid or an opened model, in meters):
+**Analysis > Analyze** (also on the tool bar) computes the distance field of the shown casting model (the demo solid, an opened model or the model of the open project, in meters). The app does not compute it itself: it calls `mrfoundry.workflow`, the same layer as the `mrf` CLI, so the app and `mrf analyze` show the same numbers.
 
-1. `mrfoundry.mesh.generate_voxel_grid` generates the voxel grid with automatic spacing (at least 4 voxels across the thinnest wall, ADR 0007),
-2. `mrfoundry.analysis.edt_field.distance_field_m` computes the Euclidean distance transform on it.
+- With a project open, `mrfoundry.workflow.run_distance_analysis` (the function behind `mrf analyze`) analyzes the project's model and stores the entry and the distance field in the project.
+- Without a project, `mrfoundry.workflow.analyze_casting_model` runs the same analysis and nothing is stored.
 
-Both steps run in a background `QThread`; the window stays responsive and shows the stage in the status bar with a busy indicator. The result is shown as one voxel layer along a chosen axis (slider in the "Distance field" panel), colored with a legend in millimeters. The panel also lists the grid parameters and any warnings from the grid generator (for example, fewer than 4 voxels across a wall). Values are in meters internally; the app converts them to millimeters only for display.
+Either way, `mrfoundry.mesh.generate_voxel_grid` generates the voxel grid with automatic spacing (at least 4 voxels across the thinnest wall, ADR 0007) and `mrfoundry.analysis` computes the Euclidean distance transform on it. The analysis runs in a background `QThread` (`mrfoundry.app.analysis_worker`); the window stays responsive and shows the stage in the status bar with a busy indicator. The result is shown as one voxel layer along a chosen axis (slider in the "Distance field" panel), colored with a legend in millimeters. The panel also lists the grid parameters and any warnings from the grid generator (for example, fewer than 4 voxels across a wall). Values are in meters internally; the app converts them to millimeters only for display.
 
 ## Start-up smoke test and computers without OpenGL
 

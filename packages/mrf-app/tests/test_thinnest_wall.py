@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from mrfoundry.app.field_analysis import run_field_analysis
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.workflow import (
     ImportResult,
+    analyze_casting_model,
     create_project_from_import,
     import_casting_model,
     run_distance_analysis,
@@ -40,13 +40,13 @@ def step_mesh(step_import: ImportResult) -> SurfaceMesh:
 
 
 def test_default_path_estimates_the_cylinder_within_tolerance(step_mesh: SurfaceMesh) -> None:
-    result = run_field_analysis(step_mesh)
-    analysis = result.analysis
+    analysis = analyze_casting_model(step_mesh).analysis
     assert analysis.thinnest_wall_source == "estimated"
     assert analysis.thinnest_wall_m is not None
     h = analysis.grid.max_spacing_m
     assert abs(analysis.thinnest_wall_m - CYLINDER_D_M) <= CURVED_WALL_TOLERANCE_VOXELS * h
-    assert result.generated.estimate_stable is True
+    assert analysis.generated is not None
+    assert analysis.generated.estimate_stable is True
     assert not analysis.warnings
     count = analysis.voxels_across_thinnest_wall
     assert count is not None
@@ -60,7 +60,8 @@ def test_app_and_command_report_the_same_thinnest_wall(
     create_project_from_import(step_import, project)
     record = run_distance_analysis(project, registry=build_reader_registry()).record
 
-    app = run_field_analysis(step_mesh).analysis
+    # Without a project the window runs the same workflow analysis, unstored.
+    app = analyze_casting_model(step_mesh).analysis
 
     assert record.grid["shape"] == list(app.grid.shape)
     assert record.spacing_m == app.grid.spacing_m

@@ -13,9 +13,10 @@ does not import Qt, so it runs without a display.
 
 ``mrf analyze`` runs :func:`mrfoundry.workflow.run_distance_analysis`, which stores the
 analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
-desktop app is meant to call the same function. The thinnest wall it prints is the one value
-decided by the grid generator (``--thinnest-wall-mm`` as given, or the estimate refined until
-it settles); the desktop app shows the same value. Warnings do not change the exit code.
+desktop app calls the same function when a project is open. The thinnest wall it prints is
+the one value decided by the grid generator (``--thinnest-wall-mm`` as given, or the
+estimate refined until it settles); the desktop app shows the same value from the same
+stored record. Warnings do not change the exit code.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 

@@ -26,12 +26,16 @@ _MENU_TEXTS = [
     ("help_menu", "&Help"),
 ]
 _ACTION_TEXTS = [
-    ("open_model_action", "&Open model..."),
+    ("new_project_action", "&New project from model..."),
+    ("open_project_action", "Open &project..."),
+    ("save_project_action", "&Save"),
+    ("open_model_action", "Open &model..."),
     ("quit_action", "&Quit"),
     ("analyze_action", "&Analyze"),
     ("about_action", "&About"),
 ]
 _READY_STATUS = "Ready. Showing a demo solid."
+_NOT_SAVED = "Without a project, analysis results are not saved."
 _VIEW_UNAVAILABLE = (
     "The 3D view is not available: this computer does not support OpenGL {version}. "
     "Install or update the graphics card driver."
@@ -199,7 +203,7 @@ def test_loading_an_stl_file_goes_through_the_workflow_import(
     edge_mm = 50.0
     path = _write_cube_stl(tmp_path / "part.stl", edge_mm)
     assert window.load_model(path, "mm")
-    assert window.statusBar().currentMessage() == "Casting model: part.stl"
+    assert window.statusBar().currentMessage() == f"Casting model: part.stl. {_NOT_SAVED}"
     result = window.import_result
     assert result is not None
     assert result.reader == "stl"
@@ -223,17 +227,22 @@ def test_import_warnings_reach_the_side_panel_and_the_status_bar(
     # A 50 mm cube read as meters: 50 m, an implausible size for a casting.
     path = _write_cube_stl(tmp_path / "huge.stl", 50.0)
     assert window.load_model(path, "m")
-    status = "Casting model: {name}. Import warnings: {count}, see the Casting model panel."
-    assert window.statusBar().currentMessage() == status.format(name="huge.stl", count=1)
+    model = "Casting model: {name}."
+    warnings = "Import warnings: {count}, see the Casting model panel."
+    expected = [model.format(name="huge.stl"), warnings.format(count=1), _NOT_SAVED]
+    assert window.statusBar().currentMessage() == " ".join(expected)
     panel = window.model_panel
     message = "The model size is implausible for a casting; check the length unit."
     assert f"• {message}" in panel.warnings_label.text()
     assert "check the length unit of the file" in panel.warnings_label.toolTip()
 
     window.set_language("pl")
-    assert window.statusBar().currentMessage() == translated("pl", status).format(
-        name="huge.stl", count=1
-    )
+    expected = [
+        translated("pl", model).format(name="huge.stl"),
+        translated("pl", warnings).format(count=1),
+        translated("pl", _NOT_SAVED),
+    ]
+    assert window.statusBar().currentMessage() == " ".join(expected)
     assert message not in panel.warnings_label.text()
 
 
@@ -400,9 +409,12 @@ def test_window_without_3d_view_shows_why_in_both_languages(
         # Opening a model still works; only the view is missing.
         path = _write_cube_stl(tmp_path / "part.stl", 0.05)
         assert window.load_model(path, "m")
-        assert window.statusBar().currentMessage() == translated(
-            "pl", "Casting model: {name}"
-        ).format(name="part.stl")
+        assert window.statusBar().currentMessage() == " ".join(
+            [
+                translated("pl", "Casting model: {name}.").format(name="part.stl"),
+                translated("pl", _NOT_SAVED),
+            ]
+        )
     finally:
         window.set_language("en")
         window.close()

@@ -1,10 +1,13 @@
 """Side panel of the distance-field preview: slice controls, grid parameters and warnings.
 
-Lengths are shown in millimeters; the values come in meters from the analysis and are
-converted here, for display only (rule 1).
+Lengths are shown in millimeters; the values come in meters from the workflow's result
+object (see :class:`~mrfoundry.app.field_analysis.ShownAnalysis`) and are converted here,
+for display only (rule 1).
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
@@ -17,11 +20,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.field_analysis import AXIS_NAMES, FieldAnalysisResult, slice_position_m
+from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.core.units import m_to_mm
-from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning
 
 __all__ = ["DEFAULT_SLICE_AXIS", "FieldPanel", "format_mm"]
 
@@ -33,6 +36,8 @@ _PANEL_MIN_WIDTH_PX = 260
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
+# Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
+_IMPORT_QUANTITY = "import"
 
 
 def format_mm(length_m: float) -> str:
@@ -55,7 +60,9 @@ class FieldPanel(QDockWidget):
         self.setAllowedAreas(
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
-        self._result: FieldAnalysisResult | None = None
+        self._result: ShownAnalysis | None = None
+        self.import_warning_text: Callable[[str], str | None] | None = None
+        """Translates the code of an import warning (set by the window), or ``None``."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -104,7 +111,12 @@ class FieldPanel(QDockWidget):
         """The voxel layer shown along :attr:`axis`."""
         return self.slider.value()
 
-    def set_result(self, result: FieldAnalysisResult | None) -> None:
+    @property
+    def result(self) -> ShownAnalysis | None:
+        """The shown analysis, or ``None``."""
+        return self._result
+
+    def set_result(self, result: ShownAnalysis | None) -> None:
         """Show the controls for ``result`` (or clear them), starting at the middle layer."""
         self._result = result
         self._reset_slider()
@@ -166,18 +178,18 @@ class FieldPanel(QDockWidget):
         """Return the grid parameters and the field summary, one item per line."""
         if self._result is None:
             return self.tr("No distance field yet. Use Analyze to compute it.")
-        analysis = self._result.analysis
-        grid = analysis.grid
+        analysis = self._result
+        spacing_m, shape = analysis.spacing_m, analysis.shape
         lines = [
             self.tr("Voxel spacing: {x} × {y} × {z} mm").format(  # noqa: RUF001
-                x=format_mm(grid.spacing_m[0]),
-                y=format_mm(grid.spacing_m[1]),
-                z=format_mm(grid.spacing_m[2]),
+                x=format_mm(spacing_m[0]),
+                y=format_mm(spacing_m[1]),
+                z=format_mm(spacing_m[2]),
             ),
             self.tr("Voxel grid: {nx} × {ny} × {nz} cells").format(  # noqa: RUF001
-                nx=grid.shape[0], ny=grid.shape[1], nz=grid.shape[2]
+                nx=shape[0], ny=shape[1], nz=shape[2]
             ),
-            self.tr("Voxels inside the solid: {count}").format(count=grid.inside_count),
+            self.tr("Voxels inside the solid: {count}").format(count=analysis.inside_count),
         ]
         if analysis.thinnest_wall_m is not None:
             wall = format_mm(analysis.thinnest_wall_m)
@@ -198,26 +210,30 @@ class FieldPanel(QDockWidget):
                 distance=format_mm(analysis.max_distance_m)
             )
         )
-        lines.append(
-            self.tr("Computed in {seconds} s").format(seconds=f"{self._result.elapsed_s:.2f}")
-        )
+        lines.append(self.tr("Computed in {seconds} s").format(seconds=f"{analysis.elapsed_s:.2f}"))
+        if analysis.record is None:
+            lines.append(self.tr("Not saved: no project is open."))
+        else:
+            lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)
 
     def warnings_text(self) -> str:
         """Return the analysis warnings, or a note that there are none."""
         if self._result is None:
             return ""
-        warnings = self._result.analysis.warnings
+        warnings = self._result.warnings
         if not warnings:
             return self.tr("No warnings.")
         lines = [self.tr("Warnings:")]
         lines += [f"• {self.warning_message(warning)}" for warning in warnings]
         return "\n".join(lines)
 
-    def warning_message(self, warning: RuleWarning) -> str:
+    def warning_message(self, warning: AnalysisWarning) -> str:
         """Return a translated message for a known warning, or its English message."""
+        if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
+            return self.import_warning_text(warning.code) or warning.message
         if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
-            minimum = warning.valid_range.min if warning.valid_range is not None else None
+            minimum = warning.valid_min
             return self.tr(
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."

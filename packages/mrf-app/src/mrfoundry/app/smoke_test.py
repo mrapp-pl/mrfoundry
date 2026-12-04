@@ -171,21 +171,22 @@ def _opengl_details(capabilities: str) -> list[str]:
 
 def _check_analysis(log: _Log) -> None:
     """Generate the voxel grid of the demo solid and its distance field; raise on failure."""
-    from mrfoundry.app.field_analysis import run_field_analysis, surface_mesh_from_polydata
+    from mrfoundry.app.field_analysis import surface_mesh_from_polydata
     from mrfoundry.app.main_window import demo_solid
     from mrfoundry.core.units import m_to_mm
+    from mrfoundry.workflow import analyze_casting_model
 
-    result = run_field_analysis(surface_mesh_from_polydata(demo_solid()))
-    grid = result.generated.grid
-    max_distance_m = result.field.max_m
+    result = analyze_casting_model(surface_mesh_from_polydata(demo_solid()))
+    grid = result.analysis.grid
+    max_distance_m = result.analysis.max_distance_m
     if grid.inside_count == 0 or not max_distance_m > 0.0:
         raise RuntimeError("the analysis of the demo solid produced an empty distance field")
     shape = " x ".join(str(n) for n in grid.shape)
     spacing = " x ".join(f"{m_to_mm(s_m):.3f}" for s_m in grid.spacing_m)
     log(
         f"analysis: grid {shape} cells ({grid.inside_count} inside), spacing {spacing} mm, "
-        f"max distance {m_to_mm(max_distance_m):.3f} mm, {result.elapsed_s:.3f} s, "
-        f"{len(result.analysis.warnings)} warning(s)"
+        f"max distance {m_to_mm(max_distance_m):.3f} mm, {result.total_time_s:.3f} s, "
+        f"{len(result.warnings)} warning(s)"
     )
 
 

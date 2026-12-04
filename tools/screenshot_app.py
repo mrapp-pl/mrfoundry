@@ -5,13 +5,17 @@ Lets people and agents without a desktop see the app. Not run in CI.
 Usage (from the repository root)::
 
     uv run python tools/screenshot_app.py OUTPUT.png [--language en|pl] [--wait-ms 2000] \\
-        [--model PATH [--unit mm|cm|m|in]] [--analyze]
+        [--model PATH [--unit mm|cm|m|in]] [--project PATH.mrcast] [--analyze]
 
 With ``--model`` the app opens a local STL or STEP file first, through the same workflow
 import as File > Open model (ADR 0008); ``--unit`` is the length unit of an STL file
-(default ``mm``). With ``--analyze`` the distance-field analysis of the shown model (the
-demo solid without ``--model``) runs first and the screenshot shows its slice, legend and
-side panel; ``--wait-ms`` then counts from the end of the analysis.
+(default ``mm``). With ``--project`` the app works with a ``.mrcast`` project: together
+with ``--model`` it creates the project from the model (File > New project from model,
+replacing an existing file), otherwise it opens the project (File > Open project). With
+``--analyze`` the distance-field analysis of the shown model (the demo solid without
+``--model`` or ``--project``) runs first, is stored in the project if one is open, and the
+screenshot shows its slice, legend and side panels; ``--wait-ms`` then counts from the end
+of the analysis.
 
 On Linux without a display the script restarts itself under ``xvfb-run`` (install the
 ``xvfb`` package). The language is applied for this run only; the user's stored
@@ -51,6 +55,11 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         default="mm",
         choices=LENGTH_UNITS,
         help="length unit of an STL file given with --model (default: mm)",
+    )
+    parser.add_argument(
+        "--project",
+        type=Path,
+        help="project to open, or to create from --model (replaces an existing file)",
     )
     parser.add_argument(
         "--analyze",
@@ -95,8 +104,16 @@ def _take_screenshot(args: argparse.Namespace) -> int:
         result: list[int] = []
         # STEP files declare their own unit; --unit applies to STL only.
         unit = None if args.model is not None and args.model.suffix.lower() != ".stl" else args.unit
-        if args.model is not None and not window.load_model(args.model, unit):
-            print(f"error: cannot open {args.model}", file=sys.stderr)
+        if args.project is not None and args.model is not None:
+            opened = window.create_project(args.model, unit, args.project)
+        elif args.project is not None:
+            opened = window.open_project(args.project)
+        elif args.model is not None:
+            opened = window.load_model(args.model, unit)
+        else:
+            opened = True
+        if not opened:
+            print(f"error: cannot open {args.project or args.model}", file=sys.stderr)
             window.close()
             return 1
 

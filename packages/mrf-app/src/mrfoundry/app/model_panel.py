@@ -105,6 +105,17 @@ class ModelPanel(QDockWidget):
 
     def warning_message(self, warning: ImportWarning) -> str:
         """Return a translated message for an import warning."""
+        return self.message_for_code(warning.code.value) or warning.message
+
+    def message_for_code(self, code: str) -> str | None:
+        """Return the translated message of an import warning code, or ``None`` if unknown.
+
+        Also used for the import warnings stored with an analysis, which keep the code.
+        """
+        try:
+            known = ImportWarningCode(code)
+        except ValueError:
+            return None
         messages = {
             ImportWarningCode.IMPLAUSIBLE_SIZE: self.tr(
                 "The model size is implausible for a casting; check the length unit."
@@ -126,4 +137,4 @@ class ModelPanel(QDockWidget):
                 "The file declares no length unit or inconsistent units; an assumption was made."
             ),
         }
-        return messages.get(warning.code, warning.message)
+        return messages.get(known)
