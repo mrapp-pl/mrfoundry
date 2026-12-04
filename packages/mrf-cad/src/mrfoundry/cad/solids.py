@@ -1,0 +1,177 @@
+"""Solid construction and measurement on OCCT shapes.
+
+All lengths are in meters, areas in square meters and volumes in cubic meters
+(AGENTS.md rule 1). STEP files are converted at the boundary in :mod:`.step_io`.
+"""
+
+from __future__ import annotations
+
+import math
+
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.GProp import GProp_GProps
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Solid
+
+__all__ = [
+    "Vector3",
+    "area_m2",
+    "fuse_with_casting",
+    "is_valid",
+    "make_box_with_cylinder",
+    "make_cylindrical_riser",
+    "volume_m3",
+]
+
+Vector3 = tuple[float, float, float]
+"""A point or direction in 3D, in meters for points."""
+
+
+def _require_positive(name: str, value: float) -> None:
+    if not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+
+
+def _require_finite_vector(name: str, vector: Vector3) -> None:
+    if len(vector) != 3 or not all(math.isfinite(component) for component in vector):
+        raise ValueError(f"{name} must be three finite numbers, got {vector!r}")
+
+
+def _to_solid(shape: TopoDS_Shape) -> TopoDS_Solid:
+    """Downcast a shape whose type is ``TopAbs_SOLID`` to ``TopoDS_Solid``."""
+    # OCP 8 exposes the cast as ``TopoDS.Solid``; OCP 7.x as ``TopoDS.Solid_s``.
+    cast = getattr(TopoDS, "Solid", None) or TopoDS.Solid_s
+    return cast(shape)
+
+
+def _single_solid(shape: TopoDS_Shape, what: str) -> TopoDS_Solid:
+    """Return the only solid in ``shape``; raise ``ValueError`` if there is not exactly one."""
+    solids: list[TopoDS_Shape] = []
+    explorer = TopExp_Explorer(shape, TopAbs_SOLID)
+    while explorer.More():
+        solids.append(explorer.Current())
+        explorer.Next()
+    if len(solids) != 1:
+        raise ValueError(f"{what} has {len(solids)} solids, expected exactly 1")
+    return _to_solid(solids[0])
+
+
+def _fuse(first: TopoDS_Shape, second: TopoDS_Shape, what: str) -> TopoDS_Solid:
+    """Boolean union of two shapes, with coplanar faces merged, as one solid."""
+    fuse = BRepAlgoAPI_Fuse(first, second)
+    if not fuse.IsDone():
+        raise RuntimeError(f"OCCT boolean union failed for {what}")
+    unify = ShapeUpgrade_UnifySameDomain(fuse.Shape(), True, True, False)
+    unify.Build()
+    return _single_solid(unify.Shape(), what)
+
+
+def make_box_with_cylinder(
+    box_size_m: Vector3 = (0.1, 0.08, 0.05),
+    cylinder_d_m: float = 0.04,
+    cylinder_h_m: float = 0.04,
+) -> TopoDS_Solid:
+    """Demo solid for the stack "hello world": a box with a cylinder on its top face.
+
+    The box has one corner at the origin and spans ``box_size_m`` along +x, +y and +z.
+    The cylinder stands on the center of the top face (z = box height) along +z. The
+    default dimensions are arbitrary demo geometry.
+    """
+    _require_finite_vector("box_size_m", box_size_m)
+    size_x, size_y, size_z = box_size_m
+    for name, value in (("box x", size_x), ("box y", size_y), ("box z", size_z)):
+        _require_positive(name, value)
+    _require_positive("cylinder_d_m", cylinder_d_m)
+    _require_positive("cylinder_h_m", cylinder_h_m)
+
+    box = BRepPrimAPI_MakeBox(size_x, size_y, size_z).Shape()
+    cylinder_axis = gp_Ax2(gp_Pnt(size_x / 2.0, size_y / 2.0, size_z), gp_Dir(0.0, 0.0, 1.0))
+    cylinder = BRepPrimAPI_MakeCylinder(cylinder_axis, cylinder_d_m / 2.0, cylinder_h_m).Shape()
+    return _fuse(box, cylinder, "box with cylinder")
+
+
+def make_cylindrical_riser(
+    d_m: float,
+    h_m: float,
+    neck_d_m: float,
+    neck_h_m: float,
+    position_m: Vector3,
+    axis: Vector3,
+) -> TopoDS_Solid:
+    """Build a cylindrical riser as one solid: a neck and the riser body on top of it.
+
+    Args:
+        d_m: riser body diameter.
+        h_m: riser body height.
+        neck_d_m: neck diameter.
+        neck_h_m: neck height; ``0`` builds the body without a neck.
+        position_m: center of the neck base, the point where the riser meets the casting.
+        axis: direction from the casting into the riser; any non-zero length.
+
+    The neck spans ``[0, neck_h_m]`` along ``axis`` from ``position_m`` and the body
+    spans ``[neck_h_m, neck_h_m + h_m]``.
+
+    Raises:
+        ValueError: a dimension is not finite and positive, or ``axis`` is zero.
+    """
+    _require_positive("d_m", d_m)
+    _require_positive("h_m", h_m)
+    _require_positive("neck_d_m", neck_d_m)
+    if not (math.isfinite(neck_h_m) and neck_h_m >= 0.0):
+        raise ValueError(f"neck_h_m must be a finite non-negative number, got {neck_h_m!r}")
+    _require_finite_vector("position_m", position_m)
+    _require_finite_vector("axis", axis)
+    length = math.hypot(*axis)
+    if length == 0.0:
+        raise ValueError("axis must be a non-zero vector")
+    ux, uy, uz = (component / length for component in axis)
+    direction = gp_Dir(ux, uy, uz)
+
+    px, py, pz = position_m
+    body_base = gp_Pnt(px + ux * neck_h_m, py + uy * neck_h_m, pz + uz * neck_h_m)
+    body = BRepPrimAPI_MakeCylinder(gp_Ax2(body_base, direction), d_m / 2.0, h_m).Shape()
+    if neck_h_m == 0.0:
+        return _to_solid(body)
+
+    neck_axis = gp_Ax2(gp_Pnt(px, py, pz), direction)
+    neck = BRepPrimAPI_MakeCylinder(neck_axis, neck_d_m / 2.0, neck_h_m).Shape()
+    return _fuse(neck, body, "riser")
+
+
+def fuse_with_casting(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Solid:
+    """Boolean union of a casting and a riser, returned as one solid.
+
+    Raises:
+        ValueError: the union is not exactly one solid, for example because the riser
+            does not touch the casting.
+        RuntimeError: the OCCT boolean operation fails.
+    """
+    return _fuse(casting, riser, "casting with riser")
+
+
+def is_valid(shape: TopoDS_Shape) -> bool:
+    """Return ``True`` when OCCT's ``BRepCheck_Analyzer`` finds no topological or
+    geometric error in ``shape``."""
+    if shape.IsNull():
+        return False
+    return bool(BRepCheck_Analyzer(shape).IsValid())
+
+
+def volume_m3(shape: TopoDS_Shape) -> float:
+    """Volume of ``shape`` in cubic meters (the shape must be in meters)."""
+    properties = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, properties)
+    return float(properties.Mass())
+
+
+def area_m2(shape: TopoDS_Shape) -> float:
+    """Total surface area of ``shape`` in square meters (the shape must be in meters)."""
+    properties = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, properties)
+    return float(properties.Mass())
