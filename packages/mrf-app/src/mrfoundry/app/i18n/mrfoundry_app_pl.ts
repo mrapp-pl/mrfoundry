@@ -59,5 +59,13 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <source>STL files (*.stl *.STL)</source>
         <translation>Pliki STL (*.stl *.STL)</translation>
     </message>
+    <message>
+        <source>Cannot open STL</source>
+        <translation>Nie można otworzyć pliku STL</translation>
+    </message>
+    <message>
+        <source>The file {name} could not be read as an STL model.</source>
+        <translation>Nie można odczytać pliku {name} jako modelu STL.</translation>
+    </message>
 </context>
 </TS>

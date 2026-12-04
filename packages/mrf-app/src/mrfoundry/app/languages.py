@@ -8,9 +8,10 @@ directory next to this module:
 * ``mrfoundry_app_<lang>.qm`` is the compiled binary that Qt loads (committed too, so the
   app runs straight from a checkout).
 
-Regenerate both after changing a ``tr()`` string (from the repository root)::
+Regenerate both after changing a ``tr()`` string (from the repository root; lupdate reads
+every module of the package, so strings in new modules are picked up too)::
 
-    uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/main_window.py \\
+    uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/*.py \\
         -source-language en -target-language pl -no-obsolete -locations none \\
         -ts packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts
     # translate the new entries, e.g. with: uv run pyside6-linguist <the .ts file>

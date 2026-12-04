@@ -26,10 +26,10 @@ English is the source language: every user-visible string in the code is English
 
 The user switches the language in the Language menu; the UI is retranslated at once and the choice is stored with `QSettings`.
 
-After adding or changing a `tr()` string, update both files from the repository root:
+After adding or changing a `tr()` string, update both files from the repository root (lupdate reads every module of the package, so strings in new modules are picked up too):
 
 ```sh
-uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/main_window.py \
+uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/*.py \
     -source-language en -target-language pl -no-obsolete -locations none \
     -ts packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts
 # translate the new entries (edit the .ts file, or: uv run pyside6-linguist <the .ts file>)

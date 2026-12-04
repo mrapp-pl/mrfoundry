@@ -22,7 +22,8 @@ from mrfoundry.app.languages import (
 )
 
 TRANSLATED_LANGUAGES = [lang for lang in SUPPORTED_LANGUAGES if lang != SOURCE_LANGUAGE]
-SOURCES_WITH_TR = [Path(languages.__file__).resolve().parent / "main_window.py"]
+# Every module of the app package, so tr() strings added in a new module are checked too.
+SOURCES_WITH_TR = sorted(Path(languages.__file__).resolve().parent.glob("*.py"))
 _PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
 
 

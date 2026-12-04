@@ -1,5 +1,6 @@
 """Main window: menu, 3D view and status bar."""
 
+import warnings
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -49,6 +50,21 @@ def demo_solid() -> pv.PolyData:
     )
     merged: pv.PolyData = box.triangulate().merge(cylinder.triangulate())
     return merged
+
+
+def _read_mesh(path: Path) -> pv.DataSet | None:
+    """Return the mesh stored at ``path``, or ``None`` when it cannot be read or is empty."""
+    try:
+        with warnings.catch_warnings():
+            # VTK reader failures arrive as warnings plus an empty mesh; the empty-mesh
+            # check below turns them into an error the user sees.
+            warnings.simplefilter("ignore")
+            mesh = pv.read(path)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    if not isinstance(mesh, pv.DataSet) or mesh.n_cells == 0:
+        return None
+    return mesh
 
 
 class MainWindow(QMainWindow):
@@ -167,15 +183,27 @@ class MainWindow(QMainWindow):
 
     # -- 3D view -----------------------------------------------------------------------
 
-    def load_stl(self, path: Path) -> None:
+    def load_stl(self, path: Path) -> bool:
         """Read the STL file at ``path`` and show it in the 3D view.
 
-        Units are not checked yet; the mesh is shown as stored in the file.
+        Units are not checked yet; the mesh is shown as stored in the file. When the file
+        cannot be read or holds no triangles, a warning dialog tells the user, the view
+        keeps its current content and ``False`` is returned.
         """
-        mesh = pv.read(path)
+        mesh = _read_mesh(path)
+        if mesh is None:
+            QMessageBox.warning(
+                self,
+                self.tr("Cannot open STL"),
+                self.tr("The file {name} could not be read as an STL model.").format(
+                    name=path.name
+                ),
+            )
+            return False
         self.show_mesh(mesh)
         self._loaded_path = path
         self.statusBar().showMessage(self.status_text())
+        return True
 
     def show_mesh(self, mesh: pv.DataSet) -> None:
         """Replace the content of the 3D view with ``mesh``."""

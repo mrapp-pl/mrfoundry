@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from mrfoundry.app.languages import SOURCE_LANGUAGE, SUPPORTED_LANGUAGES
+
 _IN_XVFB_ENV = "MRF_SCREENSHOT_IN_XVFB"
 _XVFB_SCREEN = "1280x1024x24"
 
@@ -26,7 +28,12 @@ _XVFB_SCREEN = "1280x1024x24"
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=Path, help="PNG file to write")
-    parser.add_argument("--language", default="en", help="UI language code (default: en)")
+    parser.add_argument(
+        "--language",
+        default=SOURCE_LANGUAGE,
+        choices=SUPPORTED_LANGUAGES,
+        help=f"UI language code (default: {SOURCE_LANGUAGE})",
+    )
     parser.add_argument(
         "--wait-ms", type=int, default=2000, help="time to wait for rendering (default: 2000)"
     )

@@ -1,7 +1,7 @@
 """The main window builds and switches its language at runtime (needs a Qt platform)."""
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,36 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
+Translate = Callable[[str, str], str]
+"""Signature of the ``translated`` fixture: (language, English source) -> translation."""
+
+# (attribute of MainWindow, English source text) of every menu title and menu action.
+_MENU_TEXTS = [
+    ("file_menu", "&File"),
+    ("language_menu", "&Language"),
+    ("help_menu", "&Help"),
+]
+_ACTION_TEXTS = [
+    ("open_stl_action", "&Open STL..."),
+    ("quit_action", "&Quit"),
+    ("about_action", "&About"),
+]
+_READY_STATUS = "Ready. Showing a demo solid."
+_ABOUT_TITLE = "About {app}"
+_ABOUT_TEXT = (
+    "{app}, version {version}.\n\n"
+    "Design of risers and gating systems for castings, with a source for every number."
+)
+
+
+def _assert_visible_texts(window: "MainWindow", translate: Callable[[str], str]) -> None:
+    """Check every menu title, menu action and the status bar against ``translate``."""
+    for attribute, source in _MENU_TEXTS:
+        assert getattr(window, attribute).title() == translate(source), source
+    for attribute, source in _ACTION_TEXTS:
+        assert getattr(window, attribute).text() == translate(source), source
+    assert window.statusBar().currentMessage() == translate(_READY_STATUS)
+
 
 @pytest.fixture
 def qapp() -> "QApplication":
@@ -22,6 +52,34 @@ def qapp() -> "QApplication":
     app = QApplication.instance() or QApplication([])
     assert isinstance(app, QApplication)
     return app
+
+
+@pytest.fixture
+def translated() -> Translate:
+    """Look up main window translations in the app's compiled translation files.
+
+    Expected non-English texts come from there (``test_translations.py`` checks that the
+    compiled files match the committed .ts sources), so this module holds no UI strings in
+    other languages. The lookup fails when a text is untranslated or equals the English
+    source, so comparing a visible text with it really checks that the language changed.
+    """
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translators: dict[str, QTranslator] = {}
+
+    def translate(language: str, source: str) -> str:
+        if language not in translators:
+            translator = QTranslator()
+            assert translator.load(str(translation_binary(language)))
+            translators[language] = translator
+        text = translators[language].translate("MainWindow", source)
+        assert text, f"no {language} translation for {source!r}"
+        assert text != source, f"the {language} translation equals the source {source!r}"
+        return text
+
+    return translate
 
 
 @pytest.fixture
@@ -54,43 +112,46 @@ def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -
     assert window.file_menu.title() == "&File"
     assert window.language_menu.title() == "&Language"
     assert window.help_menu.title() == "&Help"
-    assert window.statusBar().currentMessage() == "Ready. Showing a demo solid."
+    assert window.statusBar().currentMessage() == _READY_STATUS
     assert window.centralWidget() is window.plotter
     assert window.plotter.renderer.actors
 
 
 def test_switching_to_polish_and_back_changes_visible_texts(
-    window: "MainWindow", settings_path: Path
+    window: "MainWindow", settings_path: Path, translated: Translate
 ) -> None:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.languages import load_language
 
     window.language_actions["pl"].trigger()
-    assert window.file_menu.title() == "&Plik"
-    assert window.open_stl_action.text() == "&Otwórz STL..."
-    assert window.statusBar().currentMessage() == "Gotowe. Wyświetlana jest przykładowa bryła."
+    _assert_visible_texts(window, lambda source: translated("pl", source))
     assert window.language_actions["pl"].isChecked()
     assert load_language(QSettings(str(settings_path), QSettings.Format.IniFormat)) == "pl"
 
     window.language_actions["en"].trigger()
-    assert window.file_menu.title() == "&File"
-    assert window.open_stl_action.text() == "&Open STL..."
+    _assert_visible_texts(window, lambda source: source)
     assert window.language_actions["en"].isChecked()
     assert load_language(QSettings(str(settings_path), QSettings.Format.IniFormat)) == "en"
 
 
-def test_about_dialog_text_in_both_languages(window: "MainWindow") -> None:
+def test_about_dialog_text_in_both_languages(window: "MainWindow", translated: Translate) -> None:
+    from mrfoundry.app.main_window import APP_NAME, app_version
+
     assert window.about_title() == "About mrFOUNDRY Cast Design"
     assert "Design of risers and gating systems for castings" in window.about_text()
+    assert window.about_text() == _ABOUT_TEXT.format(app=APP_NAME, version=app_version())
 
     window.set_language("pl")
-    assert window.about_title() == "O programie mrFOUNDRY Cast Design"
-    assert "Projektowanie nadlewów i układów wlewowych odlewów" in window.about_text()
-    assert "wersja" in window.about_text()
+    assert window.about_title() == translated("pl", _ABOUT_TITLE).format(app=APP_NAME)
+    assert window.about_text() == translated("pl", _ABOUT_TEXT).format(
+        app=APP_NAME, version=app_version()
+    )
 
 
-def test_stored_language_is_used_on_the_next_start(qapp: "QApplication", tmp_path: Path) -> None:
+def test_stored_language_is_used_on_the_next_start(
+    qapp: "QApplication", tmp_path: Path, translated: Translate
+) -> None:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.languages import LANGUAGE_SETTINGS_KEY
@@ -100,7 +161,7 @@ def test_stored_language_is_used_on_the_next_start(qapp: "QApplication", tmp_pat
     settings.setValue(LANGUAGE_SETTINGS_KEY, "pl")
     window = create_main_window(qapp, settings)
     try:
-        assert window.file_menu.title() == "&Plik"
+        assert window.file_menu.title() == translated("pl", "&File")
         assert window.language_actions["pl"].isChecked()
     finally:
         window.set_language("en")
@@ -114,6 +175,44 @@ def test_loading_an_stl_file_updates_the_view_and_status(
 
     path = tmp_path / "part.stl"
     pv.Cube(x_length=0.05, y_length=0.05, z_length=0.05).triangulate().save(path)
-    window.load_stl(path)
+    assert window.load_stl(path)
     assert window.statusBar().currentMessage() == "Casting model: part.stl"
     assert window.plotter.renderer.actors
+
+
+def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
+    )
+    actors_before = list(window.plotter.renderer.actors)
+    corrupt = tmp_path / "corrupt.stl"
+    corrupt.write_bytes(b"this is not an STL file\x00\x01")
+    missing = tmp_path / "missing.stl"
+
+    for path in (corrupt, missing):
+        assert not window.load_stl(path)
+        assert warnings[-1] == (
+            "Cannot open STL",
+            f"The file {path.name} could not be read as an STL model.",
+        )
+        assert window.statusBar().currentMessage() == _READY_STATUS
+        assert list(window.plotter.renderer.actors) == actors_before
+    assert len(warnings) == 2
+
+
+def test_cancelled_open_dialog_changes_nothing(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
+    loaded: list[Path] = []
+    monkeypatch.setattr(window, "load_stl", loaded.append)
+    window.open_stl_dialog()
+    assert loaded == []
+    assert window.statusBar().currentMessage() == _READY_STATUS
