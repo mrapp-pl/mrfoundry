@@ -1,0 +1,149 @@
+"""Tests of the grid layout: integer cell counts, padding and alignment."""
+
+import numpy as np
+import pytest
+
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import (
+    Alignment,
+    PlanePlacement,
+    ReferencePlane,
+    generate_voxel_grid,
+    layout_voxel_grid,
+)
+from mrfoundry.mesh.alignment import ALIGN_TOL, GridLayout
+
+BOUNDS = np.array([[-0.05, -0.0213, 0.0], [0.0731, 0.04, 0.02]])
+
+
+def _voxels_from_origin(layout: GridLayout, axis: int, coordinate_m: float) -> float:
+    return (coordinate_m - layout.origin_m[axis]) / layout.spacing_m[axis]
+
+
+def _is_whole(value: float) -> bool:
+    return abs(value - round(value)) <= ALIGN_TOL * max(1.0, abs(value))
+
+
+def _covers_with_padding(layout: GridLayout, bounds: np.ndarray) -> None:
+    origin = np.array(layout.origin_m)
+    spacing = np.array(layout.spacing_m)
+    end = origin + np.array(layout.shape) * spacing
+    pad = layout.padding_voxels * spacing
+    assert np.all(origin + pad <= bounds[0] + 1e-12)
+    assert np.all(end - pad >= bounds[1] - 1e-12)
+
+
+def test_none_alignment_starts_at_the_bounding_box() -> None:
+    layout = layout_voxel_grid(BOUNDS, 0.01, Alignment.none())
+    assert layout.spacing_m == (0.01, 0.01, 0.01)
+    assert layout.shape == (13 + 2, 7 + 2, 2 + 2)
+    np.testing.assert_allclose(np.array(layout.origin_m) + 0.01, BOUNDS[0])
+    _covers_with_padding(layout, BOUNDS)
+
+
+def test_bounding_box_alignment_puts_both_faces_on_voxel_faces() -> None:
+    layout = layout_voxel_grid(BOUNDS, 0.01, Alignment.with_bounding_box(), padding_voxels=2)
+    _covers_with_padding(layout, BOUNDS)
+    for axis in range(3):
+        assert layout.spacing_m[axis] <= 0.01
+        low = _voxels_from_origin(layout, axis, float(BOUNDS[0, axis]))
+        high = _voxels_from_origin(layout, axis, float(BOUNDS[1, axis]))
+        assert _is_whole(low)
+        assert _is_whole(high)
+        assert round(low) == 2
+        assert round(high) == layout.shape[axis] - 2
+
+
+@pytest.mark.parametrize("placement", list(PlanePlacement))
+@pytest.mark.parametrize("bounding_box", [False, True], ids=["planes", "planes+bbox"])
+def test_reference_plane_lies_exactly_on_the_grid(
+    placement: PlanePlacement, bounding_box: bool
+) -> None:
+    """ADR 0007: the grid can be aligned to named reference planes."""
+    parting = ReferencePlane("parting_plane", "z", 0.01, placement)
+    symmetry = ReferencePlane("symmetry_x", "x", 0.0, placement)
+    alignment = Alignment(bounding_box=bounding_box, planes=(parting, symmetry))
+    # The planes lie at 5/12 of the x extent and 1/2 of the z extent, so whole numbers of
+    # cells exist that also put the bounding-box faces on voxel faces.
+    bounds = np.array([[-0.05, -0.0213, 0.0], [0.07, 0.04, 0.02]])
+    layout = layout_voxel_grid(bounds, 0.0037, alignment)
+    _covers_with_padding(layout, bounds)
+    offset = 0.5 if placement is PlanePlacement.VOXEL_CENTERS else 0.0
+    for plane in (parting, symmetry):
+        position = _voxels_from_origin(layout, plane.axis_index, plane.coordinate_m)
+        assert _is_whole(position - offset)
+    if not bounding_box:
+        assert layout.spacing_m == (0.0037, 0.0037, 0.0037)
+
+
+def test_reference_plane_on_voxel_faces_in_a_generated_grid() -> None:
+    """The plane is a layer of voxel faces: no voxel straddles it."""
+    solid = t0.plate(0.02, 0.2, 0.15)
+    plane = ReferencePlane("parting_plane", "z", 0.0031)
+    grid = generate_voxel_grid(solid.mesh, 0.0023, alignment=Alignment.reference_planes(plane)).grid
+    position = (plane.coordinate_m - grid.origin_m[2]) / grid.spacing_m[2]
+    assert _is_whole(position)
+    k = round(position)
+    centers = grid.centers_m(2)
+    assert centers[k - 1] < plane.coordinate_m < centers[k]
+    assert centers[k] - plane.coordinate_m == pytest.approx(0.5 * grid.spacing_m[2], rel=1e-9)
+
+
+def test_plane_outside_the_bounding_box_still_sets_the_phase() -> None:
+    plane = ReferencePlane("datum", "y", 1.2345)
+    layout = layout_voxel_grid(BOUNDS, 0.01, Alignment.reference_planes(plane))
+    assert _is_whole(_voxels_from_origin(layout, 1, plane.coordinate_m))
+    _covers_with_padding(layout, BOUNDS)
+
+
+def test_incompatible_bounding_box_and_plane_raise() -> None:
+    # An extent of 1 m with the plane at an irrational fraction of it: no whole number of
+    # cells puts both bounding-box faces and the plane on voxel faces.
+    bounds = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
+    plane = ReferencePlane("odd", "x", 2.0**-0.5)
+    with pytest.raises(ValueError, match="cannot lie on voxel faces"):
+        layout_voxel_grid(bounds, 0.1, Alignment.with_bounding_box(plane))
+
+
+def test_invalid_alignment_and_layout_input() -> None:
+    plane_a = ReferencePlane("a", "x", 0.0)
+    with pytest.raises(ValueError, match="one reference plane per axis"):
+        Alignment.reference_planes(plane_a, ReferencePlane("b", "x", 1.0))
+    with pytest.raises(ValueError, match="unique"):
+        Alignment.reference_planes(plane_a, ReferencePlane("a", "y", 1.0))
+    with pytest.raises(ValueError, match="axis"):
+        ReferencePlane("c", "w", 0.0)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="finite"):
+        ReferencePlane("c", "x", float("nan"))
+    with pytest.raises(ValueError, match="name"):
+        ReferencePlane("", "x", 0.0)
+    for bad in (0.0, -0.01, float("nan"), (0.01, 0.0, 0.01)):
+        with pytest.raises(ValueError, match="spacing"):
+            layout_voxel_grid(BOUNDS, bad, Alignment.none())
+    with pytest.raises(ValueError, match="padding"):
+        layout_voxel_grid(BOUNDS, 0.01, Alignment.none(), padding_voxels=0)
+    with pytest.raises(ValueError, match="positive extent"):
+        layout_voxel_grid(BOUNDS[::-1], 0.01, Alignment.none())
+    with pytest.raises(ValueError, match="2 x 3"):
+        layout_voxel_grid(BOUNDS[0], 0.01, Alignment.none())
+
+
+def test_alignment_provenance() -> None:
+    plane = ReferencePlane("parting_plane", "z", 0.01, PlanePlacement.VOXEL_CENTERS)
+    assert Alignment.none().to_provenance() == {
+        "kind": "none",
+        "bounding_box": False,
+        "planes": [],
+    }
+    assert Alignment.with_bounding_box(plane).to_provenance() == {
+        "kind": "bounding_box+reference_planes",
+        "bounding_box": True,
+        "planes": [
+            {
+                "name": "parting_plane",
+                "axis": "z",
+                "coordinate_m": 0.01,
+                "placement": "voxel_centers",
+            }
+        ],
+    }

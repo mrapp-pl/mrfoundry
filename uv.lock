@@ -14,6 +14,7 @@ members = [
     "mrf-cad",
     "mrf-core",
     "mrf-geometry",
+    "mrf-mesh",
     "mrf-project",
     "mrf-report",
     "mrf-rules",
@@ -913,6 +914,7 @@ dependencies = [
     { name = "edt" },
     { name = "mrf-core" },
     { name = "mrf-geometry" },
+    { name = "mrf-mesh" },
     { name = "numpy" },
     { name = "scipy" },
 ]
@@ -922,6 +924,7 @@ requires-dist = [
     { name = "edt", specifier = ">=3.0" },
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "scipy", specifier = ">=1.14" },
 ]
@@ -935,10 +938,14 @@ dependencies = [
     { name = "mrf-cad" },
     { name = "mrf-core" },
     { name = "mrf-geometry" },
+    { name = "mrf-mesh" },
     { name = "mrf-project" },
+    { name = "mrf-workflow" },
+    { name = "numpy" },
     { name = "pyside6" },
     { name = "pyvista" },
     { name = "pyvistaqt" },
+    { name = "trimesh" },
 ]
 
 [package.metadata]
@@ -947,10 +954,14 @@ requires-dist = [
     { name = "mrf-cad", editable = "packages/mrf-cad" },
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "mrf-workflow", editable = "packages/mrf-workflow" },
+    { name = "numpy", specifier = ">=2.2" },
     { name = "pyside6", specifier = ">=6.8" },
     { name = "pyvista", specifier = ">=0.44" },
     { name = "pyvistaqt", specifier = ">=0.11" },
+    { name = "trimesh", specifier = ">=4.5" },
 ]
 
 [[package]]
@@ -971,6 +982,7 @@ source = { editable = "packages/mrf-cad" }
 dependencies = [
     { name = "cadquery-ocp-novtk" },
     { name = "mrf-core" },
+    { name = "mrf-geometry" },
     { name = "numpy" },
 ]
 
@@ -978,6 +990,7 @@ dependencies = [
 requires-dist = [
     { name = "cadquery-ocp-novtk", specifier = ">=7.8" },
     { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "numpy", specifier = ">=2.2" },
 ]
 
@@ -997,8 +1010,26 @@ name = "mrf-geometry"
 version = "0.0.0"
 source = { editable = "packages/mrf-geometry" }
 dependencies = [
+    { name = "mrf-core" },
+    { name = "numpy" },
+    { name = "trimesh" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "numpy", specifier = ">=2.2" },
+    { name = "trimesh", specifier = ">=4.5" },
+]
+
+[[package]]
+name = "mrf-mesh"
+version = "0.0.0"
+source = { editable = "packages/mrf-mesh" }
+dependencies = [
     { name = "edt" },
     { name = "mrf-core" },
+    { name = "mrf-geometry" },
     { name = "numpy" },
     { name = "scipy" },
     { name = "trimesh" },
@@ -1008,6 +1039,7 @@ dependencies = [
 requires-dist = [
     { name = "edt", specifier = ">=3.0" },
     { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "scipy", specifier = ">=1.14" },
     { name = "trimesh", specifier = ">=4.5" },
@@ -1056,10 +1088,18 @@ version = "0.0.0"
 source = { editable = "packages/mrf-workflow" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "mrf-geometry" },
+    { name = "mrf-project" },
+    { name = "numpy" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mrf-core", editable = "packages/mrf-core" }]
+requires-dist = [
+    { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "numpy", specifier = ">=2.2" },
+]
 
 [[package]]
 name = "mrfoundry-workspace"
@@ -1072,6 +1112,7 @@ dependencies = [
     { name = "mrf-cad" },
     { name = "mrf-core" },
     { name = "mrf-geometry" },
+    { name = "mrf-mesh" },
     { name = "mrf-project" },
     { name = "mrf-report" },
     { name = "mrf-rules" },
@@ -1098,6 +1139,7 @@ requires-dist = [
     { name = "mrf-cad", editable = "packages/mrf-cad" },
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "mrf-report", editable = "packages/mrf-report" },
     { name = "mrf-rules", editable = "packages/mrf-rules" },

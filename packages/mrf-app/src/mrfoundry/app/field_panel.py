@@ -1,0 +1,232 @@
+"""Side panel of the distance-field preview: slice controls, grid parameters and warnings.
+
+Lengths are shown in millimeters; the values come in meters from the analysis and are
+converted here, for display only (rule 1).
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDockWidget,
+    QFormLayout,
+    QLabel,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.field_analysis import AXIS_NAMES, FieldAnalysisResult, slice_position_m
+from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.validity import RuleWarning
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+
+__all__ = ["DEFAULT_SLICE_AXIS", "FieldPanel", "format_mm"]
+
+DEFAULT_SLICE_AXIS = 1
+"""Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
+
+_SIGNIFICANT_DIGITS = 4
+_PANEL_MIN_WIDTH_PX = 260
+# Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
+_SPACING_QUANTITY = "spacing_m"
+_INSIDE_CELLS_QUANTITY = "inside_cells"
+
+
+def format_mm(length_m: float) -> str:
+    """Format a length given in meters as a number of millimeters (without the unit)."""
+    return f"{m_to_mm(length_m):.{_SIGNIFICANT_DIGITS}g}"
+
+
+class FieldPanel(QDockWidget):
+    """Dock widget with the slice axis, the slice slider and the grid information.
+
+    Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    slice_changed = Signal(int, int)
+    """The user chose another slice: (axis 0..2, voxel layer index)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("fieldPanel")
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self._result: FieldAnalysisResult | None = None
+
+        body = QWidget(self)
+        body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
+        layout = QVBoxLayout(body)
+        form = QFormLayout()
+        self.axis_label = QLabel(body)
+        self.axis_combo = QComboBox(body)
+        self.axis_combo.addItems(list(AXIS_NAMES))
+        self.axis_combo.setCurrentIndex(DEFAULT_SLICE_AXIS)
+        self.axis_label.setBuddy(self.axis_combo)
+        form.addRow(self.axis_label, self.axis_combo)
+        layout.addLayout(form)
+
+        self.slider = QSlider(Qt.Orientation.Horizontal, body)
+        self.slider.setRange(0, 0)
+        self.slider.setTracking(True)
+        layout.addWidget(self.slider)
+        self.position_label = QLabel(body)
+        layout.addWidget(self.position_label)
+
+        self.info_label = QLabel(body)
+        self.info_label.setWordWrap(True)
+        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.info_label)
+
+        self.warnings_label = QLabel(body)
+        self.warnings_label.setWordWrap(True)
+        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.warnings_label)
+        layout.addStretch(1)
+        self.setWidget(body)
+
+        self.axis_combo.currentIndexChanged.connect(self._on_axis_changed)
+        self.slider.valueChanged.connect(self._on_slider_changed)
+        self.retranslate_ui()
+
+    # -- state -------------------------------------------------------------------------
+
+    @property
+    def axis(self) -> int:
+        """The slice axis (0 = x, 1 = y, 2 = z)."""
+        return self.axis_combo.currentIndex()
+
+    @property
+    def index(self) -> int:
+        """The voxel layer shown along :attr:`axis`."""
+        return self.slider.value()
+
+    def set_result(self, result: FieldAnalysisResult | None) -> None:
+        """Show the controls for ``result`` (or clear them), starting at the middle layer."""
+        self._result = result
+        self._reset_slider()
+        self.retranslate_ui()
+
+    def set_slice_controls_visible(self, visible: bool) -> None:
+        """Show or hide the slice axis and position controls (hidden without a 3D view)."""
+        for widget in (self.axis_label, self.axis_combo, self.slider, self.position_label):
+            widget.setVisible(visible)
+
+    def _reset_slider(self) -> None:
+        count = self._result.field.grid.shape[self.axis] if self._result is not None else 1
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, count - 1)
+        self.slider.setValue(count // 2)
+        self.slider.blockSignals(False)
+
+    def _on_axis_changed(self, _index: int) -> None:
+        self._reset_slider()
+        self._update_position()
+        self.slice_changed.emit(self.axis, self.index)
+
+    def _on_slider_changed(self, _value: int) -> None:
+        self._update_position()
+        self.slice_changed.emit(self.axis, self.index)
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Distance field"))
+        self.axis_label.setText(self.tr("Slice &axis:"))
+        self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
+        self._update_position()
+        self.info_label.setText(self.info_text())
+        self.warnings_label.setText(self.warnings_text())
+
+    def _update_position(self) -> None:
+        self.position_label.setText(self.position_text())
+
+    def position_text(self) -> str:
+        """Return the text that describes the current slice."""
+        if self._result is None:
+            return ""
+        field = self._result.field
+        return self.tr("Layer {index} of {count}, {axis} = {position} mm").format(
+            index=self.index + 1,
+            count=field.grid.shape[self.axis],
+            axis=AXIS_NAMES[self.axis],
+            position=format_mm(slice_position_m(field, self.axis, self.index)),
+        )
+
+    def info_text(self) -> str:
+        """Return the grid parameters and the field summary, one item per line."""
+        if self._result is None:
+            return self.tr("No distance field yet. Use Analyze to compute it.")
+        generated = self._result.generated
+        grid = generated.grid
+        lines = [
+            self.tr("Voxel spacing: {x} × {y} × {z} mm").format(  # noqa: RUF001
+                x=format_mm(grid.spacing_m[0]),
+                y=format_mm(grid.spacing_m[1]),
+                z=format_mm(grid.spacing_m[2]),
+            ),
+            self.tr("Voxel grid: {nx} × {ny} × {nz} cells").format(  # noqa: RUF001
+                nx=grid.shape[0], ny=grid.shape[1], nz=grid.shape[2]
+            ),
+            self.tr("Voxels inside the solid: {count}").format(count=grid.inside_count),
+        ]
+        if generated.thinnest_wall_m is not None:
+            lines.append(
+                self.tr("Thinnest wall (estimate): {thickness} mm").format(
+                    thickness=format_mm(generated.thinnest_wall_m)
+                )
+            )
+        if generated.voxels_across_thinnest_wall is not None:
+            lines.append(
+                self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
+                    count=f"{generated.voxels_across_thinnest_wall:.1f}",
+                    minimum=f"{generated.min_voxels_across_wall:g}",
+                )
+            )
+        lines.append(
+            self.tr("Maximum distance: {distance} mm").format(
+                distance=format_mm(self._result.field.max_m)
+            )
+        )
+        lines.append(
+            self.tr("Computed in {seconds} s").format(seconds=f"{self._result.elapsed_s:.2f}")
+        )
+        return "\n".join(lines)
+
+    def warnings_text(self) -> str:
+        """Return the analysis warnings, or a note that there are none."""
+        if self._result is None:
+            return ""
+        warnings = self._result.generated.warnings
+        if not warnings:
+            return self.tr("No warnings.")
+        lines = [self.tr("Warnings:")]
+        lines += [f"• {self.warning_message(warning)}" for warning in warnings]
+        return "\n".join(lines)
+
+    def warning_message(self, warning: RuleWarning) -> str:
+        """Return a translated message for a known warning, or its English message."""
+        if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
+            minimum = warning.valid_range.min if warning.valid_range is not None else None
+            return self.tr(
+                "Only {count} voxels across the thinnest wall (at least {minimum} are "
+                "needed); the distance field may be inaccurate."
+            ).format(
+                count=f"{warning.value:.2f}",
+                minimum=f"{minimum:g}" if minimum is not None else "?",
+            )
+        if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
+            return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
+                spacing=format_mm(warning.value)
+            )
+        if warning.quantity == _INSIDE_CELLS_QUANTITY:
+            return self.tr("No voxel center lies inside the solid; the spacing is too coarse.")
+        return warning.message

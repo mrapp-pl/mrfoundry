@@ -1,0 +1,78 @@
+"""Display helpers of the distance-field preview (no display needed)."""
+
+import numpy as np
+import pytest
+import pyvista as pv
+
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.app.field_analysis import (
+    DISTANCE_MM_ARRAY,
+    AnalysisStage,
+    distance_slice,
+    run_field_analysis,
+    slice_position_m,
+    surface_mesh_from_polydata,
+)
+from mrfoundry.mesh import VoxelGrid
+
+_SPACING_M = (0.002, 0.003, 0.004)
+
+
+def _plate_field_grid() -> VoxelGrid:
+    mask = np.zeros((6, 5, 4), dtype=bool)
+    mask[1:5, 1:4, 1:3] = True
+    return VoxelGrid(mask=mask, origin_m=(0.1, -0.2, 0.3), spacing_m=_SPACING_M)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_slice_is_one_voxel_layer_in_millimeters(axis: int) -> None:
+    field = distance_field_m(_plate_field_grid())
+    index = 2
+    image = distance_slice(field, axis, index)
+
+    expected_shape = list(field.grid.shape)
+    expected_shape[axis] = 1
+    assert image.n_cells == int(np.prod(expected_shape))
+    values_mm = np.asarray(image.cell_data[DISTANCE_MM_ARRAY])
+    layer_m = np.take(field.values_m, index, axis=axis)
+    inside = np.take(field.grid.mask, index, axis=axis)
+    # Cell order of VTK images: x fastest (Fortran order).
+    expected_mm = np.where(inside, layer_m * 1000.0, np.nan).ravel(order="F")
+    np.testing.assert_allclose(values_mm, expected_mm, equal_nan=True)
+    assert np.isnan(values_mm).sum() == int((~inside).sum())
+
+    bounds = image.bounds
+    position = slice_position_m(field, axis, index)
+    assert bounds[2 * axis] == pytest.approx(position)
+    assert bounds[2 * axis + 1] == pytest.approx(position)
+    for other in {0, 1, 2} - {axis}:
+        assert bounds[2 * other] == pytest.approx(field.grid.origin_m[other])
+        extent = field.grid.shape[other] * field.grid.spacing_m[other]
+        assert bounds[2 * other + 1] == pytest.approx(field.grid.origin_m[other] + extent)
+
+
+def test_slice_outside_the_grid_is_rejected() -> None:
+    field = distance_field_m(_plate_field_grid())
+    with pytest.raises(IndexError):
+        distance_slice(field, 0, field.grid.shape[0])
+    with pytest.raises(IndexError):
+        distance_slice(field, 3, 0)
+
+
+def test_displayed_solid_becomes_a_watertight_surface_mesh() -> None:
+    box = pv.Box(bounds=(0.0, 0.04, 0.0, 0.03, 0.0, 0.02))
+    cylinder = pv.Cylinder(center=(0.0, 0.0, 0.0), radius=0.01, height=0.02, resolution=24)
+    for solid in (box, cylinder, box.cast_to_unstructured_grid()):
+        surface = surface_mesh_from_polydata(solid)
+        assert surface.is_watertight
+        assert np.allclose(surface.bounds, np.reshape(solid.bounds, (3, 2)).T)
+
+
+def test_analysis_reports_its_stages_in_order() -> None:
+    box = pv.Box(bounds=(0.0, 0.04, 0.0, 0.03, 0.0, 0.02))
+    stages: list[AnalysisStage] = []
+    result = run_field_analysis(surface_mesh_from_polydata(box), stages.append)
+    assert stages == [AnalysisStage.GENERATING_GRID, AnalysisStage.COMPUTING_FIELD]
+    assert result.field.grid is result.generated.grid
+    assert result.field.max_m > 0.0
+    assert result.elapsed_s >= 0.0

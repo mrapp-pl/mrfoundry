@@ -21,12 +21,14 @@ Translate = Callable[[str, str], str]
 # (attribute of MainWindow, English source text) of every menu title and menu action.
 _MENU_TEXTS = [
     ("file_menu", "&File"),
+    ("analysis_menu", "A&nalysis"),
     ("language_menu", "&Language"),
     ("help_menu", "&Help"),
 ]
 _ACTION_TEXTS = [
     ("open_stl_action", "&Open STL..."),
     ("quit_action", "&Quit"),
+    ("analyze_action", "&Analyze"),
     ("about_action", "&About"),
 ]
 _READY_STATUS = "Ready. Showing a demo solid."
@@ -184,11 +186,64 @@ def test_loading_an_stl_file_updates_the_view_and_status(
 ) -> None:
     import pyvista as pv
 
+    from mrfoundry.app.main_window import STL_UNITS_M
+
     path = tmp_path / "part.stl"
-    pv.Cube(x_length=0.05, y_length=0.05, z_length=0.05).triangulate().save(path)
-    assert window.load_stl(path)
+    edge_mm = 50.0
+    pv.Cube(x_length=edge_mm, y_length=edge_mm, z_length=edge_mm).triangulate().save(path)
+    millimeter_m = STL_UNITS_M[0]
+    assert window.load_stl(path, unit_m=millimeter_m)
     assert window.statusBar().currentMessage() == "Casting model: part.stl"
     assert _plotter(window).renderer.actors
+    # The model is shown (and analyzed) in meters.
+    xmin, xmax = _plotter(window).bounds[0], _plotter(window).bounds[1]
+    assert xmax - xmin == pytest.approx(edge_mm * millimeter_m)
+
+
+@pytest.mark.parametrize("choice", [0, 1, 2])
+def test_open_dialog_asks_for_the_stl_unit(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path, choice: int
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    from mrfoundry.app.main_window import STL_UNITS_M
+
+    path = tmp_path / "part.stl"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
+    names = window.stl_unit_names()
+    asked: list[str] = []
+
+    def get_item(*args: object) -> tuple[str, bool]:
+        asked.append(str(args[2]))
+        return names[choice], True
+
+    monkeypatch.setattr(QInputDialog, "getItem", get_item)
+    loaded: list[tuple[Path, float]] = []
+
+    def load_stl(path: Path, *, unit_m: float) -> bool:
+        loaded.append((path, unit_m))
+        return True
+
+    monkeypatch.setattr(window, "load_stl", load_stl)
+    window.open_stl_dialog()
+    assert asked == ["Length unit of the coordinates in part.stl:"]
+    assert loaded == [(path, STL_UNITS_M[choice])]
+
+
+def test_cancelled_unit_dialog_loads_nothing(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    monkeypatch.setattr(
+        QFileDialog, "getOpenFileName", lambda *_args: (str(tmp_path / "part.stl"), "")
+    )
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: ("", False))
+    loaded: list[object] = []
+    monkeypatch.setattr(window, "load_stl", lambda *args, **kwargs: loaded.append(args))
+    window.open_stl_dialog()
+    assert loaded == []
+    assert window.statusBar().currentMessage() == _READY_STATUS
 
 
 def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
@@ -206,7 +261,7 @@ def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
     missing = tmp_path / "missing.stl"
 
     for path in (corrupt, missing):
-        assert not window.load_stl(path)
+        assert not window.load_stl(path, unit_m=1.0)
         assert warnings[-1] == (
             "Cannot open STL",
             f"The file {path.name} could not be read as an STL model.",
@@ -259,7 +314,7 @@ def test_window_without_3d_view_shows_why_in_both_languages(
         # Opening a model still works; only the view is missing.
         path = tmp_path / "part.stl"
         pv.Cube(x_length=0.05, y_length=0.05, z_length=0.05).triangulate().save(path)
-        assert window.load_stl(path)
+        assert window.load_stl(path, unit_m=1.0)
         assert window.statusBar().currentMessage() == translated(
             "pl", "Casting model: {name}"
         ).format(name="part.stl")

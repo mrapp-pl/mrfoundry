@@ -5,22 +5,35 @@ millimeters, the unit CAD programs expect. The conversion happens only here, at 
 import/export boundary:
 
 - :func:`read_step` tells the OCCT reader to return the shape in meters, whatever length
-  unit the file declares.
+  unit the file declares. :func:`read_step_with_unit` also reports that unit.
 - :func:`write_step` tells the OCCT writer that the shape is in meters and that the file
   must be written in millimeters.
 """
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
+from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
 from OCP.TopoDS import TopoDS_Shape
 
-__all__ = ["StepError", "StepSchema", "read_step", "write_step"]
+from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
+
+__all__ = [
+    "StepError",
+    "StepLengthUnit",
+    "StepSchema",
+    "read_step",
+    "read_step_with_unit",
+    "write_step",
+]
 
 StepSchema = Literal["AP214", "AP242"]
 """STEP application protocols supported by :func:`write_step`."""
@@ -34,10 +47,33 @@ _OCCT_SCHEMA: dict[str, str] = {
 # OCCT expresses the length unit of a shape as the size of that unit in millimeters.
 _MM_PER_M = 1000.0
 _FILE_LENGTH_UNIT = "MM"
+# Relative tolerance for recognizing a declared unit as one of the known length units.
+_UNIT_MATCH_RTOL = 1e-9
 
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
+
+
+@dataclass(frozen=True)
+class StepLengthUnit:
+    """The length unit declared in a STEP file.
+
+    Attributes:
+        name: ``"mm"``, ``"cm"``, ``"m"`` or ``"in"`` when the unit is one of those,
+            otherwise the lower-case name from the file, e.g. ``"foot"``.
+        scale_to_m: Length of one file unit in meters.
+        declared: ``False`` when the file declares no usable length unit; OCCT then
+            assumes millimeters, and so does this record.
+        consistent: ``False`` when representations in the file declare different units.
+            OCCT converts each representation with its own unit; ``name`` and
+            ``scale_to_m`` describe the first one.
+    """
+
+    name: str
+    scale_to_m: float
+    declared: bool = True
+    consistent: bool = True
 
 
 def read_step(path: str | Path) -> TopoDS_Shape:
@@ -50,6 +86,16 @@ def read_step(path: str | Path) -> TopoDS_Shape:
         FileNotFoundError: the file does not exist.
         StepError: the file cannot be parsed or contains no transferable shape.
     """
+    return read_step_with_unit(path)[0]
+
+
+def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]:
+    """Read a STEP file; return its shape in meters and the length unit the file declares.
+
+    Raises:
+        FileNotFoundError: the file does not exist.
+        StepError: the file cannot be parsed or contains no transferable shape.
+    """
     file_path = Path(path)
     if not file_path.is_file():
         raise FileNotFoundError(f"STEP file not found: {file_path}")
@@ -57,6 +103,7 @@ def read_step(path: str | Path) -> TopoDS_Shape:
     reader = STEPControl_Reader()
     if reader.ReadFile(str(file_path)) != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
+    unit = _declared_length_unit(reader)
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_MM_PER_M)
     if reader.TransferRoots() == 0 or reader.NbShapes() == 0:
@@ -64,7 +111,56 @@ def read_step(path: str | Path) -> TopoDS_Shape:
     shape = reader.OneShape()
     if shape.IsNull():
         raise StepError(f"STEP file produced an empty shape: {file_path}")
-    return shape
+    return shape, unit
+
+
+def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
+    """Find the length unit of the geometric contexts in a parsed STEP file.
+
+    OCCT computes the conversion factor of each context's unit (SI units with a prefix and
+    conversion-based units such as the inch) as millimeters per file unit.
+    """
+    model = reader.StepModel()
+    factors_mm: list[float] = []
+    for index in range(1, model.NbEntities() + 1):
+        entity = model.Value(index)
+        if not isinstance(entity, StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx):
+            continue
+        context = STEPConstruct_UnitContext()
+        status = context.ComputeFactors(entity.GlobalUnitAssignedContext())
+        factor_mm = context.LengthFactor()
+        if status == 0 and context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
+            factors_mm.append(factor_mm)
+    if not factors_mm:
+        return StepLengthUnit(name="mm", scale_to_m=1.0 / _MM_PER_M, declared=False)
+    scale_to_m = factors_mm[0] / _MM_PER_M
+    consistent = all(
+        math.isclose(factor, factors_mm[0], rel_tol=_UNIT_MATCH_RTOL) for factor in factors_mm
+    )
+    return StepLengthUnit(
+        name=_unit_name(scale_to_m, reader), scale_to_m=scale_to_m, consistent=consistent
+    )
+
+
+def _unit_name(scale_to_m: float, reader: STEPControl_Reader) -> str:
+    """Short name of a known unit, else the name the file uses, else the scale itself."""
+    for unit in LENGTH_UNITS:
+        if math.isclose(scale_to_m, length_unit_scale_to_m(unit), rel_tol=_UNIT_MATCH_RTOL):
+            return unit
+    names = _file_length_unit_names(reader)
+    if len(names) == 1:
+        return names[0].lower()
+    return f"{scale_to_m:.12g} m"
+
+
+def _file_length_unit_names(reader: STEPControl_Reader) -> list[str]:
+    try:
+        from OCP.collections import Sequence_TCollection_AsciiString as Sequence
+    except ImportError:  # the sequence type lives elsewhere in older OCP builds
+        return []
+    lengths, angles, solid_angles = Sequence(), Sequence(), Sequence()
+    reader.FileUnits(lengths, angles, solid_angles)
+    return sorted({lengths.Value(i).ToCString() for i in range(1, lengths.Length() + 1)})
 
 
 def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP214") -> None:

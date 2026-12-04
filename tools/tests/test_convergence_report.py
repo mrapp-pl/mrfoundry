@@ -1,0 +1,85 @@
+"""Tests for the convergence report tool ``tools/convergence_report.py``."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "convergence_report.py"
+
+
+def _load_tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("convergence_report", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Dataclasses look their module up in sys.modules while the module executes.
+    sys.modules.setdefault(spec.name, module)
+    spec.loader.exec_module(module)
+    return sys.modules[spec.name]
+
+
+def test_t0_report_prints_markdown_tables(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    tool = _load_tool()
+    out = tmp_path / "study.json"
+    status = tool.main(
+        ["--t0-solids", "cube", "plate", "--voxel-mm", "8", "--out", str(out), "--check"]
+    )
+    assert status == 0
+    text = capsys.readouterr().out
+    assert "### Distance field maximum" in text
+    assert "### Voxel volume" in text
+    assert "### Resolution and timing" in text
+    assert "| T0 cube | 7.692 | 4 | analytic | 53.8462 | 52 | 50 |" in text
+    # The 20 mm plate at h = 8 mm has fewer than 4 voxels across: the warning is shown.
+    plate_h = next(line for line in text.splitlines() if line.startswith("| T0 plate | h |"))
+    assert "at least 4 are needed" in plate_h
+    record = json.loads(out.read_text(encoding="utf-8"))
+    assert [r["case"] for r in record] == ["T0 cube", "T0 plate"]
+    assert record[0]["study"]["coarse"]["grid"]["kind"] == "voxel_grid"
+
+
+def test_mesh_file_report_uses_the_enclosed_volume(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    from mrfoundry.geometry import t0
+
+    path = tmp_path / "part.stl"
+    # A 40 mm cube written in millimeters.
+    t0.cube(40.0).mesh.export(path)
+    tool = _load_tool()
+    assert tool.main([str(path), "--voxel-mm", "10"]) == 0
+    text = capsys.readouterr().out
+    assert "T0 cube" not in text
+    assert "| part.stl | 10 | 5 | surface mesh | 64 | 64 | 64 |" in text
+    assert "| part.stl | 10 | 5 | h/2 |" in text
+
+
+def test_check_fails_when_an_error_does_not_decrease(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    from mrfoundry.analysis import convergence
+
+    monkeypatch.setattr(
+        convergence.ConvergenceQuantity, "error_decreased", property(lambda self: False)
+    )
+    assert tool.main(["--t0-solids", "cube", "--voxel-mm", "10", "--check"]) == 1
+    assert "error did not decrease" in capsys.readouterr().err
+
+
+def test_rejects_invalid_input(tmp_path: Path) -> None:
+    tool = _load_tool()
+    with pytest.raises(SystemExit, match="not found"):
+        tool.main([str(tmp_path / "missing.stl")])
+    with pytest.raises(SystemExit, match="thinner"):
+        tool.main(["--t0", "--t0-size-mm", "10", "--t0-wall-mm", "20"])
+    with pytest.raises(SystemExit, match="threads"):
+        tool.main(["--threads", "0"])

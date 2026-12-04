@@ -9,6 +9,7 @@ dependencies = [
     "edt>=3.0",
     "mrf-core",
     "mrf-geometry",
+    "mrf-mesh",
 ]
 
 [build-system]

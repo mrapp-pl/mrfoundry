@@ -129,3 +129,31 @@ def test_si_units_accepted(unit: str) -> None:
 )
 def test_non_si_units_rejected(unit: str) -> None:
     assert not units.is_si_unit(unit)
+
+
+# ---------------------------------------------------------------------------
+# Length units of imported files
+# ---------------------------------------------------------------------------
+
+
+def test_inch_is_exactly_25_4_mm() -> None:
+    assert units.in_to_m(1.0) == pytest.approx(units.mm_to_m(25.4), rel=1e-15)
+    assert units.m_to_in(units.in_to_m(3.0)) == pytest.approx(3.0, rel=1e-15)
+
+
+@pytest.mark.parametrize(
+    ("unit", "scale_to_m"),
+    [("mm", 1e-3), ("cm", 1e-2), ("m", 1.0), ("in", 0.0254)],
+)
+def test_length_unit_scale_to_m(unit: str, scale_to_m: float) -> None:
+    assert units.length_unit_scale_to_m(unit) == pytest.approx(scale_to_m, rel=1e-15)
+
+
+def test_length_units_cover_the_scale_table() -> None:
+    assert set(units.LENGTH_UNITS) == set(units.LENGTH_UNIT_SCALES_TO_M)
+
+
+@pytest.mark.parametrize("unit", ["MM", "ft", "", "meter"])
+def test_unknown_length_unit_is_rejected(unit: str) -> None:
+    with pytest.raises(ValueError, match="unknown length unit"):
+        units.length_unit_scale_to_m(unit)
