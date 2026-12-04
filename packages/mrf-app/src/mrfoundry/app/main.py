@@ -1,22 +1,45 @@
-"""Application entry point: ``mrf-app`` or ``python -m mrfoundry.app``."""
+"""Application entry point: ``mrf-app`` or ``python -m mrfoundry.app``.
 
+Options (other arguments go to Qt):
+
+* ``--smoke-test``: build the main window, render one frame and exit (see
+  :mod:`mrfoundry.app.smoke_test`),
+* ``--smoke-test-log PATH``: write the smoke test log to ``PATH`` instead of stderr.
+"""
+
+import argparse
+import logging
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QSettings
 from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.main_window import APP_NAME, MainWindow, app_version
+from mrfoundry.app.opengl import probe_opengl
+from mrfoundry.app.smoke_test import run_smoke_test
 
 ORGANIZATION_NAME = "mrapp"
 """Organization name used by QSettings to locate the settings store."""
+
+_log = logging.getLogger(__name__)
+
+
+def configure_application() -> None:
+    """Set the organization, application name and version used by Qt (and QSettings)."""
+    QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
+    QCoreApplication.setApplicationName(APP_NAME)
+    QCoreApplication.setApplicationVersion(app_version())
 
 
 def create_main_window(
     app: QApplication,
     settings: QSettings | None = None,
     language: str | None = None,
+    *,
+    view_3d: bool = True,
 ) -> MainWindow:
     """Create the main window with the stored (or the given) UI language.
 
@@ -25,20 +48,41 @@ def create_main_window(
         settings: Settings store; the default per-user store when ``None``.
         language: Language to start with; the stored choice when ``None``. Passing it
             does not change the stored choice.
+        view_3d: Create the 3D view; ``False`` when OpenGL is not usable here
+            (see :func:`mrfoundry.app.opengl.probe_opengl`).
     """
     if settings is None:
         settings = QSettings()
     switcher = LanguageSwitcher(app)
     switcher.set_language(language if language is not None else load_language(settings))
-    return MainWindow(switcher, settings)
+    return MainWindow(switcher, settings, view_3d=view_3d)
+
+
+def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
+    """Split ``argv`` into the app's options and the arguments left for Qt."""
+    parser = argparse.ArgumentParser(prog=Path(argv[0]).name if argv else "mrf-app")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="build the main window, render one frame and exit (0 on success)",
+    )
+    parser.add_argument(
+        "--smoke-test-log", type=Path, default=None, help="write the smoke test log to this file"
+    )
+    args, rest = parser.parse_known_args(list(argv[1:]))
+    return args, [argv[0] if argv else "mrf-app", *rest]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Start the GUI and return its exit code."""
-    QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
-    QCoreApplication.setApplicationName(APP_NAME)
-    QCoreApplication.setApplicationVersion(app_version())
-    app = QApplication(list(argv) if argv is not None else sys.argv)
-    window = create_main_window(app)
+    """Start the GUI (or the smoke test) and return its exit code."""
+    args, qt_argv = _parse_args(list(argv) if argv is not None else sys.argv)
+    if args.smoke_test:
+        return run_smoke_test(qt_argv, args.smoke_test_log)
+    configure_application()
+    app = QApplication(qt_argv)
+    status = probe_opengl()
+    if not status.available:
+        _log.warning("3D view disabled: %s %s", status.reason, status.vtk_messages)
+    window = create_main_window(app, view_3d=status.available)
     window.show()
     return app.exec()

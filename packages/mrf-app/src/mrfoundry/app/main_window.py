@@ -5,9 +5,9 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QSettings
+from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QWidget
+from PySide6.QtWidgets import QFileDialog, QLabel, QMainWindow, QMessageBox, QWidget
 from pyvistaqt import QtInteractor
 
 from mrfoundry.app.languages import (
@@ -16,6 +16,7 @@ from mrfoundry.app.languages import (
     LanguageSwitcher,
     save_language,
 )
+from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
@@ -72,6 +73,9 @@ class MainWindow(QMainWindow):
 
     Every user-visible string is set in :meth:`retranslate_ui`, which runs again whenever
     the language changes.
+
+    With ``view_3d=False`` (no usable OpenGL, see :mod:`mrfoundry.app.opengl`) the window
+    shows a message in place of the 3D view, and :attr:`plotter` is ``None``.
     """
 
     def __init__(
@@ -79,16 +83,26 @@ class MainWindow(QMainWindow):
         switcher: LanguageSwitcher,
         settings: QSettings,
         parent: QWidget | None = None,
+        *,
+        view_3d: bool = True,
     ) -> None:
         super().__init__(parent)
         self._switcher = switcher
         self._settings = settings
         self._loaded_path: Path | None = None
 
-        self.plotter = QtInteractor(self)
-        self.setCentralWidget(self.plotter)
-        self.plotter.renderer.add_axes()
-        self.show_mesh(demo_solid())
+        self.plotter: QtInteractor | None = None
+        self.view_unavailable_label: QLabel | None = None
+        if view_3d:
+            self.plotter = QtInteractor(self)
+            self.setCentralWidget(self.plotter)
+            self.plotter.renderer.add_axes()
+            self.show_mesh(demo_solid())
+        else:
+            self.view_unavailable_label = QLabel(self)
+            self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.view_unavailable_label.setWordWrap(True)
+            self.setCentralWidget(self.view_unavailable_label)
 
         menu_bar = self.menuBar()
         self.file_menu = menu_bar.addMenu("")
@@ -147,6 +161,8 @@ class MainWindow(QMainWindow):
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        if self.view_unavailable_label is not None:
+            self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
 
     def status_text(self) -> str:
@@ -154,6 +170,13 @@ class MainWindow(QMainWindow):
         if self._loaded_path is None:
             return self.tr("Ready. Showing a demo solid.")
         return self.tr("Casting model: {name}").format(name=self._loaded_path.name)
+
+    def view_unavailable_text(self) -> str:
+        """Return the message shown in place of the 3D view when OpenGL is not usable."""
+        return self.tr(
+            "The 3D view is not available: this computer does not support OpenGL {version}. "
+            "Install or update the graphics card driver."
+        ).format(version=REQUIRED_OPENGL_VERSION)
 
     # -- dialogs -----------------------------------------------------------------------
 
@@ -206,7 +229,9 @@ class MainWindow(QMainWindow):
         return True
 
     def show_mesh(self, mesh: pv.DataSet) -> None:
-        """Replace the content of the 3D view with ``mesh``."""
+        """Replace the content of the 3D view with ``mesh`` (nothing without a 3D view)."""
+        if self.plotter is None:
+            return
         self.plotter.clear_actors()
         self.plotter.add_mesh(
             mesh, color=_DEMO_COLOR, show_edges=False, smooth_shading=True, split_sharp_edges=True
@@ -214,5 +239,6 @@ class MainWindow(QMainWindow):
         self.plotter.renderer.reset_camera()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        self.plotter.close()
+        if self.plotter is not None:
+            self.plotter.close()
         super().closeEvent(event)

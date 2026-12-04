@@ -40,6 +40,10 @@
         <translation>Model odlewu: {name}</translation>
     </message>
     <message>
+        <source>The 3D view is not available: this computer does not support OpenGL {version}. Install or update the graphics card driver.</source>
+        <translation>Widok 3D jest niedostępny: ten komputer nie obsługuje OpenGL {version}. Zainstaluj lub zaktualizuj sterownik karty graficznej.</translation>
+    </message>
+    <message>
         <source>About {app}</source>
         <translation>O programie {app}</translation>
     </message>

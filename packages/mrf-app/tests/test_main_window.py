@@ -9,6 +9,7 @@ import pytest
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+    from pyvistaqt import QtInteractor
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -29,11 +30,20 @@ _ACTION_TEXTS = [
     ("about_action", "&About"),
 ]
 _READY_STATUS = "Ready. Showing a demo solid."
+_VIEW_UNAVAILABLE = (
+    "The 3D view is not available: this computer does not support OpenGL {version}. "
+    "Install or update the graphics card driver."
+)
 _ABOUT_TITLE = "About {app}"
 _ABOUT_TEXT = (
     "{app}, version {version}.\n\n"
     "Design of risers and gating systems for castings, with a source for every number."
 )
+
+
+def _plotter(window: "MainWindow") -> "QtInteractor":
+    assert window.plotter is not None
+    return window.plotter
 
 
 def _assert_visible_texts(window: "MainWindow", translate: Callable[[str], str]) -> None:
@@ -114,7 +124,8 @@ def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -
     assert window.help_menu.title() == "&Help"
     assert window.statusBar().currentMessage() == _READY_STATUS
     assert window.centralWidget() is window.plotter
-    assert window.plotter.renderer.actors
+    assert _plotter(window).renderer.actors
+    assert window.view_unavailable_label is None
 
 
 def test_switching_to_polish_and_back_changes_visible_texts(
@@ -177,7 +188,7 @@ def test_loading_an_stl_file_updates_the_view_and_status(
     pv.Cube(x_length=0.05, y_length=0.05, z_length=0.05).triangulate().save(path)
     assert window.load_stl(path)
     assert window.statusBar().currentMessage() == "Casting model: part.stl"
-    assert window.plotter.renderer.actors
+    assert _plotter(window).renderer.actors
 
 
 def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
@@ -189,7 +200,7 @@ def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
     monkeypatch.setattr(
         QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
     )
-    actors_before = list(window.plotter.renderer.actors)
+    actors_before = list(_plotter(window).renderer.actors)
     corrupt = tmp_path / "corrupt.stl"
     corrupt.write_bytes(b"this is not an STL file\x00\x01")
     missing = tmp_path / "missing.stl"
@@ -201,7 +212,7 @@ def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
             f"The file {path.name} could not be read as an STL model.",
         )
         assert window.statusBar().currentMessage() == _READY_STATUS
-        assert list(window.plotter.renderer.actors) == actors_before
+        assert list(_plotter(window).renderer.actors) == actors_before
     assert len(warnings) == 2
 
 
@@ -216,3 +227,42 @@ def test_cancelled_open_dialog_changes_nothing(
     window.open_stl_dialog()
     assert loaded == []
     assert window.statusBar().currentMessage() == _READY_STATUS
+
+
+def test_window_without_3d_view_shows_why_in_both_languages(
+    qapp: "QApplication", tmp_path: Path, translated: Translate
+) -> None:
+    import pyvista as pv
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+    from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="en", view_3d=False)
+    try:
+        if sys.platform != "win32":
+            window.show()
+        qapp.processEvents()
+        label = window.view_unavailable_label
+        assert label is not None
+        assert window.plotter is None
+        assert window.centralWidget() is label
+        assert label.text() == _VIEW_UNAVAILABLE.format(version=REQUIRED_OPENGL_VERSION)
+        _assert_visible_texts(window, lambda source: source)
+
+        window.set_language("pl")
+        assert label.text() == translated("pl", _VIEW_UNAVAILABLE).format(
+            version=REQUIRED_OPENGL_VERSION
+        )
+
+        # Opening a model still works; only the view is missing.
+        path = tmp_path / "part.stl"
+        pv.Cube(x_length=0.05, y_length=0.05, z_length=0.05).triangulate().save(path)
+        assert window.load_stl(path)
+        assert window.statusBar().currentMessage() == translated(
+            "pl", "Casting model: {name}"
+        ).format(name="part.stl")
+    finally:
+        window.set_language("en")
+        window.close()

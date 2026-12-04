@@ -75,7 +75,8 @@ def _take_screenshot(args: argparse.Namespace) -> int:
         result: list[int] = []
 
         def grab() -> None:
-            window.plotter.render()
+            if window.plotter is not None:
+                window.plotter.render()
             app.processEvents()
             screen = window.screen()
             pixmap = screen.grabWindow(window.winId()) if screen is not None else None
