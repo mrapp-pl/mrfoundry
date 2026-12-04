@@ -1,0 +1,136 @@
+"""Checker for ``data/constants/*.toml`` (run as ``uv run python tools/check_constants.py``).
+
+The check fails (exit code 1) when:
+
+- the constants directory or the BibTeX file is missing,
+- a file is not valid TOML or an entry fails the schema in :mod:`mrfoundry.core.constants`
+  (missing source, page, validity range or description, a non-SI unit, a value outside its
+  own validity range, ...),
+- a constant id is defined twice,
+- a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
+- a constant still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given (then
+  it is reported as a warning).
+
+Exit code 0 means every constant passed. Exit code 2 means wrong command-line arguments.
+"""
+
+import argparse
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TextIO
+
+from mrfoundry.core.bibtex import load_bibtex_keys
+from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants_file
+
+__all__ = ["CheckReport", "check_constants", "main"]
+
+CONSTANTS_DIR_RELATIVE = Path("data") / "constants"
+BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
+
+
+@dataclass
+class CheckReport:
+    """Outcome of :func:`check_constants`."""
+
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    file_count: int = 0
+    constant_count: int = 0
+
+    @property
+    def ok(self) -> bool:
+        """Whether no errors were found (warnings are allowed)."""
+        return not self.errors
+
+
+def check_constants(
+    constants_dir: Path, bibtex_path: Path, *, allow_todo: bool = False
+) -> CheckReport:
+    """Check every ``*.toml`` file in ``constants_dir`` against the schema and ``bibtex_path``.
+
+    All files are checked even after the first error, so one run lists every problem.
+    """
+    report = CheckReport()
+    if not constants_dir.is_dir():
+        report.errors.append(f"{constants_dir}: constants directory does not exist")
+        return report
+    bibtex_keys: frozenset[str] | None = None
+    try:
+        bibtex_keys = load_bibtex_keys(bibtex_path)
+    except OSError as error:
+        report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+
+    origins: dict[str, Path] = {}
+    for path in sorted(constants_dir.glob("*.toml")):
+        report.file_count += 1
+        try:
+            constants = load_constants_file(path)
+        except ConstantsLoadError as error:
+            report.errors.append(str(error))
+            continue
+        for constant in constants:
+            report.constant_count += 1
+            where = f"{path}: {constant.id}"
+            if constant.id in origins:
+                report.errors.append(f"{where}: id is already defined in {origins[constant.id]}")
+            else:
+                origins[constant.id] = path
+            if constant.needs_source:
+                message = f"{where}: source is {TODO_SOURCE}"
+                (report.warnings if allow_todo else report.errors).append(message)
+            elif bibtex_keys is not None:
+                for key in constant.source_keys:
+                    if key not in bibtex_keys:
+                        report.errors.append(f"{where}: bibtex_key {key!r} is not in {bibtex_path}")
+    return report
+
+
+def _print_report(report: CheckReport, out: TextIO) -> None:
+    for warning in report.warnings:
+        print(f"warning: {warning}", file=out)
+    for error in report.errors:
+        print(f"error: {error}", file=out)
+    status = "OK" if report.ok else "FAILED"
+    print(
+        f"check_constants: {status}: {report.constant_count} constant(s) in "
+        f"{report.file_count} file(s), {len(report.errors)} error(s), "
+        f"{len(report.warnings)} warning(s)",
+        file=out,
+    )
+
+
+def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
+    """Command-line entry point. Returns the process exit code.
+
+    Args:
+        argv: arguments without the program name (default: ``sys.argv[1:]``).
+        root: repository root used for the default paths (default: the current directory).
+    """
+    base = Path.cwd() if root is None else root
+    parser = argparse.ArgumentParser(
+        prog="check_constants",
+        description="Check data/constants/*.toml: schema, SI units, sources and ranges.",
+    )
+    parser.add_argument(
+        "--constants-dir",
+        type=Path,
+        default=base / CONSTANTS_DIR_RELATIVE,
+        help="directory with the constants TOML files (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--bib",
+        type=Path,
+        default=base / BIBTEX_FILE_RELATIVE,
+        help="BibTeX file with the cited references (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--allow-todo",
+        action="store_true",
+        help=f"report {TODO_SOURCE} sources as warnings instead of errors",
+    )
+    args = parser.parse_args(argv)
+    report = check_constants(args.constants_dir, args.bib, allow_todo=args.allow_todo)
+    _print_report(report, sys.stdout if report.ok else sys.stderr)
+    return 0 if report.ok else 1

@@ -1,0 +1,120 @@
+"""Tests for mrfoundry.core.validity: ranges, warnings and results (rule 11)."""
+
+import math
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import ValidationError
+
+from mrfoundry.core.validity import (
+    Result,
+    RuleWarning,
+    ValidityRange,
+    WarningCode,
+    check_range,
+)
+
+UNIT_RANGE = ValidityRange(min=0.0, max=1.0, unit="m")
+
+
+def test_range_rejects_non_si_unit() -> None:
+    with pytest.raises(ValidationError, match="not an SI unit"):
+        ValidityRange(min=0.0, max=1.0, unit="mm")
+
+
+def test_range_rejects_reversed_bounds() -> None:
+    with pytest.raises(ValidationError, match="greater than max"):
+        ValidityRange(min=2.0, max=1.0, unit="m")
+
+
+def test_range_rejects_nan_bound() -> None:
+    with pytest.raises(ValidationError, match="NaN"):
+        ValidityRange(min=math.nan, max=1.0, unit="m")
+
+
+def test_range_rejects_extra_fields() -> None:
+    with pytest.raises(ValidationError):
+        ValidityRange.model_validate({"min": 0.0, "max": 1.0, "unit": "m", "step": 0.1})
+
+
+def test_open_range() -> None:
+    open_range = ValidityRange(min=0.0, max=math.inf, unit="m")
+    assert open_range.contains(1e300)
+    assert not open_range.contains(-1e-300)
+
+
+@given(value=st.floats(min_value=0.0, max_value=1.0))
+def test_inside_gives_no_warning(value: float) -> None:
+    assert UNIT_RANGE.check(value, quantity="length_m") is None
+    result = check_range(value, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
+    assert result.value == value
+    assert not result.has_warnings
+
+
+@given(
+    value=st.floats(allow_nan=False, allow_infinity=False).filter(
+        lambda value: value < 0.0 or value > 1.0
+    )
+)
+def test_outside_gives_warning(value: float) -> None:
+    result = check_range(value, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
+    assert result.value == value
+    assert len(result.warnings) == 1
+    warning = result.warnings[0]
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.quantity == "length_m"
+    assert warning.value == value
+    assert warning.valid_range == UNIT_RANGE
+    assert "outside the validity range" in warning.message
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_non_finite_gives_warning(value: float) -> None:
+    warning = UNIT_RANGE.check(value, quantity="length_m")
+    assert warning is not None
+    assert warning.code is WarningCode.NON_FINITE
+
+
+def test_check_range_rejects_unit_mismatch() -> None:
+    with pytest.raises(ValueError, match="does not match"):
+        check_range(0.5, unit="s", valid_range=UNIT_RANGE, quantity="time_s")
+
+
+def test_check_range_keeps_source_keys() -> None:
+    result = check_range(
+        0.5, unit="m", valid_range=UNIT_RANGE, quantity="length_m", source_keys=("Key2001",)
+    )
+    assert result.source_keys == ("Key2001",)
+    assert result.unit == "m"
+
+
+def test_result_rejects_non_si_unit() -> None:
+    with pytest.raises(ValidationError, match="not an SI unit"):
+        Result[float](value=1.0, unit="mm")
+
+
+def test_result_is_immutable_and_derives_copies() -> None:
+    result = Result[float](value=1.0, unit="m", source_keys=("A",))
+    warning = RuleWarning(code=WarningCode.OUT_OF_RANGE, message="m", quantity="x")
+    with_warning = result.with_warnings(warning)
+    with_keys = with_warning.with_source_keys("B", "A", "B")
+    assert result.warnings == ()
+    assert with_warning.warnings == (warning,)
+    assert with_keys.source_keys == ("A", "B")
+    assert with_keys.warnings == (warning,)
+    with pytest.raises(ValidationError):
+        result.value = 2.0
+
+
+def test_result_is_generic() -> None:
+    result = Result[tuple[float, float]](value=(1.0, 2.0), unit="m")
+    assert result.value == (1.0, 2.0)
+    with pytest.raises(ValidationError):
+        Result[float].model_validate({"value": "not a number", "unit": "m"})
+
+
+def test_result_json_round_trip() -> None:
+    result = check_range(2.0, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
+    restored = Result[float].model_validate_json(result.model_dump_json())
+    assert restored == result

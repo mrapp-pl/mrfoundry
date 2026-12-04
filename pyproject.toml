@@ -80,7 +80,7 @@ known-first-party = ["mrfoundry"]
 
 [tool.mypy]
 python_version = "3.13"
-files = ["packages/*/src", "packages/*/tests", "conftest.py"]
+files = ["packages/*/src", "packages/*/tests", "tools", "conftest.py"]
 mypy_path = [
     "packages/mrf-core/src",
     "packages/mrf-project/src",
