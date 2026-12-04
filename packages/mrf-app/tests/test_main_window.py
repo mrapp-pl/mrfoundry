@@ -1,5 +1,6 @@
 """The main window builds and switches its language at runtime (needs a Qt platform)."""
 
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -36,7 +37,10 @@ def window(qapp: "QApplication", settings_path: Path) -> Iterator["MainWindow"]:
 
     settings = QSettings(str(settings_path), QSettings.Format.IniFormat)
     main_window = create_main_window(qapp, settings, language="en")
-    main_window.show()
+    # Showing the window creates the VTK OpenGL context. The Windows CI runners have no
+    # OpenGL 3.2 driver and crash there, so on Windows the tests check the unshown window.
+    if sys.platform != "win32":
+        main_window.show()
     qapp.processEvents()
     yield main_window
     # Translators are installed application-wide: leave the next test in English.
