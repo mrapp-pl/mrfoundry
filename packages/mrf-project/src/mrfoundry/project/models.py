@@ -4,23 +4,55 @@ All quantities are SI. The imported casting model keeps a record of the length
 unit it was drawn in and the scale that converts that unit to meters, so the
 import can be reproduced. Timestamps are always passed in by the caller; nothing
 in this package reads the clock.
+
+Every analysis run on the project is recorded as an :class:`AnalysisRecord` in
+``Project.analyses``. The records hold plain JSON values only: this package does
+not depend on NumPy, and array results (such as a distance field) are stored as
+separate files under ``results/`` by ``mrfoundry.workflow``.
 """
 
-from typing import Literal
+from datetime import timedelta
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+)
 
 from mrfoundry.project.errors import UnsafeArchiveError
-from mrfoundry.project.paths import INPUT_DIR, validate_member_name
+from mrfoundry.project.paths import INPUT_DIR, RESULTS_DIR, validate_member_name
 
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 """Schema version written by this version of mrFOUNDRY."""
 
 JsonScalar = str | int | float | bool | None
+_PositiveLength = Annotated[float, Field(gt=0.0)]
+_Duration = Annotated[float, Field(ge=0.0)]
 
 
 class _FrozenModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class _FiniteFrozenModel(BaseModel):
+    """Frozen model whose floats must be finite, so that it round-trips through JSON."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+
+def _file_under(value: str, directory: str, what: str) -> str:
+    try:
+        validate_member_name(value)
+    except UnsafeArchiveError as exc:
+        raise ValueError(str(exc)) from exc
+    if value.endswith("/") or not value.startswith(directory):
+        msg = f"{what} path must be a file under '{directory}', got {value!r}"
+        raise ValueError(msg)
+    return value
 
 
 class CastingModelRef(_FrozenModel):
@@ -37,14 +69,88 @@ class CastingModelRef(_FrozenModel):
     @field_validator("path")
     @classmethod
     def _path_under_input(cls, value: str) -> str:
-        try:
-            validate_member_name(value)
-        except UnsafeArchiveError as exc:
-            raise ValueError(str(exc)) from exc
-        if value.endswith("/") or not value.startswith(INPUT_DIR):
-            msg = f"casting model path must be a file under '{INPUT_DIR}', got {value!r}"
+        return _file_under(value, INPUT_DIR, "casting model")
+
+
+class AnalysisInputRef(_FiniteFrozenModel):
+    """The casting model an analysis ran on."""
+
+    path: str = Field(description="Archive path of the model file, e.g. 'input/part.stl'.")
+    sha256: str = Field(
+        pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the model file, hex-encoded."
+    )
+    source_unit: str = Field(min_length=1, description="Length unit the model was read in.")
+    scale_to_m: float = Field(gt=0.0, description="Length of one source unit in meters.")
+
+    @field_validator("path")
+    @classmethod
+    def _path_under_input(cls, value: str) -> str:
+        return _file_under(value, INPUT_DIR, "analysis input model")
+
+
+class AnalysisWarning(_FiniteFrozenModel):
+    """A warning of an analysis (rule 11), with the values it refers to.
+
+    An open end of the validity range is stored as ``None``.
+    """
+
+    code: str = Field(min_length=1, description="Machine-readable warning code.")
+    message: str = Field(min_length=1, description="Human-readable explanation.")
+    quantity: str | None = Field(default=None, description="Name of the checked quantity.")
+    value: float | None = Field(default=None, description="Value of the quantity (SI).")
+    valid_min: float | None = Field(default=None, description="Lower end of the valid range.")
+    valid_max: float | None = Field(default=None, description="Upper end of the valid range.")
+    unit: str | None = Field(default=None, description="SI unit of the value and the range.")
+
+
+class AnalysisRecord(_FiniteFrozenModel):
+    """Provenance of one analysis run on the project."""
+
+    name: str = Field(min_length=1, description="Analysis name, e.g. 'mrfoundry.analysis...'.")
+    version: str = Field(min_length=1, description="Version of the analysis.")
+    created_at: AwareDatetime = Field(description="When the analysis ran, in UTC.")
+    input_model: AnalysisInputRef = Field(description="The casting model analyzed.")
+    grid: dict[str, JsonValue] = Field(
+        description="Provenance of the voxel grid (mrfoundry.mesh to_provenance())."
+    )
+    spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
+        description="Voxel edge lengths along x, y and z."
+    )
+    max_distance_m: float = Field(ge=0.0, description="Largest value of the distance field.")
+    thinnest_wall_m: float | None = Field(
+        default=None, description="Thinnest-wall thickness used for the resolution check."
+    )
+    thinnest_wall_source: Literal["given", "estimated"] | None = Field(
+        default=None, description="Whether the thinnest wall was given or estimated."
+    )
+    voxels_across_thinnest_wall: float | None = Field(
+        default=None, description="Thinnest wall over the largest voxel edge."
+    )
+    min_voxels_across_wall: float = Field(
+        gt=0.0, description="Voxels required across the thinnest wall."
+    )
+    timings_s: dict[str, _Duration] = Field(
+        default_factory=dict, description="Wall-clock time of each stage in seconds."
+    )
+    warnings: list[AnalysisWarning] = Field(
+        default_factory=list, description="Warnings of the analysis (rule 11)."
+    )
+    results_file: str | None = Field(
+        default=None, description="Archive path of the results file under 'results/', if any."
+    )
+
+    @field_validator("created_at")
+    @classmethod
+    def _utc(cls, value: AwareDatetime) -> AwareDatetime:
+        if value.utcoffset() != timedelta(0):
+            msg = f"analysis created_at must be in UTC, got {value.isoformat()}"
             raise ValueError(msg)
         return value
+
+    @field_validator("results_file")
+    @classmethod
+    def _results_under_results_dir(cls, value: str | None) -> str | None:
+        return None if value is None else _file_under(value, RESULTS_DIR, "results file")
 
 
 class Project(_FrozenModel):
@@ -63,6 +169,9 @@ class Project(_FrozenModel):
     )
     created_at: AwareDatetime = Field(description="When the project was created.")
     modified_at: AwareDatetime = Field(description="When the project was last modified.")
+    analyses: list[AnalysisRecord] = Field(
+        default_factory=list, description="Analyses run on the project, oldest first."
+    )
 
 
 class ProvenanceStep(_FrozenModel):

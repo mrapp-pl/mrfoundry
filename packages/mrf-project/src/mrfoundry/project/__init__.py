@@ -18,9 +18,13 @@ from mrfoundry.project.migrations import (
     Migration,
     MigrationRegistry,
     RawDocuments,
+    migrate_v1_to_v2,
 )
 from mrfoundry.project.models import (
     CURRENT_SCHEMA_VERSION,
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
     CastingModelRef,
     Project,
     Provenance,
@@ -31,6 +35,9 @@ __all__ = [
     "CURRENT_SCHEMA_VERSION",
     "DEFAULT_MAX_UNCOMPRESSED_BYTES",
     "DEFAULT_MIGRATIONS",
+    "AnalysisInputRef",
+    "AnalysisRecord",
+    "AnalysisWarning",
     "ArchiveTooLargeError",
     "CastingModelRef",
     "CorruptedProjectError",
@@ -45,5 +52,6 @@ __all__ = [
     "UnsafeArchiveError",
     "UnsupportedSchemaVersionError",
     "load_project",
+    "migrate_v1_to_v2",
     "save_project",
 ]

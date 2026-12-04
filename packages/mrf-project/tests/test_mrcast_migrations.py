@@ -19,6 +19,7 @@ from mrfoundry.project import (
     RawDocuments,
     UnsupportedSchemaVersionError,
     load_project,
+    migrate_v1_to_v2,
 )
 
 CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
@@ -49,6 +50,7 @@ def _example_migration_v0_to_v1(documents: RawDocuments) -> RawDocuments:
 def registry() -> MigrationRegistry:
     registry = MigrationRegistry()
     registry.register(0)(_example_migration_v0_to_v1)
+    registry.register(1)(migrate_v1_to_v2)
     return registry
 
 
@@ -69,8 +71,8 @@ def _write_archive(path: Path, project: dict[str, Any], provenance: dict[str, An
     return path
 
 
-def test_current_schema_version_is_one() -> None:
-    assert CURRENT_SCHEMA_VERSION == 1
+def test_current_schema_version_is_two() -> None:
+    assert CURRENT_SCHEMA_VERSION == 2
 
 
 def test_load_migrates_a_v0_project(tmp_path: Path, registry: MigrationRegistry) -> None:
@@ -88,6 +90,7 @@ def test_load_migrates_a_v0_project(tmp_path: Path, registry: MigrationRegistry)
     assert loaded.project.casting_model.scale_to_m == pytest.approx(1.0e-3)
     assert loaded.provenance.tool_versions == {"mrfoundry": "0"}
     assert dict(loaded.files) == {"input/bracket.stl": STL_BYTES}
+    assert loaded.project.analyses == []
 
 
 def test_load_without_a_migration_path_is_a_clear_error(tmp_path: Path) -> None:
@@ -103,15 +106,22 @@ def test_load_rejects_a_future_schema_version(tmp_path: Path) -> None:
 
     with pytest.raises(
         UnsupportedSchemaVersionError,
-        match=r"schema version 2, but this version of mrFOUNDRY supports up to version 1",
+        match=(
+            rf"schema version {CURRENT_SCHEMA_VERSION + 1}, but this version of mrFOUNDRY "
+            rf"supports up to version {CURRENT_SCHEMA_VERSION}"
+        ),
     ):
         load_project(path)
 
 
-def test_default_registry_has_no_migrations_yet() -> None:
+def test_default_registry_starts_at_the_first_released_version() -> None:
     documents = RawDocuments(project={"schema_version": 0}, provenance={})
     with pytest.raises(UnsupportedSchemaVersionError):
         DEFAULT_MIGRATIONS.migrate(documents, 0, 1)
+    migrated = DEFAULT_MIGRATIONS.migrate(
+        RawDocuments(project={"schema_version": 1}, provenance={}), 1, CURRENT_SCHEMA_VERSION
+    )
+    assert migrated.project["schema_version"] == CURRENT_SCHEMA_VERSION
 
 
 def test_migrate_chains_steps_and_sets_the_version() -> None:
@@ -160,3 +170,42 @@ def test_register_rejects_duplicates_and_negative_versions() -> None:
         registry.register(0)
     with pytest.raises(ValueError, match="non-negative"):
         registry.register(-1)
+
+
+def _v1_project() -> dict[str, Any]:
+    """A project.json exactly as schema version 1 wrote it."""
+    return {
+        "schema_version": 1,
+        "name": "Bracket",
+        "units": "SI",
+        "casting_model": {
+            "path": "input/bracket.stl",
+            "original_units": "mm",
+            "scale_to_m": 1.0e-3,
+        },
+        "alloy_id": None,
+        "created_at": CREATED_AT.isoformat(),
+        "modified_at": CREATED_AT.isoformat(),
+    }
+
+
+def test_migrate_v1_to_v2_adds_an_empty_analyses_list() -> None:
+    original = RawDocuments(project=_v1_project(), provenance={"steps": []})
+
+    migrated = DEFAULT_MIGRATIONS.migrate(original, 1, 2)
+
+    assert migrated.project == {**_v1_project(), "schema_version": 2, "analyses": []}
+    assert migrated.provenance == {"steps": []}
+    assert "analyses" not in original.project
+
+
+def test_load_migrates_a_v1_project_with_the_default_registry(tmp_path: Path) -> None:
+    path = _write_archive(tmp_path / "v1.mrcast", _v1_project(), {"tool_versions": {}})
+
+    loaded = load_project(path)
+
+    assert loaded.project.schema_version == CURRENT_SCHEMA_VERSION
+    assert loaded.project.name == "Bracket"
+    assert loaded.project.analyses == []
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.original_units == "mm"
