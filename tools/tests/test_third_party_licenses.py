@@ -1,0 +1,135 @@
+"""Tests for ``tools/third_party_licenses.py``."""
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "third_party_licenses.py"
+
+
+def _load_tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("third_party_licenses", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def tool() -> ModuleType:
+    return _load_tool()
+
+
+@pytest.fixture(scope="module")
+def notices(tool: ModuleType) -> dict[str, Any]:
+    found, problems = tool.collect_notices()
+    assert problems == []
+    return {n.name.lower(): n for n in found}
+
+
+def test_pyside6_declares_lgpl_and_ships_license_text(notices: dict[str, Any]) -> None:
+    notice = notices["pyside6"]
+    assert "LGPL" in notice.declared
+    assert notice.license_files
+    assert all(lf.text.strip() for lf in notice.license_files)
+
+
+def test_edt_declares_lgpl(notices: dict[str, Any]) -> None:
+    assert "LGPL" in notices["edt"].declared
+
+
+def test_workspace_packages_are_not_listed(notices: dict[str, Any]) -> None:
+    assert not [name for name in notices if name.startswith("mrf-")]
+    assert "numpy" in notices
+    assert "shiboken6" in notices
+
+
+def test_rendered_notices_contain_every_package_and_the_missing_file_note(
+    tool: ModuleType, notices: dict[str, Any]
+) -> None:
+    text = tool.render_notices(list(notices.values()))
+    for notice in notices.values():
+        assert f"{notice.name} {notice.version}" in text
+    # edt ships no license file: the note must be there, nothing guessed.
+    edt = notices["edt"]
+    assert not edt.license_files
+    assert tool.NO_LICENSE_FILE_NOTE in text
+
+
+def test_write_and_check_output(tool: ModuleType, tmp_path: Path) -> None:
+    found, _ = tool.collect_notices()
+    out = tmp_path / "licenses"
+    tool.write_output(found, out)
+    assert (out / tool.NOTICES_NAME).stat().st_size > 0
+    assert tool.check_output(found, out) == []
+    victim = next(p for p in out.joinpath(tool.PACKAGES_DIRNAME).rglob("*") if p.is_file())
+    victim.write_bytes(b"changed")
+    assert tool.check_output(found, out)
+
+
+def _make_dist(site: Path, name: str, metadata_lines: list[str], files: dict[str, str]) -> None:
+    info = site / f"{name.replace('-', '_')}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(
+        "\n".join(["Metadata-Version: 2.4", f"Name: {name}", "Version: 1.0", *metadata_lines])
+        + "\n",
+        encoding="utf-8",
+    )
+    for rel, content in files.items():
+        target = info / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content.encode("utf-8"))
+
+
+def test_collect_from_synthetic_distributions(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(
+        site,
+        "root-pkg",
+        [
+            "Requires-Dist: with-file",
+            "Requires-Dist: no-file",
+            "Requires-Dist: skipped; python_version < '3'",
+        ],
+        {},
+    )
+    _make_dist(
+        site,
+        "with-file",
+        [
+            "License-Expression: MIT",
+            "License-File: LICENSE",
+            "Project-URL: Homepage, https://example.invalid/with-file",
+        ],
+        {"licenses/LICENSE": "MIT text\n"},
+    )
+    _make_dist(site, "no-file", ["License: BSD-3-Clause"], {})
+    monkeypatch.syspath_prepend(str(site))
+    found, problems = tool.collect_notices("root-pkg")
+    assert problems == []
+    by_name = {n.name: n for n in found}
+    assert set(by_name) == {"root-pkg", "with-file", "no-file"}
+    assert by_name["with-file"].license_files[0].text == "MIT text\n"
+    assert by_name["with-file"].home_page == "https://example.invalid/with-file"
+    assert by_name["no-file"].license_files == []
+    text = tool.render_notices(found)
+    assert "MIT text" in text
+    assert tool.NO_LICENSE_FILE_NOTE in text
+
+
+def test_missing_required_distribution_is_a_problem(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(site, "lonely", ["Requires-Dist: not-installed-anywhere-xyz"], {})
+    monkeypatch.syspath_prepend(str(site))
+    _, problems = tool.collect_notices("lonely")
+    assert any("not-installed-anywhere-xyz" in p for p in problems)
