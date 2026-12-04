@@ -23,7 +23,7 @@ above the mesh layer.
 Automatic spacing. The thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`) depends on
 the grid it is taken from, so the grid is refined until the estimate settles. Each pass
 lays out and voxelizes the grid exactly as it would be returned (same alignment, padding
-and cell limit) and estimates the thinnest wall on it: the central estimate ``t`` from the
+and cell limit) and estimates the thinnest wall on it: the central estimate ``t``, the
 smallest ridge value ``D_max``, and any hidden ridge (a thinner section next to a thicker
 one that the ridge test rejected). The first pass uses ``min(bounding-box extent) / 8``.
 From an estimate on a grid with largest voxel edge ``h`` the next spacing is
@@ -54,17 +54,18 @@ with fewer than ``N`` voxels across the estimate gets such a warning too, and so
 estimate with a hidden ridge that stayed rejected on a fine grid: that thinner section is
 not counted as a wall (see :mod:`mrfoundry.mesh.resolution`).
 
-Measured accuracy with the default parameters (see the tests): the T0 plate and L, T and X
-junctions with a 20 mm wall, axis-aligned and in four oblique orientations, get 5.2 to 6.7
-voxels across the wall and an estimate within 0.65 voxels of it (the bound tested is
-1.5 voxels); the T0 cube, cylinder and sphere get 6 to 7 voxels and an estimate within 0.5
-voxels (a curved ridge is missed by voxel centers by up to ``sqrt(3) / 2 h``, so the bound
-tested for curved walls is 2 voxels). A box of 100 x 80 x 50 mm with a cylinder of 40 mm
-diameter and height on top (a tessellated STEP solid) is refined to 1.6 mm voxels and its
-cylinder is estimated as 37.7 mm, 1.4 voxels below 40 mm; before the refinement the default
-grid reported 62.6 mm on 9.1 mm voxels. A 40 mm square boss of the same height on the same
-box stays hidden (its ridge ends in the block within the ridge-test window) and is reported
-by a warning instead.
+Measured accuracy with the default parameters, each number checked by the tests of
+``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
+four oblique orientations, get 5 to 6.7 voxels across the wall and an estimate within 0.75
+voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
+wall faces lie on voxel faces. The T0 cube gets 6 voxels across and an exact estimate; the
+cylinder and the sphere of 100 mm diameter get 7 voxels and an estimate at most 0.6 voxels
+too small (a curved ridge is missed by voxel centers by up to ``sqrt(3) / 2 h``, so the
+bound tested for curved walls on any grid is 2 voxels). A box of 100 x 80 x 50 mm with a
+cylinder of 40 mm diameter and height on top is refined to 1.6 mm voxels and its cylinder
+is estimated as 38.5 mm, one voxel below 40 mm. A 40 mm square boss of the same height on
+the same box stays hidden (its ridge ends in the block within the ridge-test window) and is
+reported by a warning instead.
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant: 1e8 cells need about 2.5 GB at the roughly 25 bytes per cell of the voxelization
@@ -88,6 +89,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import COUNT_RTOL, Alignment, GridLayout, layout_voxel_grid
 from mrfoundry.mesh.resolution import (
+    DISTANCE_FIELD_RTOL,
     EXPLICIT_INPUT_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
     WallEstimate,
@@ -347,7 +349,7 @@ def _settled(
     if _hidden_ridge_open(estimate):
         return False
     if coarser_try:
-        return estimate.voxels_across >= min_voxels
+        return estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL)
     return estimate.spacing_m <= _flat_wall_spacing(estimate, min_voxels) * (1.0 + COUNT_RTOL)
 
 
@@ -458,7 +460,7 @@ def _auto_spacing(
         spacing = _next_spacing(
             estimate, min_voxels, refining=estimated_before, confirmed=confirmed
         )
-        if estimate.voxels_across >= min_voxels:
+        if estimate.voxels_across >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
             reference = estimate
         estimated_before = True
     assert selected is not None  # the loop runs at least once
