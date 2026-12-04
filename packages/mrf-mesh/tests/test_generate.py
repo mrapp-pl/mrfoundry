@@ -2,7 +2,9 @@
 
 import math
 
+import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
@@ -36,6 +38,68 @@ def test_auto_spacing_gives_at_least_four_voxels_across_the_wall(solid: t0.T0Sol
     assert generated.thinnest_wall_source == "estimated"
     assert generated.thinnest_wall_m is not None
     assert abs(generated.thinnest_wall_m - PLATE_THICKNESS_M) <= 1.5 * grid.max_spacing_m
+
+
+def _rotated(
+    mesh: trimesh.Trimesh, angle_rad: float, axis: tuple[float, float, float]
+) -> trimesh.Trimesh:
+    """``mesh`` rotated by ``angle_rad`` about ``axis`` through the origin (Rodrigues)."""
+    k = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
+    cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    transform = np.eye(4)
+    transform[:3, :3] = (
+        np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    )
+    rotated = mesh.copy()
+    rotated.apply_transform(transform)
+    return rotated
+
+
+ROTATIONS = [
+    (math.radians(30.0), (0.0, 1.0, 0.0)),
+    (0.6, (1.0, 1.0, 0.3)),
+    (0.9, (0.2, 1.0, 0.7)),
+    (2.1, (-0.4, 0.3, 1.0)),
+]
+"""Rotations that put every face of the T0 solids oblique to the grid axes (except the
+first, which keeps one axis)."""
+
+
+@pytest.mark.parametrize("rotation", ROTATIONS, ids=lambda r: f"{r[0]:.2f}rad")
+@pytest.mark.parametrize("solid", WALL_SOLIDS, ids=lambda s: s.name)
+def test_auto_spacing_on_rotated_walls(
+    solid: t0.T0Solid, rotation: tuple[float, tuple[float, float, float]]
+) -> None:
+    # Castings are not aligned with the grid: the staircase of oblique faces must not be
+    # taken for a thin wall (it used to drive the grid to the cell limit, with warnings).
+    mesh = _rotated(solid.mesh, *rotation)
+    generated = generate_voxel_grid(mesh, max_cells=2_000_000)
+    grid = generated.grid
+    across = PLATE_THICKNESS_M / grid.max_spacing_m
+    assert MIN_VOXELS_ACROSS_WALL <= across <= MIN_VOXELS_ACROSS_WALL + 3
+    assert not generated.warnings
+    assert grid.cell_count < 500_000
+    assert generated.thinnest_wall_m is not None
+    assert abs(generated.thinnest_wall_m - PLATE_THICKNESS_M) <= 1.5 * grid.max_spacing_m
+
+
+@pytest.mark.parametrize("rotation", ROTATIONS, ids=lambda r: f"{r[0]:.2f}rad")
+def test_thinnest_wall_estimate_on_a_rotated_plate(
+    rotation: tuple[float, tuple[float, float, float]],
+) -> None:
+    mesh = _rotated(t0.plate(PLATE_THICKNESS_M, 0.2, 0.15).mesh, *rotation)
+    grid = generate_voxel_grid(mesh, PLATE_THICKNESS_M / 7.3).grid
+    estimate = estimate_thinnest_wall(grid)
+    assert estimate is not None
+    assert abs(estimate.thickness_m - PLATE_THICKNESS_M) <= 1.5 * grid.max_spacing_m
+
+
+@pytest.mark.parametrize("solid", [t0.sphere(0.05), t0.cylinder(0.05, 0.1)], ids=lambda s: s.name)
+def test_auto_spacing_on_curved_walls_is_never_too_coarse(solid: t0.T0Solid) -> None:
+    generated = generate_voxel_grid(solid.mesh)
+    # The thinnest wall is the diameter 0.1 m; curved walls may get more than N + 3 voxels.
+    assert 0.1 / generated.grid.max_spacing_m >= MIN_VOXELS_ACROSS_WALL
+    assert not generated.warnings
 
 
 @pytest.mark.parametrize("min_voxels", [4.0, 6.0, 8.0])

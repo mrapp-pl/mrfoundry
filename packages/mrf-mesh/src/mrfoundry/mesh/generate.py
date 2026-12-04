@@ -13,13 +13,18 @@
 
 Automatic spacing. A first pass uses ``min(bounding-box extent) / 8`` (the thinnest wall
 cannot be thicker than the smallest extent). Each pass voxelizes the solid with spacing
-``h``, takes the smallest local maximum ``D_max`` of the distance field (see
-:mod:`mrfoundry.mesh.resolution`) and proposes ``s = (2 D_max - h) / (N + 1)`` with
+``h``, takes the smallest ridge value ``D_max`` of the distance field (see
+:mod:`mrfoundry.mesh.resolution`; points on the staircase of oblique surfaces and sharp
+edges do not count) and proposes ``s = (2 D_max - h) / (N + 1)`` with
 ``N = min_voxels_across_wall``. Passes repeat with ``h = s`` until ``h <= s``. Because
 ``2 D_max - h < t + h`` for a flat wall of thickness ``t``, the accepted spacing satisfies
 ``s < t / N``, so the wall gets at least ``N`` voxels; because ``2 D_max - h > t - 2 h``, it
 also stays above ``t / (N + 3)``. With ``N = 4`` the thinnest flat wall gets 4 to 7 voxels.
-The bound is exact for axis-aligned walls and a heuristic for oblique and curved ones.
+The bound is derived for axis-aligned flat walls; flat walls at any angle to the grid stay
+inside it in the tests (randomly rotated T0 plates and L, T and X junctions get 5 to 7).
+On a curved wall the ridge is a line or a point that voxel centers miss by up to
+``sqrt(3) / 2 h``, so ``2 D_max`` is lower and the grid can be finer than the flat-wall
+bound (the T0 sphere gets 8 voxels across its diameter).
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant: 1e8 cells need about 2.5 GB at the roughly 25 bytes per cell of the voxelization
