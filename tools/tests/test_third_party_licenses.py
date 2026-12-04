@@ -132,3 +132,84 @@ def test_missing_required_distribution_is_a_problem(
     monkeypatch.syspath_prepend(str(site))
     _, problems = tool.collect_notices("lonely")
     assert any("not-installed-anywhere-xyz" in p for p in problems)
+
+
+def test_write_output_replaces_its_own_output(tool: ModuleType, tmp_path: Path) -> None:
+    out = tmp_path / "licenses"
+    tool.write_output([], out)
+    tool.write_output([], out)  # a second run over our own output is fine
+    assert (out / tool.NOTICES_NAME).is_file()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    tool.write_output([], empty)
+    assert (empty / tool.NOTICES_NAME).is_file()
+
+
+def test_write_output_refuses_a_folder_with_other_files(tool: ModuleType, tmp_path: Path) -> None:
+    precious = tmp_path / "work"
+    precious.mkdir()
+    (precious / "thesis.docx").write_text("do not delete")
+    with pytest.raises(ValueError, match="refusing to delete"):
+        tool.write_output([], precious)
+    assert (precious / "thesis.docx").read_text() == "do not delete"
+    assert tool.main([str(precious)]) == 1
+    assert (precious / "thesis.docx").exists()
+    a_file = tmp_path / "file.txt"
+    a_file.write_text("x")
+    with pytest.raises(ValueError, match="not a directory"):
+        tool.write_output([], a_file)
+
+
+def test_licenseref_file_not_matching_the_declared_license_gets_a_note(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(
+        site,
+        "qtlike",
+        [
+            "License-Expression: LGPL-3.0-only OR GPL-3.0-only",
+            "License-File: LicenseRef-Qt-Commercial.txt",
+        ],
+        {"licenses/LicenseRef-Qt-Commercial.txt": "commercial text\n"},
+    )
+    _make_dist(
+        site,
+        "matching",
+        ["License-Expression: LicenseRef-Mine", "License-File: LicenseRef-Mine.txt"],
+        {"licenses/LicenseRef-Mine.txt": "mine\n"},
+    )
+    monkeypatch.syspath_prepend(str(site))
+    qt, _ = tool.collect_notices("qtlike")
+    note = qt[0].license_note
+    assert note is not None
+    assert "LicenseRef-Qt-Commercial.txt" in note
+    assert "LGPL-3.0-only OR GPL-3.0-only" in note
+    assert "NOTE: " + note in tool.render_notices(qt)
+    matching, _ = tool.collect_notices("matching")
+    assert matching[0].license_note is None
+
+
+def test_real_qt_notices_carry_the_note_when_only_licenseref_is_shipped(
+    notices: dict[str, Any],
+) -> None:
+    for name in ("pyside6", "shiboken6"):
+        notice = notices[name]
+        names = [Path(lf.relative_path).name for lf in notice.license_files]
+        if names and all(n.startswith("LicenseRef-") for n in names):
+            assert notice.license_note is not None
+
+
+def test_check_compares_with_the_files_on_disk(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(site, "disk-pkg", ["License-File: LICENSE"], {"licenses/LICENSE": "original"})
+    monkeypatch.syspath_prepend(str(site))
+    found, _ = tool.collect_notices("disk-pkg")
+    out = tmp_path / "out"
+    tool.write_output(found, out)
+    assert tool.check_output(found, out) == []
+    # The package's file changes after it was read: the written copy no longer matches it.
+    (site / "disk_pkg-1.0.dist-info" / "licenses" / "LICENSE").write_bytes(b"changed")
+    assert any("differs" in p for p in tool.check_output(found, out))

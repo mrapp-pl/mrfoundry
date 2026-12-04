@@ -51,7 +51,7 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   `tools/third_party_licenses.py` from the metadata of the installed dependencies of `mrf-app`
   (name, version, declared license, home page, and the license files inside each
   package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
-  listed with the note "license file not found in package metadata". CI regenerates the
+  listed with the note "license file not found in package metadata". When a package ships only `LicenseRef-*` files that its declared license does not name (the Qt wheels ship only `LicenseRef-Qt-Commercial.txt`), the entry says so plainly. CI regenerates the
   notices, compares them with the bundle and checks the installed copy. To list them without
   a build: `uv run python tools/third_party_licenses.py build/licenses --check`.
 

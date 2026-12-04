@@ -41,6 +41,7 @@ from packaging.utils import canonicalize_name
 ROOT_DISTRIBUTION = "mrf-app"
 NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
 PACKAGES_DIRNAME = "packages"
+OWN_OUTPUTS = frozenset({NOTICES_NAME, PACKAGES_DIRNAME})
 NO_LICENSE_FILE_NOTE = "license file not found in package metadata"
 # Top-level .dist-info files that older build backends use for license texts.
 _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNORECASE)
@@ -54,6 +55,7 @@ class LicenseFile:
 
     relative_path: str
     content: bytes
+    source: Path | None = None  # the file inside the .dist-info this was read from
 
     @property
     def text(self) -> str:
@@ -84,6 +86,28 @@ class PackageNotice:
         if not parts and self.license_field:
             parts.append("see the License field text below")
         return "; ".join(parts) if parts else "not declared in package metadata"
+
+    @property
+    def license_note(self) -> str | None:
+        """A plain statement when the shipped files cannot be the declared license text.
+
+        This is the case when every shipped file is a ``LicenseRef-*`` file (a custom license
+        reference, for example Qt's commercial license) that the declared license expression
+        does not mention. It states what the package ships and declares and decides nothing.
+        """
+        expression = self.license_expression or self.license_field
+        if not self.license_files or not expression or _is_license_text(expression):
+            return None
+        names = [Path(lf.relative_path).name for lf in self.license_files]
+        if not all(name.startswith("LicenseRef-") for name in names):
+            return None
+        if any(Path(name).stem in expression for name in names):
+            return None
+        return (
+            f"The package ships only {', '.join(names)}; the declared license is "
+            f"{expression}; the text of the declared license is not included in the "
+            "package. This file does not decide which license applies (issue #30, ADR 0002)."
+        )
 
     @property
     def directory(self) -> str:
@@ -170,7 +194,7 @@ def _license_files(dist: Distribution) -> list[LicenseFile]:
         if resolved in seen_paths:
             continue
         seen_paths.add(resolved)
-        files.append(LicenseFile(path.relative_to(info).as_posix(), path.read_bytes()))
+        files.append(LicenseFile(path.relative_to(info).as_posix(), path.read_bytes(), path))
     return files
 
 
@@ -225,11 +249,14 @@ def render_notices(notices: list[PackageNotice]) -> str:
         "",
     ]
     for n in notices:
-        out.append(f"  {n.name} {n.version} - {n.declared}")
+        flag = " [see note below]" if n.license_note else ""
+        out.append(f"  {n.name} {n.version} - {n.declared}{flag}")
     for n in notices:
         out += ["", rule, f"{n.name} {n.version}", rule, ""]
         out.append(f"Declared license: {n.declared}")
         out.append(f"Home page: {n.home_page or 'not declared in package metadata'}")
+        if n.license_note:
+            out.append(f"NOTE: {n.license_note}")
         if n.license_files:
             out.append(f"License files: {len(n.license_files)}")
         else:
@@ -250,6 +277,14 @@ def render_notices(notices: list[PackageNotice]) -> str:
 def write_output(notices: list[PackageNotice], output_dir: Path) -> None:
     """Write the notices file and the verbatim license file copies into ``output_dir``."""
     if output_dir.exists():
+        if not output_dir.is_dir():
+            raise ValueError(f"{output_dir} exists and is not a directory")
+        foreign = sorted(p.name for p in output_dir.iterdir() if p.name not in OWN_OUTPUTS)
+        if foreign:
+            raise ValueError(
+                f"refusing to delete {output_dir}: it contains files that are not output of "
+                f"this tool ({', '.join(foreign[:5])}); pass an empty or new directory"
+            )
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
     (output_dir / NOTICES_NAME).write_text(render_notices(notices), encoding="utf-8", newline="\n")
@@ -266,7 +301,9 @@ def check_output(notices: list[PackageNotice], output_dir: Path) -> list[str]:
     notices_file = output_dir / NOTICES_NAME
     if not notices_file.is_file() or notices_file.stat().st_size == 0:
         return [f"{notices_file}: missing or empty"]
-    text = notices_file.read_text(encoding="utf-8")
+    text = notices_file.read_bytes().decode("utf-8")  # no newline translation
+    if text != render_notices(notices):
+        problems.append(f"{notices_file}: differs from the notices rendered from the metadata")
     if not notices:
         problems.append("no third-party packages found")
     for n in notices:
@@ -274,8 +311,10 @@ def check_output(notices: list[PackageNotice], output_dir: Path) -> list[str]:
             problems.append(f"{n.name} {n.version}: not in {NOTICES_NAME}")
         for lf in n.license_files:
             copy = output_dir / PACKAGES_DIRNAME / n.directory / lf.relative_path
+            # Compare with the package's file on disk, not with the bytes read earlier.
+            reference = lf.source.read_bytes() if lf.source is not None else lf.content
             if not copy.is_file() or hashlib.sha256(copy.read_bytes()).digest() != (
-                hashlib.sha256(lf.content).digest()
+                hashlib.sha256(reference).digest()
             ):
                 problems.append(f"{copy}: missing or differs from the package's file")
     return problems
@@ -287,7 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="verify the written output")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     notices, problems = collect_notices()
-    write_output(notices, args.output_dir)
+    try:
+        write_output(notices, args.output_dir)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     if args.check:
         problems += check_output(notices, args.output_dir)
     for problem in problems:
