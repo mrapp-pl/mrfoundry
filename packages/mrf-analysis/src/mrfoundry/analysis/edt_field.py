@@ -49,7 +49,8 @@ A numerical tolerance, not a physical constant. Measured against exact float64 d
 with ``edt`` 3.1.2 (float32): the worst relative error was about 0.4 eps at 1 voxel, 3.4 eps
 at 32, 8.3 eps at 128, 49 eps at 512 and 157 eps at 2048 voxels, roughly 0.1 eps per voxel
 for long distances. The bound ``eps * (1 + 0.25 * voxels)`` keeps a margin of at least 2.5
-over those values; ``tests/test_edt_field.py`` checks it on lines of up to 2048 voxels."""
+over those values; ``tests/test_edt_field.py`` checks it on lines of up to 4096
+voxels (distances up to 2048 voxels)."""
 
 _FLOAT64 = np.dtype(np.float64)
 
