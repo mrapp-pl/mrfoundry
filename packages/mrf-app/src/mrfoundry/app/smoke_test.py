@@ -1,8 +1,20 @@
 """Start-up smoke test of the app: ``mrf-app --smoke-test``.
 
-Builds the main window, renders one frame of the 3D view and exits. Used by the Windows
-installer build in CI to check that the bundled app starts (all modules, Qt plugins,
-translations and VTK libraries are in the bundle) and how long that takes.
+Builds the main window, renders one frame of the 3D view, then runs the M0 analysis path
+headless and exits. Used by the Windows installer build in CI to check that the bundled app
+starts (all modules, Qt plugins, translations and VTK libraries are in the bundle), that
+its computation stack works there, and how long that takes.
+
+* Analysis: the voxel grid of the demo solid is generated (``mrfoundry.mesh``) and its
+  distance field computed (``mrfoundry.analysis``), as the window's analysis does, but
+  without rendering. The log gives the grid shape, the largest distance and the time.
+* STEP: when ``mrfoundry.cad`` (OCP) can be loaded, a small solid is written to a STEP
+  file in a temporary directory and read back twice, once directly and once through the
+  installed surface mesh readers (the ``mrf-cad`` entry point). ``mrfoundry.cad`` is
+  loaded with :func:`importlib.import_module`, as the reader plugin is, because the import
+  contracts allow no static import of OCP outside ``mrfoundry.cad``. Without it the log
+  says ``STEP SKIPPED`` and the test still passes; the CI job of the bundle requires the
+  STEP line in the log.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
@@ -20,6 +32,7 @@ Exit codes: 0 success, 1 failure.
 """
 
 import faulthandler
+import importlib
 import platform
 import sys
 import tempfile
@@ -44,6 +57,9 @@ _WINDOWLESS_QT_PLATFORMS = ("offscreen", "minimal")
 
 _RENDER_WAIT_MS = 50
 """Event processing time after showing the window, before rendering (software value)."""
+
+_STEP_VOLUME_REL_TOL = 1e-6
+"""Accepted relative volume change of the STEP round trip (numerical tolerance)."""
 
 
 class _Log:
@@ -76,6 +92,8 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         log(f"start: Python {platform.python_version()}, {platform.platform()}")
         log(f"frozen bundle: {bool(getattr(sys, 'frozen', False))}")
         _check_app(qt_argv, log)
+        _check_analysis(log)
+        _check_step(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
         return 1
@@ -143,3 +161,58 @@ def _opengl_details(capabilities: str) -> list[str]:
     """Return the vendor, renderer and version lines of a VTK capabilities report."""
     keys = ("OpenGL vendor", "OpenGL renderer", "OpenGL version")
     return [line.strip() for line in capabilities.splitlines() if line.strip().startswith(keys)]
+
+
+def _check_analysis(log: _Log) -> None:
+    """Generate the voxel grid of the demo solid and its distance field; raise on failure."""
+    from mrfoundry.app.field_analysis import run_field_analysis, surface_mesh_from_polydata
+    from mrfoundry.app.main_window import demo_solid
+    from mrfoundry.core.units import m_to_mm
+
+    result = run_field_analysis(surface_mesh_from_polydata(demo_solid()))
+    grid = result.generated.grid
+    max_distance_m = result.field.max_m
+    if grid.inside_count == 0 or not max_distance_m > 0.0:
+        raise RuntimeError("the analysis of the demo solid produced an empty distance field")
+    shape = " x ".join(str(n) for n in grid.shape)
+    spacing = " x ".join(f"{m_to_mm(s_m):.3f}" for s_m in grid.spacing_m)
+    log(
+        f"analysis: grid {shape} cells ({grid.inside_count} inside), spacing {spacing} mm, "
+        f"max distance {m_to_mm(max_distance_m):.3f} mm, {result.elapsed_s:.3f} s, "
+        f"{len(result.generated.warnings)} warning(s)"
+    )
+
+
+def _check_step(log: _Log) -> None:
+    """Write a STEP solid with ``mrfoundry.cad`` and read it back; raise on failure."""
+    start_s = time.perf_counter()  # includes loading OCP
+    try:
+        # Loaded at run time, like the STEP reader plugin: the import contracts keep OCP out
+        # of the static imports of every package but mrfoundry.cad.
+        cad = importlib.import_module("mrfoundry.cad")
+    except ImportError as error:
+        log(f"STEP SKIPPED: mrfoundry.cad cannot be imported ({error})")
+        return
+    from mrfoundry.geometry.model_readers import installed_reader_registry
+
+    solid = cad.make_box_with_cylinder()
+    with tempfile.TemporaryDirectory() as step_dir:
+        path = Path(step_dir) / "smoke-test.step"
+        cad.write_step(solid, path)
+        size_bytes = path.stat().st_size
+        shape = cad.read_step(path)
+        if not cad.is_valid(shape):
+            raise RuntimeError("the STEP solid read back is not valid")
+        written_m3, read_m3 = cad.volume_m3(solid), cad.volume_m3(shape)
+        volume_change = abs(read_m3 - written_m3) / written_m3
+        if volume_change > _STEP_VOLUME_REL_TOL:
+            raise RuntimeError(f"the STEP round trip changed the volume by {volume_change:.2e}")
+        imported = installed_reader_registry().read(path)
+    triangles = len(imported.mesh.faces)
+    if triangles == 0:
+        raise RuntimeError("the STEP reader plugin returned an empty surface mesh")
+    log(
+        f"STEP round trip: {size_bytes} bytes, relative volume change {volume_change:.1e}, "
+        f"reader {imported.reader!r} ({imported.source_unit}): {triangles} triangles, "
+        f"{time.perf_counter() - start_s:.3f} s"
+    )

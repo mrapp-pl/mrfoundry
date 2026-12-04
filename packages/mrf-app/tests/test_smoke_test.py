@@ -67,6 +67,8 @@ def test_smoke_test_passes(tmp_path: Path) -> None:
     assert code == 0, log
     assert "PASSED" in log
     assert "language 'pl' loaded" in log
+    assert "analysis: grid" in log
+    assert "STEP round trip" in log
 
 
 @pytest.mark.gui

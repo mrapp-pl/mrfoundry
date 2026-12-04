@@ -38,18 +38,31 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   (`tools/check_translations.py`), so the bundle never needs a translation build step.
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
 - The `mrf-app` package metadata (the About dialog shows its version).
+- OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
+  The OCP wheel has one extension module and the OpenCASCADE libraries in
+  `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
+  name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
+- The `mrf-cad` package metadata: `mrfoundry.geometry` finds the STEP reader through its
+  entry point (`mrfoundry.geometry.readers`). The spec lists `mrfoundry.cad.step_reader` as
+  a hidden import, because nothing imports it statically.
+- SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
-stay out: pyvista loads its mypy plugin when it finds mypy), SciPy, Tk, other Qt bindings and
-VTK-m (Viskores) accelerated filters (about 90 MB). OCP (OpenCASCADE) is not bundled yet,
-because the app does not import `mrfoundry.cad`; add it, and its data files, when the app
-starts reading STEP files.
+stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
+VTK-m (Viskores) accelerated filters (about 90 MB).
 
 ## Smoke test
 
 `mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
 of the 3D view, switches the UI to Polish (this checks that the `.qm` files are in the bundle),
-writes a timestamped log and exits with 0 on success or 1 on failure. A watchdog ends a run
+then runs the M0 path without rendering: it generates the voxel grid of the demo solid and
+its distance field (`mrfoundry.mesh`, `mrfoundry.analysis`) and logs the grid shape, the
+largest distance and the time; and it writes a small STEP solid with `mrfoundry.cad` to a
+temporary directory and reads it back, directly and through the STEP reader entry point
+(this checks that OCP works in the bundle). It writes a timestamped log and exits with 0 on
+success or 1 on failure. When `mrfoundry.cad` cannot be imported the log says
+`STEP SKIPPED`; the CI job fails then, because it requires the analysis and the STEP round
+trip lines in the log of every bundled run. A watchdog ends a run
 that hangs (for example in a graphics driver) after 120 s. The GUI executable has no console,
 so the log goes to the file.
 

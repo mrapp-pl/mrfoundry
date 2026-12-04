@@ -1,0 +1,70 @@
+name: Nightly
+
+# Slow tests and the mesh convergence study of the T0 solids, once a day and on demand.
+# The convergence report (Markdown) is appended to the job summary; its JSON provenance is
+# kept as an artifact.
+
+on:
+  schedule:
+    - cron: "37 2 * * *"  # 02:37 UTC daily, an off-peak minute
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  slow:
+    name: slow tests + convergence (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
+            libdbus-1-3 libfontconfig1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+            libxcb-xinerama0 libxcb-xkb1
+          echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install the workspace
+        run: uv sync --all-packages --locked
+
+      - name: pytest (slow)
+        run: uv run pytest -m slow
+
+      - name: Convergence report of the T0 solids
+        run: |
+          set -o pipefail
+          {
+            echo "## Convergence report (T0 solids)"
+            echo
+            echo "Commit ${GITHUB_SHA}, \`tools/convergence_report.py --t0 --check\`."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run python tools/convergence_report.py --t0 --check \
+            --out "$RUNNER_TEMP/convergence-t0.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the convergence provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: convergence-t0
+          path: ${{ runner.temp }}/convergence-t0.json
+          if-no-files-found: ignore
+          retention-days: 30

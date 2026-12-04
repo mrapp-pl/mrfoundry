@@ -61,7 +61,16 @@ jobs:
           Write-Host "$Name smoke test: exit code $($p.ExitCode), $seconds s"
           "SMOKE_${Name}_S=$seconds" >> $env:GITHUB_ENV
           "SMOKE_${Name}_EXIT=$($p.ExitCode)" >> $env:GITHUB_ENV
-          exit $p.ExitCode
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          # The bundle must run the M0 path: analysis of the demo solid and a STEP round trip
+          # with OCP (the smoke test skips STEP only when mrfoundry.cad cannot be imported).
+          $analysis = Select-String -Path $Log -Pattern 'analysis: grid .*max distance [0-9.]+ mm, ([0-9.]+) s'
+          if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
+          $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
+          if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
+          "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
+          exit 0
           '@ | Set-Content "$env:RUNNER_TEMP\smoke.ps1"
 
       - name: Smoke test of the bundle (runner OpenGL, no GPU driver)
@@ -174,6 +183,8 @@ jobs:
           function Show($value) { if ($value) { $value } else { "n/a" } }
           $gl = Select-String -Path "$env:RUNNER_TEMP\smoke-*.log" -Pattern "OpenGL:|SKIPPED|first frame|renderer string|FAILED|fatal" -ErrorAction SilentlyContinue |
             ForEach-Object { "    $($_.Filename): $($_.Line)" }
+          $m0 = Select-String -Path "$env:RUNNER_TEMP\smoke-runner-gl.log" -Pattern "analysis:|STEP" -ErrorAction SilentlyContinue |
+            ForEach-Object { "    $($_.Line)" }
           @"
           ## Windows build
 
@@ -186,12 +197,20 @@ jobs:
           | Smoke test, QT_OPENGL=software | $(Show $env:SMOKE_QT_SOFTWARE_S) s (exit $(Show $env:SMOKE_QT_SOFTWARE_EXIT)) |
           | Smoke test, Mesa llvmpipe | $(Show $env:SMOKE_MESA_S) s (exit $(Show $env:SMOKE_MESA_EXIT)), $(Show $env:MESA_ARCHIVE) |
           | Smoke test, installed app | $(Show $env:SMOKE_INSTALLED_S) s (exit $(Show $env:SMOKE_INSTALLED_EXIT)) |
+          | Analysis of the demo solid (grid + distance field), first start | $(Show $env:SMOKE_RUNNER_GL_ANALYSIS_S) s |
+          | Analysis of the demo solid, installed app | $(Show $env:SMOKE_INSTALLED_ANALYSIS_S) s |
+          | STEP write + read back (OCP), first start | $(Show $env:SMOKE_RUNNER_GL_STEP_S) s |
           | PyInstaller build | $(Show $env:PYI_BUILD_S) s |
           | Inno Setup build | $(Show $env:ISCC_BUILD_S) s |
           | Silent install | $(Show $env:INSTALL_S) s |
 
           Smoke test times are wall-clock, from process start to exit (window built, one frame
-          rendered or the render skipped, language switched, window closed).
+          rendered or the render skipped, language switched, window closed, demo solid analyzed,
+          STEP solid written and read back). The analysis and STEP times are from the log.
+
+          M0 lines of the first smoke test log:
+
+          $($m0 -join "`n")
 
           OpenGL lines of the smoke test logs:
 
