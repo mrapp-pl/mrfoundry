@@ -23,6 +23,7 @@ __all__ = [
     "LENGTH_UNIT_SCALES_TO_M",
     "SI_UNIT_SYMBOLS",
     "LengthUnit",
+    "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
     "g_per_cm3_to_kg_per_m3",
@@ -33,6 +34,7 @@ __all__ = [
     "kg_per_m3_to_g_per_cm3",
     "length_unit_scale_to_m",
     "m2_to_mm2",
+    "m3_to_cm3",
     "m3_to_mm3",
     "m_to_cm",
     "m_to_in",
@@ -114,6 +116,16 @@ def mm3_to_m3(volume_mm3: float) -> float:
 def m3_to_mm3(volume_m3: float) -> float:
     """Convert a volume from cubic meters to cubic millimeters."""
     return volume_m3 * _MM_PER_M**3
+
+
+def cm3_to_m3(volume_cm3: float) -> float:
+    """Convert a volume from cubic centimeters to cubic meters."""
+    return volume_cm3 * _M_PER_CM**3
+
+
+def m3_to_cm3(volume_m3: float) -> float:
+    """Convert a volume from cubic meters to cubic centimeters."""
+    return volume_m3 * _CM_PER_M**3
 
 
 # ---------------------------------------------------------------------------

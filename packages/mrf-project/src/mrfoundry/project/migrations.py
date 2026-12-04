@@ -5,8 +5,9 @@ version. Migrations are registered in a :class:`MigrationRegistry`, keyed by the
 version they start from, and :meth:`MigrationRegistry.migrate` chains them until
 the documents reach the target version.
 
-Version 1 is the first released schema, so :data:`DEFAULT_MIGRATIONS` is empty.
-Add a migration here whenever ``CURRENT_SCHEMA_VERSION`` is raised.
+Version 1 is the first released schema. Version 2 adds the ``analyses`` list to
+``project.json`` (:func:`migrate_v1_to_v2`). Add a migration here whenever
+``CURRENT_SCHEMA_VERSION`` is raised.
 """
 
 from collections.abc import Callable
@@ -85,3 +86,14 @@ class MigrationRegistry:
 
 DEFAULT_MIGRATIONS = MigrationRegistry()
 """Migrations applied by :func:`mrfoundry.project.load_project` by default."""
+
+
+@DEFAULT_MIGRATIONS.register(1)
+def migrate_v1_to_v2(documents: RawDocuments) -> RawDocuments:
+    """Schema 1 -> 2: add the empty ``analyses`` list to ``project.json``.
+
+    A version-1 project has no stored analyses, so nothing else changes.
+    """
+    project = dict(documents.project)
+    project.setdefault("analyses", [])
+    return RawDocuments(project=project, provenance=documents.provenance)

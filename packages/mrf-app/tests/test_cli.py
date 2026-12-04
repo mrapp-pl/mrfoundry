@@ -42,6 +42,19 @@ def _size_line(stdout: str) -> list[float]:
     return [float(value) for value in line.removeprefix("size: ").removesuffix(" m").split(" x ")]
 
 
+def test_cli_builds_the_registry_of_the_composition_root() -> None:
+    from mrfoundry.app.cli import build_registry
+    from mrfoundry.cad import StepReader
+    from mrfoundry.geometry.model_readers import StlReader
+
+    registry = build_registry()
+    assert registry.suffixes == frozenset({".stl", ".step", ".stp"})
+    assert isinstance(registry.reader_for("a.stl"), StlReader)
+    assert isinstance(registry.reader_for("a.STP"), StepReader)
+    # ADR 0008: no reader is discovered through package entry points.
+    assert not metadata.entry_points(group="mrfoundry.geometry.readers")
+
+
 def test_console_script_is_declared() -> None:
     scripts = metadata.entry_points(group="console_scripts")
     assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli:main" for ep in scripts)
@@ -134,3 +147,99 @@ def test_info_on_a_damaged_project_fails_cleanly(tmp_path: Path) -> None:
     result = _mrf("info", damaged)
     assert result.returncode == 1
     assert result.stderr.startswith("error:")
+
+
+def _line(stdout: str, prefix: str) -> str:
+    return next(line for line in stdout.splitlines() if line.startswith(prefix))
+
+
+def _analyze_then_info(project: Path) -> tuple[str, str]:
+    analyzed = _mrf("analyze", project)
+    assert analyzed.returncode == 0, analyzed.stderr
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    return analyzed.stdout, info.stdout
+
+
+def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    summary, info = _analyze_then_info(project)
+
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v1"
+    assert _line(summary, "grid: ").endswith(" voxels")
+    assert _line(summary, "spacing: ").endswith(" mm")
+    assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
+    assert _line(summary, "warnings: ") == "warnings: 0"
+    assert _line(summary, "results file: ") == "results file: results/distance_field_001.npz"
+    assert "distance_field" in _line(summary, "timings: ")
+    max_distance_mm = float(_line(summary, "max distance: ").split()[2])
+    # Largest inscribed sphere of the 40 mm thick block: radius 20 mm, within one voxel.
+    spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
+    assert abs(max_distance_mm - 20.0) <= spacing_mm
+    assert "analyses: 1" in info
+    assert "  results file: results/distance_field_001.npz" in info
+    record = load_project(project).project.analyses[0]
+    assert record.input_model.path == "input/block.stl"
+    assert record.results_file == "results/distance_field_001.npz"
+
+
+def test_import_analyze_info_on_step(tmp_path: Path) -> None:
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    project = tmp_path / "casting.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    summary, info = _analyze_then_info(project)
+
+    assert "analysis: mrfoundry.analysis.distance_field v1" in summary
+    assert "analyses: 1" in info
+    loaded = load_project(project)
+    record = loaded.project.analyses[0]
+    assert record.input_model.path == "input/casting.step"
+    assert record.input_model.source_unit == "mm"
+    assert record.results_file in loaded.files
+
+
+def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "results file: none" in analyzed.stdout
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 1"
+    assert "warning: only" in analyzed.stderr
+    second = _mrf("analyze", project, "--spacing-mm", "8")
+    assert second.returncode == 0, second.stderr
+    info = _mrf("info", project)
+    assert "analyses: 2" in info.stdout
+    analyses = load_project(project).project.analyses
+    assert [a.results_file for a in analyses] == [None, "results/distance_field_001.npz"]
+
+
+def test_analyze_errors(tmp_path: Path) -> None:
+    missing = _mrf("analyze", tmp_path / "missing.mrcast")
+    assert missing.returncode == 1
+    assert missing.stderr.startswith("error: project file not found")
+
+    damaged = tmp_path / "damaged.mrcast"
+    damaged.write_bytes(b"not a zip")
+    assert _mrf("analyze", damaged).returncode == 1
+
+    model = _block_stl(tmp_path / "open.stl", 1000.0, drop_face=True)
+    project = tmp_path / "open.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+    open_surface = _mrf("analyze", project)
+    assert open_surface.returncode == 1
+    assert open_surface.stderr.splitlines()[-1].startswith("error:")
+    assert load_project(project).project.analyses == []
+
+    for bad in ("0", "-1", "nan", "abc"):
+        result = _mrf("analyze", project, "--spacing-mm", bad)
+        assert result.returncode == 2, bad
+        assert "--spacing-mm" in result.stderr

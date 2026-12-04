@@ -53,7 +53,7 @@ def test_mesh_file_report_uses_the_enclosed_volume(
 
     path = tmp_path / "part.stl"
     # A 40 mm cube written in millimeters.
-    t0.cube(40.0).mesh.export(path)
+    t0.cube(40.0).mesh.to_trimesh().export(path)
     tool = _load_tool()
     assert tool.main([str(path), "--voxel-mm", "10"]) == 0
     text = capsys.readouterr().out

@@ -2,8 +2,8 @@
 
 This is the only mrFOUNDRY package that imports OCP. Shapes are in meters; STEP files
 are in millimeters and are converted in :mod:`mrfoundry.cad.step_io`.
-:mod:`mrfoundry.cad.step_reader` plugs STEP into the surface mesh reader registry of
-:mod:`mrfoundry.geometry.model_readers`.
+:class:`StepReader` reads STEP files into ``mrfoundry.geometry.SurfaceMesh``; the
+composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 """
 
 from mrfoundry.cad.solids import (

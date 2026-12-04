@@ -4,8 +4,8 @@ The analysis itself lives in the lower layers: ``mrfoundry.mesh`` generates the 
 (automatic spacing from the thinnest wall, ADR 0007) and ``mrfoundry.analysis`` computes the
 Euclidean distance transform (EDT) on it. This module only
 
-* converts the displayed surface (a PyVista mesh in meters) to the trimesh surface mesh that
-  ``mrfoundry.mesh`` takes,
+* converts between the analyzed :class:`~mrfoundry.geometry.SurfaceMesh` (meters) and the
+  PyVista mesh the 3D view draws,
 * runs both steps in a :class:`AnalysisWorker` thread so the window stays responsive, and
 * builds the PyVista slice that the window shows, converting meters to millimeters for
   display (rule 1: unit conversions happen only in the app and on import/export).
@@ -21,12 +21,12 @@ from enum import IntEnum
 
 import numpy as np
 import pyvista as pv
-import trimesh
 from numpy.typing import NDArray
 from PySide6.QtCore import QThread, Signal
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.core.units import m_to_mm
+from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
 
 __all__ = [
@@ -36,6 +36,7 @@ __all__ = [
     "AnalysisWorker",
     "FieldAnalysisResult",
     "distance_slice",
+    "polydata_from_surface_mesh",
     "run_field_analysis",
     "slice_position_m",
     "surface_mesh_from_polydata",
@@ -72,30 +73,36 @@ class FieldAnalysisResult:
     elapsed_s: float
 
 
-def surface_mesh_from_polydata(mesh: pv.DataSet) -> trimesh.Trimesh:
-    """Return the triangulated boundary of a displayed mesh as a trimesh surface mesh.
+def surface_mesh_from_polydata(mesh: pv.DataSet) -> SurfaceMesh:
+    """Return the triangulated boundary of a PyVista mesh built in code (the demo solid).
 
-    Coincident points are merged so that a closed surface is watertight, as the voxel
-    grid generator requires. Coordinates are taken as they are (meters).
+    Casting model files never come through here: they are imported by
+    ``mrfoundry.workflow.import_casting_model`` (ADR 0008). Coincident points are merged so
+    that a closed surface is watertight, as the voxel grid generator requires. Coordinates
+    are taken as they are (meters).
     """
     surface = (
         mesh if isinstance(mesh, pv.PolyData) else mesh.extract_surface(algorithm="dataset_surface")
     )
     surface = surface.triangulate().clean()
     faces = np.asarray(surface.faces).reshape(-1, 4)[:, 1:]
-    return trimesh.Trimesh(
-        vertices=np.asarray(surface.points, dtype=np.float64), faces=faces, process=True
-    )
+    return SurfaceMesh.from_arrays(np.asarray(surface.points, dtype=np.float64), faces)
+
+
+def polydata_from_surface_mesh(mesh: SurfaceMesh) -> pv.PolyData:
+    """Return a PyVista mesh of ``mesh`` for the 3D view, in meters."""
+    faces = np.hstack([np.full((len(mesh.faces), 1), 3, dtype=np.int64), mesh.faces]).ravel()
+    return pv.PolyData(np.array(mesh.vertices_m), faces)
 
 
 def run_field_analysis(
-    surface_mesh: trimesh.Trimesh,
+    surface_mesh: SurfaceMesh,
     report_stage: Callable[[AnalysisStage], None] | None = None,
 ) -> FieldAnalysisResult:
     """Generate a voxel grid with automatic spacing and compute its distance field.
 
     Args:
-        surface_mesh: Watertight surface mesh in meters.
+        surface_mesh: Watertight surface mesh in meters, as kept by the main window.
         report_stage: Optional callable taking an :class:`AnalysisStage`, called before
             each stage.
 
@@ -128,7 +135,7 @@ class AnalysisWorker(QThread):
     failed = Signal(str)
     """The analysis failed; the argument is the (English) technical reason."""
 
-    def __init__(self, surface_mesh: trimesh.Trimesh) -> None:
+    def __init__(self, surface_mesh: SurfaceMesh) -> None:
         super().__init__()
         self._surface_mesh = surface_mesh
 

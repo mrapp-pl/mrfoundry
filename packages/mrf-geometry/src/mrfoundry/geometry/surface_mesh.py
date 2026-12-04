@@ -4,16 +4,17 @@ A *surface mesh* is the triangulated boundary of a solid, as read from an STL fi
 tessellated from a STEP solid. It is not a computational mesh: voxel grids and other
 computational meshes are built from it elsewhere.
 
-This module also holds the checks run on every imported surface mesh: plausibility of the
+:class:`SurfaceMesh` is the only surface-mesh type of mrFOUNDRY (ADR 0008): T0 reference
+solids, imported STL and STEP models and the meshes handed to ``mrfoundry.mesh`` all use it.
+
+This module also holds the one check run on every imported surface mesh: plausibility of the
 overall size (a common sign of a wrong length unit) and watertightness.
 """
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
-from pathlib import Path
 from typing import Final
 
 import numpy as np
@@ -21,15 +22,14 @@ import trimesh
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import ValidityRange
+from mrfoundry.project import ProvenanceStep
 
 __all__ = [
-    "MESH_SUFFIXES",
     "PLAUSIBLE_DIAGONAL_RANGE_M",
     "ImportWarning",
     "ImportWarningCode",
     "SurfaceMesh",
     "check_surface_mesh",
-    "load_mesh",
 ]
 
 PLAUSIBLE_DIAGONAL_RANGE_M: Final = ValidityRange(min=1e-3, max=10.0, unit="m")
@@ -76,6 +76,10 @@ class SurfaceMesh:
         vertices_m: Vertex coordinates, shape ``(n, 3)``, read-only.
         faces: Vertex indices of the triangles, shape ``(m, 3)``, read-only. A triangle is
             oriented counterclockwise when seen from outside the solid.
+        source_unit: Length unit the source file was drawn in (e.g. ``"mm"``), or ``None``
+            for a surface built in code, such as a T0 reference solid.
+        provenance: The import step that produced the surface (file, reader, unit, hash),
+            or ``None`` for a surface built in code.
 
     Use :meth:`from_arrays` to build one; it validates the arrays and can merge duplicate
     vertices (STL files and per-face tessellations repeat the vertices of shared edges).
@@ -83,6 +87,8 @@ class SurfaceMesh:
 
     vertices_m: NDArray[np.float64]
     faces: NDArray[np.int64]
+    source_unit: str | None = None
+    provenance: ProvenanceStep | None = None
 
     def __post_init__(self) -> None:
         _validate_arrays(self.vertices_m, self.faces)
@@ -93,7 +99,12 @@ class SurfaceMesh:
 
     @classmethod
     def from_arrays(
-        cls, vertices_m: ArrayLike, faces: ArrayLike, *, merge_vertices: bool = True
+        cls,
+        vertices_m: ArrayLike,
+        faces: ArrayLike,
+        *,
+        merge_vertices: bool = True,
+        source_unit: str | None = None,
     ) -> SurfaceMesh:
         """Build a surface mesh from coordinates in meters and triangle indices.
 
@@ -102,6 +113,7 @@ class SurfaceMesh:
             faces: Triangle vertex indices, shape ``(m, 3)``.
             merge_vertices: Merge vertices with equal coordinates, so that triangles that
                 share an edge also share its vertices. Needed for the watertightness check.
+            source_unit: Length unit the source file was drawn in, if any.
 
         Raises:
             ValueError: The arrays have the wrong shape, contain non-finite coordinates or
@@ -115,13 +127,26 @@ class SurfaceMesh:
             merged.merge_vertices()
             vertices = np.array(merged.vertices, dtype=np.float64, copy=True)
             triangles = np.array(merged.faces, dtype=np.int64, copy=True)
-        return cls(vertices, triangles)
+        return cls(vertices, triangles, source_unit=source_unit)
+
+    def with_import(self, source_unit: str, provenance: ProvenanceStep) -> SurfaceMesh:
+        """Return this surface with the source unit and provenance of its import.
+
+        The coordinate arrays are shared, not copied (they are read-only).
+        """
+        return replace(self, source_unit=source_unit, provenance=provenance)
 
     def to_trimesh(self) -> trimesh.Trimesh:
         """Return a trimesh copy of this surface (in meters)."""
         return trimesh.Trimesh(
             vertices=np.array(self.vertices_m), faces=np.array(self.faces), process=False
         )
+
+    @property
+    def triangles_m(self) -> NDArray[np.float64]:
+        """Corner coordinates of every triangle, shape ``(m, 3, 3)``."""
+        triangles: NDArray[np.float64] = self.vertices_m[self.faces]
+        return triangles
 
     @property
     def bounds_m(self) -> NDArray[np.float64]:
@@ -230,43 +255,3 @@ def _count_open_edges(faces: NDArray[np.int64]) -> int:
     edges = np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
     _, counts = np.unique(edges, axis=0, return_counts=True)
     return int(np.count_nonzero(counts != 2))
-
-
-MESH_SUFFIXES = frozenset({".stl", ".obj", ".ply", ".off"})
-"""File suffixes that :func:`load_mesh` reads through trimesh."""
-
-
-def load_mesh(path: str | Path, *, unit_m: float) -> trimesh.Trimesh:
-    """Load a surface mesh file and convert its coordinates to meters.
-
-    Mesh files carry no reliable length unit, so the caller states it explicitly, for
-    example ``unit_m=1e-3`` for a file in millimeters.
-
-    Args:
-        path: Path to an STL, OBJ, PLY or OFF file.
-        unit_m: Length of one file unit in meters.
-
-    Returns:
-        The surface mesh, scaled to meters.
-
-    Raises:
-        ValueError: For an unsupported suffix (STEP goes through ``mrf-cad``), an invalid
-            unit or a file without triangles.
-    """
-    path = Path(path)
-    suffix = path.suffix.lower()
-    if suffix not in MESH_SUFFIXES:
-        raise ValueError(
-            f"unsupported mesh format {suffix!r}; supported: {sorted(MESH_SUFFIXES)}. "
-            "STEP and other CAD formats are loaded by mrf-cad."
-        )
-    if not (math.isfinite(unit_m) and unit_m > 0.0):
-        raise ValueError(f"unit_m must be positive and finite, got {unit_m!r}")
-    loaded = trimesh.load(path, force="mesh")
-    if not isinstance(loaded, trimesh.Trimesh) or len(loaded.faces) == 0:
-        raise ValueError(f"{path} contains no triangle mesh")
-    return trimesh.Trimesh(
-        vertices=np.asarray(loaded.vertices, dtype=np.float64) * unit_m,
-        faces=np.asarray(loaded.faces),
-        process=False,
-    )

@@ -24,7 +24,7 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Wr
 from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
+from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
 
 __all__ = [
     "StepError",
@@ -44,8 +44,9 @@ _OCCT_SCHEMA: dict[str, str] = {
     "AP242": "AP242DIS",
 }
 
-# OCCT expresses the length unit of a shape as the size of that unit in millimeters.
-_MM_PER_M = 1000.0
+# OCCT expresses the length unit of a shape as the size of that unit in millimeters; the
+# shapes inside mrFOUNDRY are in meters, so their unit is one meter in millimeters.
+_SHAPE_UNIT_MM = m_to_mm(1.0)
 _FILE_LENGTH_UNIT = "MM"
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
@@ -105,7 +106,7 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
         raise StepError(f"cannot parse STEP file: {file_path}")
     unit = _declared_length_unit(reader)
     # Must be set after ReadFile: the reader then scales the file units to meters.
-    reader.SetSystemLengthUnit(_MM_PER_M)
+    reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
     if reader.TransferRoots() == 0 or reader.NbShapes() == 0:
         raise StepError(f"STEP file contains no transferable shape: {file_path}")
     shape = reader.OneShape()
@@ -132,8 +133,8 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         if status == 0 and context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
             factors_mm.append(factor_mm)
     if not factors_mm:
-        return StepLengthUnit(name="mm", scale_to_m=1.0 / _MM_PER_M, declared=False)
-    scale_to_m = factors_mm[0] / _MM_PER_M
+        return StepLengthUnit(name="mm", scale_to_m=mm_to_m(1.0), declared=False)
+    scale_to_m = mm_to_m(factors_mm[0])
     consistent = all(
         math.isclose(factor, factors_mm[0], rel_tol=_UNIT_MATCH_RTOL) for factor in factors_mm
     )
@@ -192,7 +193,7 @@ def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP21
         Interface_Static.SetCVal_s("write.step.schema", _OCCT_SCHEMA[schema])
         Interface_Static.SetCVal_s("write.step.unit", _FILE_LENGTH_UNIT)
         # The shape is in meters; the writer converts it to the file unit.
-        writer.Model().SetLocalLengthUnit(_MM_PER_M)
+        writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
         if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
             raise StepError(f"cannot translate shape to STEP {schema}")
         if writer.Write(str(file_path)) != IFSelect_RetDone:

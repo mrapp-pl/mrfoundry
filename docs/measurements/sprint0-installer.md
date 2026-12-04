@@ -89,7 +89,9 @@ The analysis gives the same result in every run: grid 17 x 12 x 13 cells (852 in
 spacing 8.000 x 8.000 x 8.182 mm, max distance 24.545 mm, no warnings. The STEP round trip
 writes a 19321-byte STEP file, reads it back with a relative volume change of 3.9e-15 and,
 through the `mrf-cad` STEP reader entry point, gets a 156-triangle surface mesh. The STEP time
-includes loading the OpenCASCADE libraries on first use.
+includes loading the OpenCASCADE libraries on first use. (These runs predate ADR 0008: the
+smoke test now reads the file back through `mrfoundry.workflow.import_casting_model`, and the
+entry point is gone.)
 
 Other times in the job with OCP: PyInstaller build 155.7 s, Inno Setup build 138.7 s, silent
 install 20.1 s (with SciPy: 150.7 s, 108.5 s and 15.6 s; first run: 104.9 s, 80.4 s and

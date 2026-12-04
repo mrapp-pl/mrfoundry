@@ -5,11 +5,13 @@ Lets people and agents without a desktop see the app. Not run in CI.
 Usage (from the repository root)::
 
     uv run python tools/screenshot_app.py OUTPUT.png [--language en|pl] [--wait-ms 2000] \\
-        [--analyze]
+        [--model PATH [--unit mm|cm|m|in]] [--analyze]
 
-With ``--analyze`` the distance-field analysis of the demo solid runs first and the
-screenshot shows its slice, legend and side panel; ``--wait-ms`` then counts from the end
-of the analysis.
+With ``--model`` the app opens a local STL or STEP file first, through the same workflow
+import as File > Open model (ADR 0008); ``--unit`` is the length unit of an STL file
+(default ``mm``). With ``--analyze`` the distance-field analysis of the shown model (the
+demo solid without ``--model``) runs first and the screenshot shows its slice, legend and
+side panel; ``--wait-ms`` then counts from the end of the analysis.
 
 On Linux without a display the script restarts itself under ``xvfb-run`` (install the
 ``xvfb`` package). The language is applied for this run only; the user's stored
@@ -25,6 +27,7 @@ import tempfile
 from pathlib import Path
 
 from mrfoundry.app.languages import SOURCE_LANGUAGE, SUPPORTED_LANGUAGES
+from mrfoundry.core.units import LENGTH_UNITS
 
 _IN_XVFB_ENV = "MRF_SCREENSHOT_IN_XVFB"
 _XVFB_SCREEN = "1280x1024x24"
@@ -41,6 +44,13 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--wait-ms", type=int, default=2000, help="time to wait for rendering (default: 2000)"
+    )
+    parser.add_argument("--model", type=Path, help="local STL or STEP file to open first")
+    parser.add_argument(
+        "--unit",
+        default="mm",
+        choices=LENGTH_UNITS,
+        help="length unit of an STL file given with --model (default: mm)",
     )
     parser.add_argument(
         "--analyze",
@@ -83,6 +93,12 @@ def _take_screenshot(args: argparse.Namespace) -> int:
         window = create_main_window(app, settings, language=args.language)
         window.show()
         result: list[int] = []
+        # STEP files declare their own unit; --unit applies to STL only.
+        unit = None if args.model is not None and args.model.suffix.lower() != ".stl" else args.unit
+        if args.model is not None and not window.load_model(args.model, unit):
+            print(f"error: cannot open {args.model}", file=sys.stderr)
+            window.close()
+            return 1
 
         def grab() -> None:
             if window.plotter is not None:

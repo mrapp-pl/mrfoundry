@@ -1,6 +1,10 @@
-"""Main window: menu, tool bar, 3D view, distance-field panel and status bar."""
+"""Main window: menu, tool bar, 3D view, model and distance-field panels and status bar.
 
-import warnings
+Casting models (STL, STEP) are opened through ``mrfoundry.workflow.import_casting_model``
+with the reader registry of :mod:`mrfoundry.app.model_readers` (ADR 0008); the window keeps
+the imported :class:`~mrfoundry.geometry.SurfaceMesh` and analyzes it.
+"""
+
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
@@ -26,6 +30,7 @@ from mrfoundry.app.field_analysis import (
     AnalysisWorker,
     FieldAnalysisResult,
     distance_slice,
+    polydata_from_surface_mesh,
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_mm
@@ -35,16 +40,21 @@ from mrfoundry.app.languages import (
     LanguageSwitcher,
     save_language,
 )
+from mrfoundry.app.model_panel import ModelPanel
+from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
-from mrfoundry.core.units import cm_to_m, m_to_mm, mm_to_m
+from mrfoundry.core.units import m_to_mm
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.workflow import ImportResult, import_casting_model
 
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
-STL_UNITS_M: tuple[float, ...] = (mm_to_m(1.0), cm_to_m(1.0), 1.0)
-"""Length units offered for STL files (mm, cm, m) as meters per file unit, in the order of
-:meth:`MainWindow.stl_unit_names`. STL files carry no reliable unit, so the user states it
-when opening one."""
+STL_UNITS: tuple[str, ...] = ("mm", "cm", "m")
+"""Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
+STL files carry no unit, so the user states it when opening one; the first, millimeters,
+is preselected."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -89,21 +99,6 @@ def demo_solid() -> pv.PolyData:
     return merged
 
 
-def _read_mesh(path: Path) -> pv.DataSet | None:
-    """Return the mesh stored at ``path``, or ``None`` when it cannot be read or is empty."""
-    try:
-        with warnings.catch_warnings():
-            # VTK reader failures arrive as warnings plus an empty mesh; the empty-mesh
-            # check below turns them into an error the user sees.
-            warnings.simplefilter("ignore")
-            mesh = pv.read(path)
-    except (OSError, ValueError, RuntimeError):
-        return None
-    if not isinstance(mesh, pv.DataSet) or mesh.n_cells == 0:
-        return None
-    return mesh
-
-
 class MainWindow(QMainWindow):
     """The application's main window.
 
@@ -128,14 +123,18 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self._switcher = switcher
         self._settings = settings
-        self._loaded_path: Path | None = None
-        self._model_mesh: pv.DataSet | None = None
+        self._import_result: ImportResult | None = None
+        self._surface_mesh: SurfaceMesh | None = None
+        self._reader_registry: ReaderRegistry | None = None
         self._model_actor: pv.Actor | None = None
         self._slice_actor: pv.Actor | None = None
         self._field_result: FieldAnalysisResult | None = None
         self._worker: AnalysisWorker | None = None
         self._analysis_stage: AnalysisStage | None = None
 
+        self.model_panel = ModelPanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.model_panel)
+        self.model_panel.hide()
         self.field_panel = FieldPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.field_panel)
         self.field_panel.hide()
@@ -160,13 +159,13 @@ class MainWindow(QMainWindow):
             self.setCentralWidget(self.view_unavailable_label)
             # Without a 3D view there is no slice to choose: the panel shows numbers only.
             self.field_panel.set_slice_controls_visible(False)
-        self.show_mesh(demo_solid())
+        self.show_surface(surface_mesh_from_polydata(demo_solid()))
 
         menu_bar = self.menuBar()
         self.file_menu = menu_bar.addMenu("")
-        self.open_stl_action = QAction(self)
-        self.open_stl_action.triggered.connect(self.open_stl_dialog)
-        self.file_menu.addAction(self.open_stl_action)
+        self.open_model_action = QAction(self)
+        self.open_model_action.triggered.connect(self.open_model_dialog)
+        self.file_menu.addAction(self.open_model_action)
         self.file_menu.addSeparator()
         self.quit_action = QAction(self)
         self.quit_action.triggered.connect(self.close)
@@ -213,6 +212,7 @@ class MainWindow(QMainWindow):
         self.language_actions[language].setChecked(True)
         # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
         self.retranslate_ui()
+        self.model_panel.retranslate_ui()
         self.field_panel.retranslate_ui()
 
     def changeEvent(self, event: QEvent) -> None:
@@ -224,8 +224,8 @@ class MainWindow(QMainWindow):
         """Set every user-visible string in the current language."""
         self.setWindowTitle(APP_NAME)
         self.file_menu.setTitle(self.tr("&File"))
-        self.open_stl_action.setText(self.tr("&Open STL..."))
-        self.open_stl_action.setStatusTip(self.tr("Open a casting model in STL format"))
+        self.open_model_action.setText(self.tr("&Open model..."))
+        self.open_model_action.setStatusTip(self.tr("Open a casting model in STL or STEP format"))
         self.quit_action.setText(self.tr("&Quit"))
         self.analysis_menu.setTitle(self.tr("A&nalysis"))
         self.analyze_action.setText(self.tr("&Analyze"))
@@ -261,9 +261,14 @@ class MainWindow(QMainWindow):
             return self.tr(
                 "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
             ).format(spacing=format_mm(generated.grid.max_spacing_m), count=len(generated.warnings))
-        if self._loaded_path is None:
+        result = self._import_result
+        if result is None:
             return self.tr("Ready. Showing a demo solid.")
-        return self.tr("Casting model: {name}").format(name=self._loaded_path.name)
+        if result.warnings:
+            return self.tr(
+                "Casting model: {name}. Import warnings: {count}, see the Casting model panel."
+            ).format(name=result.source_path.name, count=len(result.warnings))
+        return self.tr("Casting model: {name}").format(name=result.source_path.name)
 
     def legend_title(self) -> str:
         """Return the title of the color legend; its unit is millimeters."""
@@ -294,23 +299,40 @@ class MainWindow(QMainWindow):
         """Show the About dialog."""
         QMessageBox.about(self, self.about_title(), self.about_text())
 
-    def open_stl_dialog(self) -> None:
-        """Ask for an STL file and its length unit, then show it in the 3D view."""
+    def open_model_dialog(self) -> None:
+        """Ask for a casting model file (and the unit of an STL file), then import it."""
         path, _selected_filter = QFileDialog.getOpenFileName(
-            self, self.tr("Open STL"), "", self.tr("STL files (*.stl *.STL)")
+            self, self.tr("Open model"), "", ";;".join(self.model_file_filters())
         )
         if not path:
             return
-        unit_m = self.ask_stl_unit(Path(path).name)
-        if unit_m is not None:
-            self.load_stl(Path(path), unit_m=unit_m)
+        model = Path(path)
+        try:
+            reader = self.reader_registry.reader_for(model)
+        except ModelImportError as error:
+            self._show_import_error(model, error)
+            return
+        unit = None
+        if not reader.declares_units:
+            unit = self.ask_stl_unit(model.name)
+            if unit is None:
+                return
+        self.load_model(model, unit)
+
+    def model_file_filters(self) -> list[str]:
+        """Return the file dialog filters: all casting models first, then each format."""
+        return [
+            self.tr("Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)"),
+            self.tr("STL files (*.stl *.STL)"),
+            self.tr("STEP files (*.step *.STEP *.stp *.STP)"),
+        ]
 
     def stl_unit_names(self) -> list[str]:
-        """Return the names of the units in :data:`STL_UNITS_M`, in the same order."""
+        """Return the names of the units in :data:`STL_UNITS`, in the same order."""
         return [self.tr("millimeters (mm)"), self.tr("centimeters (cm)"), self.tr("meters (m)")]
 
-    def ask_stl_unit(self, name: str) -> float | None:
-        """Ask for the length unit of an STL file; return meters per file unit or ``None``."""
+    def ask_stl_unit(self, name: str) -> str | None:
+        """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
         names = self.stl_unit_names()
         choice, accepted = QInputDialog.getItem(
             self,
@@ -322,52 +344,81 @@ class MainWindow(QMainWindow):
         )
         if not accepted or choice not in names:
             return None
-        return STL_UNITS_M[names.index(choice)]
+        return STL_UNITS[names.index(choice)]
 
-    # -- 3D view -----------------------------------------------------------------------
+    # -- model import ------------------------------------------------------------------
 
-    def load_stl(self, path: Path, *, unit_m: float) -> bool:
-        """Read the STL file at ``path``, convert it to meters and show it in the 3D view.
+    @property
+    def reader_registry(self) -> ReaderRegistry:
+        """The readers of the model import (STL and STEP), built on first use."""
+        if self._reader_registry is None:
+            self._reader_registry = build_reader_registry()
+        return self._reader_registry
 
-        Args:
-            path: The STL file.
-            unit_m: Length of one file unit in meters (STL files carry no reliable unit).
+    @property
+    def import_result(self) -> ImportResult | None:
+        """The last imported casting model, or ``None`` while the demo solid is shown."""
+        return self._import_result
 
-        When the file cannot be read or holds no triangles, a warning dialog tells the
-        user, the view keeps its current content and ``False`` is returned. Nothing is
-        loaded while an analysis is running.
+    @property
+    def surface_mesh(self) -> SurfaceMesh | None:
+        """The surface mesh that :meth:`start_analysis` analyzes."""
+        return self._surface_mesh
+
+    def load_model(self, path: Path, source_unit: str | None = None) -> bool:
+        """Import the casting model at ``path`` and show it.
+
+        The file goes through ``mrfoundry.workflow.import_casting_model``, the same import as
+        the ``mrf`` CLI: STL needs ``source_unit``, STEP declares its own unit. Import
+        warnings are listed in the Casting model panel and counted in the status bar.
+
+        When the file cannot be imported, a warning dialog tells the user, the view keeps
+        its current content and ``False`` is returned. Nothing is loaded while an analysis
+        is running.
         """
         if self.is_analysis_running:
             return False
-        mesh = _read_mesh(path)
-        if mesh is None:
-            QMessageBox.warning(
-                self,
-                self.tr("Cannot open STL"),
-                self.tr("The file {name} could not be read as an STL model.").format(
-                    name=path.name
-                ),
-            )
+        try:
+            result = import_casting_model(path, source_unit, registry=self.reader_registry)
+        except (OSError, ModelImportError) as error:
+            self._show_import_error(path, error)
             return False
-        self.show_mesh(mesh.scale(unit_m, inplace=False))
-        self._loaded_path = path
+        self.show_surface(result.mesh)
+        self._import_result = result
+        self.model_panel.set_result(result)
+        self.model_panel.show()
         self.statusBar().showMessage(self.status_text())
         return True
 
-    def show_mesh(self, mesh: pv.DataSet) -> None:
-        """Make ``mesh`` (in meters) the analyzed model and show it in the 3D view.
+    def _show_import_error(self, path: Path, error: Exception) -> None:
+        QMessageBox.warning(
+            self,
+            self.tr("Cannot open model"),
+            self.tr("The file {name} could not be opened as a casting model:\n{reason}").format(
+                name=path.name, reason=error
+            ),
+        )
+
+    # -- 3D view -----------------------------------------------------------------------
+
+    def show_surface(self, surface: SurfaceMesh) -> None:
+        """Make ``surface`` (in meters) the analyzed model and show it in the 3D view.
 
         A distance field of the previous model is discarded. Without a 3D view the model
         is still kept, so it can be analyzed; only the drawing is skipped.
         """
         self._clear_field()
-        self._model_mesh = mesh
+        self._surface_mesh = surface
         self._model_actor = None
         if self.plotter is None:
             return
         self.plotter.clear_actors()
         self._model_actor = self.plotter.add_mesh(
-            mesh, color=_DEMO_COLOR, show_edges=False, smooth_shading=True, split_sharp_edges=True
+            polydata_from_surface_mesh(surface),
+            color=_DEMO_COLOR,
+            show_edges=False,
+            smooth_shading=True,
+            split_sharp_edges=True,
         )
         self.plotter.renderer.reset_camera()
 
@@ -395,9 +446,9 @@ class MainWindow(QMainWindow):
         ``mrfoundry.analysis`` computes the field; :attr:`analysis_finished` is emitted
         at the end. Returns ``False`` when an analysis is already running.
         """
-        if self.is_analysis_running or self._model_mesh is None:
+        if self.is_analysis_running or self._surface_mesh is None:
             return False
-        worker = AnalysisWorker(surface_mesh_from_polydata(self._model_mesh))
+        worker = AnalysisWorker(self._surface_mesh)
         worker.stage_changed.connect(self._on_analysis_stage)
         worker.succeeded.connect(self._on_analysis_succeeded)
         worker.failed.connect(self._on_analysis_failed)
@@ -405,7 +456,7 @@ class MainWindow(QMainWindow):
         self._worker = worker
         self._analysis_stage = AnalysisStage.GENERATING_GRID
         self.analyze_action.setEnabled(False)
-        self.open_stl_action.setEnabled(False)
+        self.open_model_action.setEnabled(False)
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -439,7 +490,7 @@ class MainWindow(QMainWindow):
         self._worker = None
         self._analysis_stage = None
         self.analyze_action.setEnabled(True)
-        self.open_stl_action.setEnabled(True)
+        self.open_model_action.setEnabled(True)
         self.progress_bar.hide()
         self.statusBar().showMessage(self.status_text())
         if worker is not None:

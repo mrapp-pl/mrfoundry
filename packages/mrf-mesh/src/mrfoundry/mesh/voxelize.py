@@ -18,13 +18,13 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import trimesh
 from numpy.typing import NDArray
 
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import GridLayout
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid
 
-__all__ = ["check_surface_mesh", "voxelize"]
+__all__ = ["require_watertight", "voxelize", "voxelize_triangles"]
 
 # Shift of the parity rays in x and y as a fraction of the voxel size. Irrational
 # ratios keep the rays off mesh edges and vertices that lie on grid lines.
@@ -33,17 +33,23 @@ _RAY_SHIFT_FRACTION = (1e-7 * (math.sqrt(2.0) - 1.0), 1e-7 * (math.sqrt(3.0) - 1
 _PAIR_CHUNK = 4_000_000
 
 
-def check_surface_mesh(surface_mesh: trimesh.Trimesh) -> None:
-    """Raise ``ValueError`` unless the surface mesh is non-empty and watertight."""
-    if len(surface_mesh.faces) == 0 or not surface_mesh.is_watertight:
-        raise ValueError("voxelization needs a non-empty watertight surface mesh")
+def require_watertight(surface_mesh: SurfaceMesh) -> None:
+    """Raise ``ValueError`` unless the surface mesh encloses a volume.
+
+    The import checks of ``mrfoundry.geometry.check_surface_mesh`` report an open surface as
+    a warning; voxelization cannot proceed without a closed one.
+    """
+    if not surface_mesh.is_watertight:
+        raise ValueError(
+            "voxelization needs a watertight surface mesh; repair the model in CAD first"
+        )
 
 
-def voxelize(surface_mesh: trimesh.Trimesh, layout: GridLayout) -> VoxelGrid:
+def voxelize(surface_mesh: SurfaceMesh, layout: GridLayout) -> VoxelGrid:
     """Fill a voxel grid of the given layout by voxel-center sampling.
 
     Args:
-        surface_mesh: Watertight triangle mesh in meters.
+        surface_mesh: Watertight surface mesh in meters.
         layout: Grid layout, usually from ``layout_voxel_grid``.
 
     Returns:
@@ -52,11 +58,22 @@ def voxelize(surface_mesh: trimesh.Trimesh, layout: GridLayout) -> VoxelGrid:
     Raises:
         ValueError: If the mesh is not watertight.
     """
-    check_surface_mesh(surface_mesh)
+    require_watertight(surface_mesh)
+    return voxelize_triangles(surface_mesh.triangles_m, layout)
+
+
+def voxelize_triangles(triangles_m: NDArray[np.float64], layout: GridLayout) -> VoxelGrid:
+    """Fill a voxel grid from the triangles of a surface already known to be watertight.
+
+    Args:
+        triangles_m: Triangle corners in meters, shape ``(m, 3, 3)``, as given by
+            :attr:`SurfaceMesh.triangles_m <mrfoundry.geometry.SurfaceMesh.triangles_m>`.
+        layout: Grid layout.
+    """
     origin = np.asarray(layout.origin_m, dtype=np.float64)
     spacing = np.asarray(layout.spacing_m, dtype=np.float64)
     first_center = origin + 0.5 * spacing
-    triangles = np.asarray(surface_mesh.triangles, dtype=np.float64)
+    triangles = np.asarray(triangles_m, dtype=np.float64)
     nx, ny, nz = layout.shape
     crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz))
     mask = (np.cumsum(crossings, axis=2)[:, :, :nz] & 1).astype(bool)

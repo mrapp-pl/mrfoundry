@@ -19,20 +19,12 @@ I18N_DIR = REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n"
 datas = [(str(qm), "mrfoundry/app/i18n") for qm in sorted(I18N_DIR.glob("*.qm"))]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
-# mrf-cad declares its STEP reader as an entry point (group "mrfoundry.geometry.readers");
-# mrfoundry.geometry finds it through the package metadata, so the metadata must be bundled.
-datas += copy_metadata("mrf-cad")
-
-# Modules loaded only through that entry point, which PyInstaller's import analysis cannot see.
-# OCP (cadquery-ocp-novtk) itself needs no hook: its single extension module is found through
-# the imports of mrfoundry.cad, and PyInstaller collects the OpenCASCADE libraries it links
-# against (cadquery_ocp_novtk.libs, a delvewheel/auditwheel directory) by binary analysis.
-hiddenimports = ["mrfoundry.cad", "mrfoundry.cad.step_reader"]
 
 # Not used by the app; some are optional imports of pyvista or of other libraries. Leaving
 # out mypy also matters for correctness: pyvista imports its mypy plugin when mypy is found.
-# OCP (OpenCASCADE) and SciPy must stay in the bundle: mrfoundry.cad reads and writes STEP
-# with OCP, and mrfoundry.mesh (ADR 0007) imports SciPy.
+# OCP (OpenCASCADE) and SciPy must stay in the bundle: the app reads STEP files with the
+# reader of mrfoundry.cad (ADR 0008), which uses OCP, and mrfoundry.mesh (ADR 0007) imports
+# SciPy.
 excludes = [
     "tkinter",  # matplotlib stays: pyvista needs it (colors, colormaps)
     "IPython",
@@ -50,6 +42,13 @@ excludes = [
     "vtkmodules.vtkAcceleratorsVTKmDataModel",
     "vtkmodules.vtkAcceleratorsVTKmFilters",
 ]
+
+# mrfoundry.app.model_readers loads mrfoundry.cad by name (ADR 0008), which PyInstaller's
+# import analysis does not follow. OCP (cadquery-ocp-novtk) itself needs no hook: its single
+# extension module is found through the imports of mrfoundry.cad, and PyInstaller collects
+# the OpenCASCADE libraries it links against (cadquery_ocp_novtk.libs, a
+# delvewheel/auditwheel directory) by binary analysis.
+hiddenimports = ["mrfoundry.cad"]
 
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],

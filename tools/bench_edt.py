@@ -11,10 +11,12 @@ written to a JSON file with ``--out``.
 
 Inputs:
 
-* Mesh files (STL, OBJ, PLY, OFF) given as **local paths**. Real customer castings are never
-  committed to this repository (it is public); keep them outside the repository and pass
-  their paths on the command line. Mesh files carry no length unit, so state it with
-  ``--mesh-unit-mm`` (default: 1, i.e. the file is in millimeters).
+* Casting model files (STL or STEP) given as **local paths**. Real customer castings are
+  never committed to this repository (it is public); keep them outside the repository and
+  pass their paths on the command line. They are read through
+  ``mrfoundry.workflow.import_casting_model`` with the reader registry of the app (ADR
+  0008). STL files carry no length unit, so state it with ``--mesh-unit`` (default ``mm``);
+  STEP files declare their own.
 * ``--t0``: generated T0 reference solids scaled to a realistic casting size
   (``--t0-size-mm``, default 300 mm), so the benchmark runs without any customer file.
 
@@ -63,8 +65,7 @@ from typing import Any
 
 import numpy as np
 
-MM_TO_M = 1e-3
-"""Length of one millimeter in meters (unit conversion)."""
+from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 
 BYTES_PER_GB = 1e9
 """Bytes in one gigabyte (decimal, as in the ADR 0001 memory threshold)."""
@@ -148,7 +149,7 @@ class CaseSpec:
     t0_solid: str | None = None
     t0_size_m: float = 0.0
     mesh_path: str | None = None
-    mesh_unit_m: float = MM_TO_M
+    mesh_unit: str = "mm"
     threads: int = 1
 
 
@@ -183,13 +184,15 @@ def _t0_mesh(name: str, size_m: float) -> Any:
 def run_case(spec: CaseSpec) -> dict[str, Any]:
     """Voxelize and transform one case and return the measurements."""
     from mrfoundry.analysis.edt_field import distance_field_m
-    from mrfoundry.geometry.surface_mesh import load_mesh
+    from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.mesh import Alignment, layout_voxel_grid, voxelize
+    from mrfoundry.workflow import import_casting_model
 
     if spec.t0_solid is not None:
         mesh = _t0_mesh(spec.t0_solid, spec.t0_size_m)
     elif spec.mesh_path is not None:
-        mesh = load_mesh(spec.mesh_path, unit_m=spec.mesh_unit_m)
+        registry = build_reader_registry()
+        mesh = import_casting_model(spec.mesh_path, spec.mesh_unit, registry=registry).mesh
     else:
         raise ValueError("a case needs a T0 solid or a mesh path")
 
@@ -200,7 +203,7 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
         # The plain layout and the fill alone, without the thinnest-wall check of
         # generate_voxel_grid, so the time is that of the voxelization itself.
         layout = layout_voxel_grid(
-            mesh.bounds, spec.voxel_m, Alignment.none(), padding_voxels=PADDING_VOXELS
+            mesh.bounds_m, spec.voxel_m, Alignment.none(), padding_voxels=PADDING_VOXELS
         )
         grid = voxelize(mesh, layout)
         t_voxelized = time.perf_counter()
@@ -275,7 +278,7 @@ def results_table(rows: Sequence[dict[str, Any]]) -> str:
     )
     lines = [header, "|" + "---|" * 11]
     for row in rows:
-        voxel_mm = f"{row['voxel_m'] / MM_TO_M:g}"
+        voxel_mm = f"{m_to_mm(row['voxel_m']):g}"
         if "error" in row:
             lines.append(f"| {row['label']} | {voxel_mm} | | | | | | | | | FAIL ({row['error']}) |")
             continue
@@ -303,7 +306,7 @@ def estimate_table(
         "|---|---|---|---|---|",
     ]
     for v_mm in voxel_mm:
-        shape, count = estimate_grid([e * MM_TO_M for e in bbox_mm], v_mm * MM_TO_M)
+        shape, count = estimate_grid([mm_to_m(e) for e in bbox_mm], mm_to_m(v_mm))
         memory = count * per_voxel
         ok = memory <= max_memory_gb * BYTES_PER_GB
         lines.append(
@@ -325,14 +328,16 @@ def build_parser() -> argparse.ArgumentParser:
         prog="bench_edt",
         description="Benchmark voxelization and EDT time and memory (ADR 0001 thresholds).",
     )
-    parser.add_argument("meshes", nargs="*", type=Path, help="local mesh files (STL/OBJ/PLY/OFF)")
+    parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--voxel-mm", nargs="+", type=_positive, default=list(DEFAULT_VOXEL_MM))
     parser.add_argument("--t0", action="store_true", help="benchmark generated T0 solids")
     parser.add_argument("--t0-size-mm", type=_positive, default=DEFAULT_T0_SIZE_MM)
     parser.add_argument(
         "--t0-solids", nargs="+", choices=T0_SOLIDS, default=list(T0_SOLIDS), metavar="NAME"
     )
-    parser.add_argument("--mesh-unit-mm", type=_positive, default=1.0)
+    parser.add_argument(
+        "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
+    )
     parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
     parser.add_argument(
         "--max-seconds",
@@ -360,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
 def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
     specs: list[CaseSpec] = []
     for v_mm in args.voxel_mm:
-        voxel_m = v_mm * MM_TO_M
+        voxel_m = mm_to_m(v_mm)
         if args.t0:
             for name in args.t0_solids:
                 specs.append(
@@ -368,7 +373,7 @@ def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
                         label=f"T0 {name} {args.t0_size_mm:g} mm",
                         voxel_m=voxel_m,
                         t0_solid=name,
-                        t0_size_m=args.t0_size_mm * MM_TO_M,
+                        t0_size_m=mm_to_m(args.t0_size_mm),
                         threads=args.threads,
                     )
                 )
@@ -378,7 +383,7 @@ def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
                     label=path.name,
                     voxel_m=voxel_m,
                     mesh_path=str(path),
-                    mesh_unit_m=args.mesh_unit_mm * MM_TO_M,
+                    mesh_unit=args.mesh_unit,
                     threads=args.threads,
                 )
             )
@@ -395,7 +400,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rows: list[dict[str, Any]] = []
     for spec in build_specs(args):
-        print(f"running {spec.label} at {spec.voxel_m / MM_TO_M:g} mm ...", file=sys.stderr)
+        print(f"running {spec.label} at {m_to_mm(spec.voxel_m):g} mm ...", file=sys.stderr)
         result = evaluate(_run_isolated(spec), args.max_seconds, args.max_memory_gb)
         rows.append({**asdict(spec), **result})
 

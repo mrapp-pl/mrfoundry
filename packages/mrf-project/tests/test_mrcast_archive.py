@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
     ArchiveTooLargeError,
     CastingModelRef,
     CorruptedProjectError,
@@ -116,7 +117,8 @@ def test_saved_archive_has_the_documented_layout(
         project_data = json.loads(archive.read("project.json"))
 
     assert names == ["project.json", "provenance.json", "cad/riser_1.step", "input/bracket.stl"]
-    assert project_data["schema_version"] == 1
+    assert project_data["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert project_data["analyses"] == []
     assert project_data["units"] == "SI"
     assert project_data["casting_model"]["scale_to_m"] == pytest.approx(1.0e-3)
 
@@ -189,7 +191,7 @@ def test_save_rejects_an_old_schema_version(
     tmp_path: Path, project: Project, files: dict[str, bytes]
 ) -> None:
     old = project.model_copy(update={"schema_version": 0})
-    with pytest.raises(ValueError, match="schema version 1"):
+    with pytest.raises(ValueError, match=f"schema version {CURRENT_SCHEMA_VERSION}"):
         save_project(old, tmp_path / "p.mrcast", files)
 
 

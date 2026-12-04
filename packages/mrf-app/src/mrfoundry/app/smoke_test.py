@@ -8,13 +8,13 @@ its computation stack works there, and how long that takes.
 * Analysis: the voxel grid of the demo solid is generated (``mrfoundry.mesh``) and its
   distance field computed (``mrfoundry.analysis``), as the window's analysis does, but
   without rendering. The log gives the grid shape, the largest distance and the time.
-* STEP: when ``mrfoundry.cad`` (OCP) can be loaded, a small solid is written to a STEP
-  file in a temporary directory and read back twice, once directly and once through the
-  installed surface mesh readers (the ``mrf-cad`` entry point). ``mrfoundry.cad`` is
-  loaded with :func:`importlib.import_module`, as the reader plugin is, because the import
-  contracts allow no static import of OCP outside ``mrfoundry.cad``. Without it the log
-  says ``STEP SKIPPED`` and the test still passes; the CI job of the bundle requires the
-  STEP line in the log.
+* STEP: a small solid is written to a STEP file in a temporary directory with
+  ``mrfoundry.cad`` (OCP) and read back twice: once directly, and once through the app's
+  one model import path (ADR 0008), ``mrfoundry.workflow.import_casting_model`` with the
+  reader registry of :mod:`mrfoundry.app.model_readers`. ``mrfoundry.cad`` is loaded by
+  name (:data:`~mrfoundry.app.model_readers.CAD_PACKAGE`), as that registry loads it,
+  because the import contracts allow no static import of OCP outside ``mrfoundry.cad``.
+  The STEP reader is required: the run fails when ``mrfoundry.cad`` cannot be loaded.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
@@ -133,6 +133,12 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
         loop.exec()
         log("main window shown")
 
+        # Builds the STL and STEP readers: checks that mrfoundry.cad and OCP are bundled.
+        suffixes = window.reader_registry.suffixes
+        if not {".stl", ".step", ".stp"} <= suffixes:
+            raise RuntimeError(f"model readers missing; found only {sorted(suffixes)}")
+        log(f"model readers: {', '.join(sorted(suffixes))}")
+
         if window.plotter is not None and app.platformName() in _WINDOWLESS_QT_PLATFORMS:
             log(f"render SKIPPED: the Qt platform {app.platformName()!r} has no native windows")
         elif window.plotter is not None:
@@ -184,17 +190,14 @@ def _check_analysis(log: _Log) -> None:
 
 
 def _check_step(log: _Log) -> None:
-    """Write a STEP solid with ``mrfoundry.cad`` and read it back; raise on failure."""
-    start_s = time.perf_counter()  # includes loading OCP
-    try:
-        # Loaded at run time, like the STEP reader plugin: the import contracts keep OCP out
-        # of the static imports of every package but mrfoundry.cad.
-        cad = importlib.import_module("mrfoundry.cad")
-    except ImportError as error:
-        log(f"STEP SKIPPED: mrfoundry.cad cannot be imported ({error})")
-        return
-    from mrfoundry.geometry.model_readers import installed_reader_registry
+    """Write a STEP solid with ``mrfoundry.cad`` and import it back; raise on failure."""
+    from mrfoundry.app.model_readers import CAD_PACKAGE, build_reader_registry
+    from mrfoundry.workflow import import_casting_model
 
+    start_s = time.perf_counter()  # includes loading OCP
+    # Loaded by name, like the STEP reader of the app's registry: the import contracts keep
+    # OCP out of the static imports of every package but mrfoundry.cad.
+    cad = importlib.import_module(CAD_PACKAGE)
     solid = cad.make_box_with_cylinder()
     with tempfile.TemporaryDirectory() as step_dir:
         path = Path(step_dir) / "smoke-test.step"
@@ -207,12 +210,13 @@ def _check_step(log: _Log) -> None:
         volume_change = abs(read_m3 - written_m3) / written_m3
         if volume_change > _STEP_VOLUME_REL_TOL:
             raise RuntimeError(f"the STEP round trip changed the volume by {volume_change:.2e}")
-        imported = installed_reader_registry().read(path)
+        imported = import_casting_model(path, registry=build_reader_registry())
     triangles = len(imported.mesh.faces)
     if triangles == 0:
-        raise RuntimeError("the STEP reader plugin returned an empty surface mesh")
+        raise RuntimeError("the model import returned an empty surface mesh")
     log(
         f"STEP round trip: {size_bytes} bytes, relative volume change {volume_change:.1e}, "
-        f"reader {imported.reader!r} ({imported.source_unit}): {triangles} triangles, "
+        f"import with reader {imported.reader!r} ({imported.source_unit}): "
+        f"{triangles} triangles, {len(imported.warnings)} warning(s), "
         f"{time.perf_counter() - start_s:.3f} s"
     )

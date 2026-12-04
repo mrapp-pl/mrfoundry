@@ -10,11 +10,6 @@ dependencies = [
     "mrf-geometry",
 ]
 
-# Plugs the STEP reader into mrfoundry.geometry.model_readers.installed_reader_registry(),
-# so layers that must not import mrfoundry.cad can still read STEP.
-[project.entry-points."mrfoundry.geometry.readers"]
-step = "mrfoundry.cad.step_reader:StepReader"
-
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"

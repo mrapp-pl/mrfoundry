@@ -1,8 +1,10 @@
 """Import of a casting model (STL, STEP, ...) and creation of a project from it.
 
-The reader for each format comes from a :class:`~mrfoundry.geometry.model_readers.ReaderRegistry`.
-The default registry reads STL only; callers allowed to import ``mrfoundry.cad`` add the
-STEP reader with ``mrfoundry.cad.register_step_reader`` and pass the registry in.
+:func:`import_casting_model` is the one path by which a casting model file becomes a
+:class:`~mrfoundry.geometry.SurfaceMesh` (ADR 0008). The reader for each format comes from a
+:class:`~mrfoundry.geometry.model_readers.ReaderRegistry` that the caller passes in; there is
+no default. The composition root (the desktop app and the ``mrf`` CLI) builds it from the STL
+reader of ``mrfoundry.geometry`` and the STEP reader of ``mrfoundry.cad``.
 """
 
 from __future__ import annotations
@@ -11,12 +13,13 @@ import hashlib
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
-from mrfoundry.geometry.model_readers import ReaderRegistry, default_reader_registry
+from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.project import (
     CastingModelRef,
@@ -51,7 +54,8 @@ class ImportResult:
 
     Attributes:
         source_path: The file that was read.
-        mesh: The model's surface in meters.
+        mesh: The model's surface in meters, carrying its source unit and the provenance
+            step of this import.
         source_unit: Length unit the file was drawn in, e.g. ``"mm"``.
         scale_to_m: Length of one ``source_unit`` in meters.
         reader: Name of the reader that read the file, e.g. ``"stl"``.
@@ -73,8 +77,8 @@ class ImportResult:
 def import_casting_model(
     path: str | os.PathLike[str],
     source_unit: str | None = None,
-    registry: ReaderRegistry | None = None,
     *,
+    registry: ReaderRegistry,
     now: datetime | None = None,
 ) -> ImportResult:
     """Read a casting model file and convert it to a surface mesh in meters.
@@ -84,19 +88,18 @@ def import_casting_model(
         source_unit: Length unit the file is drawn in (``"mm"``, ``"cm"``, ``"m"`` or
             ``"in"``). Required for formats without units, such as STL; formats that
             declare their unit, such as STEP, use the file's unit and warn if it differs.
-        registry: Readers to choose from; :func:`default_reader_registry` (STL only) when
-            ``None``.
+        registry: Readers to choose from, keyed by file suffix. Built by the caller.
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
     Raises:
         FileNotFoundError: ``path`` is not a file.
-        mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader for the suffix.
+        mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader in ``registry``
+            handles the suffix; the message names the supported suffixes.
         mrfoundry.geometry.model_readers.ModelImportError: The file cannot be imported,
             for example an STL file without ``source_unit``.
     """
     file_path = Path(path)
-    readers = registry if registry is not None else default_reader_registry()
-    read = readers.read(file_path, source_unit)
+    read = registry.read(file_path, source_unit)
     digest = _sha256(file_path)
     mesh = read.mesh
     extent_m = mesh.extent_m
@@ -122,7 +125,7 @@ def import_casting_model(
     )
     return ImportResult(
         source_path=file_path,
-        mesh=mesh,
+        mesh=mesh.with_import(read.source_unit, step),
         source_unit=read.source_unit,
         scale_to_m=read.scale_to_m,
         reader=read.reader,
@@ -178,14 +181,16 @@ def create_project_from_import(
         modified_at=created_at,
     )
     import_step = result.provenance.model_copy(update={"outputs": [member]})
-    provenance = Provenance(tool_versions=_tool_versions(), steps=[import_step])
+    provenance = Provenance(
+        tool_versions=tool_versions(_TRACKED_DISTRIBUTIONS), steps=[import_step]
+    )
     save_project(project, target, {member: content}, provenance=provenance)
     return project
 
 
 def import_casting_model_from_project(
     loaded: LoadedProject,
-    registry: ReaderRegistry | None = None,
+    registry: ReaderRegistry,
     *,
     now: datetime | None = None,
 ) -> ImportResult:
@@ -193,22 +198,26 @@ def import_casting_model_from_project(
 
     Formats without units are read in the project's recorded ``original_units``.
 
+    Args:
+        loaded: The project.
+        registry: Readers to choose from, as for :func:`import_casting_model`.
+        now: Timestamp of the provenance step; the current UTC time when ``None``.
+
     Raises:
         ValueError: The project has no casting model.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be
-            imported (for STEP, pass a registry with the STEP reader).
+            imported (for STEP, the registry needs the STEP reader).
     """
     reference = loaded.project.casting_model
     if reference is None:
         raise ValueError(f"project {loaded.project.name!r} has no casting model")
-    readers = registry if registry is not None else default_reader_registry()
     file_name = reference.path.removeprefix(INPUT_DIR).rsplit("/", 1)[-1]
-    reader = readers.reader_for(file_name)
+    reader = registry.reader_for(file_name)
     unit = None if reader.declares_units else reference.original_units
     with tempfile.TemporaryDirectory(prefix="mrfoundry-model-") as directory:
         model_path = Path(directory) / file_name
         model_path.write_bytes(loaded.files[reference.path])
-        return import_casting_model(model_path, unit, readers, now=now)
+        return import_casting_model(model_path, unit, registry=registry, now=now)
 
 
 def _sha256(path: Path) -> str:
@@ -228,9 +237,10 @@ def _safe_file_name(name: str) -> str:
     return cleaned
 
 
-def _tool_versions() -> dict[str, str]:
+def tool_versions(distributions: Iterable[str]) -> dict[str, str]:
+    """Installed versions of ``distributions``, by name; missing ones are left out."""
     versions: dict[str, str] = {}
-    for distribution in _TRACKED_DISTRIBUTIONS:
+    for distribution in distributions:
         try:
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:

@@ -63,7 +63,7 @@ jobs:
           "SMOKE_${Name}_EXIT=$($p.ExitCode)" >> $env:GITHUB_ENV
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           # The bundle must run the M0 path: analysis of the demo solid and a STEP round trip
-          # with OCP (the smoke test skips STEP only when mrfoundry.cad cannot be imported).
+          # with OCP, imported through the app's model import path (ADR 0008).
           $analysis = Select-String -Path $Log -Pattern 'analysis: grid .*max distance [0-9.]+ mm, ([0-9.]+) s'
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'

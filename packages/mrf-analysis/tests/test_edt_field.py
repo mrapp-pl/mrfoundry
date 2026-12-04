@@ -16,10 +16,9 @@ import math
 
 import numpy as np
 import pytest
-import trimesh
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     Alignment,
     PlanePlacement,
@@ -44,7 +43,7 @@ def _through_centers(*axes: Axis) -> Alignment:
 
 
 def _field(
-    mesh: trimesh.Trimesh,
+    mesh: SurfaceMesh,
     spacing_m: float | tuple[float, float, float],
     alignment: Alignment = FLAT,
 ) -> DistanceField:
@@ -244,8 +243,10 @@ SCALED_SOLIDS = [
 @pytest.mark.parametrize("solid", SCALED_SOLIDS, ids=lambda s: s.name)
 def test_scaling_the_solid_scales_the_edt_max(solid: t0.T0Solid, scale: float) -> None:
     """Scaling the solid and the voxel by k scales the distance field maximum by k."""
-    voxel_m = 0.1 * min(solid.mesh.extents)
-    scaled = trimesh.Trimesh(vertices=solid.mesh.vertices * scale, faces=solid.mesh.faces)
+    voxel_m = 0.1 * min(solid.mesh.extent_m)
+    scaled = SurfaceMesh.from_arrays(
+        solid.mesh.vertices_m * scale, solid.mesh.faces, merge_vertices=False
+    )
     base = _field(solid.mesh, voxel_m).max_m
     assert _field(scaled, scale * voxel_m).max_m == pytest.approx(scale * base, rel=1e-6)
 

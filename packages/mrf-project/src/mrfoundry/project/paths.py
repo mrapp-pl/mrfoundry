@@ -8,8 +8,9 @@ PROJECT_JSON = "project.json"
 PROVENANCE_JSON = "provenance.json"
 INPUT_DIR = "input/"
 CAD_DIR = "cad/"
-DATA_DIRS = (INPUT_DIR, CAD_DIR)
-"""Directories that hold user files (the imported model and exported solids)."""
+RESULTS_DIR = "results/"
+DATA_DIRS = (INPUT_DIR, CAD_DIR, RESULTS_DIR)
+"""Directories that hold data files (the imported model, exported solids, analysis results)."""
 
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
@@ -38,7 +39,7 @@ def validate_member_name(name: str) -> None:
 
 
 def validate_data_file_name(name: str) -> None:
-    """Check that ``name`` is a safe file path under ``input/`` or ``cad/``.
+    """Check that ``name`` is a safe file path under ``input/``, ``cad/`` or ``results/``.
 
     Raises:
         UnsafeArchiveError: The name is unsafe (see :func:`validate_member_name`).

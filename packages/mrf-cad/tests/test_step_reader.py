@@ -23,9 +23,9 @@ from mrfoundry.cad import (
 )
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
+    ReaderRegistry,
+    StlReader,
     SurfaceMeshReader,
-    default_reader_registry,
-    installed_reader_registry,
 )
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import load_project
@@ -125,7 +125,7 @@ def test_requested_unit_differing_from_the_file_is_ignored_with_warning(tmp_path
 
 
 def test_registry_with_step_reader(tmp_path: Path) -> None:
-    registry = default_reader_registry()
+    registry = ReaderRegistry([StlReader()])
     register_step_reader(registry)
     assert {".stl", ".step", ".stp"} <= registry.suffixes
     assert isinstance(registry.reader_for("PART.STEP"), StepReader)
@@ -134,10 +134,11 @@ def test_registry_with_step_reader(tmp_path: Path) -> None:
         register_step_reader(registry)
 
 
-def test_step_reader_is_installed_as_a_registry_plugin() -> None:
-    registry = installed_reader_registry()
-    assert isinstance(registry.reader_for("part.step"), StepReader)
-    assert isinstance(registry.reader_for("part.stp"), StepReader)
+def test_step_reader_is_not_published_as_an_entry_point() -> None:
+    from importlib import metadata
+
+    # ADR 0008: readers are registered by the composition root, never discovered.
+    assert not metadata.entry_points(group="mrfoundry.geometry.readers")
 
 
 def test_garbage_step_is_rejected(tmp_path: Path) -> None:
@@ -149,7 +150,7 @@ def test_garbage_step_is_rejected(tmp_path: Path) -> None:
 
 def test_workflow_imports_step_and_stores_it_in_a_project(tmp_path: Path) -> None:
     model = _write_step_in(_box(), tmp_path / "box.step", "CM")
-    registry = installed_reader_registry()
+    registry = ReaderRegistry([StlReader(), StepReader()])
 
     result = import_casting_model(model, registry=registry)
     create_project_from_import(result, tmp_path / "box.mrcast")
@@ -161,3 +162,5 @@ def test_workflow_imports_step_and_stores_it_in_a_project(tmp_path: Path) -> Non
     assert loaded.project.casting_model.scale_to_m == pytest.approx(0.01)
     np.testing.assert_allclose(again.mesh.extent_m, BOX_M, rtol=SIZE_RTOL)
     np.testing.assert_array_equal(again.mesh.vertices_m, result.mesh.vertices_m)
+    assert result.mesh.source_unit == "cm"
+    assert result.mesh.provenance == result.provenance

@@ -281,10 +281,11 @@ def test_failed_analysis_shows_a_warning(
 def test_loading_a_new_model_discards_the_field(
     window: "MainWindow", wait_until: WaitUntil
 ) -> None:
+    from mrfoundry.app.field_analysis import surface_mesh_from_polydata
     from mrfoundry.app.main_window import demo_solid
 
     _run_analysis(window, wait_until)
-    window.show_mesh(demo_solid())
+    window.show_surface(surface_mesh_from_polydata(demo_solid()))
     assert window.field_result is None
     assert window.slice_actor is None
     assert window.shown_legend_title() is None

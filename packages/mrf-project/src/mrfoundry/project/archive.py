@@ -6,6 +6,7 @@ A ``.mrcast`` file is a ZIP archive with this layout::
     provenance.json   Provenance model (see :class:`~mrfoundry.project.models.Provenance`)
     input/...         The imported casting model file
     cad/...           Exported solids
+    results/...       Analysis results, e.g. a distance field (written by mrf-workflow)
 
 The archive is read fully into memory and never extracted to disk by this
 module. Entry names are still checked against zip slip, so a caller that writes
@@ -71,15 +72,17 @@ def save_project(
 ) -> None:
     """Write ``project`` and its data ``files`` to a ``.mrcast`` file at ``path``.
 
-    ``files`` maps archive paths under ``input/`` or ``cad/`` to their content.
+    ``files`` maps archive paths under ``input/``, ``cad/`` or ``results/`` to their
+    content.
     The file is written to a temporary file next to ``path`` and then moved into
     place, so an existing project is never left half-written. The output is
     byte-for-byte reproducible for the same input.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
-            path is outside ``input/`` and ``cad/``, or the casting model file
-            is missing from ``files``.
+            path is outside ``input/``, ``cad/`` and ``results/``, or the casting
+            model file or a results file of a stored analysis is missing from
+            ``files``.
         UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on).
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
@@ -94,6 +97,9 @@ def save_project(
         validate_data_file_name(name)
     if project.casting_model is not None and project.casting_model.path not in files:
         msg = f"casting model file {project.casting_model.path!r} is missing from files"
+        raise ValueError(msg)
+    for name in _missing_results_files(project, files):
+        msg = f"results file {name!r} of a stored analysis is missing from files"
         raise ValueError(msg)
 
     entries: dict[str, bytes] = {
@@ -167,7 +173,21 @@ def load_project(
             f"referenced in {PROJECT_JSON} is missing"
         )
         raise CorruptedProjectError(msg)
+    for name in _missing_results_files(project, files):
+        msg = (
+            f"{source} is damaged: results file {name!r} of a stored analysis "
+            f"referenced in {PROJECT_JSON} is missing"
+        )
+        raise CorruptedProjectError(msg)
     return LoadedProject(project=project, provenance=provenance, files=files)
+
+
+def _missing_results_files(project: Project, files: Mapping[str, bytes]) -> list[str]:
+    return [
+        analysis.results_file
+        for analysis in project.analyses
+        if analysis.results_file is not None and analysis.results_file not in files
+    ]
 
 
 def _to_json_bytes(model: Project | Provenance) -> bytes:
