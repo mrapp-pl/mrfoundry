@@ -122,6 +122,11 @@ ignore_missing_imports = true
 module = ["mrfoundry.core.*", "mrfoundry.rules.*"]
 strict = true
 
+# OCP (OpenCASCADE bindings, used only by mrfoundry.cad) ships no type stubs.
+[[tool.mypy.overrides]]
+module = ["OCP.*"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------------------
 # pytest
 # ---------------------------------------------------------------------------
