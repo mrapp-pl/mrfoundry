@@ -1,6 +1,6 @@
 # Glossary
 
-Foundry terms used in mrFOUNDRY, with the English term to use in documentation and code. The team works in Polish, so the Polish column helps keep names consistent. This file is the only place in the repo where Polish appears on purpose.
+Foundry terms used in mrFOUNDRY, with the English term to use in documentation and code. The team works in Polish, so the Polish column helps keep names consistent. This file is the only place in the repo where Polish appears on purpose, apart from the app's UI translation files (`packages/mrf-app/src/mrfoundry/app/i18n/*.ts`), which also use these terms.
 
 Use American English spelling (`mold`, `license`, `anonymized`). In identifiers, use the term from the "Identifier" column with a unit suffix where it holds a quantity (see rule 1 in [AGENTS.md](../AGENTS.md)). In formulas, use English subscripts too, e.g. `M_riser ≥ 1.2·M_hot_spot`, `M_riser : M_neck : M_casting`.
 
