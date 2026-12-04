@@ -4,11 +4,17 @@ from pathlib import Path
 
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.IFSelect import IFSelect_RetDone
+from OCP.IFSelect import IFSelect_RetDone, IFSelect_RetFail
 from OCP.Interface import Interface_Static
+from OCP.ShapeBuild import ShapeBuild_ReShape
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
+    InvalidShapeError,
+    StepError,
     StepSchema,
     fuse_with_casting,
     is_valid,
@@ -134,3 +140,58 @@ def test_read_step_rejects_garbage(tmp_path: Path) -> None:
 def test_write_step_rejects_unknown_schema(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsupported STEP schema"):
         write_step(make_box_with_cylinder(), tmp_path / "x.step", "AP203")  # type: ignore[arg-type]
+
+
+def _invalid_solid() -> TopoDS_Shape:
+    """A box whose shell is missing one face, so it is no longer closed."""
+    box = BRepPrimAPI_MakeBox(0.01, 0.02, 0.03).Shape()
+    face = next(iter(_faces(box)))
+    reshape = ShapeBuild_ReShape()
+    reshape.Remove(face)
+    return reshape.Apply(box)
+
+
+def _faces(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    faces = []
+    while explorer.More():
+        faces.append(explorer.Current())
+        explorer.Next()
+    return faces
+
+
+def test_write_step_rejects_invalid_shape_and_creates_no_file(tmp_path: Path) -> None:
+    shape = _invalid_solid()
+    assert not is_valid(shape)
+    path = tmp_path / "invalid.step"
+
+    with pytest.raises(InvalidShapeError, match="invalid shape"):
+        write_step(shape, path)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_step_failure_keeps_existing_target_and_removes_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "keep.step"
+    path.write_text("previous content", encoding="ascii")
+
+    def fail_write(self: STEPControl_Writer, name: str) -> int:
+        Path(name).write_text("partial", encoding="ascii")
+        return int(IFSelect_RetFail)
+
+    monkeypatch.setattr(STEPControl_Writer, "Write", fail_write, raising=False)
+    with pytest.raises(StepError, match="cannot write STEP file"):
+        write_step(make_box_with_cylinder(), path)
+
+    assert path.read_text(encoding="ascii") == "previous content"
+    assert [p.name for p in tmp_path.iterdir()] == ["keep.step"]
+
+
+def test_write_step_replaces_existing_target(tmp_path: Path) -> None:
+    path = tmp_path / "out.step"
+    path.write_text("old", encoding="ascii")
+    write_step(make_box_with_cylinder(), path)
+    assert "ISO-10303-21" in path.read_text(encoding="ascii", errors="replace")
+    assert [p.name for p in tmp_path.iterdir()] == ["out.step"]

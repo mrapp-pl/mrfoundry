@@ -16,6 +16,7 @@ from mrfoundry.cad.solids import (
     volume_m3,
 )
 from mrfoundry.cad.step_io import (
+    InvalidShapeError,
     StepError,
     StepLengthUnit,
     StepSchema,
@@ -27,6 +28,7 @@ from mrfoundry.cad.step_reader import StepReader, register_step_reader
 from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessellate
 
 __all__ = [
+    "InvalidShapeError",
     "StepError",
     "StepLengthUnit",
     "StepReader",
