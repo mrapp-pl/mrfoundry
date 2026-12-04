@@ -5,8 +5,11 @@ analysis never builds its own grid and never takes a raw array without its spaci
 
 The value at a voxel inside the solid is the distance from its center to the center of the
 nearest voxel outside the solid. Voxels outside the solid are 0, and everything beyond the
-grid border counts as outside. The ``edt`` package computes in single precision, so the
-values carry a relative rounding error of about 1e-7; they are returned as float64.
+grid border counts as outside. The ``edt`` package computes in single precision; the values
+are returned as float64, and the field records the type they were computed in
+(:attr:`DistanceField.computed_dtype`). Their rounding error is not a fixed number of units
+in the last place: it grows with the distance counted in voxels (see
+:meth:`DistanceField.rounding_rtol`).
 
 Note: the maximum of this field over a region approximates the radius of the largest
 inscribed sphere, not the modulus V/A (for example, a cube of edge a has an inscribed
@@ -18,6 +21,7 @@ here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import edt
 import numpy as np
@@ -25,7 +29,29 @@ from numpy.typing import NDArray
 
 from mrfoundry.mesh import VoxelGrid
 
-__all__ = ["DistanceField", "distance_field_m"]
+__all__ = [
+    "EDT_ROUNDING_EPS_OFFSET",
+    "EDT_ROUNDING_EPS_PER_VOXEL",
+    "DistanceField",
+    "distance_field_m",
+]
+
+EDT_ROUNDING_EPS_OFFSET = 1.0
+"""Constant part of the bound on the relative rounding error of one distance, in machine
+epsilons of the type the distances were computed in. A numerical tolerance, not a
+physical constant (see :meth:`DistanceField.rounding_rtol`)."""
+
+EDT_ROUNDING_EPS_PER_VOXEL = 0.25
+"""Part of the bound on the relative rounding error of one distance that grows with the
+distance counted in voxels of the smallest edge, in machine epsilons per voxel.
+
+A numerical tolerance, not a physical constant. Measured against exact float64 distances
+with ``edt`` 3.1.2 (float32): the worst relative error was about 0.4 eps at 1 voxel, 3.4 eps
+at 32, 8.3 eps at 128, 49 eps at 512 and 157 eps at 2048 voxels, roughly 0.1 eps per voxel
+for long distances. The bound ``eps * (1 + 0.25 * voxels)`` keeps a margin of at least 2.5
+over those values; ``tests/test_edt_field.py`` checks it on lines of up to 2048 voxels."""
+
+_FLOAT64 = np.dtype(np.float64)
 
 
 @dataclass(frozen=True, eq=False)
@@ -36,21 +62,44 @@ class DistanceField:
         grid: The voxel grid.
         values_m: Read-only float64 array of the grid's shape, distance in meters from each
             inside voxel center to the nearest outside voxel center, 0 outside.
+        computed_dtype: Floating-point type the distances were computed in. ``values_m`` is
+            always float64 but carries only the precision of this type (float32 for the
+            ``edt`` package).
     """
 
     grid: VoxelGrid
     values_m: NDArray[np.float64]
+    computed_dtype: np.dtype[Any] = _FLOAT64
 
     def __post_init__(self) -> None:
         if self.values_m.shape != self.grid.shape:
             raise ValueError(
                 f"field shape {self.values_m.shape} does not match grid shape {self.grid.shape}"
             )
+        dtype = np.dtype(self.computed_dtype)
+        if not np.issubdtype(dtype, np.floating):
+            raise ValueError(f"computed_dtype must be a floating-point type, got {dtype}")
+        object.__setattr__(self, "computed_dtype", dtype)
 
     @property
     def max_m(self) -> float:
         """Largest distance in the field."""
         return float(self.values_m.max())
+
+    def rounding_rtol(self, distance_m: float) -> float:
+        """Bound on the relative rounding error of a distance of this field.
+
+        The bound is ``eps * (EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * n)``,
+        where ``eps`` is the machine epsilon of :attr:`computed_dtype` and ``n`` the distance
+        in voxels of the smallest edge. Two distances that differ by less than this are not
+        distinguishable in the precision of the field.
+
+        Args:
+            distance_m: The distance, e.g. :attr:`max_m`.
+        """
+        voxels = abs(distance_m) / min(self.grid.spacing_m)
+        eps = float(np.finfo(self.computed_dtype).eps)
+        return eps * (EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * voxels)
 
 
 def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
@@ -81,4 +130,4 @@ def distance_field_m(grid: VoxelGrid, *, parallel: int = 1) -> DistanceField:
     )
     values = np.asarray(field, dtype=np.float64)
     values.flags.writeable = False
-    return DistanceField(grid=grid, values_m=values)
+    return DistanceField(grid=grid, values_m=values, computed_dtype=np.dtype(field.dtype))
