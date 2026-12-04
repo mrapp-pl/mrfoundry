@@ -23,6 +23,7 @@ datas += copy_metadata("mrf-app")
 # Not used by the app; some are optional imports of pyvista or of other libraries. Leaving
 # out mypy also matters for correctness: pyvista imports its mypy plugin when mypy is found.
 # OCP (OpenCASCADE) is not bundled yet: the app does not import mrfoundry.cad so far.
+# SciPy must stay in the bundle: mrfoundry.mesh (ADR 0007) imports it, and the app imports mrfoundry.mesh.
 excludes = [
     "tkinter",  # matplotlib stays: pyvista needs it (colors, colormaps)
     "IPython",
@@ -35,7 +36,6 @@ excludes = [
     "hypothesis",
     "mypy",
     "mypyc",
-    "scipy",
     # VTK-m (Viskores) accelerated filters: about 90 MB, not used by the app.
     "vtkmodules.vtkAcceleratorsVTKmCore",
     "vtkmodules.vtkAcceleratorsVTKmDataModel",
