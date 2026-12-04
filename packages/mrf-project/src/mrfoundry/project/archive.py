@@ -1,0 +1,292 @@
+"""Reading and writing ``.mrcast`` project files.
+
+A ``.mrcast`` file is a ZIP archive with this layout::
+
+    project.json      Project model (see :class:`~mrfoundry.project.models.Project`)
+    provenance.json   Provenance model (see :class:`~mrfoundry.project.models.Provenance`)
+    input/...         The imported casting model file
+    cad/...           Exported solids
+
+The archive is read fully into memory and never extracted to disk by this
+module. Entry names are still checked against zip slip, so a caller that writes
+the files out later cannot be tricked into writing outside its directory.
+"""
+
+import json
+import os
+import tempfile
+import zipfile
+import zlib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from mrfoundry.project.errors import (
+    ArchiveTooLargeError,
+    CorruptedProjectError,
+    UnsupportedSchemaVersionError,
+)
+from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
+from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
+from mrfoundry.project.paths import (
+    DATA_DIRS,
+    PROJECT_JSON,
+    PROVENANCE_JSON,
+    validate_data_file_name,
+    validate_member_name,
+)
+
+DEFAULT_MAX_UNCOMPRESSED_BYTES = 2 * 1024**3
+"""Default cap on the total uncompressed size of an archive (2 GiB).
+
+A software safety limit against ZIP bombs, not a physical constant. Callers can
+pass a different ``max_uncompressed_bytes``.
+"""
+
+_READ_CHUNK_BYTES = 1024**2
+_FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+"""Entry timestamp written to every entry so that saving is reproducible."""
+
+
+@dataclass(frozen=True)
+class LoadedProject:
+    """Everything read from a ``.mrcast`` file."""
+
+    project: Project
+    provenance: Provenance
+    files: Mapping[str, bytes] = field(default_factory=dict)
+    """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
+
+
+def save_project(
+    project: Project,
+    path: str | os.PathLike[str],
+    files: Mapping[str, bytes],
+    *,
+    provenance: Provenance | None = None,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> None:
+    """Write ``project`` and its data ``files`` to a ``.mrcast`` file at ``path``.
+
+    ``files`` maps archive paths under ``input/`` or ``cad/`` to their content.
+    The file is written to a temporary file next to ``path`` and then moved into
+    place, so an existing project is never left half-written. The output is
+    byte-for-byte reproducible for the same input.
+
+    Raises:
+        ValueError: The project schema version is not the current one, a file
+            path is outside ``input/`` and ``cad/``, or the casting model file
+            is missing from ``files``.
+        UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on).
+        ArchiveTooLargeError: The total uncompressed size exceeds
+            ``max_uncompressed_bytes``.
+    """
+    if project.schema_version != CURRENT_SCHEMA_VERSION:
+        msg = (
+            f"can only save projects with schema version {CURRENT_SCHEMA_VERSION}, "
+            f"got {project.schema_version}"
+        )
+        raise ValueError(msg)
+    for name in files:
+        validate_data_file_name(name)
+    if project.casting_model is not None and project.casting_model.path not in files:
+        msg = f"casting model file {project.casting_model.path!r} is missing from files"
+        raise ValueError(msg)
+
+    entries: dict[str, bytes] = {
+        PROJECT_JSON: _to_json_bytes(project),
+        PROVENANCE_JSON: _to_json_bytes(provenance if provenance is not None else Provenance()),
+    }
+    entries.update(sorted(files.items()))
+    total_bytes = sum(len(content) for content in entries.values())
+    if total_bytes > max_uncompressed_bytes:
+        msg = (
+            f"project content is {total_bytes} bytes uncompressed, "
+            f"over the limit of {max_uncompressed_bytes} bytes"
+        )
+        raise ArchiveTooLargeError(msg)
+
+    target = Path(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
+            for name, content in entries.items():
+                info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o644 << 16
+                archive.writestr(info, content)
+        os.replace(tmp_name, target)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
+def load_project(
+    path: str | os.PathLike[str],
+    *,
+    migrations: MigrationRegistry = DEFAULT_MIGRATIONS,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> LoadedProject:
+    """Read a ``.mrcast`` file, migrating it to the current schema if needed.
+
+    Raises:
+        FileNotFoundError: ``path`` does not exist.
+        CorruptedProjectError: The file is not a ZIP archive, an entry is
+            damaged, a required entry is missing, or the JSON is invalid.
+        UnsafeArchiveError: An entry name could escape the project (zip slip).
+        ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
+        UnsupportedSchemaVersionError: The schema version is newer than this
+            version of mrFOUNDRY supports or has no migration path.
+    """
+    source = Path(path)
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = _read_entries(archive, source, max_uncompressed_bytes)
+    except zipfile.BadZipFile as exc:
+        msg = f"{source} is not a valid .mrcast project file (damaged ZIP archive: {exc})"
+        raise CorruptedProjectError(msg) from exc
+
+    project_raw = _parse_json_object(entries, PROJECT_JSON, source)
+    provenance_raw = _parse_json_object(entries, PROVENANCE_JSON, source)
+    version = _schema_version(project_raw, source)
+    if version != CURRENT_SCHEMA_VERSION:
+        migrated = migrations.migrate(
+            RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
+        )
+        project_raw, provenance_raw = migrated.project, migrated.provenance
+
+    project = _validate(Project, project_raw, PROJECT_JSON, source)
+    provenance = _validate(Provenance, provenance_raw, PROVENANCE_JSON, source)
+    files = {name: content for name, content in entries.items() if name.startswith(DATA_DIRS)}
+    if project.casting_model is not None and project.casting_model.path not in files:
+        msg = (
+            f"{source} is damaged: casting model file {project.casting_model.path!r} "
+            f"referenced in {PROJECT_JSON} is missing"
+        )
+        raise CorruptedProjectError(msg)
+    return LoadedProject(project=project, provenance=provenance, files=files)
+
+
+def _to_json_bytes(model: Project | Provenance) -> bytes:
+    return (model.model_dump_json(indent=2) + "\n").encode("utf-8")
+
+
+def _read_entries(
+    archive: zipfile.ZipFile, source: Path, max_uncompressed_bytes: int
+) -> dict[str, bytes]:
+    infos = archive.infolist()
+    seen: set[str] = set()
+    declared_bytes = 0
+    for info in infos:
+        validate_member_name(info.filename)
+        if info.filename in seen:
+            msg = f"{source} is damaged: duplicate archive entry {info.filename!r}"
+            raise CorruptedProjectError(msg)
+        seen.add(info.filename)
+        if info.flag_bits & 0x1:
+            msg = f"{source}: encrypted archive entry {info.filename!r} is not supported"
+            raise CorruptedProjectError(msg)
+        if not _is_known_entry(info.filename):
+            msg = f"{source} is damaged: unexpected archive entry {info.filename!r}"
+            raise CorruptedProjectError(msg)
+        declared_bytes += info.file_size
+    if declared_bytes > max_uncompressed_bytes:
+        msg = (
+            f"{source} expands to {declared_bytes} bytes, "
+            f"over the limit of {max_uncompressed_bytes} bytes"
+        )
+        raise ArchiveTooLargeError(msg)
+
+    entries: dict[str, bytes] = {}
+    budget = max_uncompressed_bytes
+    for info in infos:
+        if info.is_dir():
+            continue
+        content, budget = _read_entry(archive, info, source, budget, max_uncompressed_bytes)
+        entries[info.filename] = content
+    return entries
+
+
+def _read_entry(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    source: Path,
+    budget: int,
+    max_uncompressed_bytes: int,
+) -> tuple[bytes, int]:
+    """Read one entry without trusting its declared size; return content and budget left."""
+    chunks: list[bytes] = []
+    try:
+        with archive.open(info) as stream:
+            while chunk := stream.read(_READ_CHUNK_BYTES):
+                budget -= len(chunk)
+                if budget < 0:
+                    msg = (
+                        f"{source} expands beyond the limit of {max_uncompressed_bytes} bytes "
+                        f"(while reading {info.filename!r})"
+                    )
+                    raise ArchiveTooLargeError(msg)
+                chunks.append(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+        msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
+        raise CorruptedProjectError(msg) from exc
+    return b"".join(chunks), budget
+
+
+def _is_known_entry(name: str) -> bool:
+    if name in (PROJECT_JSON, PROVENANCE_JSON):
+        return True
+    return any(name.startswith(directory) for directory in DATA_DIRS)
+
+
+def _parse_json_object(entries: Mapping[str, bytes], name: str, source: Path) -> dict[str, Any]:
+    content = entries.get(name)
+    if content is None:
+        msg = f"{source} is not a valid .mrcast project file: {name} is missing"
+        raise CorruptedProjectError(msg)
+    try:
+        data = json.loads(content.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        msg = f"{source} is damaged: {name} is not valid UTF-8 ({exc})"
+        raise CorruptedProjectError(msg) from exc
+    except json.JSONDecodeError as exc:
+        msg = f"{source} is damaged: {name} is not valid JSON ({exc})"
+        raise CorruptedProjectError(msg) from exc
+    if not isinstance(data, dict):
+        msg = f"{source} is damaged: {name} must contain a JSON object"
+        raise CorruptedProjectError(msg)
+    return data
+
+
+def _schema_version(project_raw: Mapping[str, Any], source: Path) -> int:
+    version = project_raw.get("schema_version")
+    if version is None:
+        msg = f"{source} is damaged: {PROJECT_JSON} has no schema_version"
+        raise CorruptedProjectError(msg)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        msg = (
+            f"{source} is damaged: schema_version in {PROJECT_JSON} must be "
+            f"a non-negative integer, got {version!r}"
+        )
+        raise CorruptedProjectError(msg)
+    if version > CURRENT_SCHEMA_VERSION:
+        msg = (
+            f"{source} uses project schema version {version}, but this version of "
+            f"mrFOUNDRY supports up to version {CURRENT_SCHEMA_VERSION}; "
+            f"update mrFOUNDRY to open it"
+        )
+        raise UnsupportedSchemaVersionError(msg)
+    return version
+
+
+def _validate[ModelT: (Project, Provenance)](
+    model: type[ModelT], data: dict[str, Any], name: str, source: Path
+) -> ModelT:
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        msg = f"{source} is damaged: {name} does not match the expected schema:\n{exc}"
+        raise CorruptedProjectError(msg) from exc
