@@ -303,6 +303,10 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
+    if output.resolve() == project.resolve() or (
+        output.exists() and os.path.samefile(output, project)
+    ):
+        raise ValueError(f"the report file must differ from the project file: {output}")
     if output.exists() and not args.force:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
     output.write_text(render_project_file(project), encoding="utf-8")

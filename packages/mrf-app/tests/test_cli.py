@@ -317,3 +317,17 @@ def test_report_errors_exit_with_one(tmp_path: Path) -> None:
     assert result.stderr.startswith("error: ")
     assert not (tmp_path / "r.html").exists()
     assert _mrf("report", damaged).returncode == 2
+
+
+def test_report_refuses_to_overwrite_the_project_itself(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    before = project.read_bytes()
+
+    for output in (project, tmp_path / "." / "block.mrcast"):
+        result = _mrf("report", project, "-o", output, "--force")
+        assert result.returncode == 1
+        assert "must differ from the project file" in result.stderr
+        assert project.read_bytes() == before
+    assert _mrf("info", project).returncode == 0
