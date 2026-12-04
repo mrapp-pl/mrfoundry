@@ -3,11 +3,19 @@ name: Nightly
 # Slow tests and the mesh convergence study of the T0 solids, once a day and on demand.
 # The convergence report (Markdown) is appended to the job summary; its JSON provenance is
 # kept as an artifact.
+#
+# It also runs on a pull request that changes this file, so that a change to the job is
+# tested before it lands (scheduled runs use the default branch only). That run also
+# registers the workflow with GitHub, which a manual dispatch from a branch needs before
+# the workflow is on the default branch.
 
 on:
   schedule:
     - cron: "37 2 * * *"  # 02:37 UTC daily, an off-peak minute
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/nightly.yml
 
 permissions:
   contents: read
