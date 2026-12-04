@@ -11,19 +11,19 @@ build/
 dist/
 *.egg-info/
 
-# Środowisko i tajemnice
+# Environment and secrets
 .env
 .env.*
 *.key
 .claude/settings.local.json
 
-# Edytory i system
+# Editors and OS files
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# Pliki CAD i projekty: blokowane globalnie (dane klientów)
+# CAD files and projects: blocked globally (customer data)
 *.stl
 *.STL
 *.step
@@ -39,7 +39,7 @@ Thumbs.db
 *.mrcast
 *.h5
 
-# Wyjątek: zanonimizowane geometrie testowe z licencją w MANIFEST.csv
+# Exception: anonymized test geometries with a license in MANIFEST.csv
 !tests/fixtures/**/*.stl
 !tests/fixtures/**/*.step
 !tests/fixtures/**/*.stp

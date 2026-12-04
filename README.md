@@ -1,20 +1,20 @@
 # mrFOUNDRY
 
-Narzędzia dla odlewni. Pierwszy moduł to **Cast Design**. Na podstawie modelu odlewu (STL/STEP) program:
+Tools for foundries. The first module is **Cast Design**. Given a casting model (STL/STEP), the program:
 
-- wskazuje gorące węzły,
-- proponuje nadlewy i układ wlewowy,
-- podaje źródło każdej liczby,
-- eksportuje bryły STEP i raport.
+- identifies hot spots,
+- proposes risers and a gating system,
+- cites the source of every number,
+- exports STEP solids and a report.
 
-Asystent AI prowadzi rozmowę z technologiem, ale wszystko liczy deterministyczny silnik reguł.
+An AI assistant guides the conversation with the casting engineer, but all calculations are done by a deterministic rules engine.
 
-> **Status:** wczesny etap prac. Kod powstaje od stycznia 2027.
+> **Status:** early stage. Code development starts in January 2027.
 
-Zasady pracy nad kodem, także dla agentów AI, są w [AGENTS.md](AGENTS.md).
+Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md).
 
-## Licencja
+## License
 
-**Repozytorium nie ma jeszcze licencji.** Obowiązują domyślne przepisy prawa autorskiego, czyli wszelkie prawa zastrzeżone. Kod można czytać, ale nie wolno go kopiować, modyfikować ani rozpowszechniać.
+**This repository does not have a license yet.** Default copyright law applies, which means all rights are reserved. You may read the code, but you may not copy, modify or distribute it.
 
-Do czasu wyboru licencji nie przyjmujemy zewnętrznych pull requestów.
+Until a license is chosen, we do not accept external pull requests.

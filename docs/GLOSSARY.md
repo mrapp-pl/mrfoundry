@@ -1,0 +1,88 @@
+# Glossary
+
+Foundry terms used in mrFOUNDRY, with the English term to use in documentation and code. The team works in Polish, so the Polish column helps keep names consistent. This file is the only place in the repo where Polish appears on purpose.
+
+Use American English spelling (`mold`, `license`, `anonymized`). In identifiers, use the term from the "Identifier" column with a unit suffix where it holds a quantity (see rule 1 in [AGENTS.md](../AGENTS.md)). In formulas, use English subscripts too, e.g. `M_riser ≥ 1.2·M_hot_spot`, `M_riser : M_neck : M_casting`.
+
+Add new terms here in the same PR that first uses them.
+
+## General
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| odlew | casting | `casting` | |
+| odlewnia | foundry | `foundry` | |
+| model odlewu | casting model | `casting_model` | Input geometry (STL/STEP). |
+| bryła | solid | `solid` | CAD solid, e.g. exported STEP body. |
+| technolog (odlewnik) | casting engineer | — | The user of Cast Design. |
+| silnik reguł | rules engine | — | Deterministic, see rule 5 in AGENTS.md. |
+| karta technologiczna | process sheet | — | |
+| braki | scrap | — | |
+| uzysk | yield | `yield_ratio` | `yield` is a Python keyword. |
+| naddatek (na obróbkę) | machining allowance | `machining_allowance_m` | |
+
+## Alloys
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| staliwo | cast steel | `cast_steel` | |
+| żeliwo szare | gray iron | `gray_iron` | EN-GJL. |
+| żeliwo sferoidalne | ductile iron | `ductile_iron` | EN-GJS. |
+| żeliwo ciągliwe | malleable iron | `malleable_iron` | |
+| modyfikacja (żeliwa) | inoculation | `inoculation` | |
+| przegrzanie | superheat | `superheat_k` | |
+| ATD (analiza termiczno-derywacyjna) | thermal analysis (ATD) | `atd` | Keep the acronym ATD; gloss it once per document. |
+
+## Mold and pattern
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| forma | mold | `mold` | |
+| forma piaskowa | sand mold | `sand_mold` | |
+| kokila | permanent mold | `permanent_mold` | |
+| masa formierska | molding sand | `molding_sand` | |
+| masa bentonitowa | green sand (bentonite-bonded) | `green_sand` | |
+| rdzeń | core | `core` | |
+| model / rdzennica | pattern / core box | `pattern` / `core_box` | |
+| skrzynka (górna / dolna) | flask (cope / drag) | `flask` / `cope` / `drag` | |
+| płaszczyzna podziału | parting plane | `parting_plane` | "parting line" for the trace on the casting. |
+| pochylenie odlewnicze | draft (angle) | `draft_angle_rad` | |
+| podcięcie | undercut | `undercut` | |
+| kierunek wyjęcia | draw direction | `draw_direction` | |
+
+## Solidification and feeding
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| krzepnięcie | solidification | `solidification` | |
+| moduł krzepnięcia | solidification modulus | `modulus_m` | Volume-to-cooling-surface ratio, in meters. |
+| gorący węzeł, węzeł cieplny | hot spot | `hot_spot` | |
+| strefa zasilania | feeding zone | `feeding_zone` | |
+| zasięg zasilania | feeding distance | `feeding_distance_m` | |
+| strefa dwufazowa | mushy zone | `mushy_zone` | |
+| skurcz | shrinkage | `shrinkage` | |
+| jama skurczowa | shrinkage cavity | `shrinkage_cavity` | "pipe" for the cavity in a riser. |
+| porowatość skurczowa | shrinkage porosity | `shrinkage_porosity` | |
+| nadlew | riser (feeder) | `riser` | Use "riser" in code; "feeder" only in prose when needed. |
+| nadlew górny / boczny | top / side riser | `top_riser` / `side_riser` | |
+| nadlew otwarty / zakryty | open / blind riser | `open_riser` / `blind_riser` | |
+| szyjka nadlewu | riser neck | `riser_neck` | |
+| otulina | sleeve | `sleeve` | |
+| współczynnik wydłużenia modułu | modulus extension factor | `modulus_extension_factor` | MEF, f = M_A/M_G. |
+| ochładzalnik | chill | `chill` | "end chill" at the end of a section. |
+
+## Gating
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| układ wlewowy | gating system | `gating_system` | |
+| zbiornik wlewowy | pouring basin | `pouring_basin` | |
+| wlew główny | sprue | `sprue` | |
+| belka wlewowa | runner | `runner` | |
+| wlew doprowadzający | ingate | `ingate` | |
+| zwężka | choke | `choke` | |
+| przełożenie układu | gating ratio | `gating_ratio` | |
+| układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | — | |
+| czas zalewania | pour time | `pour_time_s` | |
+| wydajność zalewania | pour rate | `pour_rate_kg_per_s` | |
+| masa zalewana (brutto) | (gross) poured mass | `poured_mass_kg` | |
