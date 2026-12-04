@@ -72,6 +72,19 @@ def test_overlapping_boxes_give_their_union() -> None:
     assert _inside(grid, [0.075, 0.05, 0.05])  # the overlap
 
 
+@pytest.mark.parametrize(
+    ("second", "union_m3"),
+    [
+        (_box([0.05, 0, 0], [0.2, 0.1, 0.1]), 0.002),
+        (_box([0, 0.07, 0], [0.1, 0.17, 0.1]), 0.0017),
+    ],
+    ids=["x-long", "y"],
+)
+def test_overlap_with_flush_side_faces_gives_the_union(second: Part, union_m3: float) -> None:
+    mesh = _mesh(_box([0, 0, 0], [0.1, 0.1, 0.1]), second)
+    assert _grid(mesh).volume_m3 == pytest.approx(union_m3, rel=1e-9)
+
+
 def test_disjoint_boxes_keep_both_volumes() -> None:
     mesh = _mesh(_box([0, 0, 0], [0.1, 0.1, 0.1]), _box([0.2, 0, 0], [0.3, 0.1, 0.1]))
     assert _grid(mesh).volume_m3 == pytest.approx(0.002, rel=1e-9)

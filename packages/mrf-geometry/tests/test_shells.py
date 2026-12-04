@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 import trimesh
 from numpy.typing import ArrayLike
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
 from mrfoundry.geometry.shells import ShellRole, find_shells, overlapping_shells
@@ -83,6 +84,73 @@ def test_touching_bodies_are_not_reported(riser: Part) -> None:
     mesh = _mesh(_box_100mm(), riser)
     assert len(find_shells(mesh).shells) == 2
     assert _codes(mesh) == set()
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        _box([0.05, 0.0, 0.0], [0.2, 0.1, 0.1]),  # issue #23 with a 150 mm second box
+        _box_100mm(dy_m=0.075),  # 25 mm along y
+        _box_100mm(dz_m=-0.075),  # 25 mm along -z
+        _box([0.025, 0.0, 0.0], [0.09, 0.1, 0.075]),  # inside, flush on three faces
+    ],
+    ids=["x-long", "y", "minus-z", "inside-flush"],
+)
+@pytest.mark.parametrize("first_box_first", [True, False])
+def test_overlap_with_flush_side_faces_is_reported(second: Part, first_box_first: bool) -> None:
+    # The side faces are coplanar: no edge of one box passes through a triangle interior of
+    # the other, so only the test points can see the overlap.
+    parts = (_box_100mm(), second) if first_box_first else (second, _box_100mm())
+    mesh = _mesh(*parts)
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_one_axis_overlaps_of_a_flush_box_are_all_reported() -> None:
+    # Every one-axis shift of a box with the cross-section of the 100 mm box: 6 directions,
+    # 3 depths and 3 lengths, both shell orders. A box that ends in the far face of the
+    # first shares that face and is not watertight; it is left out.
+    missed = []
+    for axis in range(3):
+        for direction in (1.0, -1.0):
+            for depth_m in (0.025, 0.05, 0.075):
+                for length_m in (0.075, 0.1, 0.15):
+                    if depth_m == length_m:
+                        continue
+                    lo, hi = np.zeros(3), np.full(3, 0.1)
+                    if direction > 0.0:
+                        lo[axis] = 0.1 - depth_m
+                        hi[axis] = lo[axis] + length_m
+                    else:
+                        hi[axis] = depth_m
+                        lo[axis] = hi[axis] - length_m
+                    for parts in [(_box_100mm(), _box(lo, hi)), (_box(lo, hi), _box_100mm())]:
+                        mesh = _mesh(*parts)
+                        if overlapping_shells(mesh, find_shells(mesh)) != (0, 1):
+                            missed.append((axis, direction, depth_m, length_m))
+    assert missed == []
+
+
+def test_rotated_touching_bodies_are_not_reported() -> None:
+    # A box standing exactly on the top face of another, both turned by the same rotation:
+    # the rounding of the rotation must not be taken for an overlap.
+    rotations = Rotation.random(50, random_state=np.random.default_rng(23)).as_matrix()
+    reported = 0
+    for rotation in rotations:
+        touching = _mesh(_box_100mm(), _box([0.02, 0.03, 0.1], [0.07, 0.08, 0.2]))
+        mesh = SurfaceMesh.from_arrays(touching.vertices_m @ rotation.T, touching.faces)
+        reported += bool(overlapping_shells(mesh, find_shells(mesh)))
+    assert reported == 0
+
+
+@pytest.mark.parametrize("box_first", [True, False])
+def test_inverted_shell_crossing_a_body_is_reported(box_first: bool) -> None:
+    # Half inside and half outside the body: neither a void nor a separate body, so its
+    # role is a guess and the import must say so.
+    inverted = _box([0.05, 0.0, 0.0], [0.15, 0.1, 0.1], inward=True)
+    mesh = _mesh(_box_100mm(), inverted) if box_first else _mesh(inverted, _box_100mm())
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
 
 
 def test_crossing_bars_are_reported() -> None:
