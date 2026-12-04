@@ -56,7 +56,7 @@ mrf-app = { workspace = true }
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-src = ["packages/*/src", "packages/*/tests"]
+src = ["packages/*/src", "packages/*/tests", "tools"]
 
 [tool.ruff.lint]
 select = [
@@ -128,7 +128,7 @@ strict = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
-testpaths = ["packages"]
+testpaths = ["packages", "tools"]
 # importlib mode: tests of different packages do not collide on module names.
 addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
 markers = [
