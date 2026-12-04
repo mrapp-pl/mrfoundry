@@ -13,21 +13,29 @@ and do not belong in ``data/constants/``.
 """
 
 import re
-from typing import Final
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final, Literal, get_args
 
 __all__ = [
     "CELSIUS_ZERO_K",
+    "LENGTH_UNITS",
+    "LENGTH_UNIT_SCALES_TO_M",
     "SI_UNIT_SYMBOLS",
+    "LengthUnit",
     "cm_to_m",
     "degc_to_k",
     "g_per_cm3_to_kg_per_m3",
     "h_to_s",
+    "in_to_m",
     "is_si_unit",
     "k_to_degc",
     "kg_per_m3_to_g_per_cm3",
+    "length_unit_scale_to_m",
     "m2_to_mm2",
     "m3_to_mm3",
     "m_to_cm",
+    "m_to_in",
     "m_to_mm",
     "min_to_s",
     "mm2_to_m2",
@@ -44,6 +52,8 @@ _M_PER_MM: Final = 1e-3
 _MM_PER_M: Final = 1e3
 _M_PER_CM: Final = 1e-2
 _CM_PER_M: Final = 1e2
+# The international inch is defined as exactly 25.4 mm.
+_M_PER_IN: Final = 0.0254
 _KG_PER_M3_PER_G_PER_CM3: Final = 1e3
 _S_PER_MIN: Final = 60.0
 _S_PER_H: Final = 3600.0
@@ -74,6 +84,16 @@ def cm_to_m(length_cm: float) -> float:
 def m_to_cm(length_m: float) -> float:
     """Convert a length from meters to centimeters."""
     return length_m * _CM_PER_M
+
+
+def in_to_m(length_in: float) -> float:
+    """Convert a length from inches to meters."""
+    return length_in * _M_PER_IN
+
+
+def m_to_in(length_m: float) -> float:
+    """Convert a length from meters to inches."""
+    return length_m / _M_PER_IN
 
 
 def mm2_to_m2(area_mm2: float) -> float:
@@ -172,6 +192,34 @@ def h_to_s(time_h: float) -> float:
 def s_to_h(time_s: float) -> float:
     """Convert a time from seconds to hours."""
     return time_s / _S_PER_H
+
+
+# ---------------------------------------------------------------------------
+# Length units of imported files
+# ---------------------------------------------------------------------------
+
+LengthUnit = Literal["mm", "cm", "m", "in"]
+"""Length units a casting model file can be drawn in (STL files do not declare one)."""
+
+LENGTH_UNITS: Final[tuple[LengthUnit, ...]] = get_args(LengthUnit)
+"""All values of :data:`LengthUnit`, in the order mm, cm, m, in."""
+
+LENGTH_UNIT_SCALES_TO_M: Final[Mapping[LengthUnit, float]] = MappingProxyType(
+    {"mm": _M_PER_MM, "cm": _M_PER_CM, "m": 1.0, "in": _M_PER_IN}
+)
+"""Length of one unit in meters (exact by definition), by :data:`LengthUnit`."""
+
+
+def length_unit_scale_to_m(unit: str) -> float:
+    """Return the length of one ``unit`` in meters, e.g. ``0.001`` for ``"mm"``.
+
+    Raises:
+        ValueError: ``unit`` is not one of :data:`LENGTH_UNITS`.
+    """
+    for known in LENGTH_UNITS:
+        if unit == known:
+            return LENGTH_UNIT_SCALES_TO_M[known]
+    raise ValueError(f"unknown length unit {unit!r}; use one of {', '.join(LENGTH_UNITS)}")
 
 
 # ---------------------------------------------------------------------------
