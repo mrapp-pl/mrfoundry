@@ -8,7 +8,8 @@
 2. **Layout.** The extent is the bounding box of the surface mesh plus at least one empty
    voxel layer on every side, with an integer number of cells per axis; the origin is
    snapped so that the requested :class:`~mrfoundry.mesh.alignment.Alignment` holds.
-3. **Fill.** Voxel-center sampling (:func:`~mrfoundry.mesh.voxelize.voxelize`).
+3. **Fill.** Voxel-center sampling (:func:`~mrfoundry.mesh.voxelize.voxelize`); bodies that
+   overlap give their union, voids stay empty.
 4. **Checks.** Warnings (rule 11) when the thinnest wall gets fewer voxels than required,
    when the thinnest-wall estimate did not settle, when the cell limit forces a coarser
    grid than requested, or when part of the solid is not resolved by the grid: a wall
@@ -98,6 +99,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import COUNT_RTOL, Alignment, GridLayout, layout_voxel_grid
 from mrfoundry.mesh.fill_check import FillCheck, check_fill, fill_check_warnings
@@ -111,7 +113,7 @@ from mrfoundry.mesh.resolution import (
     wall_resolution_check,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
-from mrfoundry.mesh.voxelize import require_watertight, voxelize_triangles
+from mrfoundry.mesh.voxelize import MaterialFill, fill_material, require_watertight
 
 __all__ = [
     "CONFIRMED_REFINEMENT_RATIO",
@@ -408,9 +410,38 @@ def _next_spacing(
     return target
 
 
+@dataclass(frozen=True)
+class _FillSource:
+    """The surface mesh as the fill and the fill check need it."""
+
+    triangles_m: NDArray[np.float64]
+    face_weights: NDArray[np.int8] | None
+    mesh_volume_m3: float
+
+    @classmethod
+    def of(cls, surface_mesh: SurfaceMesh) -> _FillSource:
+        structure = find_shells(surface_mesh)
+        weights = structure.face_weights
+        # With known roles the reference volume counts every body once, overlaps included,
+        # as the stacked voxel volume does; otherwise the parity fill is compared with the
+        # volume enclosed by the surface.
+        volume = structure.material_volume_m3 if weights is not None else surface_mesh.volume_m3
+        return cls(surface_mesh.triangles_m, weights, volume)
+
+    def fill(self, layout: GridLayout) -> MaterialFill:
+        return fill_material(self.triangles_m, layout, self.face_weights)
+
+    def check(self, filled: MaterialFill) -> FillCheck:
+        return check_fill(
+            filled.grid,
+            self.triangles_m,
+            self.mesh_volume_m3,
+            voxel_volume_m3=filled.stacked_volume_m3,
+        )
+
+
 def _auto_spacing(
-    triangles_m: NDArray[np.float64],
-    mesh_volume_m3: float,
+    fill_source: _FillSource,
     bounds: NDArray[np.float64],
     alignment: Alignment,
     min_voxels: float,
@@ -434,9 +465,10 @@ def _auto_spacing(
     for index in range(MAX_ESTIMATE_PASSES):
         layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
         limited = used > spacing * (1.0 + COUNT_RTOL)
-        grid = voxelize_triangles(triangles_m, layout)
+        filled = fill_source.fill(layout)
+        grid = filled.grid
         estimate = estimate_thinnest_wall(grid, parallel=parallel)
-        fill = check_fill(grid, triangles_m, mesh_volume_m3)
+        fill = fill_source.check(filled)
         current = _Pass(grid, estimate, fill, spacing, used, limited, index)
         change: float | None = None
         if estimate is not None and reference is not None:
@@ -593,8 +625,6 @@ def generate_voxel_grid(
             satisfied, or an explicit spacing that exceeds ``max_cells``.
     """
     require_watertight(surface_mesh)
-    triangles_m = surface_mesh.triangles_m
-    mesh_volume_m3 = surface_mesh.volume_m3
     if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
         raise ValueError(
             f"min_voxels_across_wall must be positive and finite, got {min_voxels_across_wall!r}"
@@ -609,7 +639,8 @@ def generate_voxel_grid(
         raise ValueError(f"max_cells={max_cells} is too small for any grid")
     if parallel < 1:
         raise ValueError("parallel must be at least 1")
-    corners = triangles_m.reshape(-1, 3)
+    fill_source = _FillSource.of(surface_mesh)
+    corners = fill_source.triangles_m.reshape(-1, 3)
     bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
 
     warnings: list[RuleWarning] = []
@@ -619,6 +650,7 @@ def generate_voxel_grid(
     passes: tuple[EstimatePass, ...] = ()
     stable: bool | None = None
     fill: FillCheck | None = None
+    filled: MaterialFill | None = None
 
     if spacing_m is not None:
         mode: SpacingMode = "explicit"
@@ -629,7 +661,8 @@ def generate_voxel_grid(
                 f"the grid would have {layout.cell_count} cells, more than max_cells="
                 f"{max_cells}; use a coarser spacing or raise max_cells"
             )
-        grid = voxelize_triangles(triangles_m, layout)
+        filled = fill_source.fill(layout)
+        grid = filled.grid
         if thickness is None:
             estimate = estimate_thinnest_wall(grid, parallel=parallel)
     elif thickness is not None:
@@ -639,12 +672,12 @@ def generate_voxel_grid(
         layout, used = _fit_cell_limit(bounds, target, alignment, padding_voxels, max_cells)
         if used > target * (1.0 + COUNT_RTOL):
             warnings.append(_cell_limit_warning(used, target, max_cells))
-        grid = voxelize_triangles(triangles_m, layout)
+        filled = fill_source.fill(layout)
+        grid = filled.grid
     else:
         mode = "auto"
         refinement = _auto_spacing(
-            triangles_m,
-            mesh_volume_m3,
+            fill_source,
             bounds,
             alignment,
             min_voxels_across_wall,
@@ -675,7 +708,8 @@ def generate_voxel_grid(
         count = check.value
         warnings.extend(check.warnings)
     if fill is None:
-        fill = check_fill(grid, triangles_m, mesh_volume_m3)
+        assert filled is not None  # the explicit and the given-thickness paths fill once
+        fill = fill_source.check(filled)
     if grid.mask.any():
         warnings.extend(fill_check_warnings(fill))
     else:

@@ -8,7 +8,10 @@ with the surface mesh it was filled from:
 
 * **Volume.** The relative deviation ``(V_voxels - V_mesh) / V_mesh`` of the voxel volume
   (inside count times cell volume) from the volume enclosed by the surface mesh. It catches
-  thin walls that carry a large share of the volume, such as an open housing.
+  thin walls that carry a large share of the volume, such as an open housing. Where
+  separate bodies overlap, both volumes count the overlap once per body (the stacked
+  volume of :class:`~mrfoundry.mesh.voxelize.MaterialFill` and the body volumes of the
+  surface mesh), so an overlap is not taken for a lost wall.
 * **Surface.** The share of the surface area with no voxel inside the solid in the
   3 x 3 x 3 voxel neighborhood of the voxel that contains it. It catches thin walls that
   carry little volume, such as a fin on a block, whose loss is smaller than the
@@ -96,8 +99,10 @@ class FillCheck:
     """Comparison of a voxel grid with the surface mesh it was filled from.
 
     Attributes:
-        voxel_volume_m3: Inside count times cell volume.
-        mesh_volume_m3: Volume enclosed by the surface mesh.
+        voxel_volume_m3: Inside count times cell volume. Where bodies overlap, a voxel
+            counts once per body that covers it, as in ``mesh_volume_m3``.
+        mesh_volume_m3: Volume enclosed by the surface mesh: the sum of the body volumes,
+            each minus its voids.
         unresolved_surface_fraction: Share of the surface area with no inside voxel in the
             3 x 3 x 3 neighborhood of its voxel.
     """
@@ -176,14 +181,23 @@ def _unresolved_surface_fraction(grid: VoxelGrid, triangles_m: NDArray[np.float6
 
 
 def check_fill(
-    grid: VoxelGrid, triangles_m: NDArray[np.float64], mesh_volume_m3: float
+    grid: VoxelGrid,
+    triangles_m: NDArray[np.float64],
+    mesh_volume_m3: float,
+    *,
+    voxel_volume_m3: float | None = None,
 ) -> FillCheck:
     """Compare a voxel grid with the closed surface mesh it was filled from.
 
     Args:
         grid: The filled voxel grid.
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
-        mesh_volume_m3: The volume enclosed by the surface mesh; positive.
+        mesh_volume_m3: The volume enclosed by the surface mesh; positive. Where bodies
+            overlap, the sum of the body volumes (each minus its voids).
+        voxel_volume_m3: The voxel volume to compare, counted the same way as
+            ``mesh_volume_m3`` (the stacked volume of
+            :class:`~mrfoundry.mesh.voxelize.MaterialFill`); by default the volume of the
+            inside voxels of ``grid``.
 
     Returns:
         Both measures of the module docstring.
@@ -191,7 +205,7 @@ def check_fill(
     if not (math.isfinite(mesh_volume_m3) and mesh_volume_m3 > 0.0):
         raise ValueError(f"the mesh volume must be positive and finite, got {mesh_volume_m3!r}")
     return FillCheck(
-        voxel_volume_m3=grid.volume_m3,
+        voxel_volume_m3=grid.volume_m3 if voxel_volume_m3 is None else voxel_volume_m3,
         mesh_volume_m3=mesh_volume_m3,
         unresolved_surface_fraction=_unresolved_surface_fraction(grid, triangles_m),
     )

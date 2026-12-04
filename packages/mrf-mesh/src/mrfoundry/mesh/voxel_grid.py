@@ -16,10 +16,10 @@ from mrfoundry.mesh.alignment import Alignment, GridLayout
 
 __all__ = ["GENERATOR_NAME", "GENERATOR_VERSION", "VoxelGrid", "package_version"]
 
-GENERATOR_NAME = "mrfoundry.mesh.voxel_center_parity"
+GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
 """Name of the voxel fill method recorded in the provenance."""
 
-GENERATOR_VERSION = "4"
+GENERATOR_VERSION = "5"
 """Version of the voxel fill and layout method. Bump it whenever the same input and
 parameters would give a different grid, so that stored provenance stays meaningful."""
 

@@ -1,10 +1,21 @@
 """Voxel fill of a closed surface mesh on a given grid layout.
 
-Fill method: **voxel-center sampling with z-ray parity.** A voxel belongs to the solid when
-its center lies inside the closed surface mesh. For every (x, y) column of voxel centers a
-ray is cast along +z; the crossings with the mesh triangles are found in a vectorized way,
-and a center is inside when an odd number of crossings lie below it. This needs a
-watertight mesh but no ray-tracing back end.
+Fill method: **voxel-center sampling along z-rays.** A voxel belongs to the solid when its
+center lies inside the closed surface mesh. For every (x, y) column of voxel centers a ray
+is cast along +z, and the crossings with the mesh triangles are found in a vectorized way.
+This needs a watertight mesh but no ray-tracing back end.
+
+A center is inside when its *material count* is positive (see
+:mod:`mrfoundry.geometry.shells`): the number of body shells that enclose it minus the
+number of void shells that enclose it. Every crossing below the center adds the weight of
+its triangle (:attr:`ShellStructure.face_weights
+<mrfoundry.geometry.shells.ShellStructure.face_weights>`) when the ray enters the shell and
+subtracts it when it leaves. So overlapping bodies, for example a casting and a riser
+exported as separate bodies, give their union, and a void inside a body stays empty. For a
+single body the count is 0 or 1, the same as the parity of the crossings. When the
+triangles are not consistently oriented the roles are unknown and the parity rule is used
+(a center is inside when an odd number of crossings lie below it); it removes the overlap
+of overlapping bodies, and the import reports the inconsistent orientation.
 
 Ties are broken by sampling every voxel center a tiny, fixed fraction of a voxel off its
 nominal position, in the +x, +y and +z directions (see ``_SAMPLE_SHIFT_FRACTION``). In x
@@ -26,15 +37,17 @@ The grid layout (origin, spacing, cell counts, alignment) comes from
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import GridLayout
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid
 
-__all__ = ["require_watertight", "voxelize", "voxelize_triangles"]
+__all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
 
 # Shift of the sampled voxel centers in x, y and z as a fraction of the voxel size (a
 # numerical tie-breaking tolerance, not a physical constant). In x and y it moves the
@@ -77,25 +90,66 @@ def voxelize(surface_mesh: SurfaceMesh, layout: GridLayout) -> VoxelGrid:
         ValueError: If the mesh is not watertight.
     """
     require_watertight(surface_mesh)
-    return voxelize_triangles(surface_mesh.triangles_m, layout)
+    face_weights = find_shells(surface_mesh).face_weights
+    return voxelize_triangles(surface_mesh.triangles_m, layout, face_weights)
 
 
-def voxelize_triangles(triangles_m: NDArray[np.float64], layout: GridLayout) -> VoxelGrid:
+@dataclass(frozen=True)
+class MaterialFill:
+    """A filled voxel grid and the volume of its voxels counted once per enclosing body.
+
+    Attributes:
+        grid: The voxel grid; its mask is ``True`` where the material count is positive.
+        stacked_volume_m3: The sum of the material counts of all voxels times the cell
+            volume. It equals the volume of the inside voxels unless bodies overlap; then a
+            voxel counts once per body that covers it, as the body volumes of the surface
+            mesh (:attr:`ShellStructure.material_volume_m3
+            <mrfoundry.geometry.shells.ShellStructure.material_volume_m3>`) do.
+    """
+
+    grid: VoxelGrid
+    stacked_volume_m3: float
+
+
+def voxelize_triangles(
+    triangles_m: NDArray[np.float64],
+    layout: GridLayout,
+    face_weights: NDArray[np.int8] | None = None,
+) -> VoxelGrid:
     """Fill a voxel grid from the triangles of a surface already known to be watertight.
 
     Args:
         triangles_m: Triangle corners in meters, shape ``(m, 3, 3)``, as given by
             :attr:`SurfaceMesh.triangles_m <mrfoundry.geometry.SurfaceMesh.triangles_m>`.
         layout: Grid layout.
+        face_weights: Weight of every triangle for the material count, from
+            :attr:`ShellStructure.face_weights
+            <mrfoundry.geometry.shells.ShellStructure.face_weights>`; ``None`` for the
+            parity rule.
     """
+    return fill_material(triangles_m, layout, face_weights).grid
+
+
+def fill_material(
+    triangles_m: NDArray[np.float64],
+    layout: GridLayout,
+    face_weights: NDArray[np.int8] | None = None,
+) -> MaterialFill:
+    """Fill a voxel grid as :func:`voxelize_triangles` does and add the stacked volume."""
     origin = np.asarray(layout.origin_m, dtype=np.float64)
     spacing = np.asarray(layout.spacing_m, dtype=np.float64)
     first_center = origin + 0.5 * spacing
     triangles = np.asarray(triangles_m, dtype=np.float64)
     nx, ny, nz = layout.shape
-    crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz))
-    mask = (np.cumsum(crossings, axis=2)[:, :, :nz] & 1).astype(bool)
-    return VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
+    weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
+    if weights is not None and weights.shape != (len(triangles),):
+        raise ValueError("face_weights must have one weight per triangle")
+    crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), weights)
+    counts = np.cumsum(crossings, axis=2)[:, :, :nz]
+    mask = counts > 0 if weights is not None else (counts & 1).astype(bool)
+    grid = VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
+    stacked = int(counts.sum()) if weights is not None else int(np.count_nonzero(mask))
+    return MaterialFill(grid=grid, stacked_volume_m3=stacked * float(np.prod(spacing)))
 
 
 def _z_crossing_counts(
@@ -103,11 +157,15 @@ def _z_crossing_counts(
     first_center: NDArray[np.float64],
     spacing: NDArray[np.float64],
     shape: tuple[int, int, int],
+    face_weights: NDArray[np.float64] | None = None,
 ) -> NDArray[np.int64]:
     """Count z-ray crossings per column, binned by the first voxel center above each one.
 
     Returns an array of shape ``(nx, ny, nz + 1)``; its cumulative sum along z gives the
-    number of crossings below each voxel center.
+    number of crossings below each voxel center. With ``face_weights``, a crossing adds
+    the weight of its triangle where the triangle faces -z (the ray passes against its
+    normal) and subtracts it where the triangle faces +z; the cumulative sum is then the
+    material count.
     """
     nx, ny, nz = shape
     shift = np.array(_SAMPLE_SHIFT_FRACTION) * spacing
@@ -126,6 +184,8 @@ def _z_crossing_counts(
     nj = np.maximum(j1 - j0 + 1, 0)
     counts = ni * nj
     counts[area2 == 0.0] = 0  # triangles seen edge-on by the rays
+    # A triangle counterclockwise in the (x, y) projection faces +z: the ray leaves there.
+    signed = None if face_weights is None else -np.sign(area2) * face_weights
 
     result = np.zeros(nx * ny * (nz + 1), dtype=np.int64)
     candidates = np.flatnonzero(counts)
@@ -136,7 +196,7 @@ def _z_crossing_counts(
         stop = int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, side="right"))
         stop = max(stop, start + 1)
         tri = candidates[start:stop]
-        result += _crossings_chunk(tri, x, y, z, i0, j0, ni, counts, area2, (nx, ny, nz))
+        result += _crossings_chunk(tri, x, y, z, i0, j0, ni, counts, area2, (nx, ny, nz), signed)
         start = stop
     return result.reshape(nx, ny, nz + 1)
 
@@ -152,6 +212,7 @@ def _crossings_chunk(
     counts: NDArray[np.int64],
     area2: NDArray[np.float64],
     shape: tuple[int, int, int],
+    signed: NDArray[np.float64] | None,
 ) -> NDArray[np.int64]:
     nx, ny, nz = shape
     reps = counts[tri]
@@ -177,4 +238,8 @@ def _crossings_chunk(
     # shift, a crossing at the nominal height of a center is below that center.
     k0 = np.clip(np.floor(z_hit).astype(np.int64) + 1, 0, nz)
     flat = (ci * ny + cj) * (nz + 1) + k0
-    return np.bincount(flat, minlength=nx * ny * (nz + 1)).astype(np.int64)
+    size = nx * ny * (nz + 1)
+    if signed is None:
+        return np.bincount(flat, minlength=size).astype(np.int64)
+    # The weights are small integers: the float sums are exact.
+    return np.rint(np.bincount(flat, weights=signed[t], minlength=size)).astype(np.int64)
