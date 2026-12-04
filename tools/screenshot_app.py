@@ -4,7 +4,12 @@ Lets people and agents without a desktop see the app. Not run in CI.
 
 Usage (from the repository root)::
 
-    uv run python tools/screenshot_app.py OUTPUT.png [--language en|pl] [--wait-ms 2000]
+    uv run python tools/screenshot_app.py OUTPUT.png [--language en|pl] [--wait-ms 2000] \\
+        [--analyze]
+
+With ``--analyze`` the distance-field analysis of the demo solid runs first and the
+screenshot shows its slice, legend and side panel; ``--wait-ms`` then counts from the end
+of the analysis.
 
 On Linux without a display the script restarts itself under ``xvfb-run`` (install the
 ``xvfb`` package). The language is applied for this run only; the user's stored
@@ -36,6 +41,11 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--wait-ms", type=int, default=2000, help="time to wait for rendering (default: 2000)"
+    )
+    parser.add_argument(
+        "--analyze",
+        action="store_true",
+        help="run the distance-field analysis before taking the screenshot",
     )
     return parser.parse_args(argv)
 
@@ -88,7 +98,21 @@ def _take_screenshot(args: argparse.Namespace) -> int:
             window.close()
             app.quit()
 
-        QTimer.singleShot(args.wait_ms, grab)
+        if args.analyze:
+
+            def analysis_finished(succeeded: bool) -> None:
+                if not succeeded:
+                    print("error: the analysis failed", file=sys.stderr)
+                    result.append(1)
+                    window.close()
+                    app.quit()
+                    return
+                QTimer.singleShot(args.wait_ms, grab)
+
+            window.analysis_finished.connect(analysis_finished)
+            QTimer.singleShot(0, window.start_analysis)
+        else:
+            QTimer.singleShot(args.wait_ms, grab)
         app.exec()
     return result[0] if result else 1
 

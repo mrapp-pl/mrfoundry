@@ -15,7 +15,17 @@ On a Linux machine without a display, use `xvfb-run -a uv run mrf-app`, or save 
 ```sh
 uv run python tools/screenshot_app.py app-en.png --language en
 uv run python tools/screenshot_app.py app-pl.png --language pl
+uv run python tools/screenshot_app.py preview-en.png --language en --analyze
 ```
+
+## Distance-field preview
+
+**Analysis > Analyze** (also on the tool bar) computes the distance field of the shown casting model (the demo solid or an opened STL; File > Open STL asks for the file's length unit, and the model is converted to meters):
+
+1. `mrfoundry.mesh.generate_voxel_grid` generates the voxel grid with automatic spacing (at least 4 voxels across the thinnest wall, ADR 0007),
+2. `mrfoundry.analysis.edt_field.distance_field_m` computes the Euclidean distance transform on it.
+
+Both steps run in a background `QThread`; the window stays responsive and shows the stage in the status bar with a busy indicator. The result is shown as one voxel layer along a chosen axis (slider in the "Distance field" panel), colored with a legend in millimeters. The panel also lists the grid parameters and any warnings from the grid generator (for example, fewer than 4 voxels across a wall). Values are in meters internally; the app converts them to millimeters only for display.
 
 ## User interface languages
 

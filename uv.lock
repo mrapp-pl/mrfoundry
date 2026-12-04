@@ -917,10 +917,13 @@ dependencies = [
     { name = "mrf-cad" },
     { name = "mrf-core" },
     { name = "mrf-geometry" },
+    { name = "mrf-mesh" },
     { name = "mrf-project" },
+    { name = "numpy" },
     { name = "pyside6" },
     { name = "pyvista" },
     { name = "pyvistaqt" },
+    { name = "trimesh" },
 ]
 
 [package.metadata]
@@ -929,10 +932,13 @@ requires-dist = [
     { name = "mrf-cad", editable = "packages/mrf-cad" },
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "numpy", specifier = ">=2.2" },
     { name = "pyside6", specifier = ">=6.8" },
     { name = "pyvista", specifier = ">=0.44" },
     { name = "pyvistaqt", specifier = ">=0.11" },
+    { name = "trimesh", specifier = ">=4.5" },
 ]
 
 [[package]]

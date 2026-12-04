@@ -1,0 +1,290 @@
+"""The distance-field preview: background analysis, slice, legend and translations."""
+
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.field_analysis import FieldAnalysisResult
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+UiTranslation = Callable[[str, str, str], str]
+"""Signature of ``ui_translation``: (language, context, English source) -> translation."""
+WaitUntil = Callable[[Callable[[], bool]], bool]
+"""Signature of ``wait_until``: process Qt events until the condition holds."""
+
+_LEGEND_TITLE = "Distance to the surface [mm]"
+_WAIT_TIMEOUT_S = 60.0
+_POLL_INTERVAL_S = 0.001
+_BLOCK_TIMEOUT_S = 30.0
+_MM_PER_M = 1000.0
+
+
+@pytest.fixture
+def qapp() -> "QApplication":
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture
+def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    main_window = create_main_window(qapp, settings, language="en")
+    # As in test_main_window.py: the Windows CI runners cannot create the VTK OpenGL
+    # context, so there the tests check the unshown window.
+    if sys.platform != "win32":
+        main_window.show()
+    qapp.processEvents()
+    yield main_window
+    # Translators are installed application-wide: leave the next test in English.
+    main_window.set_language("en")
+    main_window.close()
+    qapp.processEvents()
+
+
+@pytest.fixture
+def ui_translation() -> UiTranslation:
+    """Look up translations in the app's compiled translation files.
+
+    The lookup fails when a text is untranslated or equals the English source, so
+    comparing a visible text with it really checks that the language changed.
+    """
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translators: dict[str, QTranslator] = {}
+
+    def translate(language: str, context: str, source: str) -> str:
+        if language not in translators:
+            translator = QTranslator()
+            assert translator.load(str(translation_binary(language)))
+            translators[language] = translator
+        text = translators[language].translate(context, source)
+        assert text, f"no {language} translation for {source!r}"
+        assert text != source, f"the {language} translation equals the source {source!r}"
+        return text
+
+    return translate
+
+
+@pytest.fixture
+def wait_until(qapp: "QApplication") -> WaitUntil:
+    """Process Qt events until ``condition()`` is true; return whether it became true."""
+
+    def wait(condition: Callable[[], bool]) -> bool:
+        deadline = time.monotonic() + _WAIT_TIMEOUT_S
+        while not condition():
+            if time.monotonic() > deadline:
+                return False
+            qapp.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
+        return True
+
+    return wait
+
+
+def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "FieldAnalysisResult":
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    window.analyze_action.trigger()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [True]
+    result = window.field_result
+    assert result is not None
+    return result
+
+
+def test_analysis_of_the_demo_model_shows_a_slice(
+    window: "MainWindow", wait_until: WaitUntil
+) -> None:
+    result = _run_analysis(window, wait_until)
+
+    assert result.generated.spacing_mode == "auto"
+    assert result.field.max_m > 0.0
+    assert window.slice_actor is not None
+    assert window.slice_actor in window.plotter.renderer.actors.values()
+    assert not window.field_panel.isHidden()
+    assert not window.is_analysis_running
+    assert window.analyze_action.isEnabled()
+    assert window.progress_bar.isHidden()
+    status = window.statusBar().currentMessage()
+    assert status.startswith("Distance field ready. Voxel spacing ")
+    assert status.endswith(f" mm, warnings: {len(result.generated.warnings)}.")
+    info = window.field_panel.info_text()
+    assert "Voxel spacing: " in info
+    nx, ny, nz = result.generated.grid.shape
+    assert f"Voxel grid: {nx} \u00d7 {ny} \u00d7 {nz} cells" in info
+
+
+def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until: WaitUntil) -> None:
+    from mrfoundry.app.field_analysis import slice_position_m
+
+    result = _run_analysis(window, wait_until)
+    panel = window.field_panel
+    for axis in (0, 1, 2):
+        panel.axis_combo.setCurrentIndex(axis)
+        assert panel.slider.maximum() == result.field.grid.shape[axis] - 1
+        panel.slider.setValue(1)
+        actor = window.slice_actor
+        assert actor is not None
+        low, high = actor.GetBounds()[2 * axis : 2 * axis + 2]
+        position_m = slice_position_m(result.field, axis, 1)
+        assert low == pytest.approx(position_m)
+        assert high == pytest.approx(position_m)
+
+
+def test_the_worker_does_not_block_the_event_loop(
+    window: "MainWindow",
+    wait_until: WaitUntil,
+    qapp: "QApplication",
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QTimer
+
+    from mrfoundry.app import field_analysis
+
+    real_analysis = field_analysis.run_field_analysis
+    released_by_gui = threading.Event()
+    worker_started = threading.Event()
+
+    def blocking_analysis(*args: object, **kwargs: object) -> "field_analysis.FieldAnalysisResult":
+        worker_started.set()
+        # Only the GUI thread's event loop can release this; a blocked GUI would time out.
+        assert released_by_gui.wait(_BLOCK_TIMEOUT_S)
+        return real_analysis(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(field_analysis, "run_field_analysis", blocking_analysis)
+    ticks: list[int] = []
+    timer = QTimer()
+    timer.setInterval(1)
+    timer.timeout.connect(lambda: ticks.append(1))
+    timer.start()
+    try:
+        assert window.start_analysis()
+        assert window.is_analysis_running
+        assert not window.analyze_action.isEnabled()
+        assert not window.start_analysis(), "a second analysis must not start"
+        assert wait_until(worker_started.is_set)
+        assert wait_until(lambda: len(ticks) >= 3), "the event loop stalled"
+        assert window.is_analysis_running
+        assert not window.progress_bar.isHidden()
+        assert window.statusBar().currentMessage().startswith("Analyzing: ")
+        released_by_gui.set()
+        assert wait_until(lambda: not window.is_analysis_running)
+    finally:
+        released_by_gui.set()
+        timer.stop()
+    assert window.field_result is not None
+    assert window.slice_actor is not None
+
+
+def test_legend_and_slice_values_are_in_millimeters(
+    window: "MainWindow", wait_until: WaitUntil
+) -> None:
+    from mrfoundry.app.field_analysis import DISTANCE_MM_ARRAY
+
+    result = _run_analysis(window, wait_until)
+    assert window.legend_title() == _LEGEND_TITLE
+    assert window.shown_legend_title() == _LEGEND_TITLE
+    actor = window.slice_actor
+    assert actor is not None
+    low_mm, high_mm = actor.mapper.scalar_range
+    assert low_mm == 0.0
+    assert high_mm == pytest.approx(result.field.max_m * _MM_PER_M)
+    shown = actor.mapper.dataset.cell_data[DISTANCE_MM_ARRAY]
+    assert np.nanmax(shown) <= high_mm * (1.0 + 1e-12)
+    assert "mm" in window.field_panel.position_text()
+
+
+def test_polish_texts_after_switching(
+    window: "MainWindow", wait_until: WaitUntil, ui_translation: UiTranslation
+) -> None:
+    _run_analysis(window, wait_until)
+    window.language_actions["pl"].trigger()
+
+    def pl(context: str, source: str) -> str:
+        return ui_translation("pl", context, source)
+
+    assert window.analysis_menu.title() == pl("MainWindow", "A&nalysis")
+    assert window.analyze_action.text() == pl("MainWindow", "&Analyze")
+    legend = pl("MainWindow", _LEGEND_TITLE)
+    assert legend.endswith("[mm]")
+    assert window.shown_legend_title() == legend
+    panel = window.field_panel
+    assert panel.windowTitle() == pl("FieldPanel", "Distance field")
+    assert panel.axis_label.text() == pl("FieldPanel", "Slice &axis:")
+    spacing_source = "Voxel spacing: {x} \u00d7 {y} \u00d7 {z} mm"
+    spacing_prefix = pl("FieldPanel", spacing_source).split("{", 1)[0]
+    assert panel.info_label.text().startswith(spacing_prefix)
+    ready_prefix = pl(
+        "MainWindow", "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
+    ).split("{", 1)[0]
+    assert window.statusBar().currentMessage().startswith(ready_prefix)
+
+    window.language_actions["en"].trigger()
+    assert window.analyze_action.text() == "&Analyze"
+    assert window.shown_legend_title() == _LEGEND_TITLE
+    assert panel.windowTitle() == "Distance field"
+
+
+def test_failed_analysis_shows_a_warning(
+    window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import field_analysis
+
+    def failing_analysis(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("voxelization needs a non-empty watertight surface mesh")
+
+    monkeypatch.setattr(field_analysis, "run_field_analysis", failing_analysis)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished))
+    assert finished == [False]
+    assert shown == [
+        (
+            "Analysis failed",
+            "The distance field could not be computed:\n"
+            "voxelization needs a non-empty watertight surface mesh",
+        )
+    ]
+    assert window.slice_actor is None
+    assert window.field_panel.isHidden()
+    assert window.analyze_action.isEnabled()
+
+
+def test_loading_a_new_model_discards_the_field(
+    window: "MainWindow", wait_until: WaitUntil
+) -> None:
+    from mrfoundry.app.main_window import demo_solid
+
+    _run_analysis(window, wait_until)
+    window.show_mesh(demo_solid())
+    assert window.field_result is None
+    assert window.slice_actor is None
+    assert window.shown_legend_title() is None
+    assert window.field_panel.isHidden()

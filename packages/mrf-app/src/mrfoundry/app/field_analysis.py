@@ -1,0 +1,178 @@
+"""Distance-field analysis of the shown casting model, run off the GUI thread.
+
+The analysis itself lives in the lower layers: ``mrfoundry.mesh`` generates the voxel grid
+(automatic spacing from the thinnest wall, ADR 0007) and ``mrfoundry.analysis`` computes the
+Euclidean distance transform (EDT) on it. This module only
+
+* converts the displayed surface (a PyVista mesh in meters) to the trimesh surface mesh that
+  ``mrfoundry.mesh`` takes,
+* runs both steps in a :class:`AnalysisWorker` thread so the window stays responsive, and
+* builds the PyVista slice that the window shows, converting meters to millimeters for
+  display (rule 1: unit conversions happen only in the app and on import/export).
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import IntEnum
+
+import numpy as np
+import pyvista as pv
+import trimesh
+from numpy.typing import NDArray
+from PySide6.QtCore import QThread, Signal
+
+from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.core.units import m_to_mm
+from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
+
+__all__ = [
+    "AXIS_NAMES",
+    "DISTANCE_MM_ARRAY",
+    "AnalysisStage",
+    "AnalysisWorker",
+    "FieldAnalysisResult",
+    "distance_slice",
+    "run_field_analysis",
+    "slice_position_m",
+    "surface_mesh_from_polydata",
+]
+
+AXIS_NAMES: tuple[str, str, str] = ("X", "Y", "Z")
+"""Axis labels (not translated: they are coordinate names)."""
+
+DISTANCE_MM_ARRAY = "distance_mm"
+"""Name of the cell array of a slice, distance to the surface in millimeters."""
+
+_MM_PER_M = m_to_mm(1.0)
+
+
+class AnalysisStage(IntEnum):
+    """Stages reported by the worker; the window turns them into translated text."""
+
+    GENERATING_GRID = 1
+    COMPUTING_FIELD = 2
+
+
+@dataclass(frozen=True)
+class FieldAnalysisResult:
+    """A generated voxel grid and the distance field computed on it.
+
+    Attributes:
+        generated: The voxel grid with its generation parameters and warnings.
+        field: The distance field in meters on ``generated.grid``.
+        elapsed_s: Wall-clock time of grid generation plus distance transform.
+    """
+
+    generated: GeneratedVoxelGrid
+    field: DistanceField
+    elapsed_s: float
+
+
+def surface_mesh_from_polydata(mesh: pv.DataSet) -> trimesh.Trimesh:
+    """Return the triangulated boundary of a displayed mesh as a trimesh surface mesh.
+
+    Coincident points are merged so that a closed surface is watertight, as the voxel
+    grid generator requires. Coordinates are taken as they are (meters).
+    """
+    surface = (
+        mesh if isinstance(mesh, pv.PolyData) else mesh.extract_surface(algorithm="dataset_surface")
+    )
+    surface = surface.triangulate().clean()
+    faces = np.asarray(surface.faces).reshape(-1, 4)[:, 1:]
+    return trimesh.Trimesh(
+        vertices=np.asarray(surface.points, dtype=np.float64), faces=faces, process=True
+    )
+
+
+def run_field_analysis(
+    surface_mesh: trimesh.Trimesh,
+    report_stage: Callable[[AnalysisStage], None] | None = None,
+) -> FieldAnalysisResult:
+    """Generate a voxel grid with automatic spacing and compute its distance field.
+
+    Args:
+        surface_mesh: Watertight surface mesh in meters.
+        report_stage: Optional callable taking an :class:`AnalysisStage`, called before
+            each stage.
+
+    Raises:
+        ValueError: The surface mesh cannot be voxelized (for example, it is open).
+    """
+    start = time.perf_counter()
+    if report_stage is not None:
+        report_stage(AnalysisStage.GENERATING_GRID)
+    generated = generate_voxel_grid(surface_mesh)
+    if report_stage is not None:
+        report_stage(AnalysisStage.COMPUTING_FIELD)
+    field = distance_field_m(generated.grid, parallel=os.cpu_count() or 1)
+    return FieldAnalysisResult(
+        generated=generated, field=field, elapsed_s=time.perf_counter() - start
+    )
+
+
+class AnalysisWorker(QThread):
+    """Run :func:`run_field_analysis` in a background thread.
+
+    Signals are emitted from the worker thread and delivered to receivers in the GUI
+    thread through queued connections.
+    """
+
+    stage_changed = Signal(int)
+    """The analysis entered a new :class:`AnalysisStage` (its integer value)."""
+    succeeded = Signal(object)
+    """The analysis finished; the argument is a :class:`FieldAnalysisResult`."""
+    failed = Signal(str)
+    """The analysis failed; the argument is the (English) technical reason."""
+
+    def __init__(self, surface_mesh: trimesh.Trimesh) -> None:
+        super().__init__()
+        self._surface_mesh = surface_mesh
+
+    def run(self) -> None:
+        try:
+            result = run_field_analysis(
+                self._surface_mesh, lambda stage: self.stage_changed.emit(int(stage))
+            )
+        except (ValueError, RuntimeError, MemoryError) as error:
+            self.failed.emit(str(error) or type(error).__name__)
+            return
+        self.succeeded.emit(result)
+
+
+def slice_position_m(field: DistanceField, axis: int, index: int) -> float:
+    """Coordinate (meters) of the voxel-center plane ``index`` along ``axis``."""
+    return float(field.grid.centers_m(axis)[index])
+
+
+def distance_slice(field: DistanceField, axis: int, index: int) -> pv.ImageData:
+    """Return one voxel layer of the field as a flat image in meters.
+
+    The image lies in the plane of the voxel centers of layer ``index`` along ``axis``;
+    each of its cells is one voxel of that layer. The cell array :data:`DISTANCE_MM_ARRAY`
+    holds the distance in millimeters inside the solid and NaN outside, so the outside
+    can be drawn transparent.
+
+    Raises:
+        IndexError: ``axis`` or ``index`` is outside the grid.
+    """
+    grid = field.grid
+    if axis not in (0, 1, 2):
+        raise IndexError(f"axis must be 0, 1 or 2, got {axis}")
+    if not 0 <= index < grid.shape[axis]:
+        raise IndexError(f"slice index {index} outside 0..{grid.shape[axis] - 1}")
+    values_m = np.take(field.values_m, index, axis=axis)
+    inside = np.take(grid.mask, index, axis=axis)
+    values_mm: NDArray[np.float64] = np.where(inside, values_m * _MM_PER_M, np.nan)
+
+    dimensions = [n + 1 for n in grid.shape]
+    dimensions[axis] = 1
+    origin = list(grid.origin_m)
+    origin[axis] = slice_position_m(field, axis, index)
+    image = pv.ImageData(dimensions=dimensions, spacing=grid.spacing_m, origin=origin)
+    # VTK orders cells with x fastest: Fortran order of the remaining two axes.
+    image.cell_data[DISTANCE_MM_ARRAY] = values_mm.ravel(order="F")
+    return image
