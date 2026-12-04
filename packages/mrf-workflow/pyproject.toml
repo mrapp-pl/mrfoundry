@@ -4,7 +4,10 @@ version = "0.0.0"
 description = "Workflow layer that connects geometry, analysis, rules and CAD."
 requires-python = ">=3.13"
 dependencies = [
+    "numpy>=2.2",
     "mrf-core",
+    "mrf-project",
+    "mrf-geometry",
 ]
 
 [build-system]

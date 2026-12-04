@@ -13,6 +13,8 @@ Add new terms here in the same PR that first uses them.
 | odlew | casting | `casting` | |
 | odlewnia | foundry | `foundry` | |
 | model odlewu | casting model | `casting_model` | Input geometry (STL/STEP). |
+| siatka powierzchniowa | surface mesh | `surface_mesh` | Triangulated surface of a casting model (STL, tessellated STEP). Not a computational mesh. |
+| szczelna (siatka) | watertight | `watertight` | Every edge is shared by exactly two triangles, so the surface encloses a volume. |
 | bryła | solid | `solid` | CAD solid, e.g. exported STEP body. |
 | technolog (odlewnik) | casting engineer | — | The user of Cast Design. |
 | silnik reguł | rules engine | — | Deterministic, see rule 5 in AGENTS.md. |

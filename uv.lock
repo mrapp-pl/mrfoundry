@@ -915,6 +915,7 @@ dependencies = [
     { name = "mrf-core" },
     { name = "mrf-geometry" },
     { name = "mrf-project" },
+    { name = "mrf-workflow" },
     { name = "pyside6" },
     { name = "pyvista" },
     { name = "pyvistaqt" },
@@ -927,6 +928,7 @@ requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "mrf-workflow", editable = "packages/mrf-workflow" },
     { name = "pyside6", specifier = ">=6.8" },
     { name = "pyvista", specifier = ">=0.44" },
     { name = "pyvistaqt", specifier = ">=0.11" },
@@ -950,6 +952,7 @@ source = { editable = "packages/mrf-cad" }
 dependencies = [
     { name = "cadquery-ocp-novtk" },
     { name = "mrf-core" },
+    { name = "mrf-geometry" },
     { name = "numpy" },
 ]
 
@@ -957,6 +960,7 @@ dependencies = [
 requires-dist = [
     { name = "cadquery-ocp-novtk", specifier = ">=7.8" },
     { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "numpy", specifier = ">=2.2" },
 ]
 
@@ -1035,10 +1039,18 @@ version = "0.0.0"
 source = { editable = "packages/mrf-workflow" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "mrf-geometry" },
+    { name = "mrf-project" },
+    { name = "numpy" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mrf-core", editable = "packages/mrf-core" }]
+requires-dist = [
+    { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "numpy", specifier = ">=2.2" },
+]
 
 [[package]]
 name = "mrfoundry-workspace"

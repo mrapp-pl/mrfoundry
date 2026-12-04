@@ -1,13 +1,19 @@
 [project]
 name = "mrf-cad"
 version = "0.0.0"
-description = "CAD solids and STEP export built on OCP (OpenCASCADE)."
+description = "CAD solids, STEP import/export and tessellation built on OCP (OpenCASCADE)."
 requires-python = ">=3.13"
 dependencies = [
     "cadquery-ocp-novtk>=7.8",
     "numpy>=2.2",
     "mrf-core",
+    "mrf-geometry",
 ]
+
+# Plugs the STEP reader into mrfoundry.geometry.model_readers.installed_reader_registry(),
+# so layers that must not import mrfoundry.cad can still read STEP.
+[project.entry-points."mrfoundry.geometry.readers"]
+step = "mrfoundry.cad.step_reader:StepReader"
 
 [build-system]
 requires = ["hatchling>=1.27"]

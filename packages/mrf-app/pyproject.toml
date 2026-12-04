@@ -12,9 +12,11 @@ dependencies = [
     "mrf-geometry",
     "mrf-analysis",
     "mrf-cad",
+    "mrf-workflow",
 ]
 
 [project.scripts]
+mrf = "mrfoundry.app.cli:main"
 mrf-app = "mrfoundry.app.main:main"
 
 [build-system]
