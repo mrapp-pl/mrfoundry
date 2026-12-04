@@ -155,8 +155,10 @@ def test_m0_edt_max_at_fine_resolution(
 @pytest.mark.parametrize(
     ("solid", "voxels_across", "expected_error_voxels"),
     [
-        # Plate: 8.5 voxels across the thickness, the far face in the middle of a voxel.
-        (t0.plate(0.02, 0.2, 0.15), 8.5, 0.75),
+        # Plate: 8.6 voxels across the thickness, the far face 0.1 voxel above a
+        # voxel-center plane. Nine layers of centers are inside, so the maximum is 5 voxels
+        # against a radius of 4.3 voxels.
+        (t0.plate(0.02, 0.2, 0.15), 8.6, 0.70),
         # Sphere: an even count puts the center on a voxel corner, sqrt(3)/2 voxel away
         # from the nearest voxel center.
         (t0.sphere(0.05, subdivisions=5), 12, -0.80),
@@ -184,6 +186,21 @@ def test_unaligned_grid_can_exceed_half_a_voxel(
     aligned = _field(solid.mesh, spacing_m, alignment)
     aligned_error = (aligned.max_m - radius) / aligned.grid.max_spacing_m
     assert abs(aligned_error) <= 0.5 + FLOAT32_RTOL * radius / aligned.grid.max_spacing_m
+
+
+def test_unaligned_plate_with_far_face_on_a_center_plane_is_deterministic() -> None:
+    """Plate 8.5 voxels thick on a bounding-box grid: the far face on a voxel-center plane.
+
+    The voxel fill counts a center on an upper face as outside (issue #24), so the layer on
+    the far face is empty as a whole: 8 layers inside, maximum 4 voxels against a radius
+    of 4.25 voxels.
+    """
+    solid = t0.plate(0.02, 0.2, 0.15)
+    radius = _radius(solid)
+    field = _field(solid.mesh, 2.0 * radius / 8.5, Alignment.none())
+    assert np.count_nonzero(field.grid.mask.any(axis=(0, 1))) == 8
+    error = (field.max_m - radius) / field.grid.max_spacing_m
+    assert error == pytest.approx(-0.25, abs=0.01)
 
 
 def _placement_errors(solid: t0.T0Solid, placements: int, seed: int) -> np.ndarray:
