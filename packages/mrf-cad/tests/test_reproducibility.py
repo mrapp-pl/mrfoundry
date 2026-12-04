@@ -78,8 +78,53 @@ def test_step_round_trip_preserves_signature(name: str, schema: StepSchema, tmp_
     assert restored.solids == original.solids
     assert restored.shells == original.shells
     assert restored.faces == original.faces
+    assert restored.edges == original.edges
+    assert restored.vertices == original.vertices
     assert restored.volume_m3 == pytest.approx(original.volume_m3, rel=REL_TOL)
     assert restored.area_m2 == pytest.approx(original.area_m2, rel=REL_TOL)
+
+
+# Expected (solids, shells, faces, edges, vertices) of each builder, derived from geometry.
+# Counts are of unique sub-shapes, so an edge shared by two faces counts once. OCCT models a
+# full cylinder side as one face bounded by two circles and one seam edge; the seam occurs
+# twice in the face's wire but is one edge, so each cylinder side adds exactly one seam edge
+# on top of the textbook circles. Each circle has a single vertex, at the end of the seam.
+# Every shape is one closed shell, hence 1 solid and 1 shell. Each count satisfies the
+# Euler-Poincare relation V - E + F - R = 2, where R is the number of inner loops (a face
+# with a hole, or an annulus).
+EXPECTED_TOPOLOGY: dict[str, tuple[int, int, int, int, int]] = {
+    # Neck cylinder (d = 0.05 m) under a wider body cylinder (d = 0.08 m), fused.
+    # Faces (5): neck bottom disc, neck side, body bottom annulus, body side, body top disc.
+    # Edges (6): 4 circles (neck bottom, neck top = annulus inner circle, body bottom outer,
+    # body top) and 2 seams (one per cylinder side).
+    # Vertices (4): one per circle. Euler: 4 - 6 + 5 - 1 (annulus) = 2.
+    "riser": (1, 1, 5, 6, 4),
+    # Box with a cylinder on its top face (see test_box_with_cylinder_regression_record).
+    # Faces (8): 5 plain box faces, the top face with a circular hole, cylinder side, cap.
+    # Edges (15): 12 box edges, junction circle, cylinder top circle, cylinder seam.
+    # Vertices (10): 8 box corners and one per circle. Euler: 10 - 15 + 8 - 1 = 2.
+    "box_with_cylinder": (1, 1, 8, 15, 10),
+    # Box with a riser (neck d = 0.04 m, body d = 0.06 m) on its top face. The neck bottom
+    # disc coincides with the part of the box top it covers and disappears in the union.
+    # Faces (10): 5 plain box faces, box top with a hole, neck side, body bottom annulus,
+    # body side, body top disc.
+    # Edges (18): 12 box edges, 4 circles (box-neck junction, neck top, body bottom outer,
+    # body top) and 2 seams. Vertices (12): 8 box corners and one per circle.
+    # Euler: 12 - 18 + 10 - 2 (hole and annulus) = 2.
+    "casting_with_riser": (1, 1, 10, 18, 12),
+}
+# Inner loops R of the Euler-Poincare relation above, per shape.
+INNER_LOOPS = {"riser": 1, "box_with_cylinder": 1, "casting_with_riser": 2}
+
+
+@pytest.mark.parametrize("name", BUILDERS)
+def test_topology_counts_match_geometry(name: str) -> None:
+    """Pin the exact counts: a wrong face, edge or vertex count must fail this test."""
+    solids, shells, faces, edges, vertices = EXPECTED_TOPOLOGY[name]
+
+    # The expected counts must be self-consistent before they are compared with OCCT.
+    assert vertices - edges + faces - INNER_LOOPS[name] == 2 * solids
+    assert _counts(shape_signature(BUILDERS[name]())) == (solids, shells, faces, edges, vertices)
 
 
 def test_box_with_cylinder_regression_record() -> None:
