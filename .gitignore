@@ -17,7 +17,7 @@ dist/
 *.key
 .claude/settings.local.json
 
-# Edytory i system
+# Editors and OS files
 .vscode/
 .idea/
 .DS_Store
