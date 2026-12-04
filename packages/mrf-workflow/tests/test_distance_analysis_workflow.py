@@ -22,8 +22,11 @@ from mrfoundry.workflow import (
     DISTANCE_FIELD_ARRAYS,
     STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
+    analyze_casting_model,
     create_project_from_import,
     import_casting_model,
+    import_casting_model_from_project,
+    load_distance_field,
     read_distance_field,
     run_distance_analysis,
 )
@@ -180,3 +183,74 @@ def test_project_without_a_casting_model_is_an_error(tmp_path: Path) -> None:
 def test_invalid_spacing_is_rejected(tmp_path: Path, spacing_m: float) -> None:
     with pytest.raises(ValueError, match="spacing_m"):
         run_distance_analysis(tmp_path / "unused.mrcast", spacing_m, registry=STL_ONLY)
+
+
+def test_stages_are_reported_in_order(tmp_path: Path) -> None:
+    project_path = _plate_project(tmp_path)
+    stages: list[str] = []
+
+    run_distance_analysis(project_path, registry=STL_ONLY, now=NOW, report_stage=stages.append)
+
+    assert stages == [
+        STAGE_MODEL_IMPORT,
+        STAGE_GRID_GENERATION,
+        STAGE_DISTANCE_FIELD,
+        STAGE_RESULTS_FILE,
+    ]
+
+
+def test_analysis_without_a_project_gives_the_stored_values(tmp_path: Path) -> None:
+    project_path = _plate_project(tmp_path)
+    record = run_distance_analysis(project_path, registry=STL_ONLY, now=NOW).record
+    mesh = import_casting_model_from_project(load_project(project_path), STL_ONLY).mesh
+    stages: list[str] = []
+
+    result = analyze_casting_model(mesh, report_stage=stages.append)
+
+    assert stages == [STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD]
+    analysis = result.analysis
+    assert analysis.generated is not None
+    assert record.grid == analysis.generated.to_provenance()
+    assert record.spacing_m == analysis.grid.spacing_m
+    assert record.thinnest_wall_m == analysis.thinnest_wall_m
+    assert record.max_distance_m == analysis.max_distance_m
+    assert record.voxels_across_thinnest_wall == analysis.voxels_across_thinnest_wall
+    assert list(result.warnings) == record.warnings
+    assert set(result.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD}
+    assert result.total_time_s >= 0.0
+
+
+def test_analysis_without_a_project_rejects_an_invalid_wall() -> None:
+    with pytest.raises(ValueError, match="thinnest_wall_m"):
+        analyze_casting_model(PLATE.mesh, thinnest_wall_m=0.0)
+
+
+def test_stored_field_is_read_back_without_recomputing(tmp_path: Path) -> None:
+    project_path = _plate_project(tmp_path)
+    run = run_distance_analysis(project_path, registry=STL_ONLY, now=NOW)
+    loaded = load_project(project_path)
+
+    field = load_distance_field(loaded, loaded.project.analyses[0])
+
+    np.testing.assert_array_equal(field.values_m, run.analysis.field.values_m)
+    assert field.values_m.dtype == np.float64
+    assert field.grid.shape == run.analysis.grid.shape
+    assert field.grid.origin_m == run.analysis.grid.origin_m
+    assert field.grid.spacing_m == run.analysis.grid.spacing_m
+    np.testing.assert_array_equal(field.grid.mask, run.analysis.grid.mask)
+    assert field.max_m == run.record.max_distance_m
+
+
+def test_stored_field_must_exist_and_match_the_record(tmp_path: Path) -> None:
+    project_path = _plate_project(tmp_path)
+    run_distance_analysis(project_path, store_field=False, registry=STL_ONLY, now=NOW)
+    loaded = load_project(project_path)
+    with pytest.raises(ValueError, match="no results file"):
+        load_distance_field(loaded, loaded.project.analyses[0])
+
+    run_distance_analysis(project_path, registry=STL_ONLY, now=NOW)
+    loaded = load_project(project_path)
+    stored = loaded.project.analyses[1]
+    wrong_shape = stored.model_copy(update={"grid": {**stored.grid, "shape": [1, 1, 1]}})
+    with pytest.raises(ValueError, match="shape"):
+        load_distance_field(loaded, wrong_shape)
