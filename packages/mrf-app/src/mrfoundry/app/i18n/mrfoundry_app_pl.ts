@@ -88,6 +88,14 @@
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby, so walls thinner than a voxel are missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>

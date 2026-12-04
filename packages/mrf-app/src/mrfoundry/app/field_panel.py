@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.core.units import m_to_mm
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
@@ -253,6 +254,18 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
+                "from the volume of the model by {deviation} %, so walls thinner than a voxel "
+                "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+        if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
+                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=f"{100.0 * warning.value:.1f}")
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "

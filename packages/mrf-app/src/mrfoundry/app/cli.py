@@ -38,6 +38,7 @@ from typing import Final, TextIO
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
@@ -58,6 +59,11 @@ _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
     {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
 )
 """Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
+
+_UNRESOLVED_SOLID_QUANTITIES: Final = frozenset(
+    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY}
+)
+"""Warnings that part of the solid is not on the voxel grid, answered by their own hint."""
 
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
@@ -202,9 +208,14 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
-    if record.thinnest_wall_source == "estimated" and any(
-        w.quantity in _ESTIMATE_WARNING_QUANTITIES for w in record.warnings
-    ):
+    quantities = {w.quantity for w in record.warnings}
+    if quantities & _UNRESOLVED_SOLID_QUANTITIES:
+        print(
+            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
+            file=err,
+        )
+    elif record.thinnest_wall_source == "estimated" and quantities & _ESTIMATE_WARNING_QUANTITIES:
         print(
             "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
             "--spacing-mm",
