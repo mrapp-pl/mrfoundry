@@ -130,6 +130,11 @@ class ModelPanel(QDockWidget):
             ImportWarningCode.INVERTED: self.tr(
                 "The surface is closed but its normals point inwards."
             ),
+            ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
+                "Separate bodies of the model overlap; the analysis uses their union, but the "
+                "volume of the surface counts the overlap more than once. Merge the bodies in "
+                "CAD if they form one casting."
+            ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."
             ),

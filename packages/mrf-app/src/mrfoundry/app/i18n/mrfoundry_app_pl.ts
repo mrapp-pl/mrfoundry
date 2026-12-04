@@ -420,6 +420,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
     </message>
     <message>
+        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
         <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
     </message>
