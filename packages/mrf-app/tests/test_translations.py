@@ -1,0 +1,129 @@
+"""The translation files are complete and in sync with the code (no display needed)."""
+
+import re
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings, QTranslator
+
+from mrfoundry.app import languages
+from mrfoundry.app.languages import (
+    LANGUAGE_SETTINGS_KEY,
+    SOURCE_LANGUAGE,
+    SUPPORTED_LANGUAGES,
+    load_language,
+    save_language,
+    translation_binary,
+    translation_source,
+)
+
+TRANSLATED_LANGUAGES = [lang for lang in SUPPORTED_LANGUAGES if lang != SOURCE_LANGUAGE]
+# Every module of the app package, so tr() strings added in a new module are checked too.
+SOURCES_WITH_TR = sorted(Path(languages.__file__).resolve().parent.glob("*.py"))
+_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+
+
+def _messages(ts_path: Path) -> list[tuple[str, str, ET.Element]]:
+    """Return ``(context, source, translation element)`` for every message in a .ts file."""
+    root = ET.parse(ts_path).getroot()
+    result = []
+    for context in root.iter("context"):
+        name = context.findtext("name", default="")
+        for message in context.iter("message"):
+            translation = message.find("translation")
+            assert translation is not None
+            result.append((name, message.findtext("source", default=""), translation))
+    return result
+
+
+@pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
+def test_every_message_is_translated(language: str) -> None:
+    messages = _messages(translation_source(language))
+    assert messages
+    for _context, source, translation in messages:
+        assert translation.get("type") is None, f"not finished: {source!r}"
+        assert translation.text, f"empty translation: {source!r}"
+
+
+@pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
+def test_translations_keep_the_placeholders(language: str) -> None:
+    for _context, source, translation in _messages(translation_source(language)):
+        assert sorted(_PLACEHOLDER.findall(translation.text or "")) == sorted(
+            _PLACEHOLDER.findall(source)
+        ), source
+
+
+@pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
+def test_compiled_file_matches_the_source_file(language: str) -> None:
+    translator = QTranslator()
+    assert translator.load(str(translation_binary(language)))
+    for context, source, translation in _messages(translation_source(language)):
+        assert translator.translate(context, source) == translation.text, source
+
+
+def _lupdate() -> str | None:
+    found = shutil.which("pyside6-lupdate")
+    if found:
+        return found
+    for name in ("pyside6-lupdate", "pyside6-lupdate.exe"):
+        candidate = Path(sys.executable).parent / name
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def _read_normalized(path: Path) -> str:
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+@pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
+def test_source_file_is_up_to_date_with_the_code(language: str, tmp_path: Path) -> None:
+    lupdate = _lupdate()
+    if lupdate is None:
+        pytest.skip("pyside6-lupdate is not available")
+    committed = translation_source(language)
+    regenerated = tmp_path / committed.name
+    shutil.copyfile(committed, regenerated)
+    subprocess.run(
+        [
+            lupdate,
+            *(str(path) for path in SOURCES_WITH_TR),
+            "-source-language",
+            SOURCE_LANGUAGE,
+            "-target-language",
+            language,
+            "-no-obsolete",
+            "-locations",
+            "none",
+            "-ts",
+            str(regenerated),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert _read_normalized(regenerated) == _read_normalized(committed), (
+        "the .ts file is out of date; regenerate it (see mrfoundry.app.languages)"
+    )
+
+
+def test_language_choice_round_trips_through_settings(tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    save_language(settings, "pl")
+    reopened = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    assert load_language(reopened) == "pl"
+
+
+def test_unknown_stored_language_falls_back_to_a_supported_one(tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    settings.setValue(LANGUAGE_SETTINGS_KEY, "xx")
+    assert load_language(settings) in SUPPORTED_LANGUAGES
+
+
+def test_saving_an_unsupported_language_is_rejected(tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    with pytest.raises(ValueError, match="unsupported language"):
+        save_language(settings, "xx")

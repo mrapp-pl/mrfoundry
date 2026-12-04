@@ -14,6 +14,9 @@ dependencies = [
     "mrf-cad",
 ]
 
+[project.scripts]
+mrf-app = "mrfoundry.app.main:main"
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"

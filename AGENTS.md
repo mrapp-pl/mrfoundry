@@ -2,7 +2,7 @@
 
 The project plan and decisions (ADRs) live in the private repo `mrapp-pl/mrfoundry-internal`, cloned next to this one: `../mrfoundry-internal/docs/PLAN.md` and `../mrfoundry-internal/docs/adr/`. If you cannot see it, ask a human. Do not guess.
 
-0. **Language: English only.** Everything committed to this repo is written in English: documentation, code comments, docstrings, identifiers, `description` fields in `data/`, commit messages, PR titles and descriptions, and issues. Use American English spelling. Chat with a human may be in Polish, but anything that lands in the repo is in English. Foundry terms follow [docs/GLOSSARY.md](docs/GLOSSARY.md); its Polish column is the only exception.
+0. **Language: English only.** Everything committed to this repo is written in English: documentation, code comments, docstrings, identifiers, `description` fields in `data/`, commit messages, PR titles and descriptions, and issues. Use American English spelling. Chat with a human may be in Polish, but anything that lands in the repo is in English. Foundry terms follow [docs/GLOSSARY.md](docs/GLOSSARY.md); its Polish column is the only exception. Polish is also allowed in the app's UI translation files (`packages/mrf-app/src/mrfoundry/app/i18n/*.ts`).
 1. **Units:** SI only internally. Conversions happen only in `mrf-app` and on import/export. Names carry a unit suffix, e.g. `modulus_m`, `pour_time_s`.
 2. **No magic numbers.** Every constant lives in `data/constants/*.toml` with a source (BibTeX key + page) and a validity range.
 3. Do not change `packages/mrf-rules/` or `data/` without a new or changed test.
