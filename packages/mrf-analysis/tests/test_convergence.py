@@ -100,7 +100,8 @@ def test_coarse_grid_warnings_and_timings_are_reported() -> None:
     assert not study.fine.warnings
     assert study.warnings == study.coarse.warnings
     for analysis in (study.coarse, study.fine):
-        assert set(analysis.timings_s) == {"grid_generation", "distance_field", "thinnest_wall"}
+        # The thinnest-wall estimate is part of the grid generation.
+        assert set(analysis.timings_s) == {"grid_generation", "distance_field"}
     record = study.to_provenance()
     json.dumps(record)
     assert record["coarse"]["grid"]["generation"]["requested_spacing_m"] == [0.008] * 3

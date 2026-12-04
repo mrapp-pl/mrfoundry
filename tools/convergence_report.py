@@ -11,9 +11,10 @@ the voxel spacing h (``--voxel-mm``) and h/2 and prints Markdown tables:
 * the maximum of the distance field and the voxel volume at h and h/2, their relative
   errors against the reference, the observed order of convergence and whether the error
   decreased;
-* per grid: shape, voxels inside, thinnest-wall estimate in millimeters and in voxels, the
-  warnings (rule 11) and the wall-clock time of grid generation, distance transform and
-  thinnest-wall estimate.
+* per grid: shape, voxels inside, the thinnest wall in millimeters and in voxels (the one
+  value decided by the grid generator, see ``mrfoundry.mesh.generate``), the warnings
+  (rule 11) and the wall-clock time of grid generation (which includes the thinnest-wall
+  estimate) and distance transform.
 
 Inputs:
 
@@ -183,8 +184,8 @@ def format_report(results: Sequence[tuple[Case, Any]]) -> str:
         "### Resolution and timing",
         "",
         "| case | level | grid | voxels inside | thinnest wall [mm] | voxels across wall "
-        "| warnings | grid generation [s] | distance field [s] | thinnest wall [s] | total [s] |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| warnings | grid generation [s] | distance field [s] | total [s] |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for case, study in results:
         for lines, quantity, scale in (
@@ -218,8 +219,7 @@ def format_report(results: Sequence[tuple[Case, Any]]) -> str:
                 f"| {case.label} | {level} | {'x'.join(str(n) for n in grid.shape)} "
                 f"| {grid.inside_count} | {wall} | {across} | {warnings} "
                 f"| {_seconds(timings, 'grid_generation')} "
-                f"| {_seconds(timings, 'distance_field')} "
-                f"| {_seconds(timings, 'thinnest_wall')} | {analysis.total_time_s:.3f} |"
+                f"| {_seconds(timings, 'distance_field')} | {analysis.total_time_s:.3f} |"
             )
     return "\n".join([*edt_lines, "", *volume_lines, "", *grid_lines])
 

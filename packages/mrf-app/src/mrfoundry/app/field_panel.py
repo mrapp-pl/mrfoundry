@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 from mrfoundry.app.field_analysis import AXIS_NAMES, FieldAnalysisResult, slice_position_m
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 
 __all__ = ["DEFAULT_SLICE_AXIS", "FieldPanel", "format_mm"]
 
@@ -165,8 +166,8 @@ class FieldPanel(QDockWidget):
         """Return the grid parameters and the field summary, one item per line."""
         if self._result is None:
             return self.tr("No distance field yet. Use Analyze to compute it.")
-        generated = self._result.generated
-        grid = generated.grid
+        analysis = self._result.analysis
+        grid = analysis.grid
         lines = [
             self.tr("Voxel spacing: {x} × {y} × {z} mm").format(  # noqa: RUF001
                 x=format_mm(grid.spacing_m[0]),
@@ -178,22 +179,23 @@ class FieldPanel(QDockWidget):
             ),
             self.tr("Voxels inside the solid: {count}").format(count=grid.inside_count),
         ]
-        if generated.thinnest_wall_m is not None:
-            lines.append(
-                self.tr("Thinnest wall (estimate): {thickness} mm").format(
-                    thickness=format_mm(generated.thinnest_wall_m)
-                )
-            )
-        if generated.voxels_across_thinnest_wall is not None:
+        if analysis.thinnest_wall_m is not None:
+            wall = format_mm(analysis.thinnest_wall_m)
+            if analysis.thinnest_wall_source == "given":
+                text = self.tr("Thinnest wall (given): {thickness} mm")
+            else:
+                text = self.tr("Thinnest wall (estimate): {thickness} mm")
+            lines.append(text.format(thickness=wall))
+        if analysis.voxels_across_thinnest_wall is not None:
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
-                    count=f"{generated.voxels_across_thinnest_wall:.1f}",
-                    minimum=f"{generated.min_voxels_across_wall:g}",
+                    count=f"{analysis.voxels_across_thinnest_wall:.1f}",
+                    minimum=f"{analysis.min_voxels_across_wall:g}",
                 )
             )
         lines.append(
             self.tr("Maximum distance: {distance} mm").format(
-                distance=format_mm(self._result.field.max_m)
+                distance=format_mm(analysis.max_distance_m)
             )
         )
         lines.append(
@@ -205,7 +207,7 @@ class FieldPanel(QDockWidget):
         """Return the analysis warnings, or a note that there are none."""
         if self._result is None:
             return ""
-        warnings = self._result.generated.warnings
+        warnings = self._result.analysis.warnings
         if not warnings:
             return self.tr("No warnings.")
         lines = [self.tr("Warnings:")]
@@ -229,4 +231,16 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == _INSIDE_CELLS_QUANTITY:
             return self.tr("No voxel center lies inside the solid; the spacing is too coarse.")
+        if warning.quantity == WALL_ESTIMATE_QUANTITY:
+            return self.tr(
+                "The thinnest-wall estimate is unreliable: it did not settle when the voxel "
+                "grid was refined. Give the thinnest wall thickness or the voxel spacing "
+                "explicitly."
+            )
+        if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A section of about {thickness} mm next to a thicker one is not counted as a "
+                "wall, so the thinnest-wall estimate may be too large. If that section "
+                "matters, give the thinnest wall thickness explicitly."
+            ).format(thickness=format_mm(warning.value))
         return warning.message

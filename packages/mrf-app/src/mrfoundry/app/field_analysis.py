@@ -1,8 +1,11 @@
 """Distance-field analysis of the shown casting model, run off the GUI thread.
 
 The analysis itself lives in the lower layers: ``mrfoundry.mesh`` generates the voxel grid
-(automatic spacing from the thinnest wall, ADR 0007) and ``mrfoundry.analysis`` computes the
-Euclidean distance transform (EDT) on it. This module only
+and decides the thinnest wall (automatic spacing refined until the estimate settles, ADR
+0007), and ``mrfoundry.analysis`` computes the Euclidean distance transform (EDT) on it and
+returns a :class:`~mrfoundry.analysis.distance_analysis.DistanceAnalysis`, the same result
+object the ``mrf analyze`` command stores, so both show the same thinnest wall. This module
+only
 
 * converts between the analyzed :class:`~mrfoundry.geometry.SurfaceMesh` (meters) and the
   PyVista mesh the 3D view draws,
@@ -24,7 +27,8 @@ import pyvista as pv
 from numpy.typing import NDArray
 from PySide6.QtCore import QThread, Signal
 
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_distance_field
+from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
@@ -60,17 +64,22 @@ class AnalysisStage(IntEnum):
 
 @dataclass(frozen=True)
 class FieldAnalysisResult:
-    """A generated voxel grid and the distance field computed on it.
+    """A generated voxel grid and the distance-field analysis on it.
 
     Attributes:
-        generated: The voxel grid with its generation parameters and warnings.
-        field: The distance field in meters on ``generated.grid``.
+        generated: The voxel grid with its generation parameters.
+        analysis: The analysis result: distance field, thinnest wall and all warnings.
         elapsed_s: Wall-clock time of grid generation plus distance transform.
     """
 
     generated: GeneratedVoxelGrid
-    field: DistanceField
+    analysis: DistanceAnalysis
     elapsed_s: float
+
+    @property
+    def field(self) -> DistanceField:
+        """The distance field in meters on ``generated.grid``."""
+        return self.analysis.field
 
 
 def surface_mesh_from_polydata(mesh: pv.DataSet) -> SurfaceMesh:
@@ -99,7 +108,7 @@ def run_field_analysis(
     surface_mesh: SurfaceMesh,
     report_stage: Callable[[AnalysisStage], None] | None = None,
 ) -> FieldAnalysisResult:
-    """Generate a voxel grid with automatic spacing and compute its distance field.
+    """Generate a voxel grid with automatic spacing and analyze its distance field.
 
     Args:
         surface_mesh: Watertight surface mesh in meters, as kept by the main window.
@@ -109,15 +118,17 @@ def run_field_analysis(
     Raises:
         ValueError: The surface mesh cannot be voxelized (for example, it is open).
     """
+    threads = os.cpu_count() or 1
     start = time.perf_counter()
     if report_stage is not None:
         report_stage(AnalysisStage.GENERATING_GRID)
-    generated = generate_voxel_grid(surface_mesh)
+    generated = generate_voxel_grid(surface_mesh, parallel=threads)
+    grid_s = time.perf_counter() - start
     if report_stage is not None:
         report_stage(AnalysisStage.COMPUTING_FIELD)
-    field = distance_field_m(generated.grid, parallel=os.cpu_count() or 1)
+    analysis = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=threads)
     return FieldAnalysisResult(
-        generated=generated, field=field, elapsed_s=time.perf_counter() - start
+        generated=generated, analysis=analysis, elapsed_s=time.perf_counter() - start
     )
 
 

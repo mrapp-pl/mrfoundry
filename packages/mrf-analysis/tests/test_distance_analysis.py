@@ -80,7 +80,8 @@ def test_given_wall_thickness_takes_precedence_over_the_estimate() -> None:
     analysis = analyze_distance_field(generated)
     assert analysis.thinnest_wall_source == "given"
     assert analysis.thinnest_wall_m == PLATE_THICKNESS_M / 2
-    assert analysis.wall_estimate is not None
+    # A given thickness is used as given: there is no second, estimated value.
+    assert analysis.wall_estimate is None
     assert len(_wall_warnings(analysis.warnings)) == 1
 
 
@@ -98,11 +99,10 @@ def test_empty_grid_warns_and_has_no_estimate() -> None:
 def test_timings_are_recorded_per_stage() -> None:
     generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 6)
     analysis = analyze_distance_field(generated, grid_generation_s=0.25)
-    assert set(analysis.timings_s) == {
-        STAGE_GRID_GENERATION,
-        STAGE_DISTANCE_FIELD,
-        STAGE_THINNEST_WALL,
-    }
+    # The generator estimated the thinnest wall, within the grid generation time.
+    assert set(analysis.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD}
+    bare = analyze_distance_field(generated.grid)
+    assert set(bare.timings_s) == {STAGE_DISTANCE_FIELD, STAGE_THINNEST_WALL}
     assert analysis.timings_s[STAGE_GRID_GENERATION] == 0.25
     assert all(t >= 0.0 for t in analysis.timings_s.values())
     assert analysis.total_time_s == pytest.approx(sum(analysis.timings_s.values()))

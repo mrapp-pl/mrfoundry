@@ -168,7 +168,7 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v1"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v2"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -194,13 +194,49 @@ def test_import_analyze_info_on_step(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v1" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v2" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]
     assert record.input_model.path == "input/casting.step"
     assert record.input_model.source_unit == "mm"
     assert record.results_file in loaded.files
+    # The thinnest wall is the cylinder (40 mm), estimated after the grid refinement settled.
+    wall = _line(summary, "thinnest wall: ")
+    assert ", settled after " in wall
+    wall_mm = float(wall.split()[2])
+    spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
+    assert abs(wall_mm - 40.0) <= 2.0 * spacing_mm
+    assert _line(summary, "warnings: ") == "warnings: 0"
+
+
+def test_analyze_with_a_given_thinnest_wall(tmp_path: Path) -> None:
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    project = tmp_path / "casting.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--thinnest-wall-mm", "40", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert _line(analyzed.stdout, "thinnest wall: ").startswith("thinnest wall: 40 mm (given, ")
+    record = load_project(project).project.analyses[0]
+    assert record.thinnest_wall_source == "given"
+    assert record.thinnest_wall_m == pytest.approx(0.04, rel=1e-12)
+    assert max(record.spacing_m) <= 0.01
+    assert _mrf("analyze", project, "--thinnest-wall-mm", "0").returncode == 2
+
+
+def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "thinnest-wall estimate are unreliable" in analyzed.stderr
+    assert "hint: give the thinnest wall with --thinnest-wall-mm" in analyzed.stderr
 
 
 def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) -> None:

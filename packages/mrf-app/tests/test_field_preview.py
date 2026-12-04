@@ -133,6 +133,13 @@ def test_analysis_of_the_demo_model_shows_a_slice(
     assert "Voxel spacing: " in info
     nx, ny, nz = result.generated.grid.shape
     assert f"Voxel grid: {nx} \u00d7 {ny} \u00d7 {nz} cells" in info
+    # The panel shows the one thinnest wall of the analysis, as "mrf analyze" prints it.
+    from mrfoundry.app.field_panel import format_mm
+
+    wall_m = result.analysis.thinnest_wall_m
+    assert wall_m is not None
+    assert wall_m == result.generated.thinnest_wall_m
+    assert f"Thinnest wall (estimate): {format_mm(wall_m)} mm" in info
 
 
 def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until: WaitUntil) -> None:

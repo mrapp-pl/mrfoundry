@@ -3,7 +3,7 @@
 Commands::
 
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
-    mrf analyze <project.mrcast> [--spacing-mm X] [--no-field]
+    mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -13,7 +13,9 @@ does not import Qt, so it runs without a display.
 
 ``mrf analyze`` runs :func:`mrfoundry.workflow.run_distance_analysis`, which stores the
 analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
-desktop app is meant to call the same function. Warnings do not change the exit code.
+desktop app is meant to call the same function. The thinnest wall it prints is the one value
+decided by the grid generator (``--thinnest-wall-mm`` as given, or the estimate refined until
+it settles); the desktop app shows the same value. Warnings do not change the exit code.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -35,6 +37,8 @@ from typing import Final, TextIO
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
 from mrfoundry.workflow import (
     ImportResult,
@@ -48,6 +52,11 @@ __all__ = ["DEFAULT_MESH_UNIT", "build_registry", "main"]
 
 DEFAULT_MESH_UNIT: Final = "mm"
 """Length unit assumed for files without units (STL) when ``--unit`` is not given."""
+
+_ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
+    {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
+)
+"""Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
 
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
@@ -118,6 +127,15 @@ def _parser() -> argparse.ArgumentParser:
         help="voxel edge length in mm (default: chosen from the thinnest wall)",
     )
     analyze.add_argument(
+        "--thinnest-wall-mm",
+        type=_positive_length,
+        metavar="T",
+        help=(
+            "thickness of the thinnest relevant wall in mm, used as given instead of the "
+            "estimate (for the spacing, unless --spacing-mm is given, and for the check)"
+        ),
+    )
+    analyze.add_argument(
         "--no-field",
         action="store_true",
         help="store only the provenance, not the distance field",
@@ -166,11 +184,13 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
     spacing_mm: float | None = args.spacing_mm
+    wall_mm: float | None = args.thinnest_wall_mm
     run = run_distance_analysis(
         project,
         None if spacing_mm is None else mm_to_m(spacing_mm),
         store_field=not args.no_field,
         registry=build_registry(),
+        thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
         parallel=os.cpu_count() or 1,
     )
     record = run.record
@@ -181,6 +201,14 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
+    if record.thinnest_wall_source == "estimated" and any(
+        w.quantity in _ESTIMATE_WARNING_QUANTITIES for w in record.warnings
+    ):
+        print(
+            "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+            "--spacing-mm",
+            file=err,
+        )
     return EXIT_OK
 
 
@@ -197,13 +225,27 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         across = "" if voxels is None else f", {voxels:.3g} voxels across"
         print(
             f"{indent}thinnest wall: {m_to_mm(record.thinnest_wall_m):.4g} mm "
-            f"({record.thinnest_wall_source}{across}; "
+            f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
             f"at least {record.min_voxels_across_wall:g} needed)",
             file=out,
         )
     print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
     print(f"{indent}warnings: {len(record.warnings)}", file=out)
     print(f"{indent}results file: {record.results_file or 'none'}", file=out)
+
+
+def _settled_text(record: AnalysisRecord) -> str:
+    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate."""
+    generation = record.grid.get("generation")
+    if not isinstance(generation, dict):
+        return ""
+    stable, passes = generation.get("estimate_stable"), generation.get("estimate_passes")
+    count = len(passes) if isinstance(passes, list) else 0
+    if stable is True:
+        return f", settled after {count} grid passes"
+    if stable is False:
+        return f", NOT settled after {count} grid passes"
+    return ""
 
 
 def _grid_shape(record: AnalysisRecord) -> str:

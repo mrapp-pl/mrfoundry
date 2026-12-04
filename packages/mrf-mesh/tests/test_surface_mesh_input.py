@@ -3,7 +3,10 @@
 The reference values were recorded with the previous ``trimesh.Trimesh`` input of
 :func:`generate_voxel_grid` (wave 2, before ADR 0008) on the same T0 solids. They pin the
 switch of the input type: grid shape, spacing and the number of voxels inside the solid must
-not change.
+not change. The automatic-spacing entries of the plate, the sphere and the junctions were
+recorded again when the automatic spacing became a refinement until the thinnest-wall
+estimate settles (the returned grid is now the one the estimate was taken on); the
+explicit-spacing entries are unchanged.
 """
 
 import numpy as np
@@ -23,21 +26,21 @@ SOLIDS = {
     "x_junction": t0.x_junction(0.02, 0.12, 0.1),
 }
 # (solid, spacing mode) -> (grid shape, voxels inside, largest spacing in m, warning count),
-# recorded with the trimesh input.
+# recorded with the trimesh input (automatic spacing: again, with the refinement).
 PREVIOUS_RESULTS = {
     ("cube", "auto"): ((8, 8, 8), 216, 0.1 / 6, 0),
     ("cube", "explicit"): ((17, 17, 17), 3375, 0.1 / 15, 0),
-    ("plate", "auto"): ((60, 45, 8), 14964, 0.0034883720930233, 0),
+    ("plate", "auto"): ((63, 48, 9), 19642, 0.0032786885245902, 0),
     ("plate", "explicit"): ((31, 24, 5), 1914, 0.0068965517241379, 1),
     ("cylinder", "auto"): ((9, 9, 9), 259, 0.1 / 7, 0),
     ("cylinder", "explicit"): ((17, 17, 17), 2655, 0.1 / 15, 0),
-    ("sphere", "auto"): ((10, 10, 10), 280, 0.0125, 0),
+    ("sphere", "auto"): ((9, 9, 9), 179, 0.1 / 7, 0),
     ("sphere", "explicit"): ((17, 17, 17), 1791, 0.1 / 15, 0),
-    ("l_junction", "auto"): ((30, 30, 25), 6900, 0.0035714285714286, 0),
+    ("l_junction", "auto"): ((29, 29, 24), 5390, 0.0037037037037037, 0),
     ("l_junction", "explicit"): ((17, 17, 14), 972, 0.1 / 15, 1),
-    ("t_junction", "auto"): ((37, 31, 31), 9425, 0.0034482758620690, 0),
+    ("t_junction", "auto"): ((33, 28, 28), 6760, 0.0038709677419355, 0),
     ("t_junction", "explicit"): ((20, 17, 17), 1350, 0.1 / 15, 1),
-    ("x_junction", "auto"): ((37, 37, 31), 9425, 0.0034482758620690, 0),
+    ("x_junction", "auto"): ((33, 33, 28), 7410, 0.0038709677419355, 0),
     ("x_junction", "explicit"): ((20, 20, 17), 1485, 0.1 / 15, 1),
 }
 

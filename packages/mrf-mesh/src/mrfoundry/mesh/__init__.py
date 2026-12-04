@@ -15,6 +15,7 @@ from mrfoundry.mesh.alignment import (
 from mrfoundry.mesh.generate import (
     DEFAULT_ALIGNMENT,
     MAX_CELLS,
+    EstimatePass,
     GeneratedVoxelGrid,
     generate_voxel_grid,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "MAX_CELLS",
     "MIN_VOXELS_ACROSS_WALL",
     "Alignment",
+    "EstimatePass",
     "GeneratedVoxelGrid",
     "GridLayout",
     "PlanePlacement",

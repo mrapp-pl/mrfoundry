@@ -6,19 +6,25 @@
 :class:`DistanceAnalysis` with:
 
 * the Euclidean distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`);
-* the thinnest-wall estimate of :func:`mrfoundry.mesh.estimate_thinnest_wall`, in meters and
-  in voxels, computed from the same field (no second distance transform);
-* warnings (rule 11) when fewer than ``min_voxels_across_wall`` voxels span the thinnest
-  wall, or when no voxel lies inside the solid;
+* the thinnest wall, in meters and in voxels. For a grid from
+  :func:`mrfoundry.mesh.generate_voxel_grid` this is the generator's value
+  (:attr:`~mrfoundry.mesh.GeneratedVoxelGrid.thinnest_wall_m`: the given thickness, or the
+  estimate taken on this very grid after the automatic refinement), carried unchanged: the
+  thinnest wall is decided in one place, ``mrfoundry.mesh``, and the desktop app and the
+  ``mrf`` command both show it from this result. Only a bare voxel grid is estimated here,
+  with the same :func:`mrfoundry.mesh.estimate_thinnest_wall` on the field computed here;
+* warnings (rule 11): those of the grid generation, plus, for a bare grid, when fewer than
+  ``min_voxels_across_wall`` voxels span the thinnest wall or no voxel lies inside the
+  solid;
 * the wall-clock time of each stage, measured with :func:`time.perf_counter`. Grid
   generation happens before this function is called, so its time is recorded only when
   the caller passes it as ``grid_generation_s``;
 * the grid provenance (:meth:`DistanceAnalysis.to_provenance`).
 
-The thinnest-wall estimate has an uncertainty of about +-1.5 voxels (see
-:mod:`mrfoundry.mesh.resolution`), so the check is a resolution guard, not a measurement of
-the casting. A wall thickness given to the grid generator (``thinnest_wall_m``) takes
-precedence over the estimate for the check, as it does in the generator.
+The thinnest-wall estimate has an uncertainty of about +-1.5 voxels on flat walls and +-2
+voxels on curved ones (see :mod:`mrfoundry.mesh.generate` for the measured accuracy), so the
+check is a resolution guard, not a measurement of the casting. A wall thickness given to the
+grid generator (``thinnest_wall_m``) is used as given.
 
 The distance field is not converted to a modulus here: that conversion is the subject of
 ADR 0005, which is not accepted yet.
@@ -31,7 +37,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -41,9 +47,12 @@ from mrfoundry.mesh import (
     VoxelGrid,
     WallEstimate,
     estimate_thinnest_wall,
-    voxels_across_wall,
 )
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY, voxels_across_wall_range
+from mrfoundry.mesh.resolution import (
+    VOXELS_ACROSS_WALL_QUANTITY,
+    hidden_section_warnings,
+    wall_resolution_check,
+)
 
 __all__ = [
     "ANALYSIS_NAME",
@@ -58,7 +67,7 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "1"
+ANALYSIS_VERSION = "2"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
 
 STAGE_GRID_GENERATION = "grid_generation"
@@ -68,7 +77,7 @@ STAGE_DISTANCE_FIELD = "distance_field"
 """Timing key of the Euclidean distance transform."""
 
 STAGE_THINNEST_WALL = "thinnest_wall"
-"""Timing key of the thinnest-wall estimate."""
+"""Timing key of the thinnest-wall estimate of a bare grid (a generated grid carries it)."""
 
 
 def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
@@ -86,10 +95,12 @@ class DistanceAnalysis:
 
     Attributes:
         field: The distance field with its grid.
-        wall_estimate: Thinnest-wall estimate from the field, or ``None`` when the grid has
-            no voxel inside the solid.
-        thinnest_wall_m: Thickness used for the resolution check: the wall thickness given
-            to the generator when there is one, otherwise the central estimate.
+        wall_estimate: Thinnest-wall estimate on the analyzed grid (the generator's for a
+            generated grid), or ``None`` when the thickness was given or the grid has no
+            voxel inside the solid.
+        thinnest_wall_m: The authoritative thinnest wall: the generator's value for a
+            generated grid (given, or estimated on this grid), the estimate for a bare
+            grid. Every report shows this value.
         thinnest_wall_source: ``"given"`` or ``"estimated"``, or ``None`` without a value.
         voxels_across_thinnest_wall: ``thinnest_wall_m`` over the largest voxel edge.
         min_voxels_across_wall: Required voxels across the thinnest wall.
@@ -146,27 +157,6 @@ class DistanceAnalysis:
                 "warnings": [_warning_to_dict(w) for w in self.warnings],
             },
         }
-
-
-def _wall_warnings(
-    thickness_m: float, grid: VoxelGrid, minimum: float
-) -> tuple[float, list[RuleWarning]]:
-    """Voxels across the wall (largest voxel edge) and the warning when below ``minimum``."""
-    if thickness_m > 0.0:
-        result = voxels_across_wall(thickness_m, grid.spacing_m, min_voxels=minimum)
-        return result.value, list(result.warnings)
-    # Strongly anisotropic voxels can push the central estimate to zero or below.
-    warning = RuleWarning(
-        code=WarningCode.OUT_OF_RANGE,
-        quantity=VOXELS_ACROSS_WALL_QUANTITY,
-        value=0.0,
-        valid_range=voxels_across_wall_range(minimum),
-        message=(
-            "the thinnest wall is not resolved by the grid "
-            f"(voxel {grid.max_spacing_m:.6g} m); at least {minimum:g} voxels are needed"
-        ),
-    )
-    return 0.0, [warning]
 
 
 def analyze_distance_field(
@@ -226,28 +216,45 @@ def analyze_distance_field(
     field = distance_field_m(voxel_grid, parallel=parallel)
     timings[STAGE_DISTANCE_FIELD] = time.perf_counter() - start
 
-    start = time.perf_counter()
-    estimate = estimate_thinnest_wall(voxel_grid, distance_m=field.values_m)
-    timings[STAGE_THINNEST_WALL] = time.perf_counter() - start
-
-    # The generator's own wall check is redone below on the same grid; keep its other
-    # warnings (cell limit, empty grid) so that the result carries all of them.
+    estimate: WallEstimate | None
+    thickness: float | None
+    source: str | None
+    count: float | None = None
     warnings: list[RuleWarning] = []
     if generated is not None:
-        warnings.extend(w for w in generated.warnings if w.quantity != VOXELS_ACROSS_WALL_QUANTITY)
-
-    thickness: float | None = None
-    source: str | None = None
-    if generated is not None and generated.thinnest_wall_source == "given":
-        thickness, source = generated.thinnest_wall_m, "given"
-    elif estimate is not None:
-        thickness, source = estimate.thickness_m, "estimated"
-
-    count: float | None = None
-    if thickness is not None:
-        count, wall_warnings = _wall_warnings(thickness, voxel_grid, minimum)
-        warnings.extend(wall_warnings)
-    if estimate is None and not any(w.quantity == "inside_cells" for w in warnings):
+        # The thinnest wall was decided by the generator on this very grid; carry it.
+        estimate = generated.wall_estimate
+        thickness, source = generated.thinnest_wall_m, generated.thinnest_wall_source
+        count = generated.voxels_across_thinnest_wall
+        warnings.extend(generated.warnings)
+        if (
+            thickness is not None
+            and source is not None
+            and minimum != generated.min_voxels_across_wall
+        ):
+            # A different requirement than the generator's: redo only the voxel count check.
+            warnings = [w for w in warnings if w.quantity != VOXELS_ACROSS_WALL_QUANTITY]
+            check = wall_resolution_check(
+                thickness, voxel_grid.spacing_m, _wall_source(source), min_voxels=minimum
+            )
+            count = check.value
+            warnings.extend(check.warnings)
+    else:
+        start = time.perf_counter()
+        estimate = estimate_thinnest_wall(voxel_grid, distance_m=field.values_m)
+        timings[STAGE_THINNEST_WALL] = time.perf_counter() - start
+        thickness = None if estimate is None else estimate.thickness_m
+        source = None if estimate is None else "estimated"
+        if estimate is not None:
+            warnings.extend(hidden_section_warnings(estimate))
+        if thickness is not None:
+            check = wall_resolution_check(
+                thickness, voxel_grid.spacing_m, "estimated", min_voxels=minimum
+            )
+            count = check.value
+            warnings.extend(check.warnings)
+    no_inside = estimate is None and not voxel_grid.mask.any()
+    if no_inside and not any(w.quantity == "inside_cells" for w in warnings):
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
@@ -269,3 +276,11 @@ def analyze_distance_field(
         timings_s=MappingProxyType(timings),
         generated=generated,
     )
+
+
+def _wall_source(source: str) -> Literal["given", "estimated"]:
+    if source == "given":
+        return "given"
+    if source == "estimated":
+        return "estimated"
+    raise ValueError(f"unknown thinnest-wall source {source!r}")

@@ -36,6 +36,10 @@
         <translation>Woksele wewnątrz bryły: {count}</translation>
     </message>
     <message>
+        <source>Thinnest wall (given): {thickness} mm</source>
+        <translation>Najcieńsza ścianka (podana): {thickness} mm</translation>
+    </message>
+    <message>
         <source>Thinnest wall (estimate): {thickness} mm</source>
         <translation>Najcieńsza ścianka (szacunek): {thickness} mm</translation>
     </message>
@@ -70,6 +74,14 @@
     <message>
         <source>No voxel center lies inside the solid; the spacing is too coarse.</source>
         <translation>Żaden środek woksela nie leży wewnątrz bryły; siatka jest zbyt rzadka.</translation>
+    </message>
+    <message>
+        <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
+        <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
+        <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
 </context>
 <context>

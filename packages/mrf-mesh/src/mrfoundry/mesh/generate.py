@@ -2,29 +2,69 @@
 
 :func:`generate_voxel_grid` is the one entry point that analyses use to get a voxel grid:
 
-1. **Spacing.** Either given explicitly, or chosen from an estimate of the thinnest wall
-   so that at least ``min_voxels_across_wall`` voxels span it (see below).
+1. **Spacing.** Either given explicitly, or chosen from the thinnest wall (given, or
+   estimated with automatic refinement) so that at least ``min_voxels_across_wall`` voxels
+   span it (see below).
 2. **Layout.** The extent is the bounding box of the surface mesh plus at least one empty
    voxel layer on every side, with an integer number of cells per axis; the origin is
    snapped so that the requested :class:`~mrfoundry.mesh.alignment.Alignment` holds.
 3. **Fill.** Voxel-center sampling (:func:`~mrfoundry.mesh.voxelize.voxelize`).
-4. **Checks.** Warnings (rule 11) when the thinnest wall gets fewer voxels than required or
-   when the cell limit forces a coarser grid than requested.
+4. **Checks.** Warnings (rule 11) when the thinnest wall gets fewer voxels than required,
+   when the thinnest-wall estimate did not settle, or when the cell limit forces a coarser
+   grid than requested.
 
-Automatic spacing. A first pass uses ``min(bounding-box extent) / 8`` (the thinnest wall
-cannot be thicker than the smallest extent). Each pass voxelizes the solid with spacing
-``h``, takes the smallest ridge value ``D_max`` of the distance field (see
-:mod:`mrfoundry.mesh.resolution`; points on the staircase of oblique surfaces and sharp
-edges do not count) and proposes ``s = (2 D_max - h) / (N + 1)`` with
-``N = min_voxels_across_wall``. Passes repeat with ``h = s`` until ``h <= s``. Because
-``2 D_max - h < t + h`` for a flat wall of thickness ``t``, the accepted spacing satisfies
-``s < t / N``, so the wall gets at least ``N`` voxels; because ``2 D_max - h > t - 2 h``, it
-also stays above ``t / (N + 3)``. With ``N = 4`` the thinnest flat wall gets 4 to 7 voxels.
-The bound is derived for axis-aligned flat walls; flat walls at any angle to the grid stay
-inside it in the tests (randomly rotated T0 plates and L, T and X junctions get 5 to 7).
-On a curved wall the ridge is a line or a point that voxel centers miss by up to
-``sqrt(3) / 2 h``, so ``2 D_max`` is lower and the grid can be finer than the flat-wall
-bound (the T0 sphere gets 8 voxels across its diameter).
+The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
+given thickness, or the estimate taken on the very grid that is returned. The analysis
+(``mrfoundry.analysis``) carries this value unchanged, so the desktop app and the ``mrf``
+command show the same number. It lives in ``mrfoundry.mesh`` because ADR 0007 makes the
+grid generator choose the spacing from the thinnest wall, and the analysis layer sits
+above the mesh layer.
+
+Automatic spacing. The thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`) depends on
+the grid it is taken from, so the grid is refined until the estimate settles. Each pass
+lays out and voxelizes the grid exactly as it would be returned (same alignment, padding
+and cell limit) and estimates the thinnest wall on it: the central estimate ``t`` from the
+smallest ridge value ``D_max``, and any hidden ridge (a thinner section next to a thicker
+one that the ridge test rejected). The first pass uses ``min(bounding-box extent) / 8``.
+From an estimate on a grid with largest voxel edge ``h`` the next spacing is
+
+* ``s = (2 D_max - h) / (N + 1)`` with ``N = min_voxels_across_wall``; because
+  ``2 D_max - h < t + h`` for a flat wall of thickness ``t``, a grid with ``h <= s`` gives
+  that wall at least ``N`` voxels;
+* at most ``h / 2`` (:data:`HIDDEN_RIDGE_REFINEMENT_RATIO`) while a hidden ridge is less
+  than :data:`HIDDEN_RIDGE_RESOLVED_VOXELS` voxels deep, so that it either becomes a ridge
+  on the finer grid or is shown to end in the thicker section;
+* from the third pass on, at most ``h /`` :data:`MIN_REFINEMENT_RATIO` (only
+  :data:`CONFIRMED_REFINEMENT_RATIO` when the estimate is already confirmed and the grid is
+  just slightly too coarse): the passes only refine, so the search cannot oscillate. The
+  second pass may be coarser than the first, whose estimate may rest on very few voxels.
+
+A pass is accepted when (1) its estimate differs by at most
+:data:`ESTIMATE_STABILITY_VOXELS` voxels of the coarser grid from the reference estimate,
+the last earlier one with at least ``N`` voxels across it (so never from an estimate on the
+same grid or on a too coarse one), (2) no hidden ridge is too shallow, and (3) ``h <= s``.
+When the accepted grid is finer than needed (``h`` more than :data:`MAX_OVERRESOLUTION`
+below ``s``) and shows no hidden ridge, one more pass at ``s`` is tried; it is kept when it
+confirms the estimate with at least ``N`` voxels, otherwise the finer grid is kept. The
+grid that is returned is always the grid its estimate was taken on. When no pass is
+accepted, the passes stop after :data:`MAX_ESTIMATE_PASSES` or when the cell limit prevents
+a finer grid, and the last grid is returned with a warning (rule 11) that the estimate is
+unreliable and that the thinnest wall or the spacing should be given explicitly. A grid
+with fewer than ``N`` voxels across the estimate gets such a warning too, and so does an
+estimate with a hidden ridge that stayed rejected on a fine grid: that thinner section is
+not counted as a wall (see :mod:`mrfoundry.mesh.resolution`).
+
+Measured accuracy with the default parameters (see the tests): the T0 plate and L, T and X
+junctions with a 20 mm wall, axis-aligned and in four oblique orientations, get 5.2 to 6.7
+voxels across the wall and an estimate within 0.65 voxels of it (the bound tested is
+1.5 voxels); the T0 cube, cylinder and sphere get 6 to 7 voxels and an estimate within 0.5
+voxels (a curved ridge is missed by voxel centers by up to ``sqrt(3) / 2 h``, so the bound
+tested for curved walls is 2 voxels). A box of 100 x 80 x 50 mm with a cylinder of 40 mm
+diameter and height on top (a tessellated STEP solid) is refined to 1.6 mm voxels and its
+cylinder is estimated as 37.7 mm, 1.4 voxels below 40 mm; before the refinement the default
+grid reported 62.6 mm on 9.1 mm voxels. A 40 mm square boss of the same height on the same
+box stays hidden (its ridge ends in the block within the ridge-test window) and is reported
+by a warning instead.
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant: 1e8 cells need about 2.5 GB at the roughly 25 bytes per cell of the voxelization
@@ -36,6 +76,7 @@ spacing that exceeds it is an error, so a requested resolution is never changed 
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -47,19 +88,28 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import COUNT_RTOL, Alignment, GridLayout, layout_voxel_grid
 from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
-    VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
     estimate_thinnest_wall,
-    voxels_across_wall,
-    voxels_across_wall_range,
+    hidden_section_warnings,
+    wall_resolution_check,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelize import require_watertight, voxelize_triangles
 
 __all__ = [
+    "CONFIRMED_REFINEMENT_RATIO",
     "DEFAULT_ALIGNMENT",
+    "ESTIMATE_STABILITY_VOXELS",
+    "HIDDEN_RIDGE_REFINEMENT_RATIO",
+    "HIDDEN_RIDGE_RESOLVED_VOXELS",
     "MAX_CELLS",
+    "MAX_ESTIMATE_PASSES",
+    "MAX_OVERRESOLUTION",
+    "MIN_REFINEMENT_RATIO",
+    "WALL_ESTIMATE_QUANTITY",
+    "EstimatePass",
     "GeneratedVoxelGrid",
     "generate_voxel_grid",
 ]
@@ -71,16 +121,83 @@ docstring). Not a physical constant."""
 DEFAULT_ALIGNMENT = Alignment(bounding_box=True)
 """Default placement: bounding-box faces on voxel faces."""
 
+ESTIMATE_STABILITY_VOXELS = 1.0
+"""Largest change of the thinnest-wall estimate between two automatic-spacing passes, in
+voxels of the coarser of the two grids, for the estimate to count as settled. A numerical
+tolerance, not a physical constant."""
+
+MIN_REFINEMENT_RATIO = 1.25
+"""Smallest ratio of successive spacings from the third automatic-spacing pass on. A
+numerical parameter, not a physical constant."""
+
+CONFIRMED_REFINEMENT_RATIO = 1.05
+"""Smallest ratio of successive spacings when a confirmed estimate only needs a finer grid
+(it keeps the passes from creeping towards ``s``). A numerical parameter, not a physical
+constant."""
+
+HIDDEN_RIDGE_REFINEMENT_RATIO = 2.0
+"""Ratio of successive spacings while a hidden ridge is too shallow. A numerical parameter,
+not a physical constant."""
+
+HIDDEN_RIDGE_RESOLVED_VOXELS = 8.0
+"""Depth ``D / h`` from which a hidden ridge counts as resolved: if the ridge test still
+rejects it, the section ends in a thicker one within about ``D + 3 h`` and a finer grid would
+not change that. A numerical parameter, not a physical constant."""
+
+MAX_OVERRESOLUTION = 1.25
+"""A settled pass whose spacing is more than this factor below ``s`` is finer than needed:
+one coarser pass at ``s`` is tried and kept if it confirms the estimate. A numerical
+parameter, not a physical constant."""
+
+MAX_ESTIMATE_PASSES = 8
+"""Upper bound on automatic-spacing passes. A software limit, not a physical constant."""
+
+WALL_ESTIMATE_QUANTITY = "thinnest_wall_estimate_change_voxels"
+"""Quantity of the warning that the automatic thinnest-wall estimate did not settle."""
+
+
 # Cells across the smallest bounding-box extent in the first automatic-spacing pass.
 _FIRST_PASS_CELLS_ACROSS_MIN_EXTENT = 8
-# Upper bound on automatic-spacing passes; they normally converge in two or three.
-_MAX_SPACING_PASSES = 8
 # Growth factor margin when coarsening the spacing to meet the cell limit.
 _CELL_LIMIT_MARGIN = 1.001
 _MAX_CELL_LIMIT_STEPS = 200
 
 SpacingMode = Literal["explicit", "auto"]
 WallSource = Literal["given", "estimated"]
+
+
+@dataclass(frozen=True)
+class EstimatePass:
+    """One pass of the automatic spacing (see the module docstring).
+
+    Attributes:
+        spacing_m: Largest voxel edge of the pass grid.
+        shape: Number of cells per axis of the pass grid.
+        thinnest_wall_m: Central thinnest-wall estimate, or ``None`` without inside voxels.
+        hidden_thickness_m: Thickness estimate of the hidden ridge, if any.
+        change_voxels: Change of the estimate since the reference estimate (the last one
+            with at least ``min_voxels_across_wall`` voxels), in voxels of the coarser
+            grid, or ``None`` without a reference.
+        selected: Whether this pass grid is the one returned.
+    """
+
+    spacing_m: float
+    shape: tuple[int, int, int]
+    thinnest_wall_m: float | None
+    hidden_thickness_m: float | None
+    change_voxels: float | None
+    selected: bool = False
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the pass."""
+        return {
+            "spacing_m": self.spacing_m,
+            "shape": list(self.shape),
+            "thinnest_wall_m": self.thinnest_wall_m,
+            "hidden_thickness_m": self.hidden_thickness_m,
+            "change_voxels": self.change_voxels,
+            "selected": self.selected,
+        }
 
 
 @dataclass(frozen=True)
@@ -93,11 +210,18 @@ class GeneratedVoxelGrid:
         requested_spacing_m: The spacing given or chosen before alignment and cell limit.
         min_voxels_across_wall: Required voxels across the thinnest wall.
         max_cells: Cell limit used.
-        thinnest_wall_m: Thinnest wall thickness (given, or the central estimate), or
-            ``None`` when it could not be estimated.
+        thinnest_wall_m: The one authoritative thinnest wall thickness: the given one, or
+            the central estimate taken on :attr:`grid`; ``None`` when it could not be
+            estimated. The analysis and every report show this value.
         thinnest_wall_source: Where ``thinnest_wall_m`` comes from.
         voxels_across_thinnest_wall: ``thinnest_wall_m`` over the largest voxel edge.
-        warnings: Resolution and cell-limit warnings (rule 11).
+        warnings: Resolution, estimate and cell-limit warnings (rule 11).
+        wall_estimate: The estimate taken on :attr:`grid`, or ``None`` when the thickness
+            was given or no voxel lies inside the solid.
+        estimate_passes: The automatic-spacing passes, the last one being :attr:`grid`;
+            empty for an explicit spacing or a given thickness.
+        estimate_stable: Whether the automatic spacing settled; ``None`` when the spacing
+            was not chosen from an estimate.
     """
 
     grid: VoxelGrid
@@ -109,6 +233,9 @@ class GeneratedVoxelGrid:
     thinnest_wall_source: WallSource | None
     voxels_across_thinnest_wall: float | None
     warnings: tuple[RuleWarning, ...] = ()
+    wall_estimate: WallEstimate | None = None
+    estimate_passes: tuple[EstimatePass, ...] = ()
+    estimate_stable: bool | None = None
 
     @property
     def has_warnings(self) -> bool:
@@ -126,6 +253,8 @@ class GeneratedVoxelGrid:
             "thinnest_wall_m": self.thinnest_wall_m,
             "thinnest_wall_source": self.thinnest_wall_source,
             "voxels_across_thinnest_wall": self.voxels_across_thinnest_wall,
+            "estimate_stable": self.estimate_stable,
+            "estimate_passes": [p.to_provenance() for p in self.estimate_passes],
             "warnings": [
                 {
                     "code": w.code.value,
@@ -170,65 +299,225 @@ def _fit_cell_limit(
     raise RuntimeError("could not meet the cell limit")  # pragma: no cover - converges
 
 
+@dataclass(frozen=True)
+class _Pass:
+    """A pass grid of the automatic spacing with its estimate."""
+
+    grid: VoxelGrid
+    estimate: WallEstimate | None
+    requested_m: float
+    used_m: float
+    limited: bool
+    index: int
+
+
+@dataclass(frozen=True)
+class _Refinement:
+    """Outcome of the automatic spacing: the selected pass and all passes."""
+
+    selected: _Pass
+    passes: tuple[EstimatePass, ...]
+    stable: bool
+
+
+def _hidden_ridge_open(estimate: WallEstimate) -> bool:
+    depth = estimate.hidden_voxels_deep
+    return depth is not None and depth < HIDDEN_RIDGE_RESOLVED_VOXELS
+
+
+def _flat_wall_spacing(estimate: WallEstimate, min_voxels: float) -> float:
+    """``s = (2 D_max - h) / (N + 1)`` (see the module docstring)."""
+    return (2.0 * estimate.max_distance_m - estimate.spacing_m) / (min_voxels + 1.0)
+
+
+def _settled(
+    estimate: WallEstimate,
+    change_voxels: float | None,
+    min_voxels: float,
+    *,
+    coarser_try: bool = False,
+) -> bool:
+    """Acceptance test of a pass (see the module docstring).
+
+    The coarser try after a settled but finer than needed pass only has to confirm the
+    estimate with at least ``min_voxels`` voxels across it.
+    """
+    if change_voxels is None or change_voxels > ESTIMATE_STABILITY_VOXELS:
+        return False
+    if _hidden_ridge_open(estimate):
+        return False
+    if coarser_try:
+        return estimate.voxels_across >= min_voxels
+    return estimate.spacing_m <= _flat_wall_spacing(estimate, min_voxels) * (1.0 + COUNT_RTOL)
+
+
+def _next_spacing(
+    estimate: WallEstimate, min_voxels: float, *, refining: bool, confirmed: bool
+) -> float:
+    """Spacing of the next pass (see the module docstring).
+
+    Args:
+        estimate: The estimate of the current pass.
+        min_voxels: Required voxels across the thinnest wall.
+        refining: Whether an earlier pass had enough voxels, so that passes must refine.
+        confirmed: Whether the estimate already agrees with the reference estimate and only
+            the spacing is too coarse; the next pass then goes to ``s``, but at least
+            :data:`CONFIRMED_REFINEMENT_RATIO` finer.
+    """
+    h = estimate.spacing_m
+    target = _flat_wall_spacing(estimate, min_voxels)
+    if not target > 0.0:  # possible only with strongly anisotropic voxels
+        target = h / HIDDEN_RIDGE_REFINEMENT_RATIO
+    if confirmed:
+        return min(target, h / CONFIRMED_REFINEMENT_RATIO)
+    if _hidden_ridge_open(estimate):
+        target = min(target, h / HIDDEN_RIDGE_REFINEMENT_RATIO)
+    if refining:
+        target = min(target, h / MIN_REFINEMENT_RATIO)
+    if h / MIN_REFINEMENT_RATIO < target < h * MIN_REFINEMENT_RATIO:
+        # A grid this close to the current one would not be an independent check.
+        target = h / MIN_REFINEMENT_RATIO
+    return target
+
+
 def _auto_spacing(
     triangles_m: NDArray[np.float64],
     bounds: NDArray[np.float64],
+    alignment: Alignment,
     min_voxels: float,
     padding_voxels: int,
     max_cells: int,
-) -> tuple[float, WallEstimate | None]:
-    """Target spacing from the thinnest-wall estimate (see the module docstring)."""
+    parallel: int,
+) -> _Refinement:
+    """Refine the grid until the thinnest-wall estimate settles (see the module docstring)."""
     extents = bounds[1] - bounds[0]
     spacing = float(extents.min()) / _FIRST_PASS_CELLS_ACROSS_MIN_EXTENT
-    target = spacing
-    estimate: WallEstimate | None = None
-    for _ in range(_MAX_SPACING_PASSES):
-        layout, used = _fit_cell_limit(bounds, spacing, Alignment.none(), padding_voxels, max_cells)
+    records: list[EstimatePass] = []
+    # The last estimate that had at least min_voxels voxels across: only such an estimate
+    # can confirm the next one.
+    reference: WallEstimate | None = None
+    # Whether an earlier pass gave an estimate: from then on the passes only refine.
+    estimated_before = False
+    # A settled pass finer than needed, kept while one coarser pass is tried.
+    finer: _Pass | None = None
+    selected: _Pass | None = None
+    stable = False
+    for index in range(MAX_ESTIMATE_PASSES):
+        layout, used = _fit_cell_limit(bounds, spacing, alignment, padding_voxels, max_cells)
         limited = used > spacing * (1.0 + COUNT_RTOL)
-        estimate = estimate_thinnest_wall(voxelize_triangles(triangles_m, layout))
+        grid = voxelize_triangles(triangles_m, layout)
+        estimate = estimate_thinnest_wall(grid, parallel=parallel)
+        current = _Pass(grid, estimate, spacing, used, limited, index)
+        change: float | None = None
+        if estimate is not None and reference is not None:
+            coarser = max(estimate.spacing_m, reference.spacing_m)
+            change = abs(estimate.thickness_m - reference.thickness_m) / coarser
+        records.append(
+            EstimatePass(
+                spacing_m=grid.max_spacing_m,
+                shape=grid.shape,
+                thinnest_wall_m=None if estimate is None else estimate.thickness_m,
+                hidden_thickness_m=None if estimate is None else estimate.hidden_thickness_m,
+                change_voxels=change,
+            )
+        )
+        settled = estimate is not None and _settled(
+            estimate, change, min_voxels, coarser_try=finer is not None
+        )
+        if finer is not None:
+            # The coarser try: keep it if it confirms the finer pass, else keep the finer.
+            selected, stable = (current if settled else finer), True
+            break
         if estimate is None:
+            selected = current
             if limited:
                 break
-            spacing = used / 2.0
+            spacing = used / HIDDEN_RIDGE_REFINEMENT_RATIO
             continue
-        target = (2.0 * estimate.max_distance_m - used) / (min_voxels + 1.0)
-        if used <= target * (1.0 + COUNT_RTOL) or limited:
+        if settled:
+            target = _flat_wall_spacing(estimate, min_voxels)
+            # A coarser grid would hide a hidden ridge again, so keep the grid that shows it.
+            coarsen = (
+                estimate.spacing_m * MAX_OVERRESOLUTION < target
+                and estimate.hidden_max_distance_m is None
+                and index + 1 < MAX_ESTIMATE_PASSES
+            )
+            if coarsen:
+                finer, reference, spacing = current, estimate, target
+                continue
+            selected, stable = current, True
             break
-        spacing = target
-    if estimate is None:
+        selected = current
+        if limited:
+            break
+        confirmed = (
+            change is not None
+            and change <= ESTIMATE_STABILITY_VOXELS
+            and not _hidden_ridge_open(estimate)
+        )
+        spacing = _next_spacing(
+            estimate, min_voxels, refining=estimated_before, confirmed=confirmed
+        )
+        if estimate.voxels_across >= min_voxels:
+            reference = estimate
+        estimated_before = True
+    assert selected is not None  # the loop runs at least once
+    if selected.estimate is None:
         raise ValueError(
             "no voxel center lies inside the solid even at the finest spacing allowed by "
             "the cell limit; give spacing_m explicitly or raise max_cells"
         )
-    return target, estimate
+    passes = tuple(
+        dataclasses.replace(record, selected=i == selected.index)
+        for i, record in enumerate(records)
+    )
+    return _Refinement(selected=selected, passes=passes, stable=stable)
 
 
-def _coarse_warning(
-    count: float, thickness_m: float, spacing_m: float, minimum: float
-) -> RuleWarning:
+def _unsettled_warning(refinement: _Refinement, max_cells: int) -> RuleWarning:
+    """Warning that the automatic thinnest-wall estimate is unreliable (rule 11)."""
+    estimate = refinement.selected.estimate
+    assert estimate is not None  # _auto_spacing raises otherwise
+    change = refinement.passes[refinement.selected.index].change_voxels
+    if refinement.selected.limited:
+        stop = f"the cell limit of {max_cells} cells stopped the grid refinement"
+    else:
+        stop = f"it did not settle in {len(refinement.passes)} grid refinement passes"
+    details = [
+        f"the thinnest-wall estimate ({estimate.thickness_m:.6g} m on {estimate.spacing_m:.6g} m "
+        f"voxels) is unreliable: {stop}"
+    ]
+    if change is not None:
+        details.append(
+            f"it changed by {change:.2f} voxels in the last pass "
+            f"(at most {ESTIMATE_STABILITY_VOXELS:g} allowed)"
+        )
+    hidden = estimate.hidden_thickness_m
+    if hidden is not None and _hidden_ridge_open(estimate):
+        details.append(
+            f"a section of about {hidden:.6g} m next to a thicker one is resolved by too "
+            "few voxels to tell whether it is a thinner wall"
+        )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
-        quantity=VOXELS_ACROSS_WALL_QUANTITY,
-        value=count,
-        valid_range=voxels_across_wall_range(minimum),
-        message=(
-            f"only about {count:.2f} voxels across the thinnest wall "
-            f"(estimated {thickness_m:.6g} m, voxel {spacing_m:.6g} m); at least "
-            f"{minimum:g} are needed for a reliable distance field"
-        ),
+        quantity=WALL_ESTIMATE_QUANTITY,
+        value=change,
+        valid_range=ValidityRange(min=0.0, max=ESTIMATE_STABILITY_VOXELS, unit="1"),
+        message="; ".join(details) + f"; {EXPLICIT_INPUT_ADVICE}",
     )
 
 
-def _wall_check(
-    grid: VoxelGrid, thickness_m: float, source: WallSource, minimum: float
-) -> tuple[float, list[RuleWarning]]:
-    if source == "given":
-        result = voxels_across_wall(thickness_m, grid.spacing_m, min_voxels=minimum)
-        return result.value, list(result.warnings)
-    count = max(thickness_m, 0.0) / grid.max_spacing_m
-    if count >= minimum:
-        return count, []
-    return count, [_coarse_warning(count, thickness_m, grid.max_spacing_m, minimum)]
+def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleWarning:
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity="spacing_m",
+        value=used_m,
+        valid_range=ValidityRange(min=0.0, max=target_m, unit="m"),
+        message=(
+            f"the cell limit of {max_cells} cells forces a voxel spacing of "
+            f"{used_m:.6g} m instead of {target_m:.6g} m"
+        ),
+    )
 
 
 def generate_voxel_grid(
@@ -240,6 +529,7 @@ def generate_voxel_grid(
     thinnest_wall_m: float | None = None,
     padding_voxels: int = 1,
     max_cells: int = MAX_CELLS,
+    parallel: int = 1,
 ) -> GeneratedVoxelGrid:
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
@@ -250,13 +540,16 @@ def generate_voxel_grid(
             from the thinnest wall. The bounding-box alignment may reduce it per axis.
         alignment: Grid placement; by default the bounding-box faces lie on voxel faces.
         min_voxels_across_wall: Required voxels across the thinnest wall.
-        thinnest_wall_m: Known thickness of the thinnest relevant wall. When given it
-            replaces the estimate, both for choosing and for checking the spacing.
+        thinnest_wall_m: Known thickness of the thinnest relevant wall. When given it is
+            used as given, both for choosing and for checking the spacing, and no estimate
+            is made.
         padding_voxels: Empty voxel layers on each side; at least 1.
         max_cells: Software limit on the number of cells.
+        parallel: Number of threads of the distance transforms of the thinnest-wall
+            estimate.
 
     Returns:
-        The grid with its generation parameters and warnings.
+        The grid with its generation parameters, thinnest wall and warnings.
 
     Raises:
         ValueError: For an open mesh, invalid parameters, an alignment that cannot be
@@ -276,12 +569,17 @@ def generate_voxel_grid(
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
     if max_cells < (1 + 2 * padding_voxels) ** 3:
         raise ValueError(f"max_cells={max_cells} is too small for any grid")
+    if parallel < 1:
+        raise ValueError("parallel must be at least 1")
     corners = triangles_m.reshape(-1, 3)
     bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
 
     warnings: list[RuleWarning] = []
     thickness: float | None = thinnest_wall_m
     source: WallSource | None = "given" if thinnest_wall_m is not None else None
+    estimate: WallEstimate | None = None
+    passes: tuple[EstimatePass, ...] = ()
+    stable: bool | None = None
 
     if spacing_m is not None:
         mode: SpacingMode = "explicit"
@@ -294,43 +592,47 @@ def generate_voxel_grid(
             )
         grid = voxelize_triangles(triangles_m, layout)
         if thickness is None:
-            estimate = estimate_thinnest_wall(grid)
-            if estimate is not None:
-                thickness, source = estimate.thickness_m, "estimated"
-        check_wall = True
-    else:
+            estimate = estimate_thinnest_wall(grid, parallel=parallel)
+    elif thickness is not None:
         mode = "auto"
-        if thickness is None:
-            target, estimate = _auto_spacing(
-                triangles_m, bounds, min_voxels_across_wall, padding_voxels, max_cells
-            )
-            if estimate is not None:
-                thickness, source = estimate.thickness_m, "estimated"
-        else:
-            target = thickness / min_voxels_across_wall
+        target = thickness / min_voxels_across_wall
         requested = _isotropic(target)
         layout, used = _fit_cell_limit(bounds, target, alignment, padding_voxels, max_cells)
-        check_wall = used > target * (1.0 + COUNT_RTOL)
-        if check_wall:
-            warnings.append(
-                RuleWarning(
-                    code=WarningCode.OUT_OF_RANGE,
-                    quantity="spacing_m",
-                    value=used,
-                    valid_range=ValidityRange(min=0.0, max=target, unit="m"),
-                    message=(
-                        f"the cell limit of {max_cells} cells forces a voxel spacing of "
-                        f"{used:.6g} m instead of {target:.6g} m"
-                    ),
-                )
-            )
+        if used > target * (1.0 + COUNT_RTOL):
+            warnings.append(_cell_limit_warning(used, target, max_cells))
         grid = voxelize_triangles(triangles_m, layout)
+    else:
+        mode = "auto"
+        refinement = _auto_spacing(
+            triangles_m,
+            bounds,
+            alignment,
+            min_voxels_across_wall,
+            padding_voxels,
+            max_cells,
+            parallel,
+        )
+        selected = refinement.selected
+        grid, estimate, passes = selected.grid, selected.estimate, refinement.passes
+        stable = refinement.stable
+        requested = _isotropic(selected.requested_m)
+        if selected.limited:
+            warnings.append(_cell_limit_warning(selected.used_m, selected.requested_m, max_cells))
+        if not refinement.stable:
+            warnings.append(_unsettled_warning(refinement, max_cells))
 
+    if estimate is not None:
+        thickness, source = estimate.thickness_m, "estimated"
+        # An unsettled automatic estimate already names a shallow hidden ridge.
+        if not (stable is False and _hidden_ridge_open(estimate)):
+            warnings.extend(hidden_section_warnings(estimate))
     count: float | None = None
     if thickness is not None and source is not None:
-        count, wall_warnings = _wall_check(grid, thickness, source, min_voxels_across_wall)
-        if check_wall:
-            warnings.extend(wall_warnings)
+        check = wall_resolution_check(
+            thickness, grid.spacing_m, source, min_voxels=min_voxels_across_wall
+        )
+        count = check.value
+        warnings.extend(check.warnings)
     if not grid.mask.any():
         warnings.append(
             RuleWarning(
@@ -352,4 +654,7 @@ def generate_voxel_grid(
         thinnest_wall_source=source,
         voxels_across_thinnest_wall=count,
         warnings=tuple(warnings),
+        wall_estimate=estimate,
+        estimate_passes=passes,
+        estimate_stable=stable,
     )

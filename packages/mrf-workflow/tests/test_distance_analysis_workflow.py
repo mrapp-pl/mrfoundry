@@ -12,7 +12,6 @@ from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
-    STAGE_THINNEST_WALL,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
@@ -84,7 +83,6 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
         STAGE_DISTANCE_FIELD,
-        STAGE_THINNEST_WALL,
         STAGE_RESULTS_FILE,
     }
     assert all(seconds >= 0.0 for seconds in record.timings_s.values())

@@ -250,17 +250,16 @@ class MainWindow(QMainWindow):
         if self._analysis_stage == AnalysisStage.COMPUTING_FIELD:
             return self.tr("Analyzing: computing the distance field...")
         if self._field_result is not None:
-            generated = self._field_result.generated
+            analysis = self._field_result.analysis
+            spacing, count = format_mm(analysis.grid.max_spacing_m), len(analysis.warnings)
             if self.plotter is None:
                 return self.tr(
                     "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}. "
                     "The 3D view is not available, so no slice is shown."
-                ).format(
-                    spacing=format_mm(generated.grid.max_spacing_m), count=len(generated.warnings)
-                )
+                ).format(spacing=spacing, count=count)
             return self.tr(
                 "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
-            ).format(spacing=format_mm(generated.grid.max_spacing_m), count=len(generated.warnings))
+            ).format(spacing=spacing, count=count)
         result = self._import_result
         if result is None:
             return self.tr("Ready. Showing a demo solid.")

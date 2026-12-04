@@ -6,8 +6,10 @@ command (and meant for the desktop app once it opens projects). It chains the la
 1. the casting model stored in the project is imported again through the unified import
    path (:func:`~mrfoundry.workflow.import_casting_model_from_project`, ADR 0008);
 2. ``mrfoundry.mesh`` generates the voxel grid (ADR 0007), with automatic spacing unless
-   ``spacing_m`` is given;
-3. ``mrfoundry.analysis`` computes the distance field, the thinnest-wall estimate and the
+   ``spacing_m`` is given, and decides the thinnest wall: ``thinnest_wall_m`` as given, or
+   the estimate on the generated grid (refined until it settles, with a warning when it
+   does not);
+3. ``mrfoundry.analysis`` computes the distance field and carries the thinnest wall and the
    resolution check (warnings, rule 11);
 4. optionally the distance field is written as a compressed ``.npz`` file under
    ``results/``;
@@ -121,6 +123,7 @@ def run_distance_analysis(
     store_field: bool = True,
     *,
     registry: ReaderRegistry,
+    thinnest_wall_m: float | None = None,
     now: datetime | None = None,
     parallel: int = 1,
 ) -> DistanceAnalysisRun:
@@ -132,20 +135,27 @@ def run_distance_analysis(
         store_field: Write the distance field to ``results/`` and reference it.
         registry: Readers for the stored model, as for
             :func:`~mrfoundry.workflow.import_casting_model`.
+        thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
+            instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads of the distance transforms.
 
     Returns:
         The analysis and its stored record.
 
     Raises:
-        ValueError: The project has no casting model, ``spacing_m`` is not positive and
-            finite, or the model cannot be voxelized (for example, it is open).
+        ValueError: The project has no casting model, ``spacing_m`` or ``thinnest_wall_m``
+            is not positive and finite, or the model cannot be voxelized (for example, it
+            is open).
         mrfoundry.project.ProjectFileError: The project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be read.
     """
     if spacing_m is not None and not (math.isfinite(spacing_m) and spacing_m > 0.0):
         raise ValueError(f"spacing_m must be positive and finite, got {spacing_m!r}")
+    if thinnest_wall_m is not None and not (
+        math.isfinite(thinnest_wall_m) and thinnest_wall_m > 0.0
+    ):
+        raise ValueError(f"thinnest_wall_m must be positive and finite, got {thinnest_wall_m!r}")
     path = Path(project)
     created_at = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
     loaded = load_project(path)
@@ -158,7 +168,9 @@ def run_distance_analysis(
     import_s = time.perf_counter() - start
 
     start = time.perf_counter()
-    generated = generate_voxel_grid(imported.mesh, spacing_m)
+    generated = generate_voxel_grid(
+        imported.mesh, spacing_m, thinnest_wall_m=thinnest_wall_m, parallel=parallel
+    )
     grid_s = time.perf_counter() - start
     analysis = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
 
@@ -206,6 +218,7 @@ def run_distance_analysis(
             "analysis_version": ANALYSIS_VERSION,
             "input_model": reference.path,
             "requested_spacing_m": spacing_m,
+            "given_thinnest_wall_m": thinnest_wall_m,
             "store_field": store_field,
         },
         outputs=[results_file] if results_file is not None else [],

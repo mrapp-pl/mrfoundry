@@ -185,7 +185,7 @@ def _check_analysis(log: _Log) -> None:
     log(
         f"analysis: grid {shape} cells ({grid.inside_count} inside), spacing {spacing} mm, "
         f"max distance {m_to_mm(max_distance_m):.3f} mm, {result.elapsed_s:.3f} s, "
-        f"{len(result.generated.warnings)} warning(s)"
+        f"{len(result.analysis.warnings)} warning(s)"
     )
 
 
