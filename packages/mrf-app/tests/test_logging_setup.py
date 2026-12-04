@@ -1,18 +1,22 @@
 """Logging set-up: a rotating log file for the desktop app, one-line errors in the CLI."""
 
 import logging
+import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, logging_setup
 from mrfoundry.app.logging_setup import (
     LOG_FILE_NAME,
     ROOT_LOGGER_NAME,
     configure_file_logging,
     current_log_file,
+    install_excepthooks,
 )
+from mrfoundry.app.main import setup_logging
 
 
 @pytest.fixture(autouse=True)
@@ -107,3 +111,75 @@ def test_cli_logging_does_not_pile_up_handlers(
     for _ in range(2):
         cli.main(["--verbose", "info", str(tmp_path / "x.mrcast")])
     assert len(logging.getLogger(ROOT_LOGGER_NAME).handlers) == 1
+
+
+def test_cli_without_verbose_still_shows_warnings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    def warn(args: object, out: object, err: object) -> int:
+        logging.getLogger("mrfoundry.example").warning("grid is coarse")
+        logging.getLogger("mrfoundry.example").info("not shown")
+        return cli.EXIT_OK
+
+    monkeypatch.setattr(cli, "_info", warn)
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers.clear()
+    try:
+        code = cli.main(["info", str(tmp_path / "x.mrcast")])
+    finally:
+        root.handlers[:] = saved
+    assert code == cli.EXIT_OK
+    assert capsys.readouterr().err.splitlines() == ["warning: grid is coarse"]
+
+
+def test_setup_logging_survives_an_unwritable_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(logging_setup, "_hooks_installed", True)  # leave the hooks alone
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, not a folder", encoding="utf-8")
+    assert setup_logging(blocker / "logs") is None
+    assert current_log_file() is None
+    assert "file logging is off" in capsys.readouterr().err
+
+
+def test_setup_logging_returns_the_log_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(logging_setup, "_hooks_installed", True)
+    assert setup_logging(tmp_path) == tmp_path / LOG_FILE_NAME
+
+
+def test_uncaught_exceptions_are_logged_to_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *exc_info: calls.append("main"))
+    monkeypatch.setattr(threading, "excepthook", lambda args: calls.append("thread"))
+    monkeypatch.setattr(logging_setup, "_hooks_installed", False)
+    path = configure_file_logging(tmp_path)
+    install_excepthooks()
+    hook = sys.excepthook
+    install_excepthooks()  # idempotent
+    assert sys.excepthook is hook
+
+    try:
+        raise KeyError("slot failed")
+    except KeyError:
+        sys.excepthook(*sys.exc_info())
+
+    def fail() -> None:
+        raise RuntimeError("thread failed")
+
+    thread = threading.Thread(target=fail, name="worker-x")
+    thread.start()
+    thread.join()
+
+    _flush(logging.getLogger(ROOT_LOGGER_NAME))
+    text = path.read_text(encoding="utf-8")
+    assert "CRITICAL mrfoundry.uncaught: uncaught exception" in text
+    assert "KeyError: 'slot failed'" in text
+    assert "uncaught exception in thread worker-x" in text
+    assert "RuntimeError: thread failed" in text
+    assert calls == ["main", "thread"]
