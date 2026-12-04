@@ -73,7 +73,15 @@ def test_cli_without_verbose_prints_one_line_and_no_traceback(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     _boom(monkeypatch)
-    code = cli.main(["info", str(tmp_path / "x.mrcast")])
+    # pytest keeps handlers on the root logger, which would hide Python's last-resort handler
+    # (the thing the CLI's null handler guards against). Empty the root as a script has it.
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    root.handlers.clear()
+    try:
+        code = cli.main(["info", str(tmp_path / "x.mrcast")])
+    finally:
+        root.handlers[:] = saved
     assert code == cli.EXIT_ERROR
     err = capsys.readouterr().err
     assert err.splitlines() == ["error: unexpected TypeError: bad operand"]
