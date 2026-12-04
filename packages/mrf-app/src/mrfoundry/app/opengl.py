@@ -94,7 +94,7 @@ def probe_opengl() -> OpenGLStatus:
         return OpenGLStatus(
             False,
             f"OpenGL {REQUIRED_OPENGL_VERSION} or later is needed, found {found} "
-            "(no GPU driver, or only a software OpenGL 1.1 implementation)",
+            "(no GPU driver: only Windows' OpenGL 1.1 or an old software renderer)",
         )
     if actual.profile() != QSurfaceFormat.OpenGLContextProfile.CoreProfile:
         return OpenGLStatus(False, f"no OpenGL core profile: {found}")
