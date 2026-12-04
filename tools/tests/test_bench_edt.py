@@ -87,7 +87,7 @@ def test_cli_end_to_end_on_t0_and_mesh_file(tmp_path: Path) -> None:
 
     # A local mesh file in millimeters, as a real casting would be passed.
     mesh_path = tmp_path / "block.stl"
-    t0.cube(20.0).mesh.export(mesh_path)
+    t0.cube(20.0).mesh.to_trimesh().export(mesh_path)
     out = tmp_path / "results.json"
 
     result = _run(

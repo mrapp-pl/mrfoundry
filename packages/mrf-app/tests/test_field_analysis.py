@@ -9,6 +9,7 @@ from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     AnalysisStage,
     distance_slice,
+    polydata_from_surface_mesh,
     run_field_analysis,
     slice_position_m,
     surface_mesh_from_polydata,
@@ -65,7 +66,17 @@ def test_displayed_solid_becomes_a_watertight_surface_mesh() -> None:
     for solid in (box, cylinder, box.cast_to_unstructured_grid()):
         surface = surface_mesh_from_polydata(solid)
         assert surface.is_watertight
-        assert np.allclose(surface.bounds, np.reshape(solid.bounds, (3, 2)).T)
+        assert np.allclose(surface.bounds_m, np.reshape(solid.bounds, (3, 2)).T)
+
+
+def test_surface_mesh_round_trips_through_polydata() -> None:
+    box = pv.Box(bounds=(0.0, 0.04, 0.0, 0.03, 0.0, 0.02))
+    surface = surface_mesh_from_polydata(box)
+    shown = polydata_from_surface_mesh(surface)
+    assert shown.n_cells == len(surface.faces)
+    np.testing.assert_array_equal(shown.points, surface.vertices_m)
+    again = surface_mesh_from_polydata(shown)
+    assert again.volume_m3 == pytest.approx(surface.volume_m3)
 
 
 def test_analysis_reports_its_stages_in_order() -> None:

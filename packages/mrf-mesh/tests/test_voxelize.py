@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     Alignment,
     ReferencePlane,
@@ -22,15 +22,15 @@ NONE = Alignment.none()
 
 
 def _grid(
-    mesh: trimesh.Trimesh,
+    mesh: SurfaceMesh,
     spacing_m: float | tuple[float, float, float],
     alignment: Alignment = NONE,
 ) -> VoxelGrid:
-    layout = layout_voxel_grid(mesh.bounds, spacing_m, alignment)
+    layout = layout_voxel_grid(mesh.bounds_m, spacing_m, alignment)
     return voxelize(mesh, layout)
 
 
-def _anchored(mesh: trimesh.Trimesh, spacing_m: float, anchor_m: np.ndarray) -> VoxelGrid:
+def _anchored(mesh: SurfaceMesh, spacing_m: float, anchor_m: np.ndarray) -> VoxelGrid:
     """Grid with voxel faces through ``anchor_m`` on every axis."""
     planes = tuple(
         ReferencePlane(f"anchor_{axis}", axis, float(anchor_m[i])) for i, axis in enumerate(AXES)
@@ -50,7 +50,7 @@ def test_aligned_cube_is_voxelized_exactly() -> None:
 
 def test_padding_layers_are_empty() -> None:
     mesh = t0.sphere(0.05).mesh
-    layout = layout_voxel_grid(mesh.bounds, 0.007, NONE, padding_voxels=2)
+    layout = layout_voxel_grid(mesh.bounds_m, 0.007, NONE, padding_voxels=2)
     mask = voxelize(mesh, layout).mask
     for axis in range(3):
         assert not np.take(mask, [0, 1, -2, -1], axis=axis).any()
@@ -74,9 +74,9 @@ def test_cube_shifted_off_the_grid_keeps_its_voxel_count() -> None:
 
 
 def test_voxelize_rejects_open_mesh() -> None:
-    open_mesh = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
-    open_mesh.update_faces(np.arange(len(open_mesh.faces) - 1))
-    layout = layout_voxel_grid(open_mesh.bounds, 0.1, NONE)
+    box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    open_mesh = SurfaceMesh.from_arrays(box.vertices, box.faces[:-1])
+    layout = layout_voxel_grid(open_mesh.bounds_m, 0.1, NONE)
     with pytest.raises(ValueError, match="watertight"):
         voxelize(open_mesh, layout)
     with pytest.raises(ValueError, match="watertight"):

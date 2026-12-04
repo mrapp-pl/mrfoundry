@@ -57,8 +57,8 @@ def test_plate_properties() -> None:
 )
 def test_mesh_matches_analytic_volume_and_area(solid: t0.T0Solid, rel: float) -> None:
     assert solid.mesh.is_watertight
-    assert solid.mesh.volume == pytest.approx(solid.volume_m3, rel=rel)
-    assert solid.mesh.area == pytest.approx(solid.area_m2, rel=rel)
+    assert solid.mesh.volume_m3 == pytest.approx(solid.volume_m3, rel=rel)
+    assert solid.mesh.area_m2 == pytest.approx(solid.area_m2, rel=rel)
 
 
 def test_junction_inscribed_radius_closed_forms() -> None:

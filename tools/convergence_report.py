@@ -3,7 +3,7 @@
 Usage::
 
     uv run python tools/convergence_report.py [mesh files...] [--t0] [--voxel-mm 5]
-        [--t0-size-mm 100] [--t0-wall-mm 20] [--mesh-unit-mm 1] [--out study.json] [--check]
+        [--t0-size-mm 100] [--t0-wall-mm 20] [--mesh-unit mm] [--out study.json] [--check]
 
 For every input the tool runs :func:`mrfoundry.analysis.convergence.convergence_study` at
 the voxel spacing h (``--voxel-mm``) and h/2 and prints Markdown tables:
@@ -22,9 +22,11 @@ Inputs:
   analytic inscribed radius and volume. The grids are placed with the flat faces on voxel
   faces and the symmetry planes through the center of the inscribed sphere on voxel
   centers, the controlled placement under which the error is expected to decrease.
-* Mesh files (STL, OBJ, PLY, OFF) given as **local paths**. Customer castings are never
-  committed to this repository (it is public); keep them outside it. Mesh files carry no
-  length unit, so state it with ``--mesh-unit-mm`` (default 1, i.e. millimeters). The
+* Casting model files (STL or STEP) given as **local paths**. Customer castings are never
+  committed to this repository (it is public); keep them outside it. They are read through
+  ``mrfoundry.workflow.import_casting_model`` with the reader registry of the app (ADR
+  0008). STL files carry no length unit, so state it with ``--mesh-unit`` (default ``mm``);
+  STEP files declare their own. The
   reference of the volume is the volume enclosed by the surface mesh; the distance field
   maximum is compared with the finer grid (no analytic value). The grids use the default
   bounding-box alignment.
@@ -46,11 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-MM_TO_M = 1e-3
-"""Length of one millimeter in meters (unit conversion)."""
-
-M3_TO_CM3 = 1e6
-"""Cubic centimeters in one cubic meter (unit conversion)."""
+from mrfoundry.core.units import LENGTH_UNITS, m3_to_cm3, m_to_mm, mm_to_m
 
 DEFAULT_VOXEL_MM = 5.0
 """Default spacing h: four voxels across the default T0 wall."""
@@ -121,13 +119,20 @@ def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
     return cases
 
 
-def mesh_case(path: Path, unit_m: float) -> Case:
-    """A local mesh file; the volume reference is the volume enclosed by the mesh."""
-    from mrfoundry.geometry.surface_mesh import load_mesh
-    from mrfoundry.mesh import DEFAULT_ALIGNMENT
+def mesh_case(path: Path, unit: str) -> Case:
+    """A local model file; the volume reference is the volume enclosed by its surface mesh.
 
-    mesh = load_mesh(path, unit_m=unit_m)
-    volume = float(abs(mesh.volume)) if mesh.is_watertight else None
+    ``unit`` is the length unit of an STL file; STEP files declare their own.
+    """
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.mesh import DEFAULT_ALIGNMENT
+    from mrfoundry.workflow import import_casting_model
+
+    result = import_casting_model(path, unit, registry=build_reader_registry())
+    for warning in result.warnings:
+        print(f"warning: {path.name}: {warning.message}", file=sys.stderr)
+    mesh = result.mesh
+    volume = abs(mesh.volume_m3) if mesh.is_watertight else None
     return Case(
         label=path.name,
         mesh=mesh,
@@ -183,13 +188,13 @@ def format_report(results: Sequence[tuple[Case, Any]]) -> str:
     ]
     for case, study in results:
         for lines, quantity, scale in (
-            (edt_lines, study.max_distance, 1.0 / MM_TO_M),
-            (volume_lines, study.volume, M3_TO_CM3),
+            (edt_lines, study.max_distance, m_to_mm(1.0)),
+            (volume_lines, study.volume, m3_to_cm3(1.0)),
         ):
             reference = case.reference_label if quantity.reference_kind == "given" else "h/2"
             lines.append(
-                f"| {case.label} | {quantity.coarse_spacing_m / MM_TO_M:.4g} "
-                f"| {quantity.fine_spacing_m / MM_TO_M:.4g} | {reference} "
+                f"| {case.label} | {m_to_mm(quantity.coarse_spacing_m):.4g} "
+                f"| {m_to_mm(quantity.fine_spacing_m):.4g} | {reference} "
                 f"| {quantity.coarse * scale:.6g} | {quantity.fine * scale:.6g} "
                 f"| {quantity.reference * scale:.6g} | {_percent(quantity.coarse_error)} "
                 f"| {_percent(quantity.fine_error)} | {_percent(quantity.relative_change)} "
@@ -200,7 +205,7 @@ def format_report(results: Sequence[tuple[Case, Any]]) -> str:
             wall = (
                 "-"
                 if analysis.thinnest_wall_m is None
-                else f"{analysis.thinnest_wall_m / MM_TO_M:.4g}"
+                else f"{m_to_mm(analysis.thinnest_wall_m):.4g}"
             )
             across = (
                 "-"
@@ -231,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="convergence_report",
         description="Convergence h vs h/2 of the distance-field analysis (Markdown tables).",
     )
-    parser.add_argument("meshes", nargs="*", type=Path, help="local mesh files (STL/OBJ/PLY/OFF)")
+    parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--t0", action="store_true", help="run on the generated T0 solids")
     parser.add_argument(
         "--t0-solids", nargs="+", choices=T0_SOLIDS, default=list(T0_SOLIDS), metavar="NAME"
@@ -239,7 +244,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--t0-size-mm", type=_positive, default=DEFAULT_T0_SIZE_MM)
     parser.add_argument("--t0-wall-mm", type=_positive, default=DEFAULT_T0_WALL_MM)
     parser.add_argument("--voxel-mm", type=_positive, default=DEFAULT_VOXEL_MM, help="spacing h")
-    parser.add_argument("--mesh-unit-mm", type=_positive, default=1.0)
+    parser.add_argument(
+        "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
+    )
     parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
     parser.add_argument("--out", type=Path, help="write the provenance of all studies as JSON")
     parser.add_argument(
@@ -264,18 +271,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.t0 or not args.meshes:
         try:
             cases.extend(
-                t0_cases(args.t0_solids, args.t0_size_mm * MM_TO_M, args.t0_wall_mm * MM_TO_M)
+                t0_cases(args.t0_solids, mm_to_m(args.t0_size_mm), mm_to_m(args.t0_wall_mm))
             )
         except ValueError as error:
             raise SystemExit(str(error)) from error
-    cases.extend(mesh_case(path, args.mesh_unit_mm * MM_TO_M) for path in args.meshes)
+    cases.extend(mesh_case(path, args.mesh_unit) for path in args.meshes)
 
     results = []
     for case in cases:
         print(f"running {case.label} at {args.voxel_mm:g} mm ...", file=sys.stderr)
         study = convergence_study(
             case.mesh,
-            args.voxel_mm * MM_TO_M,
+            mm_to_m(args.voxel_mm),
             alignment=case.alignment,
             reference_max_distance_m=case.reference_max_distance_m,
             reference_volume_m3=case.reference_volume_m3,

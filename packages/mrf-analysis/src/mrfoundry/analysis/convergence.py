@@ -41,7 +41,7 @@ from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
 
 if TYPE_CHECKING:
-    import trimesh
+    from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
     "REFINEMENT_FACTOR",
@@ -211,7 +211,7 @@ def _check_reference(value: float | None, name: str) -> None:
 
 
 def _analyze(
-    surface_mesh: trimesh.Trimesh,
+    surface_mesh: SurfaceMesh,
     spacing_m: tuple[float, float, float],
     alignment: Alignment,
     min_voxels_across_wall: float | None,
@@ -229,7 +229,7 @@ def _analyze(
 
 
 def convergence_study(
-    surface_mesh: trimesh.Trimesh,
+    surface_mesh: SurfaceMesh,
     spacing_m: float | tuple[float, float, float],
     *,
     alignment: Alignment = DEFAULT_ALIGNMENT,

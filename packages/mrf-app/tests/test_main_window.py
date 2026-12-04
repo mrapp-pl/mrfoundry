@@ -26,7 +26,7 @@ _MENU_TEXTS = [
     ("help_menu", "&Help"),
 ]
 _ACTION_TEXTS = [
-    ("open_stl_action", "&Open STL..."),
+    ("open_model_action", "&Open model..."),
     ("quit_action", "&Quit"),
     ("analyze_action", "&Analyze"),
     ("about_action", "&About"),
@@ -181,23 +181,79 @@ def test_stored_language_is_used_on_the_next_start(
         window.close()
 
 
-def test_loading_an_stl_file_updates_the_view_and_status(
+def _write_cube_stl(path: Path, edge: float) -> Path:
+    """Write a closed cube with edges of ``edge`` file units, corner at the origin."""
+    import trimesh
+
+    cube = trimesh.creation.box(extents=(edge, edge, edge))
+    cube.apply_translation((edge / 2, edge / 2, edge / 2))
+    cube.export(path, file_type="stl")
+    return path
+
+
+def test_loading_an_stl_file_goes_through_the_workflow_import(
     window: "MainWindow", tmp_path: Path
 ) -> None:
-    import pyvista as pv
+    from mrfoundry.geometry import SurfaceMesh
 
-    from mrfoundry.app.main_window import STL_UNITS_M
-
-    path = tmp_path / "part.stl"
     edge_mm = 50.0
-    pv.Cube(x_length=edge_mm, y_length=edge_mm, z_length=edge_mm).triangulate().save(path)
-    millimeter_m = STL_UNITS_M[0]
-    assert window.load_stl(path, unit_m=millimeter_m)
+    path = _write_cube_stl(tmp_path / "part.stl", edge_mm)
+    assert window.load_model(path, "mm")
     assert window.statusBar().currentMessage() == "Casting model: part.stl"
-    assert _plotter(window).renderer.actors
-    # The model is shown (and analyzed) in meters.
-    xmin, xmax = _plotter(window).bounds[0], _plotter(window).bounds[1]
-    assert xmax - xmin == pytest.approx(edge_mm * millimeter_m)
+    result = window.import_result
+    assert result is not None
+    assert result.reader == "stl"
+    assert result.source_unit == "mm"
+    assert result.provenance.parameters["source_file"] == "part.stl"
+    # The window keeps the imported surface mesh, in meters, for Analyze.
+    assert isinstance(window.surface_mesh, SurfaceMesh)
+    assert window.surface_mesh is result.mesh
+    assert window.surface_mesh.extent_m == pytest.approx([0.05, 0.05, 0.05])
+    assert window.model_panel.isVisibleTo(window)
+    assert "No import warnings." in window.model_panel.warnings_label.text()
+    if sys.platform != "win32":
+        assert _plotter(window).renderer.actors
+        xmin, xmax = _plotter(window).bounds[0], _plotter(window).bounds[1]
+        assert xmax - xmin == pytest.approx(0.05)
+
+
+def test_import_warnings_reach_the_side_panel_and_the_status_bar(
+    window: "MainWindow", tmp_path: Path, translated: Translate
+) -> None:
+    # A 50 mm cube read as meters: 50 m, an implausible size for a casting.
+    path = _write_cube_stl(tmp_path / "huge.stl", 50.0)
+    assert window.load_model(path, "m")
+    status = "Casting model: {name}. Import warnings: {count}, see the Casting model panel."
+    assert window.statusBar().currentMessage() == status.format(name="huge.stl", count=1)
+    panel = window.model_panel
+    message = "The model size is implausible for a casting; check the length unit."
+    assert f"• {message}" in panel.warnings_label.text()
+    assert "check the length unit of the file" in panel.warnings_label.toolTip()
+
+    window.set_language("pl")
+    assert window.statusBar().currentMessage() == translated("pl", status).format(
+        name="huge.stl", count=1
+    )
+    assert message not in panel.warnings_label.text()
+
+
+def test_open_dialog_offers_stl_and_step(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    filters: list[str] = []
+
+    def get_open_file_name(*args: object) -> tuple[str, str]:
+        filters.append(str(args[3]))
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", get_open_file_name)
+    window.open_model_dialog()
+    (offered,) = filters
+    for pattern in ("*.stl", "*.step", "*.stp"):
+        assert pattern in offered
+    assert {".stl", ".step", ".stp"} <= window.reader_registry.suffixes
 
 
 @pytest.mark.parametrize("choice", [0, 1, 2])
@@ -206,28 +262,51 @@ def test_open_dialog_asks_for_the_stl_unit(
 ) -> None:
     from PySide6.QtWidgets import QFileDialog, QInputDialog
 
-    from mrfoundry.app.main_window import STL_UNITS_M
+    from mrfoundry.app.main_window import STL_UNITS
 
     path = tmp_path / "part.stl"
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
     names = window.stl_unit_names()
-    asked: list[str] = []
+    asked: list[tuple[str, int]] = []
 
     def get_item(*args: object) -> tuple[str, bool]:
-        asked.append(str(args[2]))
+        asked.append((str(args[2]), int(str(args[4]))))
         return names[choice], True
 
     monkeypatch.setattr(QInputDialog, "getItem", get_item)
-    loaded: list[tuple[Path, float]] = []
+    loaded: list[tuple[Path, str | None]] = []
 
-    def load_stl(path: Path, *, unit_m: float) -> bool:
-        loaded.append((path, unit_m))
+    def load_model(path: Path, source_unit: str | None = None) -> bool:
+        loaded.append((path, source_unit))
         return True
 
-    monkeypatch.setattr(window, "load_stl", load_stl)
-    window.open_stl_dialog()
-    assert asked == ["Length unit of the coordinates in part.stl:"]
-    assert loaded == [(path, STL_UNITS_M[choice])]
+    monkeypatch.setattr(window, "load_model", load_model)
+    window.open_model_dialog()
+    # Millimeters are preselected.
+    assert asked == [("Length unit of the coordinates in part.stl:", 0)]
+    assert STL_UNITS[0] == "mm"
+    assert loaded == [(path, STL_UNITS[choice])]
+
+
+def test_open_dialog_does_not_ask_the_unit_of_a_step_file(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    path = tmp_path / "part.STEP"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
+    asked: list[object] = []
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: asked.append(args))
+    loaded: list[tuple[Path, str | None]] = []
+
+    def load_model(path: Path, source_unit: str | None = None) -> bool:
+        loaded.append((path, source_unit))
+        return True
+
+    monkeypatch.setattr(window, "load_model", load_model)
+    window.open_model_dialog()
+    assert asked == []
+    assert loaded == [(path, None)]
 
 
 def test_cancelled_unit_dialog_loads_nothing(
@@ -240,13 +319,13 @@ def test_cancelled_unit_dialog_loads_nothing(
     )
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: ("", False))
     loaded: list[object] = []
-    monkeypatch.setattr(window, "load_stl", lambda *args, **kwargs: loaded.append(args))
-    window.open_stl_dialog()
+    monkeypatch.setattr(window, "load_model", lambda *args, **kwargs: loaded.append(args))
+    window.open_model_dialog()
     assert loaded == []
     assert window.statusBar().currentMessage() == _READY_STATUS
 
 
-def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
+def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
@@ -255,20 +334,28 @@ def test_unreadable_stl_file_shows_a_warning_and_keeps_the_view(
     monkeypatch.setattr(
         QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
     )
-    actors_before = list(_plotter(window).renderer.actors)
+    surface_before = window.surface_mesh
+    actors_before = list(_plotter(window).renderer.actors) if window.plotter else []
     corrupt = tmp_path / "corrupt.stl"
     corrupt.write_bytes(b"this is not an STL file\x00\x01")
     missing = tmp_path / "missing.stl"
+    broken_step = tmp_path / "broken.step"
+    broken_step.write_text("not a step file\n", encoding="ascii")
+    unsupported = tmp_path / "part.igs"
+    unsupported.write_text("IGES\n", encoding="ascii")
 
-    for path in (corrupt, missing):
-        assert not window.load_stl(path, unit_m=1.0)
-        assert warnings[-1] == (
-            "Cannot open STL",
-            f"The file {path.name} could not be read as an STL model.",
-        )
+    for path, unit in ((corrupt, "mm"), (missing, "mm"), (broken_step, None), (unsupported, None)):
+        assert not window.load_model(path, unit)
+        title, text = warnings[-1]
+        assert title == "Cannot open model"
+        assert text.startswith(f"The file {path.name} could not be opened as a casting model:\n")
         assert window.statusBar().currentMessage() == _READY_STATUS
-        assert list(_plotter(window).renderer.actors) == actors_before
-    assert len(warnings) == 2
+        assert window.surface_mesh is surface_before
+        assert window.import_result is None
+        if window.plotter is not None:
+            assert list(window.plotter.renderer.actors) == actors_before
+    assert "no reader for '.igs' files" in warnings[-1][1]
+    assert len(warnings) == 4
 
 
 def test_cancelled_open_dialog_changes_nothing(
@@ -278,8 +365,8 @@ def test_cancelled_open_dialog_changes_nothing(
 
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
     loaded: list[Path] = []
-    monkeypatch.setattr(window, "load_stl", loaded.append)
-    window.open_stl_dialog()
+    monkeypatch.setattr(window, "load_model", loaded.append)
+    window.open_model_dialog()
     assert loaded == []
     assert window.statusBar().currentMessage() == _READY_STATUS
 
@@ -287,7 +374,6 @@ def test_cancelled_open_dialog_changes_nothing(
 def test_window_without_3d_view_shows_why_in_both_languages(
     qapp: "QApplication", tmp_path: Path, translated: Translate
 ) -> None:
-    import pyvista as pv
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -312,9 +398,8 @@ def test_window_without_3d_view_shows_why_in_both_languages(
         )
 
         # Opening a model still works; only the view is missing.
-        path = tmp_path / "part.stl"
-        pv.Cube(x_length=0.05, y_length=0.05, z_length=0.05).triangulate().save(path)
-        assert window.load_stl(path, unit_m=1.0)
+        path = _write_cube_stl(tmp_path / "part.stl", 0.05)
+        assert window.load_model(path, "m")
         assert window.statusBar().currentMessage() == translated(
             "pl", "Casting model: {name}"
         ).format(name="part.stl")

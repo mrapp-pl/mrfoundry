@@ -1,34 +1,52 @@
-"""Tests of surface mesh loading."""
+"""Tests of the SurfaceMesh type: import metadata and conversion to trimesh."""
 
-from pathlib import Path
+from datetime import UTC, datetime
 
+import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.geometry.surface_mesh import load_mesh
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.project import ProvenanceStep
 
 
-def test_load_stl_in_millimeters(tmp_path: Path) -> None:
-    path = tmp_path / "cube.stl"
-    trimesh.creation.box(extents=(100.0, 100.0, 100.0)).export(path)
-    mesh = load_mesh(path, unit_m=1e-3)
+def _cube_m(edge_m: float = 0.1) -> SurfaceMesh:
+    box = trimesh.creation.box(extents=(edge_m, edge_m, edge_m))
+    return SurfaceMesh.from_arrays(box.vertices, box.faces)
+
+
+def test_surface_built_in_code_has_no_import_metadata() -> None:
+    mesh = _cube_m()
+    assert mesh.source_unit is None
+    assert mesh.provenance is None
     assert mesh.is_watertight
-    assert mesh.volume == pytest.approx(1e-3)
-    assert list(mesh.extents) == pytest.approx([0.1, 0.1, 0.1])
+    assert mesh.volume_m3 == pytest.approx(1e-3)
+    assert mesh.area_m2 == pytest.approx(0.06)
 
 
-@pytest.mark.parametrize("suffix", [".obj", ".ply", ".off"])
-def test_load_other_mesh_formats(tmp_path: Path, suffix: str) -> None:
-    path = tmp_path / f"cube{suffix}"
-    trimesh.creation.box(extents=(2.0, 2.0, 2.0)).export(path)
-    mesh = load_mesh(path, unit_m=0.5)
-    assert mesh.volume == pytest.approx(1.0)
+def test_with_import_records_unit_and_provenance_and_shares_the_arrays() -> None:
+    mesh = _cube_m()
+    step = ProvenanceStep(
+        name="import", timestamp=datetime(2026, 12, 4, tzinfo=UTC), parameters={"reader": "stl"}
+    )
+    imported = mesh.with_import("mm", step)
+    assert imported.source_unit == "mm"
+    assert imported.provenance == step
+    assert imported.vertices_m is mesh.vertices_m
+    assert imported.faces is mesh.faces
+    assert not imported.vertices_m.flags.writeable
 
 
-def test_load_mesh_rejects_step_and_bad_units(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="mrf-cad"):
-        load_mesh(tmp_path / "part.step", unit_m=1e-3)
-    path = tmp_path / "cube.stl"
-    trimesh.creation.box().export(path)
-    with pytest.raises(ValueError, match="unit_m"):
-        load_mesh(path, unit_m=0.0)
+def test_to_trimesh_keeps_the_triangles() -> None:
+    mesh = _cube_m()
+    tri = mesh.to_trimesh()
+    np.testing.assert_array_equal(tri.triangles, mesh.triangles_m)
+    assert tri.is_watertight
+
+
+def test_from_arrays_without_merging_keeps_the_given_order() -> None:
+    box = trimesh.creation.box(extents=(1.0, 2.0, 3.0))
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces, merge_vertices=False)
+    np.testing.assert_array_equal(mesh.vertices_m, box.vertices)
+    np.testing.assert_array_equal(mesh.faces, box.faces)
+    np.testing.assert_allclose(mesh.extent_m, [1.0, 2.0, 3.0])

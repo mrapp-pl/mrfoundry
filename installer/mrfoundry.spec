@@ -22,8 +22,8 @@ datas += copy_metadata("mrf-app")
 
 # Not used by the app; some are optional imports of pyvista or of other libraries. Leaving
 # out mypy also matters for correctness: pyvista imports its mypy plugin when mypy is found.
-# OCP (OpenCASCADE) is not bundled yet: the app does not import mrfoundry.cad so far.
 # SciPy must stay in the bundle: mrfoundry.mesh (ADR 0007) imports it, and the app imports mrfoundry.mesh.
+# OCP (OpenCASCADE) must stay too: the app reads STEP files with the reader of mrfoundry.cad (ADR 0008).
 excludes = [
     "tkinter",  # matplotlib stays: pyvista needs it (colors, colormaps)
     "IPython",
@@ -40,15 +40,18 @@ excludes = [
     "vtkmodules.vtkAcceleratorsVTKmCore",
     "vtkmodules.vtkAcceleratorsVTKmDataModel",
     "vtkmodules.vtkAcceleratorsVTKmFilters",
-    "OCP",
 ]
+
+# mrfoundry.app.model_readers loads mrfoundry.cad by name (ADR 0008), which PyInstaller's
+# import analysis does not follow.
+hiddenimports = ["mrfoundry.cad"]
 
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
     pathex=[],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

@@ -5,10 +5,9 @@ import math
 import edt
 import numpy as np
 import pytest
-import trimesh
 
 from mrfoundry.core.validity import WarningCode
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     Alignment,
@@ -41,19 +40,12 @@ def test_auto_spacing_gives_at_least_four_voxels_across_the_wall(solid: t0.T0Sol
     assert abs(generated.thinnest_wall_m - PLATE_THICKNESS_M) <= 1.5 * grid.max_spacing_m
 
 
-def _rotated(
-    mesh: trimesh.Trimesh, angle_rad: float, axis: tuple[float, float, float]
-) -> trimesh.Trimesh:
+def _rotated(mesh: SurfaceMesh, angle_rad: float, axis: tuple[float, float, float]) -> SurfaceMesh:
     """``mesh`` rotated by ``angle_rad`` about ``axis`` through the origin (Rodrigues)."""
     k = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
     cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
-    transform = np.eye(4)
-    transform[:3, :3] = (
-        np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
-    )
-    rotated = mesh.copy()
-    rotated.apply_transform(transform)
-    return rotated
+    rotation = np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    return SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces, merge_vertices=False)
 
 
 ROTATIONS = [

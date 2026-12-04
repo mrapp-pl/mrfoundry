@@ -41,10 +41,10 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import numpy as np
-import trimesh
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import COUNT_RTOL, Alignment, GridLayout, layout_voxel_grid
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
@@ -55,7 +55,7 @@ from mrfoundry.mesh.resolution import (
     voxels_across_wall_range,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
-from mrfoundry.mesh.voxelize import check_surface_mesh, voxelize
+from mrfoundry.mesh.voxelize import require_watertight, voxelize_triangles
 
 __all__ = [
     "DEFAULT_ALIGNMENT",
@@ -171,7 +171,7 @@ def _fit_cell_limit(
 
 
 def _auto_spacing(
-    surface_mesh: trimesh.Trimesh,
+    triangles_m: NDArray[np.float64],
     bounds: NDArray[np.float64],
     min_voxels: float,
     padding_voxels: int,
@@ -185,7 +185,7 @@ def _auto_spacing(
     for _ in range(_MAX_SPACING_PASSES):
         layout, used = _fit_cell_limit(bounds, spacing, Alignment.none(), padding_voxels, max_cells)
         limited = used > spacing * (1.0 + COUNT_RTOL)
-        estimate = estimate_thinnest_wall(voxelize(surface_mesh, layout))
+        estimate = estimate_thinnest_wall(voxelize_triangles(triangles_m, layout))
         if estimate is None:
             if limited:
                 break
@@ -232,7 +232,7 @@ def _wall_check(
 
 
 def generate_voxel_grid(
-    surface_mesh: trimesh.Trimesh,
+    surface_mesh: SurfaceMesh,
     spacing_m: ArrayLike | None = None,
     *,
     alignment: Alignment = DEFAULT_ALIGNMENT,
@@ -244,7 +244,8 @@ def generate_voxel_grid(
     """Generate a voxel grid of a closed surface mesh (see the module docstring).
 
     Args:
-        surface_mesh: Watertight triangle mesh in meters.
+        surface_mesh: Watertight surface mesh in meters (ADR 0008: the one surface-mesh
+            type, as returned by the model import or built for T0 solids).
         spacing_m: Voxel edge length, one value or one per axis, or ``None`` to choose it
             from the thinnest wall. The bounding-box alignment may reduce it per axis.
         alignment: Grid placement; by default the bounding-box faces lie on voxel faces.
@@ -261,7 +262,8 @@ def generate_voxel_grid(
         ValueError: For an open mesh, invalid parameters, an alignment that cannot be
             satisfied, or an explicit spacing that exceeds ``max_cells``.
     """
-    check_surface_mesh(surface_mesh)
+    require_watertight(surface_mesh)
+    triangles_m = surface_mesh.triangles_m
     if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
         raise ValueError(
             f"min_voxels_across_wall must be positive and finite, got {min_voxels_across_wall!r}"
@@ -274,7 +276,8 @@ def generate_voxel_grid(
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
     if max_cells < (1 + 2 * padding_voxels) ** 3:
         raise ValueError(f"max_cells={max_cells} is too small for any grid")
-    bounds = np.asarray(surface_mesh.bounds, dtype=np.float64)
+    corners = triangles_m.reshape(-1, 3)
+    bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
 
     warnings: list[RuleWarning] = []
     thickness: float | None = thinnest_wall_m
@@ -289,7 +292,7 @@ def generate_voxel_grid(
                 f"the grid would have {layout.cell_count} cells, more than max_cells="
                 f"{max_cells}; use a coarser spacing or raise max_cells"
             )
-        grid = voxelize(surface_mesh, layout)
+        grid = voxelize_triangles(triangles_m, layout)
         if thickness is None:
             estimate = estimate_thinnest_wall(grid)
             if estimate is not None:
@@ -299,7 +302,7 @@ def generate_voxel_grid(
         mode = "auto"
         if thickness is None:
             target, estimate = _auto_spacing(
-                surface_mesh, bounds, min_voxels_across_wall, padding_voxels, max_cells
+                triangles_m, bounds, min_voxels_across_wall, padding_voxels, max_cells
             )
             if estimate is not None:
                 thickness, source = estimate.thickness_m, "estimated"
@@ -321,7 +324,7 @@ def generate_voxel_grid(
                     ),
                 )
             )
-        grid = voxelize(surface_mesh, layout)
+        grid = voxelize_triangles(triangles_m, layout)
 
     count: float | None = None
     if thickness is not None and source is not None:

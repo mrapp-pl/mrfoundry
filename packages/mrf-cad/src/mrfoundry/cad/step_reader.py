@@ -1,17 +1,14 @@
 """STEP reader for the surface mesh reader registry of ``mrfoundry.geometry``.
 
 The packages below ``mrfoundry.cad`` must not import OCP, so they cannot read STEP files
-themselves. The reader reaches them through a registry passed down by the caller, built
-in one of two ways:
+themselves. The composition root (the desktop app and the ``mrf`` CLI) registers this
+reader and passes the registry down (ADR 0008)::
 
-- code that may import ``mrfoundry.cad`` registers it explicitly::
+    registry = ReaderRegistry([StlReader(), StepReader()])
+    import_casting_model(path, registry=registry)
 
-      registry = default_reader_registry()
-      register_step_reader(registry)
-      import_casting_model(path, registry=registry)
-
-- other code calls ``installed_reader_registry()``, which finds :class:`StepReader`
-  through the ``mrfoundry.geometry.readers`` entry point declared by ``mrf-cad``.
+The reader is not published as a package entry point: the import of ``mrfoundry.cad`` by
+the composition root is a static import that import-linter checks.
 """
 
 from __future__ import annotations
@@ -129,7 +126,9 @@ class StepReader:
         linear_deflection_m = self.relative_linear_deflection * diagonal_m
         try:
             triangles = tessellate(shape, linear_deflection_m, self.angular_deflection_rad)
-            mesh = SurfaceMesh.from_arrays(triangles.vertices_m, triangles.faces)
+            mesh = SurfaceMesh.from_arrays(
+                triangles.vertices_m, triangles.faces, source_unit=unit.name
+            )
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(f"cannot tessellate {path}: {exc}") from exc
         found.extend(check_surface_mesh(mesh, source_unit=unit.name))

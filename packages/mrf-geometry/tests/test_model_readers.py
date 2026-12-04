@@ -1,7 +1,5 @@
 """Tests for the surface mesh readers: STL units, plausibility and watertightness checks."""
 
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -16,8 +14,6 @@ from mrfoundry.geometry.model_readers import (
     SurfaceMeshReader,
     SurfaceMeshReadResult,
     UnsupportedFormatError,
-    default_reader_registry,
-    load_installed_readers,
 )
 from mrfoundry.geometry.surface_mesh import (
     PLAUSIBLE_DIAGONAL_RANGE_M,
@@ -72,7 +68,7 @@ def test_stl_in_any_unit_imports_to_the_same_si_geometry(tmp_path: Path, unit: s
 def test_ascii_stl_and_upper_case_suffix(tmp_path: Path) -> None:
     path = tmp_path / "BLOCK.STL"
     path.write_bytes(trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii"))
-    result = default_reader_registry().read(path, "m")
+    result = ReaderRegistry([StlReader()]).read(path, "m")
     np.testing.assert_allclose(result.mesh.extent_m, EXTENT_M, rtol=STL_RTOL)
 
 
@@ -133,7 +129,7 @@ def test_garbage_stl_is_rejected(tmp_path: Path) -> None:
 
 
 def test_registry_dispatches_by_suffix_and_reports_unsupported(tmp_path: Path) -> None:
-    registry = default_reader_registry()
+    registry = ReaderRegistry([StlReader()])
     assert registry.suffixes == frozenset({".stl"})
     assert isinstance(registry.reader_for("part.Stl"), StlReader)
     with pytest.raises(UnsupportedFormatError, match=r"'\.step'.*supported: \.stl"):
@@ -167,40 +163,18 @@ def test_surface_mesh_validates_and_is_read_only() -> None:
         SurfaceMesh.from_arrays(np.array([[0, 0, np.nan], [1, 0, 0], [0, 1, 0]]), [[0, 1, 2]])
 
 
-@dataclass
-class _FakeEntryPoint:
-    name: str
-    target: Callable[[], object]
-    value: str = "fake:Reader"
-
-    def load(self) -> Callable[[], object]:
-        return self.target
-
-
-class _ObjReader(StlReader):
-    name = "obj"
-    suffixes = frozenset({".obj"})
+def test_surface_mesh_carries_source_unit_and_triangles(tmp_path: Path) -> None:
+    path = _write_stl(_block_m(), tmp_path / "block.stl", 1.0 / length_unit_scale_to_m("mm"))
+    mesh = StlReader().read(path, "mm").mesh
+    assert mesh.source_unit == "mm"
+    assert mesh.provenance is None  # set by the workflow import, not by the reader
+    assert mesh.triangles_m.shape == (len(mesh.faces), 3, 3)
+    np.testing.assert_array_equal(mesh.triangles_m[0], mesh.vertices_m[mesh.faces[0]])
 
 
-def test_installed_readers_are_added_without_replacing_builtins(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    plugins = [_FakeEntryPoint("stl-override", StlReader), _FakeEntryPoint("obj", _ObjReader)]
-    monkeypatch.setattr(
-        "mrfoundry.geometry.model_readers.metadata.entry_points", lambda group: plugins
-    )
-    registry = default_reader_registry()
-    builtin = registry.reader_for("a.stl")
+def test_readers_are_not_discovered_through_entry_points() -> None:
+    from mrfoundry.geometry import model_readers
 
-    assert load_installed_readers(registry) == ["obj"]
-    assert registry.reader_for("a.stl") is builtin
-    assert isinstance(registry.reader_for("a.obj"), _ObjReader)
-
-
-def test_installed_reader_must_satisfy_the_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "mrfoundry.geometry.model_readers.metadata.entry_points",
-        lambda group: [_FakeEntryPoint("broken", object)],
-    )
-    with pytest.raises(TypeError, match="broken"):
-        load_installed_readers(default_reader_registry())
+    # ADR 0008: the composition root registers readers; there is no run-time discovery.
+    assert not hasattr(model_readers, "installed_reader_registry")
+    assert not hasattr(model_readers, "metadata")

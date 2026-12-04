@@ -39,16 +39,19 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
 - The `mrf-app` package metadata (the About dialog shows its version).
 
+- OCP (OpenCASCADE), through `mrfoundry.cad`: the app opens STEP files with its reader
+  (ADR 0008). `mrfoundry.app.model_readers` loads `mrfoundry.cad` by name, so the spec lists
+  it in `hiddenimports`; the smoke test fails when the STEP reader is missing from the bundle.
+
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
-stay out: pyvista loads its mypy plugin when it finds mypy), SciPy, Tk, other Qt bindings and
-VTK-m (Viskores) accelerated filters (about 90 MB). OCP (OpenCASCADE) is not bundled yet,
-because the app does not import `mrfoundry.cad`; add it, and its data files, when the app
-starts reading STEP files.
+stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
+VTK-m (Viskores) accelerated filters (about 90 MB).
 
 ## Smoke test
 
 `mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
-of the 3D view, switches the UI to Polish (this checks that the `.qm` files are in the bundle),
+of the 3D view, builds the STL and STEP readers (this checks that OCP is in the bundle),
+switches the UI to Polish (this checks that the `.qm` files are in the bundle),
 writes a timestamped log and exits with 0 on success or 1 on failure. A watchdog ends a run
 that hangs (for example in a graphics driver) after 120 s. The GUI executable has no console,
 so the log goes to the file.

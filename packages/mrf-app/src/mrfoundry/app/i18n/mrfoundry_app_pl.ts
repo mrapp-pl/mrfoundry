@@ -79,12 +79,12 @@
         <translation>&amp;Plik</translation>
     </message>
     <message>
-        <source>&amp;Open STL...</source>
-        <translation>&amp;Otwórz STL...</translation>
+        <source>&amp;Open model...</source>
+        <translation>&amp;Otwórz model...</translation>
     </message>
     <message>
-        <source>Open a casting model in STL format</source>
-        <translation>Otwórz model odlewu w formacie STL</translation>
+        <source>Open a casting model in STL or STEP format</source>
+        <translation>Otwórz model odlewu w formacie STL lub STEP</translation>
     </message>
     <message>
         <source>&amp;Quit</source>
@@ -139,6 +139,10 @@
         <translation>Gotowe. Wyświetlana jest przykładowa bryła.</translation>
     </message>
     <message>
+        <source>Casting model: {name}. Import warnings: {count}, see the Casting model panel.</source>
+        <translation>Model odlewu: {name}. Ostrzeżenia importu: {count}, zobacz panel Model odlewu.</translation>
+    </message>
+    <message>
         <source>Casting model: {name}</source>
         <translation>Model odlewu: {name}</translation>
     </message>
@@ -163,12 +167,30 @@ Design of risers and gating systems for castings, with a source for every number
 Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej liczby.</translation>
     </message>
     <message>
-        <source>Open STL</source>
-        <translation>Otwórz STL</translation>
+        <source>Open model</source>
+        <translation>Otwórz model</translation>
+    </message>
+    <message>
+        <source>Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)</source>
+        <translation>Modele odlewów (*.stl *.STL *.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
+        <source>Cannot open model</source>
+        <translation>Nie można otworzyć modelu</translation>
+    </message>
+    <message>
+        <source>The file {name} could not be opened as a casting model:
+{reason}</source>
+        <translation>Nie można otworzyć pliku {name} jako modelu odlewu:
+{reason}</translation>
     </message>
     <message>
         <source>STL files (*.stl *.STL)</source>
         <translation>Pliki STL (*.stl *.STL)</translation>
+    </message>
+    <message>
+        <source>STEP files (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP (*.step *.STEP *.stp *.STP)</translation>
     </message>
     <message>
         <source>millimeters (mm)</source>
@@ -191,14 +213,6 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Jednostka długości współrzędnych w pliku {name}:</translation>
     </message>
     <message>
-        <source>Cannot open STL</source>
-        <translation>Nie można otworzyć pliku STL</translation>
-    </message>
-    <message>
-        <source>The file {name} could not be read as an STL model.</source>
-        <translation>Nie można odczytać pliku {name} jako modelu STL.</translation>
-    </message>
-    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
@@ -207,6 +221,77 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+</context>
+<context>
+    <name>ModelPanel</name>
+    <message>
+        <source>Casting model</source>
+        <translation>Model odlewu</translation>
+    </message>
+    <message>
+        <source>No casting model imported. Use File &gt; Open model.</source>
+        <translation>Nie zaimportowano modelu odlewu. Użyj Plik &gt; Otwórz model.</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Format: {reader}</source>
+        <translation>Format: {reader}</translation>
+    </message>
+    <message>
+        <source>Length unit of the file: {unit}</source>
+        <translation>Jednostka długości pliku: {unit}</translation>
+    </message>
+    <message>
+        <source>Size: {x} × {y} × {z} mm</source>
+        <translation>Wymiary: {x} × {y} × {z} mm</translation>
+    </message>
+    <message>
+        <source>Triangles: {count}</source>
+        <translation>Trójkąty: {count}</translation>
+    </message>
+    <message>
+        <source>Watertight: yes</source>
+        <translation>Siatka szczelna: tak</translation>
+    </message>
+    <message>
+        <source>Watertight: no</source>
+        <translation>Siatka szczelna: nie</translation>
+    </message>
+    <message>
+        <source>No import warnings.</source>
+        <translation>Brak ostrzeżeń importu.</translation>
+    </message>
+    <message>
+        <source>Import warnings:</source>
+        <translation>Ostrzeżenia importu:</translation>
+    </message>
+    <message>
+        <source>The model size is implausible for a casting; check the length unit.</source>
+        <translation>Wymiary modelu są nieprawdopodobne dla odlewu; sprawdź jednostkę długości.</translation>
+    </message>
+    <message>
+        <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis.</source>
+        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w CAD przed analizą.</translation>
+    </message>
+    <message>
+        <source>Neighboring triangles have opposite orientation; the volume is unreliable.</source>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niewiarygodna.</translation>
+    </message>
+    <message>
+        <source>The surface is closed but its normals point inwards.</source>
+        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+    </message>
+    <message>
+        <source>The file declares its own length unit; the chosen unit was ignored.</source>
+        <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
+    </message>
+    <message>
+        <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
+        <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
     </message>
 </context>
 </TS>

@@ -42,6 +42,19 @@ def _size_line(stdout: str) -> list[float]:
     return [float(value) for value in line.removeprefix("size: ").removesuffix(" m").split(" x ")]
 
 
+def test_cli_builds_the_registry_of_the_composition_root() -> None:
+    from mrfoundry.app.cli import build_registry
+    from mrfoundry.cad import StepReader
+    from mrfoundry.geometry.model_readers import StlReader
+
+    registry = build_registry()
+    assert registry.suffixes == frozenset({".stl", ".step", ".stp"})
+    assert isinstance(registry.reader_for("a.stl"), StlReader)
+    assert isinstance(registry.reader_for("a.STP"), StepReader)
+    # ADR 0008: no reader is discovered through package entry points.
+    assert not metadata.entry_points(group="mrfoundry.geometry.readers")
+
+
 def test_console_script_is_declared() -> None:
     scripts = metadata.entry_points(group="console_scripts")
     assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli:main" for ep in scripts)

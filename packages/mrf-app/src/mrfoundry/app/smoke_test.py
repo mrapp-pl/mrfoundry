@@ -115,6 +115,12 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
         loop.exec()
         log("main window shown")
 
+        # Builds the STL and STEP readers: checks that mrfoundry.cad and OCP are bundled.
+        suffixes = window.reader_registry.suffixes
+        if not {".stl", ".step", ".stp"} <= suffixes:
+            raise RuntimeError(f"model readers missing; found only {sorted(suffixes)}")
+        log(f"model readers: {', '.join(sorted(suffixes))}")
+
         if window.plotter is not None and app.platformName() in _WINDOWLESS_QT_PLATFORMS:
             log(f"render SKIPPED: the Qt platform {app.platformName()!r} has no native windows")
         elif window.plotter is not None:

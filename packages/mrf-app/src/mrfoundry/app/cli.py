@@ -5,11 +5,10 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf info <project.mrcast>
 
-The CLI lives in ``mrf-app``, the top layer, which may use every package below it. It
-reads STEP through the reader that ``mrf-cad`` (a dependency of ``mrf-app``) declares as
-a plugin of the geometry reader registry, so no static import of ``mrfoundry.cad`` (and
-therefore of OCP) is needed here. This module does not import Qt, so it runs without a
-display.
+The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
+``mrfoundry.workflow.import_casting_model`` with the reader registry built by
+:mod:`mrfoundry.app.model_readers` (STL, and STEP from ``mrf-cad``; ADR 0008). This module
+does not import Qt, so it runs without a display.
 
 Values are printed in SI units (meters), the same units the project stores.
 """
@@ -22,12 +21,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import LENGTH_UNITS
-from mrfoundry.geometry.model_readers import (
-    ModelImportError,
-    ReaderRegistry,
-    installed_reader_registry,
-)
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import ProjectFileError, load_project
 from mrfoundry.workflow import (
     ImportResult,
@@ -47,8 +43,8 @@ EXIT_USAGE: Final = 2
 
 
 def build_registry() -> ReaderRegistry:
-    """Return a reader registry with every installed format (STL, and STEP from mrf-cad)."""
-    return installed_reader_registry()
+    """Return the reader registry of the CLI: STL, and STEP from mrf-cad."""
+    return build_reader_registry()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -110,7 +106,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             f"note: {model.name} carries no length unit; assuming '{unit}' (use --unit)",
             file=err,
         )
-    result = import_casting_model(model, unit, registry)
+    result = import_casting_model(model, unit, registry=registry)
     _print_warnings(result, err)
     project = create_project_from_import(result, output, name=args.name, overwrite=args.force)
     print(f"created {output}", file=out)

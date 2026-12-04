@@ -1011,6 +1011,7 @@ version = "0.0.0"
 source = { editable = "packages/mrf-geometry" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "mrf-project" },
     { name = "numpy" },
     { name = "trimesh" },
 ]
@@ -1018,6 +1019,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "trimesh", specifier = ">=4.5" },
 ]
@@ -1032,7 +1034,6 @@ dependencies = [
     { name = "mrf-geometry" },
     { name = "numpy" },
     { name = "scipy" },
-    { name = "trimesh" },
 ]
 
 [package.metadata]
@@ -1042,7 +1043,6 @@ requires-dist = [
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "scipy", specifier = ">=1.14" },
-    { name = "trimesh", specifier = ">=4.5" },
 ]
 
 [[package]]

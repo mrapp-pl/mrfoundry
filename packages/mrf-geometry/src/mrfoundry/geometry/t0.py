@@ -1,7 +1,8 @@
 """Parametric T0 reference solids with analytic properties.
 
 T0 is the set of simple validation solids: cube, cylinder, plate, sphere and the T, L and X
-junctions built from plates. Each solid is generated in code as a closed ``trimesh`` mesh,
+junctions built from plates. Each solid is generated in code as a closed
+:class:`~mrfoundry.geometry.surface_mesh.SurfaceMesh`,
 so no geometry files are committed, and carries closed-form values for its volume, surface
 area, modulus (V/A) and the radius of the largest inscribed sphere.
 
@@ -33,6 +34,8 @@ import numpy as np
 import trimesh
 from numpy.typing import NDArray
 
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 """Axis-aligned box given as ``(min_corner_m, max_corner_m)``."""
 
@@ -43,7 +46,7 @@ class T0Solid:
 
     Attributes:
         name: Short identifier of the solid, e.g. ``"cube"``.
-        mesh: Closed triangle mesh in meters.
+        mesh: Closed surface mesh in meters.
         volume_m3: Analytic volume of the ideal solid.
         area_m2: Analytic surface area of the ideal solid.
         inscribed_radius_m: Radius of the largest inscribed sphere of the ideal solid, or
@@ -52,7 +55,7 @@ class T0Solid:
     """
 
     name: str
-    mesh: trimesh.Trimesh
+    mesh: SurfaceMesh
     volume_m3: float
     area_m2: float
     inscribed_radius_m: float | None
@@ -68,6 +71,11 @@ def _require_positive(**values: float) -> None:
     for name, value in values.items():
         if not (math.isfinite(value) and value > 0.0):
             raise ValueError(f"{name} must be a positive finite length, got {value!r}")
+
+
+def _surface(mesh: trimesh.Trimesh) -> SurfaceMesh:
+    """Wrap a closed trimesh built here; vertices are already merged, so keep them as they are."""
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
 
 
 def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
@@ -142,7 +150,7 @@ def cube(edge_m: float) -> T0Solid:
     mesh = boxes_union_mesh([((-half, -half, -half), (half, half, half))])
     return T0Solid(
         name="cube",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=edge_m**3,
         area_m2=6.0 * edge_m**2,
         inscribed_radius_m=half,
@@ -160,7 +168,7 @@ def plate(thickness_m: float, length_m: float, width_m: float) -> T0Solid:
     mesh = boxes_union_mesh([((-length / 2, -w / 2, -t / 2), (length / 2, w / 2, t / 2))])
     return T0Solid(
         name="plate",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=t * length * w,
         area_m2=2.0 * (length * w + length * t + w * t),
         inscribed_radius_m=min(t, length, w) / 2.0,
@@ -183,7 +191,7 @@ def cylinder(radius_m: float, height_m: float, sections: int = 256) -> T0Solid:
     mesh = trimesh.creation.cylinder(radius=r, height=h, sections=sections)
     return T0Solid(
         name="cylinder",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=math.pi * r**2 * h,
         area_m2=2.0 * math.pi * r**2 + 2.0 * math.pi * r * h,
         inscribed_radius_m=min(r, h / 2.0),
@@ -202,7 +210,7 @@ def sphere(radius_m: float, subdivisions: int = 4) -> T0Solid:
     mesh = trimesh.creation.icosphere(subdivisions=subdivisions, radius=r)
     return T0Solid(
         name="sphere",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=4.0 / 3.0 * math.pi * r**3,
         area_m2=4.0 * math.pi * r**2,
         inscribed_radius_m=r,
@@ -241,7 +249,7 @@ def l_junction(thickness_m: float, leg_m: float, depth_m: float) -> T0Solid:
     inscribed = min(r_section, d / 2.0) if leg >= 2.0 * r_section else None
     return T0Solid(
         name="l_junction",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=volume,
         area_m2=area,
         inscribed_radius_m=inscribed,
@@ -280,7 +288,7 @@ def t_junction(
     inscribed = min(r_section, d / 2.0) if fits else None
     return T0Solid(
         name="t_junction",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=volume,
         area_m2=area,
         inscribed_radius_m=inscribed,
@@ -308,7 +316,7 @@ def x_junction(thickness_m: float, span_m: float, depth_m: float) -> T0Solid:
     inscribed = min(r_section, d / 2.0) if s / 2.0 >= r_section else None
     return T0Solid(
         name="x_junction",
-        mesh=mesh,
+        mesh=_surface(mesh),
         volume_m3=volume,
         area_m2=area,
         inscribed_radius_m=inscribed,
