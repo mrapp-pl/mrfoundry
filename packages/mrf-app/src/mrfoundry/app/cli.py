@@ -3,6 +3,7 @@
 Commands::
 
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
+    mrf analyze <project.mrcast> [--spacing-mm X] [--no-field]
     mrf info <project.mrcast>
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -10,26 +11,37 @@ The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads mode
 :mod:`mrfoundry.app.model_readers` (STL, and STEP from ``mrf-cad``; ADR 0008). This module
 does not import Qt, so it runs without a display.
 
-Values are printed in SI units (meters), the same units the project stores.
+``mrf analyze`` runs :func:`mrfoundry.workflow.run_distance_analysis`, which stores the
+analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
+desktop app is meant to call the same function. Warnings do not change the exit code.
+
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+
+The model size and volume are printed in SI units (meters), the units the project stores.
+Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
+unit a foundry engineer reads them in; the project stores them in meters.
 """
 
 from __future__ import annotations
 
 import argparse
+import math
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.units import LENGTH_UNITS
+from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
-from mrfoundry.project import ProjectFileError, load_project
+from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
 from mrfoundry.workflow import (
     ImportResult,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    run_distance_analysis,
 )
 
 __all__ = ["DEFAULT_MESH_UNIT", "build_registry", "main"]
@@ -54,8 +66,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "import":
             return _import(args, sys.stdout, sys.stderr)
+        if args.command == "analyze":
+            return _analyze(args, sys.stdout, sys.stderr)
         return _info(args, sys.stdout, sys.stderr)
-    except (OSError, ValueError, ModelImportError, ProjectFileError) as exc:
+    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
@@ -87,6 +101,28 @@ def _parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="overwrite the project file if it exists"
     )
 
+    analyze = commands.add_parser(
+        "analyze",
+        help="run the distance-field analysis and store it in the project",
+        description=(
+            "Generate the voxel grid of the project's casting model, compute the distance "
+            "field and the thinnest-wall check, and store the analysis provenance (and the "
+            "distance field) in the project."
+        ),
+    )
+    analyze.add_argument("project", help="the .mrcast project file (updated in place)")
+    analyze.add_argument(
+        "--spacing-mm",
+        type=_positive_length,
+        metavar="X",
+        help="voxel edge length in mm (default: chosen from the thinnest wall)",
+    )
+    analyze.add_argument(
+        "--no-field",
+        action="store_true",
+        help="store only the provenance, not the distance field",
+    )
+
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
     return parser
@@ -115,6 +151,68 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _positive_length(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not (math.isfinite(value) and value > 0.0):
+        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    return value
+
+
+def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    project = Path(args.project)
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    spacing_mm: float | None = args.spacing_mm
+    run = run_distance_analysis(
+        project,
+        None if spacing_mm is None else mm_to_m(spacing_mm),
+        store_field=not args.no_field,
+        registry=build_registry(),
+        parallel=os.cpu_count() or 1,
+    )
+    record = run.record
+    print(f"analyzed {project}", file=out)
+    _print_analysis(record, out, "")
+    timings = ", ".join(f"{stage} {seconds:.3f} s" for stage, seconds in record.timings_s.items())
+    print(f"timings: {timings}", file=out)
+    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    for warning in record.warnings:
+        print(f"warning: {warning.message}", file=err)
+    return EXIT_OK
+
+
+def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    print(f"{indent}created: {record.created_at.isoformat()}", file=out)
+    print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
+    spacing = " x ".join(f"{m_to_mm(h):.6g}" for h in record.spacing_m)
+    print(f"{indent}spacing: {spacing} mm", file=out)
+    if record.thinnest_wall_m is None:
+        print(f"{indent}thinnest wall: not found", file=out)
+    else:
+        voxels = record.voxels_across_thinnest_wall
+        across = "" if voxels is None else f", {voxels:.3g} voxels across"
+        print(
+            f"{indent}thinnest wall: {m_to_mm(record.thinnest_wall_m):.4g} mm "
+            f"({record.thinnest_wall_source}{across}; "
+            f"at least {record.min_voxels_across_wall:g} needed)",
+            file=out,
+        )
+    print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
+    print(f"{indent}warnings: {len(record.warnings)}", file=out)
+    print(f"{indent}results file: {record.results_file or 'none'}", file=out)
+
+
+def _grid_shape(record: AnalysisRecord) -> str:
+    shape = record.grid.get("shape")
+    if isinstance(shape, list) and all(isinstance(n, int) for n in shape):
+        return " x ".join(str(n) for n in shape)
+    return "unknown"
+
+
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     loaded = load_project(args.project)
     project = loaded.project
@@ -135,6 +233,10 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_model(result, out)
     for step in loaded.provenance.steps:
         print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
+    print(f"analyses: {len(project.analyses)}", file=out)
+    for number, record in enumerate(project.analyses, start=1):
+        print(f"analysis {number}:", file=out)
+        _print_analysis(record, out, "  ")
     return EXIT_OK
 
 

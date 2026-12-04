@@ -8,6 +8,8 @@ dependencies = [
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
+    "mrf-mesh",
+    "mrf-analysis",
 ]
 
 [build-system]

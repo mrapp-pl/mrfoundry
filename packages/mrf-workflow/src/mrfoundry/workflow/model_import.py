@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import metadata
@@ -180,7 +181,9 @@ def create_project_from_import(
         modified_at=created_at,
     )
     import_step = result.provenance.model_copy(update={"outputs": [member]})
-    provenance = Provenance(tool_versions=_tool_versions(), steps=[import_step])
+    provenance = Provenance(
+        tool_versions=tool_versions(_TRACKED_DISTRIBUTIONS), steps=[import_step]
+    )
     save_project(project, target, {member: content}, provenance=provenance)
     return project
 
@@ -234,9 +237,10 @@ def _safe_file_name(name: str) -> str:
     return cleaned
 
 
-def _tool_versions() -> dict[str, str]:
+def tool_versions(distributions: Iterable[str]) -> dict[str, str]:
+    """Installed versions of ``distributions``, by name; missing ones are left out."""
     versions: dict[str, str] = {}
-    for distribution in _TRACKED_DISTRIBUTIONS:
+    for distribution in distributions:
         try:
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:
