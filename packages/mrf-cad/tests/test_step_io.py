@@ -195,3 +195,33 @@ def test_write_step_replaces_existing_target(tmp_path: Path) -> None:
     write_step(make_box_with_cylinder(), path)
     assert "ISO-10303-21" in path.read_text(encoding="ascii", errors="replace")
     assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+def _requested_value(name: str) -> str:
+    return {"write.step.schema": "AP242DIS", "write.step.unit": "MM"}[name]
+
+
+@pytest.mark.parametrize("name", ["write.step.schema", "write.step.unit"])
+@pytest.mark.parametrize("mode", ["refused", "ignored"])
+def test_write_step_fails_when_occt_does_not_take_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, mode: str
+) -> None:
+    real_set = Interface_Static.SetCVal_s
+    before = Interface_Static.CVal_s(name)
+    if mode == "ignored" and before == _requested_value(name):
+        pytest.skip("an ignored setting is indistinguishable when it already holds the value")
+
+    def fake_set(param: str, value: str) -> bool:
+        if param != name:
+            return bool(real_set(param, value))
+        # "ignored" claims success but leaves the old value
+        return mode != "refused"
+
+    monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
+    path = tmp_path / "out.step"
+    with pytest.raises(StepError, match=name):
+        write_step(make_box_with_cylinder(), path, "AP242")
+
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
+    assert Interface_Static.CVal_s(name) == before
