@@ -1,5 +1,6 @@
 """Tick labels of the color legend: VTK's values, the UI language's decimal separator."""
 
+import itertools
 import os
 import sys
 
@@ -11,11 +12,14 @@ from vtkmodules.vtkRenderingCore import vtkRenderer, vtkRenderWindow, vtkTextAct
 
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_COUNTS,
     LEGEND_LABEL_FORMAT,
     LEGEND_LABEL_GAP_PX,
+    LEGEND_LABEL_MIN_SPACING_PX,
     LEGEND_POSITION,
     LEGEND_SIZE,
     legend_tick_actors,
+    legend_tick_actors_fitted,
     legend_tick_texts,
 )
 
@@ -220,3 +224,64 @@ def test_rendered_legend_title_does_not_touch_the_tick_labels(
                 assert not _overlap(title, box), f"the title touches the label {text}"
         finally:
             plotter.close()
+
+
+def _fitted_labels(
+    view_size: tuple[int, int], dpi: int, decimal_point: str = "."
+) -> tuple[list[str], list[Box]]:
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(True)
+    window.SetSize(*view_size)
+    window.SetDPI(dpi)
+    renderer = vtkRenderer()
+    window.AddRenderer(renderer)
+    bar = _bar()
+    bar.GetLabelTextProperty().SetFontSize(pv.global_theme.font.label_size)
+    actors = legend_tick_actors_fitted(
+        bar,
+        *_LONGEST_RANGE_MM,
+        LEGEND_LABEL_FORMAT,
+        decimal_point,
+        LEGEND_POSITION,
+        LEGEND_SIZE,
+        renderer,
+    )
+    return [str(actor.GetInput()) for actor in actors], _label_boxes(actors, renderer)
+
+
+@pytest.mark.parametrize("decimal_point", _DECIMAL_POINTS)
+@pytest.mark.parametrize("dpi", [72, 82, 108])
+@pytest.mark.parametrize("view_size", [(450, 400), (300, 300)])
+def test_narrow_view_drops_labels_so_none_overlap(
+    view_size: tuple[int, int], dpi: int, decimal_point: str
+) -> None:
+    texts, boxes = _fitted_labels(view_size, dpi, decimal_point)
+
+    low, high = _LONGEST_RANGE_MM
+    ends = legend_tick_texts(low, high, 2, LEGEND_LABEL_FORMAT, decimal_point)
+    assert texts[0] == ends[0]
+    assert texts[-1] == ends[-1]
+    assert len(texts) in LEGEND_LABEL_COUNTS
+    for first, second in itertools.combinations(boxes, 2):
+        assert not _overlap(first, second)
+    for (_x0, right, _y0, _y1), (left, _x1, _y2, _y3) in itertools.pairwise(boxes):
+        assert left - right >= LEGEND_LABEL_MIN_SPACING_PX
+
+
+def test_narrow_view_keeps_fewer_labels_than_a_wide_one() -> None:
+    narrow, _ = _fitted_labels((450, 400), 108)
+    wide, _ = _fitted_labels((1350, 900), 72)
+
+    assert len(wide) == LEGEND_LABEL_COUNT
+    assert len(narrow) < LEGEND_LABEL_COUNT
+    # The labels keep their values: both ends are still there.
+    ends = legend_tick_texts(*_LONGEST_RANGE_MM, 2, LEGEND_LABEL_FORMAT)
+    assert narrow[0] == ends[0]
+    assert narrow[-1] == ends[-1]
+
+
+def test_fitted_labels_need_a_count() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        legend_tick_actors_fitted(
+            _bar(), 0.0, 1.0, _FORMAT, ".", _POSITION, _SIZE, vtkRenderer(), counts=()
+        )

@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Final
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QSettings, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -64,11 +64,11 @@ from mrfoundry.app.languages import (
 )
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_COUNTS,
     LEGEND_LABEL_FORMAT,
     LEGEND_POSITION,
     LEGEND_SIZE,
-    legend_tick_actors,
-    legend_tick_texts,
+    legend_tick_actors_fitted,
 )
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
@@ -209,6 +209,7 @@ class MainWindow(QMainWindow):
         self._in_job_handler = False
         self._finish_pending = False
         self._closed = False
+        self._legend_refit_pending = False
         self._analysis_failed = False
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
@@ -239,6 +240,7 @@ class MainWindow(QMainWindow):
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
             self.plotter = QtInteractor(self)
+            self.plotter.installEventFilter(self)
             self.setCentralWidget(self.plotter)
             self.plotter.renderer.add_axes()
         else:
@@ -1177,16 +1179,61 @@ class MainWindow(QMainWindow):
         """
         if self.plotter is None:
             return
+        for label in self._legend_label_actors:
+            self.plotter.renderer.remove_actor(label, render=False)
+        self._legend_label_actors = []
+        # The label sizes are measured in the render window, which only learns the size
+        # of the widget at its first render or resize: give it the current one. A view
+        # that is not shown has no size yet; it gets all labels and is refitted when it
+        # is shown (a resize event).
+        counts: tuple[int, ...] = (LEGEND_LABEL_COUNT,)
+        render_window = self.plotter.render_window
+        if render_window is not None and self.plotter.isVisible() and not self._closed:
+            counts = LEGEND_LABEL_COUNTS
+            ratio = self.plotter.devicePixelRatioF()
+            size = (round(self.plotter.width() * ratio), round(self.plotter.height() * ratio))
+            if tuple(render_window.GetSize()) != size:
+                render_window.SetSize(*size)
         for bar in self.plotter.scalar_bars.values():
             low, high = bar.GetLookupTable().GetRange()
-            texts = legend_tick_texts(
-                low, high, LEGEND_LABEL_COUNT, LEGEND_LABEL_FORMAT, self.decimal_point()
+            # In a narrow view fewer ticks are labeled, so the labels never touch.
+            labels = legend_tick_actors_fitted(
+                bar,
+                low,
+                high,
+                LEGEND_LABEL_FORMAT,
+                self.decimal_point(),
+                LEGEND_POSITION,
+                LEGEND_SIZE,
+                self.plotter.renderer,
+                counts,
             )
-            for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
+            for label in labels:
                 self.plotter.renderer.add_actor(
                     label, reset_camera=False, pickable=False, render=False
                 )
                 self._legend_label_actors.append(label)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Refit the legend labels once the 3D view has been resized."""
+        if (
+            watched is self.plotter
+            and event.type() == QEvent.Type.Resize
+            and self._legend_label_actors
+            and not self._legend_refit_pending
+        ):
+            self._legend_refit_pending = True
+            # After the view has handled the resize itself, so the render window has its
+            # new size; several resize events in a row cost one refit.
+            QTimer.singleShot(0, self._refit_legend_labels)
+        return super().eventFilter(watched, event)
+
+    def _refit_legend_labels(self) -> None:
+        self._legend_refit_pending = False
+        if self._closed or self.plotter is None or not self._legend_label_actors:
+            return
+        self._add_legend_labels()
+        self.plotter.render()
 
     def shown_legend_labels(self) -> list[str]:
         """Return the tick labels drawn on the color legend (empty without a legend)."""

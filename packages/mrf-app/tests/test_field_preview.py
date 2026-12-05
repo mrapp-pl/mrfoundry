@@ -28,6 +28,8 @@ _WAIT_TIMEOUT_S = 60.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_TIMEOUT_S = 30.0
 _MM_PER_M = 1000.0
+_WIDE_WINDOW_PX = (1400, 900)
+_NARROW_WINDOW_PX = (700, 500)
 _NOT_SAVED = "Without a project, analysis results are not saved."
 
 
@@ -51,6 +53,8 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     # As in test_main_window.py: the Windows CI runners cannot create the VTK OpenGL
     # context, so there the tests check the unshown window.
     if sys.platform != "win32":
+        # Wide enough for all five legend labels (a narrow view labels fewer ticks).
+        main_window.resize(*_WIDE_WINDOW_PX)
         main_window.show()
     qapp.processEvents()
     yield main_window
@@ -260,6 +264,25 @@ def test_legend_and_slice_values_are_in_millimeters(
     assert len(labels) == 5
     assert labels[0] == "0.0"
     assert labels[-1] == f"{high_mm:.1f}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the unshown window has no 3D view size")
+def test_legend_labels_are_refitted_when_the_view_is_resized(
+    window: "MainWindow", wait_until: WaitUntil
+) -> None:
+    _run_analysis(window, wait_until)
+    wide = window.shown_legend_labels()
+    assert len(wide) == 5
+
+    window.resize(*_NARROW_WINDOW_PX)
+    assert wait_until(lambda: len(window.shown_legend_labels()) < 5), "labels were not reduced"
+    narrow = window.shown_legend_labels()
+    assert narrow[0] == wide[0]
+    assert narrow[-1] == wide[-1]
+    assert sorted(_text_actors_in_view(window)) == sorted(narrow)
+
+    window.resize(*_WIDE_WINDOW_PX)
+    assert wait_until(lambda: window.shown_legend_labels() == wide), "labels did not come back"
 
 
 def test_polish_texts_after_switching(

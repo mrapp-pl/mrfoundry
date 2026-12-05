@@ -18,25 +18,33 @@ depends on a render having happened.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Sequence
 
 from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
-from vtkmodules.vtkRenderingCore import vtkCoordinate, vtkTextActor
+from vtkmodules.vtkRenderingCore import vtkCoordinate, vtkRenderer, vtkTextActor
 
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 
 __all__ = [
     "LEGEND_LABEL_COUNT",
+    "LEGEND_LABEL_COUNTS",
     "LEGEND_LABEL_FORMAT",
     "LEGEND_LABEL_GAP_PX",
+    "LEGEND_LABEL_MIN_SPACING_PX",
     "LEGEND_POSITION",
     "LEGEND_SIZE",
     "legend_tick_actors",
+    "legend_tick_actors_fitted",
     "legend_tick_texts",
 ]
 
 LEGEND_LABEL_COUNT = 5
 """Number of tick labels on the legend, both ends included."""
+LEGEND_LABEL_COUNTS = (LEGEND_LABEL_COUNT, 3, 2)
+"""Label counts to try, most first, when a narrow view has no room for all of them."""
+LEGEND_LABEL_MIN_SPACING_PX = 6
+"""Least horizontal space between the texts of two neighboring tick labels, in pixels."""
 # The tick labels are formatted in Python with this printf format and drawn as text
 # actors with the decimal separator of the UI language.
 LEGEND_LABEL_FORMAT = "%.1f"
@@ -116,4 +124,55 @@ def legend_tick_actors(
         coordinate.SetValue(0.0, -LEGEND_LABEL_GAP_PX)
         actor.PickableOff()
         actors.append(actor)
+    return actors
+
+
+def _label_x_extents(
+    actors: Sequence[vtkTextActor], renderer: vtkRenderer
+) -> list[tuple[float, float]]:
+    """Return the (left, right) display x of each label's text."""
+    extents: list[tuple[float, float]] = []
+    for actor in actors:
+        box = [0.0] * 4
+        actor.GetBoundingBox(renderer, box)
+        x, _y = actor.GetPositionCoordinate().GetComputedDisplayValue(renderer)
+        extents.append((box[0] + x, box[1] + x))
+    return extents
+
+
+def legend_tick_actors_fitted(
+    bar: vtkScalarBarActor,
+    low: float,
+    high: float,
+    number_format: str,
+    decimal_point: str,
+    position: tuple[float, float],
+    size: tuple[float, float],
+    renderer: vtkRenderer,
+    counts: Sequence[int] = LEGEND_LABEL_COUNTS,
+    min_spacing_px: float = LEGEND_LABEL_MIN_SPACING_PX,
+) -> list[vtkTextActor]:
+    """Return tick label actors, with as many labels from ``counts`` as fit the view.
+
+    ``counts`` are tried in the given order (most labels first). The first count whose
+    labels, measured in ``renderer``'s window at its current size and DPI, keep
+    ``min_spacing_px`` between neighbors wins. Every count includes both ends of the
+    range, so the first and the last label are always there. When not even the last
+    count fits, its labels are returned anyway. Values, rounding and decimal separator
+    do not change, only how many ticks are labeled.
+    """
+    if not counts:
+        raise ValueError("at least one label count is needed")
+    actors: list[vtkTextActor] = []
+    for count in counts:
+        texts = legend_tick_texts(low, high, count, number_format, decimal_point)
+        actors = legend_tick_actors(bar, texts, position, size)
+        if count == counts[-1]:
+            break  # nothing fewer to try: no need to measure
+        extents = _label_x_extents(actors, renderer)
+        if all(
+            right + min_spacing_px <= next_left
+            for (_left, right), (next_left, _next_right) in itertools.pairwise(extents)
+        ):
+            break
     return actors
