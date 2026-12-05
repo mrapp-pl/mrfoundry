@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Literal
 
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.gp import gp_Pnt, gp_Trsf
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPConstruct import STEPConstruct_UnitContext
@@ -138,7 +140,18 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
     shape = reader.OneShape()
     if shape.IsNull():
         raise StepError(f"STEP file produced an empty shape: {file_path}")
+    if not unit.declared:
+        # OCCT scales only declared units, so the coordinates come back unchanged: they are
+        # millimeters (the assumed unit) and must be converted to meters here.
+        shape = _scaled(shape, unit.scale_to_m)
     return shape, unit
+
+
+def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
+    """Return a copy of ``shape`` scaled by ``factor`` about the origin."""
+    transformation = gp_Trsf()
+    transformation.SetScale(gp_Pnt(0.0, 0.0, 0.0), factor)
+    return BRepBuilderAPI_Transform(shape, transformation, True).Shape()
 
 
 def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
