@@ -22,6 +22,9 @@ exit code.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
+An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
+stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
+
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
 unit a foundry engineer reads them in; the project stores them in meters. The
@@ -33,6 +36,7 @@ desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 import os
 import sys
@@ -40,6 +44,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
 from mrfoundry.app.wall_text import (
@@ -72,6 +77,8 @@ _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
 )
 """Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
 
+_log = logging.getLogger(__name__)
+
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
@@ -86,6 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
     parser = _parser()
     args = parser.parse_args(argv)
+    configure_cli_logging(verbose=args.verbose)
     try:
         if args.command == "import":
             return _import(args, sys.stdout, sys.stderr)
@@ -95,10 +103,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    except Exception as exc:
+        _log.exception("unexpected error in 'mrf %s'", args.command)
+        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mrf", description="mrFOUNDRY Cast Design")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="show the traceback of an unexpected error on stderr (give it before the command)",
+    )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     importer = commands.add_parser(
