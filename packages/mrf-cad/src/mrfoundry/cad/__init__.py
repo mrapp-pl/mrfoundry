@@ -4,8 +4,18 @@ This is the only mrFOUNDRY package that imports OCP. Shapes are in meters; STEP 
 are in millimeters and are converted in :mod:`mrfoundry.cad.step_io`.
 :class:`StepReader` reads STEP files into ``mrfoundry.geometry.SurfaceMesh``; the
 composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
+:mod:`mrfoundry.cad.project_solids` stores STEP solids in the ``cad/`` folder of a
+``.mrcast`` project and reads them back.
 """
 
+from mrfoundry.cad.project_solids import (
+    STEP_SUFFIXES,
+    add_cad_solid,
+    casting_model_to_cad,
+    read_cad_solid,
+    shape_from_step_bytes,
+    shape_to_step_bytes,
+)
 from mrfoundry.cad.solids import (
     ShapeSignature,
     Vector3,
@@ -32,6 +42,7 @@ from mrfoundry.cad.t0_solids import T0_SOLID_NAMES, make_t0_solid
 from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessellate
 
 __all__ = [
+    "STEP_SUFFIXES",
     "T0_SOLID_NAMES",
     "InvalidShapeError",
     "ShapeSignature",
@@ -42,17 +53,22 @@ __all__ = [
     "Tessellation",
     "TessellationError",
     "Vector3",
+    "add_cad_solid",
     "area_m2",
+    "casting_model_to_cad",
     "fuse_solids",
     "fuse_with_casting",
     "is_valid",
     "make_box_with_cylinder",
     "make_cylindrical_riser",
     "make_t0_solid",
+    "read_cad_solid",
     "read_step",
     "read_step_with_unit",
     "register_step_reader",
+    "shape_from_step_bytes",
     "shape_signature",
+    "shape_to_step_bytes",
     "tessellate",
     "volume_m3",
     "write_step",

@@ -1,0 +1,155 @@
+"""STEP solids in the ``cad/`` folder of a ``.mrcast`` project.
+
+``mrfoundry.project`` stores the files under ``cad/`` as opaque bytes. This module turns
+an OCCT shape into STEP bytes for that folder and reads it back, using
+:func:`~mrfoundry.cad.step_io.write_step` and :func:`~mrfoundry.cad.step_io.read_step`
+through a temporary directory. Shapes are in meters, the STEP files in millimeters, as in
+:mod:`mrfoundry.cad.step_io`.
+
+The format records no hash for ``cad/`` files, so nothing beyond the ZIP CRC-32 that
+:func:`mrfoundry.project.load_project` already checks is verified on read.
+
+OCCT writes the current time into the STEP header, so exporting the same shape twice
+gives different bytes.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath
+
+from OCP.TopoDS import TopoDS_Shape
+
+from mrfoundry.cad.step_io import StepSchema, read_step, write_step
+from mrfoundry.project import CAD_DIR, LoadedProject, validate_cad_file_name
+
+__all__ = [
+    "STEP_SUFFIXES",
+    "add_cad_solid",
+    "casting_model_to_cad",
+    "read_cad_solid",
+    "shape_from_step_bytes",
+    "shape_to_step_bytes",
+]
+
+STEP_SUFFIXES = frozenset({".step", ".stp"})
+"""File suffixes accepted for STEP files, the same as :class:`~mrfoundry.cad.StepReader`."""
+
+_TEMP_STEP_NAME = "solid.step"
+
+
+def shape_to_step_bytes(shape: TopoDS_Shape, schema: StepSchema = "AP214") -> bytes:
+    """Return ``shape`` (in meters) as the bytes of a STEP file in millimeters.
+
+    Raises:
+        ValueError: unsupported schema or empty shape.
+        StepError: OCCT fails to translate or write the shape.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / _TEMP_STEP_NAME
+        write_step(shape, path, schema)
+        return path.read_bytes()
+
+
+def shape_from_step_bytes(content: bytes) -> TopoDS_Shape:
+    """Read the bytes of a STEP file and return its geometry as one shape in meters.
+
+    Raises:
+        StepError: the content cannot be parsed or contains no transferable shape.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / _TEMP_STEP_NAME
+        path.write_bytes(content)
+        return read_step(path)
+
+
+def _check_step_name(name: str) -> None:
+    validate_cad_file_name(name)
+    if PurePosixPath(name).suffix.lower() not in STEP_SUFFIXES:
+        msg = f"CAD solid {name!r} must have one of the suffixes {sorted(STEP_SUFFIXES)}"
+        raise ValueError(msg)
+
+
+def add_cad_solid(
+    files: Mapping[str, bytes],
+    name: str,
+    shape: TopoDS_Shape,
+    schema: StepSchema = "AP214",
+) -> dict[str, bytes]:
+    """Return a copy of the project ``files`` with ``shape`` added as the STEP file ``name``.
+
+    Args:
+        files: Data files of a project, as passed to :func:`mrfoundry.project.save_project`.
+        name: Archive path of the new file, e.g. ``"cad/casting.step"``.
+        shape: The shape to store, in meters.
+        schema: ``"AP214"`` or ``"AP242"``.
+
+    Raises:
+        UnsafeArchiveError: ``name`` is unsafe (absolute, ``..`` and so on).
+        ValueError: ``name`` is not a ``.step``/``.stp`` file under ``cad/``, a file
+            with that name is already in ``files``, or the shape is empty.
+        StepError: OCCT fails to translate or write the shape.
+    """
+    _check_step_name(name)
+    if name in files:
+        msg = f"project file {name!r} already exists"
+        raise ValueError(msg)
+    return {**files, name: shape_to_step_bytes(shape, schema)}
+
+
+def read_cad_solid(files: Mapping[str, bytes], name: str) -> TopoDS_Shape:
+    """Read the STEP file ``name`` from the project ``files`` as one shape in meters.
+
+    Raises:
+        UnsafeArchiveError: ``name`` is unsafe.
+        ValueError: ``name`` is not a ``.step``/``.stp`` file under ``cad/``.
+        KeyError: ``files`` has no file ``name``.
+        StepError: the file cannot be parsed or contains no transferable shape.
+    """
+    _check_step_name(name)
+    if name not in files:
+        msg = f"project has no CAD file {name!r}"
+        raise KeyError(msg)
+    return shape_from_step_bytes(files[name])
+
+
+def casting_model_to_cad(
+    loaded: LoadedProject,
+    name: str | None = None,
+    schema: StepSchema = "AP214",
+) -> tuple[str, dict[str, bytes]]:
+    """Export the solid of the imported STEP casting model into the project's ``cad/``.
+
+    The model file under ``input/`` is read with :func:`~mrfoundry.cad.read_step`, which
+    uses the length unit declared in the file, the same as the STEP import
+    (:class:`~mrfoundry.cad.StepReader`), and written again with
+    :func:`~mrfoundry.cad.write_step`.
+
+    Args:
+        loaded: The project, as returned by :func:`mrfoundry.project.load_project`.
+        name: Archive path of the new file; by default ``cad/`` plus the file name of
+            the model, e.g. ``input/part.stp`` becomes ``cad/part.stp``.
+        schema: ``"AP214"`` or ``"AP242"``.
+
+    Returns:
+        The archive path of the new file and a copy of ``loaded.files`` that contains it.
+
+    Raises:
+        ValueError: the project has no casting model, the model is not a STEP file, or
+            ``name`` is invalid or already taken (see :func:`add_cad_solid`).
+        StepError: the model cannot be read or the solid cannot be written.
+    """
+    model = loaded.project.casting_model
+    if model is None:
+        raise ValueError("the project has no casting model")
+    source = PurePosixPath(model.path)
+    if source.suffix.lower() not in STEP_SUFFIXES:
+        msg = (
+            f"the casting model {model.path!r} is not a STEP file "
+            f"(expected one of the suffixes {sorted(STEP_SUFFIXES)})"
+        )
+        raise ValueError(msg)
+    target = name if name is not None else f"{CAD_DIR}{source.name}"
+    shape = shape_from_step_bytes(loaded.files[model.path])
+    return target, add_cad_solid(loaded.files, target, shape, schema)
