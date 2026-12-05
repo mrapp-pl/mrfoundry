@@ -117,6 +117,33 @@ def test_the_only_pending_decision_of_criterion_2_is_issue_22() -> None:
     assert all("#22" in reason for reason in reasons)
 
 
+def test_every_default_path_convergence_gap_cites_issue_91_not_issue_22() -> None:
+    """Criterion 5 on the default grid is tracked in issue #91; #22 is about criterion 2."""
+    reasons = {n: r for (c, n), r in tool.PENDING_DECISIONS.items() if c == "5-default"}
+    assert sorted(reasons) == ["cylinder", "sphere", "x_junction"]
+    assert all("issue #91" in reason and "#22" not in reason for reason in reasons.values())
+
+
+@pytest.mark.parametrize("name", ["cylinder", "sphere"])
+def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(name: str) -> None:
+    """docs/m0-acceptance.md and issue #91: within 1/2 voxel at h, -0.60 voxel at h/2."""
+    from mrfoundry.mesh import DEFAULT_ALIGNMENT
+
+    case = tool.t0_case(name)
+    spacing = tool.default_analysis(name).analysis.grid.spacing_m
+    study = tool._study(case, tuple(float(h) for h in spacing), DEFAULT_ALIGNMENT, 1)
+    errors = {}
+    for label, level in (("h", study.coarse), ("h/2", study.fine)):
+        voxel_m = level.grid.max_spacing_m
+        across = round(2.0 * case.inscribed_radius_m / voxel_m)
+        errors[label] = (across, (level.max_distance_m - case.inscribed_radius_m) / voxel_m)
+    (coarse_across, coarse_error), (fine_across, fine_error) = errors["h"], errors["h/2"]
+    assert coarse_across % 2 == 1
+    assert abs(coarse_error) <= tool.EDT_TOLERANCE_VOXELS
+    assert fine_across % 2 == 0
+    assert fine_error == pytest.approx(-0.60, abs=0.005)
+
+
 @pytest.mark.parametrize(
     ("passed", "pending", "status", "failure"),
     [
