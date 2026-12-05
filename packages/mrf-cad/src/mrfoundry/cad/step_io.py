@@ -12,21 +12,30 @@ import/export boundary:
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
+import re
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
+from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
 
+from mrfoundry.cad.solids import is_valid
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
 
 __all__ = [
+    "InvalidShapeError",
     "StepError",
     "StepLengthUnit",
     "StepSchema",
@@ -38,11 +47,20 @@ __all__ = [
 StepSchema = Literal["AP214", "AP242"]
 """STEP application protocols supported by :func:`write_step`."""
 
-# Values of the OCCT ``write.step.schema`` parameter for each supported protocol.
+# Values of the OCCT ``write.step.schema`` parameter for each supported protocol. AP242 is
+# written as ``AP242DIS``, the Draft International Standard version of AP242 (OCCT user
+# guide, "Setting the translation parameters", ``write.step.schema``). The FILE_SCHEMA
+# header of the file does not contain the token ``AP242DIS``; see :func:`write_step`.
 _OCCT_SCHEMA: dict[str, str] = {
     "AP214": "AP214IS",
     "AP242": "AP242DIS",
 }
+
+STEP_DEFAULT_TIMESTAMP = "1970-01-01T00:00:00"
+"""FILE_NAME time stamp written by :func:`write_step` unless the caller passes another."""
+
+# STEP Part 21 time stamp: ISO 8601 date and time, no time zone (ISO 10303-21, FILE_NAME).
+_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
 # OCCT expresses the length unit of a shape as the size of that unit in millimeters; the
 # shapes inside mrFOUNDRY are in meters, so their unit is one meter in millimeters.
@@ -54,6 +72,14 @@ _UNIT_MATCH_RTOL = 1e-9
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
+
+
+class InvalidShapeError(StepError):
+    """The shape failed OCCT's validity check and was not exported."""
+
+
+# The OCCT writer is configured through process-wide parameters; one writer at a time.
+_WRITER_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -164,40 +190,162 @@ def _file_length_unit_names(reader: STEPControl_Reader) -> list[str]:
     return sorted({lengths.Value(i).ToCString() for i in range(1, lengths.Length() + 1)})
 
 
-def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP214") -> None:
+def _default_file_mode() -> int:
+    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def write_step(
+    shape: TopoDS_Shape,
+    path: str | Path,
+    schema: StepSchema = "AP214",
+    timestamp: str = STEP_DEFAULT_TIMESTAMP,
+) -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
     Args:
         shape: the shape to export, in meters.
         path: the output file; its parent directory must exist.
-        schema: ``"AP214"`` or ``"AP242"``.
+        schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
+            ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
+            Standard version of AP242 (OCCT user guide, "Setting the translation
+            parameters"). The header does not contain the token ``AP242DIS``.
+        timestamp: the FILE_NAME time stamp, ``YYYY-MM-DDThh:mm:ss`` (ISO 8601, no time
+            zone, as STEP Part 21 requires). The default is a fixed value, not the current
+            time, so exporting the same shape twice gives identical bytes.
+
+    The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
+    in FILE_NAME is the final name of ``path`` (not the temporary file), and the
+    process-wide product counter OCCT appends to PRODUCT names is renumbered from 1.
+
+    The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
+
+        FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }'));
+
+    and for AP214::
+
+        FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+
+    The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
+    written to a temporary file in the target directory and moved into place with
+    :func:`os.replace`, so a failure never leaves a partial file and never touches an
+    existing target.
 
     The OCCT writer is configured through process-wide parameters. They are restored
-    after the call, but the function is not thread-safe.
+    after the call; access to them is serialized with a module-level lock.
 
     Raises:
-        ValueError: unsupported schema or empty shape.
+        ValueError: unsupported schema, malformed time stamp or empty shape.
+        InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
+    if _TIMESTAMP_RE.fullmatch(timestamp) is None:
+        raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
     if shape.IsNull():
         raise ValueError("cannot write an empty shape")
+    if not is_valid(shape):
+        raise InvalidShapeError(
+            "refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); "
+            "repair the geometry first"
+        )
 
     file_path = Path(path)
-    writer = STEPControl_Writer()
-    saved = {
-        name: Interface_Static.CVal_s(name) for name in ("write.step.schema", "write.step.unit")
-    }
+    fd, temp_name = tempfile.mkstemp(
+        dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp"
+    )
+    os.close(fd)
     try:
-        Interface_Static.SetCVal_s("write.step.schema", _OCCT_SCHEMA[schema])
-        Interface_Static.SetCVal_s("write.step.unit", _FILE_LENGTH_UNIT)
-        # The shape is in meters; the writer converts it to the file unit.
-        writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
-        if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
-            raise StepError(f"cannot translate shape to STEP {schema}")
-        if writer.Write(str(file_path)) != IFSelect_RetDone:
-            raise StepError(f"cannot write STEP file: {file_path}")
-    finally:
-        for name, value in saved.items():
-            Interface_Static.SetCVal_s(name, value)
+        _write_step_file(shape, Path(temp_name), schema, timestamp, file_path.name)
+        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
+            os.chmod(temp_name, _default_file_mode())
+        os.replace(temp_name, file_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp_name)
+        raise
+
+
+def _set_writer_parameter(name: str, value: str) -> None:
+    """Set an OCCT writer parameter and check that OCCT accepted it.
+
+    ``SetCVal_s`` returns ``False`` for a value it rejects and leaves the old one in place;
+    the value is also read back, so an OCP version that ignores it silently cannot produce
+    a file in the wrong schema or unit.
+    """
+    accepted = Interface_Static.SetCVal_s(name, value)
+    actual = Interface_Static.CVal_s(name)
+    if not accepted or actual != value:
+        raise StepError(
+            f"OCCT did not accept {name}={value!r} (SetCVal_s returned {accepted}, "
+            f"current value {actual!r}); nothing was written"
+        )
+
+
+def _set_header(writer: STEPControl_Writer, timestamp: str, file_name: str) -> None:
+    """Set the FILE_NAME time stamp and name (``APIHeaderSection_MakeHeader``).
+
+    OCCT otherwise writes the current time and, as name, ``Open CASCADE Shape Model``.
+    """
+    header = APIHeaderSection_MakeHeader(writer.Model())
+    header.SetTimeStamp(TCollection_HAsciiString(timestamp))
+    header.SetName(TCollection_HAsciiString(file_name))
+
+
+def _renumber_products(text: str, base: str) -> str:
+    """Renumber the leading product counters ``{base} N`` as 1, 2, ... in file order.
+
+    Equal counters stay equal (``N.k`` suffixes of nested products keep their parent's
+    new number), distinct counters stay distinct.
+    """
+    pattern = re.compile(r"(?<=')" + re.escape(base) + r" (\d+)(?=[.'])")
+    numbers: dict[str, int] = {}
+
+    def replace(match: re.Match[str]) -> str:
+        number = numbers.setdefault(match.group(1), len(numbers) + 1)
+        return f"{base} {number}"
+
+    return pattern.sub(replace, text)
+
+
+def _normalize_product_index(file_path: Path) -> None:
+    """Make the product counters in PRODUCT names independent of earlier exports.
+
+    OCCT appends a counter (``Open CASCADE STEP translator 8.0 7``) to the product name
+    and keeps it in a shared actor for the lifetime of the process
+    (``STEPConstruct_ContextTool::NextIndex``); the public API has no way to reset it.
+    Without this step the second export in a process differs from the first. The leading
+    counters are renumbered 1..n in order of first appearance (see
+    :func:`_renumber_products`). The file is read and written as Latin-1, so every other
+    byte is preserved exactly.
+    """
+    base = Interface_Static.CVal_s("write.step.product.name")
+    text = file_path.read_text(encoding="latin-1")
+    file_path.write_text(_renumber_products(text, base), encoding="latin-1", newline="")
+
+
+def _write_step_file(
+    shape: TopoDS_Shape, file_path: Path, schema: StepSchema, timestamp: str, file_name: str
+) -> None:
+    with _WRITER_LOCK:
+        writer = STEPControl_Writer()
+        saved = {
+            name: Interface_Static.CVal_s(name) for name in ("write.step.schema", "write.step.unit")
+        }
+        try:
+            _set_writer_parameter("write.step.schema", _OCCT_SCHEMA[schema])
+            _set_writer_parameter("write.step.unit", _FILE_LENGTH_UNIT)
+            # The shape is in meters; the writer converts it to the file unit.
+            writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
+            if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
+                raise StepError(f"cannot translate shape to STEP {schema}")
+            _set_header(writer, timestamp, file_name)
+            if writer.Write(str(file_path)) != IFSelect_RetDone:
+                raise StepError(f"cannot write STEP file: {file_path}")
+            _normalize_product_index(file_path)
+        finally:
+            for name, value in saved.items():
+                Interface_Static.SetCVal_s(name, value)
