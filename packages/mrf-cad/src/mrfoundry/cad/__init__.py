@@ -7,6 +7,7 @@ composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 """
 
 from mrfoundry.cad.solids import (
+    ShapeSignature,
     Vector3,
     area_m2,
     fuse_solids,
@@ -14,9 +15,11 @@ from mrfoundry.cad.solids import (
     is_valid,
     make_box_with_cylinder,
     make_cylindrical_riser,
+    shape_signature,
     volume_m3,
 )
 from mrfoundry.cad.step_io import (
+    InvalidShapeError,
     StepError,
     StepLengthUnit,
     StepSchema,
@@ -30,6 +33,8 @@ from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessella
 
 __all__ = [
     "T0_SOLID_NAMES",
+    "InvalidShapeError",
+    "ShapeSignature",
     "StepError",
     "StepLengthUnit",
     "StepReader",
@@ -47,6 +52,7 @@ __all__ = [
     "read_step",
     "read_step_with_unit",
     "register_step_reader",
+    "shape_signature",
     "tessellate",
     "volume_m3",
     "write_step",
