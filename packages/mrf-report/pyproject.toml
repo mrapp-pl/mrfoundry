@@ -5,6 +5,7 @@ description = "Report generation."
 requires-python = ">=3.13"
 dependencies = [
     "mrf-core",
+    "mrf-project",
 ]
 
 [build-system]

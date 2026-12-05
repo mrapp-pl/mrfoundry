@@ -240,8 +240,9 @@ class ProjectPanel(QDockWidget):
     def wall_cell_text(self, record: AnalysisRecord) -> str:
         """Thinnest wall of a stored analysis for the table, in millimeters (no unit).
 
-        An estimate with its uncertainty, ``38 ± 6``; a given wall, or an estimate stored
-        before the uncertainty was recorded, as the value alone.
+        An estimate with its uncertainty, ``38 ± 6``; a given wall, an estimate without a
+        stated uncertainty (fewer than four voxels) or one stored before the uncertainty
+        was recorded, as the value alone.
         """
         if wall_not_determined(
             record.thinnest_wall_m, record.thinnest_wall_source, record.warnings

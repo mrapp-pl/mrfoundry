@@ -80,6 +80,10 @@
         <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
     <message>
+        <source>Voxel volume vs model volume: {deviation} % (the modulus carries this error; tolerance {limit} %)</source>
+        <translation>Objętość wokseli względem objętości modelu: {deviation} % (moduł ma ten sam błąd; tolerancja {limit} %)</translation>
+    </message>
+    <message>
         <source>For comparison only, r/k with r = maximum distance: plate {plate} mm, cylinder {cylinder} mm, sphere {sphere} mm</source>
         <translation>Tylko dla porównania, r/k, gdzie r = największa odległość: płyta {plate} mm, walec {cylinder} mm, kula {sphere} mm</translation>
     </message>
@@ -124,8 +128,8 @@
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
     <message>
-        <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} %. Give a finer voxel spacing.</source>
-        <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} %. Podaj mniejszy rozmiar woksela.</translation>
+        <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} % (at most {limit} % allowed), and the modulus carries this error. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
@@ -319,6 +323,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Without a project, analysis results are not saved.</source>
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
+    </message>
+    <message>
+        <source>Log file: {path}</source>
+        <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>

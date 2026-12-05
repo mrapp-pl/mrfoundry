@@ -17,9 +17,15 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_RTOL,
 )
 from mrfoundry.app.field_analysis import ShownAnalysis
-from mrfoundry.app.modulus_text import COMPARISON_SHAPES, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    COMPARISON_SHAPES,
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    modulus_texts,
+)
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
@@ -42,6 +48,23 @@ def test_modulus_texts_use_mm_cm3_and_cm2() -> None:
     assert (texts.modulus_mm, texts.volume_cm3, texts.area_cm2) == ("16.67", "1000", "600")
     undefined = modulus_texts(CUBE_MODULUS.model_copy(update={"modulus_m": None}))
     assert undefined.modulus_mm is None
+
+
+def test_modulus_texts_give_the_voxel_volume_deviation_in_percent() -> None:
+    # Review on #56: the voxel volume deviation the modulus carries is shown next to it.
+    assert modulus_texts(CUBE_MODULUS).volume_deviation_percent == "+0.0"
+    # The sphere of the review, 6 voxels across: V_voxels is 20.51 % above V_model.
+    coarse = CUBE_MODULUS.model_copy(update={"volume_m3": 1.2051e-3})
+    assert modulus_texts(coarse).volume_deviation_percent == "+20.5"
+    smaller = CUBE_MODULUS.model_copy(update={"volume_m3": 0.9e-3})
+    assert modulus_texts(smaller).volume_deviation_percent == "-10.0"
+    # A rounded tiny negative deviation is not shown as "-0.0".
+    tiny = CUBE_MODULUS.model_copy(update={"volume_m3": 1e-3 * (1.0 - 1e-9)})
+    assert modulus_texts(tiny).volume_deviation_percent == "+0.0"
+    # No reference volume: no deviation.
+    unchecked = CUBE_MODULUS.model_copy(update={"reference_volume_m3": None})
+    assert modulus_texts(unchecked).volume_deviation_percent is None
+    assert DEVIATION_LIMIT_PERCENT == f"{100.0 * MODULUS_VOLUME_DEVIATION_RTOL:g}" == "8"
 
 
 def test_the_comparison_divides_r_by_the_shape_factor() -> None:
@@ -112,13 +135,25 @@ def test_the_field_panel_shows_the_modulus_and_the_comparison(qapp: "QApplicatio
     panel.set_result(_shown(_record()))
     info = panel.info_text()
     assert "Solidification modulus: 16.67 mm (V = 1000 cm³, A = 600 cm²)\n" in info
+    deviation = (
+        "Voxel volume vs model volume: +0.0 % (the modulus carries this error; tolerance 8 %)"
+    )
+    assert f"A = 600 cm²)\n{deviation}\n" in info
     assert "plate 50 mm, cylinder 25 mm, sphere 16.67 mm" in info
     assert info.index("Solidification modulus") < info.index("For comparison only")
+
+    coarse = CUBE_MODULUS.model_copy(update={"volume_m3": 1.2051e-3})
+    panel.set_result(_shown(_record(modulus=coarse)))
+    assert "Voxel volume vs model volume: +20.5 %" in panel.info_text()
+    unchecked = CUBE_MODULUS.model_copy(update={"reference_volume_m3": None})
+    panel.set_result(_shown(_record(modulus=unchecked)))
+    assert "Voxel volume vs model volume" not in panel.info_text()
 
     panel.set_result(_shown(_record(modulus=None)))
     assert "Solidification modulus: not computed (stored before it was added)" in (
         panel.info_text()
     )
+    assert "Voxel volume vs model volume" not in panel.info_text()
     undefined = CUBE_MODULUS.model_copy(update={"modulus_m": None})
     panel.set_result(_shown(_record(modulus=undefined)))
     assert "Solidification modulus: undefined (V = 1000 cm³, A = 600 cm²)" in panel.info_text()
@@ -131,7 +166,12 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
     panel = FieldPanel()
     warnings = [
         AnalysisWarning(
-            code="out_of_range", message="x", quantity=MODULUS_VOLUME_DEVIATION_QUANTITY, value=0.35
+            code="out_of_range",
+            message="x",
+            quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
+            value=0.35,
+            valid_min=-MODULUS_VOLUME_DEVIATION_RTOL,
+            valid_max=MODULUS_VOLUME_DEVIATION_RTOL,
         ),
         AnalysisWarning(
             code="out_of_range",
@@ -142,10 +182,37 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
     ]
     panel.set_result(_shown(_record(warnings=warnings)))
     text = panel.warnings_text()
-    assert "Moduł krzepnięcia jest niepewny" in text
-    assert "+35.0 %" in text
-    assert "Moduł krzepnięcia może być za duży: 20.0 %" in text
-    assert "Moduł krzepnięcia: 16.67 mm" in panel.info_text()
+    # The Polish translations are looked up in the installed catalog, so the test source
+    # holds no Polish text (rule 0); each must differ from its English source.
+    unreliable = _translated(
+        "The solidification modulus is unreliable: the voxel volume differs from the "
+        "volume of the model by {deviation} % (at most {limit} % allowed), and the "
+        "modulus carries this error. Give a finer voxel spacing."
+    )
+    assert unreliable.format(deviation="+35.0", limit="8") in text
+    too_large = _translated(
+        "The solidification modulus may be too large: {share} % of the casting surface "
+        "has no voxel of the casting nearby, so its cooling area is not counted. Give "
+        "a finer voxel spacing."
+    )
+    assert too_large.format(share="20.0") in text
+    info = panel.info_text()
+    modulus = _translated("Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)")
+    assert modulus.format(modulus="16.67", volume="1000", area="600") in info
+    deviation = _translated(
+        "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
+        "tolerance {limit} %)"
+    )
+    assert deviation.format(deviation="+0.0", limit="8") in info
+
+
+def _translated(source: str) -> str:
+    """The translation of a field-panel text in the installed catalog, never the source."""
+    from PySide6.QtCore import QCoreApplication
+
+    text = QCoreApplication.translate("FieldPanel", source)
+    assert text != source, f"no translation installed for {source!r}"
+    return text
 
 
 @pytest.mark.gui

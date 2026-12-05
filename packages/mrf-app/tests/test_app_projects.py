@@ -110,6 +110,18 @@ def ui_translation() -> Translate:
     return translate
 
 
+_GLOSSARY = Path(__file__).resolve().parents[3] / "docs" / "GLOSSARY.md"
+
+
+def _glossary_polish(english: str) -> str:
+    """The Polish column of the glossary row whose English column is ``english``."""
+    for line in _GLOSSARY.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) >= 2 and cells[1] == english:
+            return cells[0]
+    raise AssertionError(f"{english!r} is not in {_GLOSSARY}")
+
+
 @pytest.fixture(scope="module")
 def step_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
     from mrfoundry.cad import make_box_with_cylinder, write_step
@@ -415,11 +427,14 @@ def test_polish_texts_after_switching(
         pl("ProjectPanel", "Modulus\n[mm]"),
         pl("ProjectPanel", "Warnings"),
     ]
-    assert pl("ProjectPanel", "Modulus\n[mm]").startswith("Moduł")
+    # The Polish term comes from the glossary, so the test source holds no Polish (rule 0).
+    modulus_term = _glossary_polish("solidification modulus").casefold()
+    modulus_header = pl("ProjectPanel", "Modulus\n[mm]").casefold()
+    assert modulus_header.startswith(modulus_term.split()[0])
     modulus_line = pl(
         "FieldPanel", "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
     )
-    assert modulus_line.startswith("Moduł krzepnięcia")
+    assert modulus_line.casefold().startswith(modulus_term)
     assert modulus_line.split("{")[0] in window.field_panel.info_text()
     assert panel.info_text().startswith(pl("ProjectPanel", "Project: {name}").split("{")[0])
     assert pl("FieldPanel", "Stored in the project.") in window.field_panel.info_text()
