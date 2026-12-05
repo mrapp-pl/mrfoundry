@@ -199,6 +199,36 @@ def test_an_explicit_spacing_that_loses_the_walls_warns() -> None:
             assert not warning.valid_range.contains(warning.value)
 
 
+def test_an_explicit_spacing_that_loses_the_walls_determines_no_thinnest_wall() -> None:
+    # Wave-5 finding F3: on 15 mm voxels the 6 mm walls vanish and the estimate saw only
+    # the 100 mm boss (90 mm, 6 voxels across), reported as if valid. It is not determined.
+    generated = generate_voxel_grid(_open_housing(), 0.015)
+    assert generated.thinnest_wall_source == "estimated"
+    assert generated.thinnest_wall_m is None
+    assert generated.thinnest_wall_uncertainty_m is None
+    assert generated.voxels_across_thinnest_wall is None
+    # The estimate on the grid stays in the result for the record, and the warnings say why.
+    assert generated.wall_estimate is not None
+    assert set(_fill_warnings(generated)) == {
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+    }
+    assert {w.quantity for w in generated.warnings} == set(_fill_warnings(generated))
+    generation = generated.to_provenance()["generation"]
+    assert generation["thinnest_wall_m"] is None
+    assert generation["fill_check"]["resolved"] is False
+
+
+def test_a_given_wall_stays_given_when_the_grid_loses_part_of_the_solid() -> None:
+    generated = generate_voxel_grid(_open_housing(), 0.015, thinnest_wall_m=HOUSING_WALL_M)
+    assert generated.thinnest_wall_m == HOUSING_WALL_M
+    assert generated.voxels_across_thinnest_wall == pytest.approx(0.4)
+    assert set(_fill_warnings(generated)) == {
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+    }
+
+
 def test_an_explicit_spacing_that_loses_a_fin_warns_by_the_surface() -> None:
     generated = generate_voxel_grid(_block_with_fin(0.1071), 0.025)
     # The lost fin is 1.8 % of the volume, well within the volume tolerance.
