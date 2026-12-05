@@ -43,6 +43,23 @@ _VIEW_UNAVAILABLE = (
     "The 3D view is not available: this computer does not support OpenGL {version}. "
     "Install or update the graphics card driver."
 )
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+
+
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job (here the model import) has ended."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
 _ABOUT_TITLE = "About {app}"
 _ABOUT_TEXT = (
     "{app}, version {version}.\n\n"
@@ -223,6 +240,7 @@ def test_loading_an_stl_file_goes_through_the_workflow_import(
     edge_mm = 50.0
     path = _write_cube_stl(tmp_path / "part.stl", edge_mm)
     assert window.load_model(path, "mm")
+    _finish_job(window)
     assert window.statusBar().currentMessage() == f"Casting model: part.stl. {_NOT_SAVED}"
     result = window.import_result
     assert result is not None
@@ -247,6 +265,7 @@ def test_import_warnings_reach_the_side_panel_and_the_status_bar(
     # A 50 mm cube read as meters: 50 m, an implausible size for a casting.
     path = _write_cube_stl(tmp_path / "huge.stl", 50.0)
     assert window.load_model(path, "m")
+    _finish_job(window)
     model = "Casting model: {name}."
     warnings = "Import warnings: {count}, see the Casting model panel."
     expected = [model.format(name="huge.stl"), warnings.format(count=1), _NOT_SAVED]
@@ -374,7 +393,8 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
     unsupported.write_text("IGES\n", encoding="ascii")
 
     for path, unit in ((corrupt, "mm"), (missing, "mm"), (broken_step, None), (unsupported, None)):
-        assert not window.load_model(path, unit)
+        assert window.load_model(path, unit)
+        _finish_job(window)
         title, text = warnings[-1]
         assert title == "Cannot open model"
         assert text.startswith(f"The file {path.name} could not be opened as a casting model:\n")
@@ -429,6 +449,7 @@ def test_window_without_3d_view_shows_why_in_both_languages(
         # Opening a model still works; only the view is missing.
         path = _write_cube_stl(tmp_path / "part.stl", 0.05)
         assert window.load_model(path, "m")
+        _finish_job(window)
         assert window.statusBar().currentMessage() == " ".join(
             [
                 translated("pl", "Casting model: {name}.").format(name="part.stl"),
