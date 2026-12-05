@@ -8,7 +8,8 @@ command and by the desktop app when a project is open. It chains the layers:
 2. :func:`analyze_casting_model` analyzes the surface mesh: ``mrfoundry.mesh`` generates
    the voxel grid (ADR 0007), with automatic spacing unless ``spacing_m`` is given, and
    decides the thinnest wall: ``thinnest_wall_m`` as given, or the estimate on the
-   generated grid (refined until it settles, with a warning when it does not);
+   generated grid with its stated uncertainty (refined until it settles, with a warning
+   when it does not; not determined when the grid does not resolve the whole solid);
 3. ``mrfoundry.analysis`` computes the distance field and carries the thinnest wall and the
    resolution check (warnings, rule 11);
 4. optionally the distance field is written as a compressed ``.npz`` file under
@@ -293,6 +294,7 @@ def run_distance_analysis(
         max_distance_m=analysis.max_distance_m,
         thinnest_wall_m=analysis.thinnest_wall_m,
         thinnest_wall_source=_wall_source(analysis.thinnest_wall_source),
+        thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,
         voxels_across_thinnest_wall=analysis.voxels_across_thinnest_wall,
         min_voxels_across_wall=analysis.min_voxels_across_wall,
         timings_s=timings,

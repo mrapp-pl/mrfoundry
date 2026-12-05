@@ -48,6 +48,10 @@
         <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
+        <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
+        <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
+    </message>
+    <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
     </message>
@@ -62,6 +66,10 @@
     <message>
         <source>Stored in the project.</source>
         <translation>Zapisano w projekcie.</translation>
+    </message>
+    <message>
+        <source>Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm</source>
+        <translation>Najcieńsza ścianka (szacunek): {thickness} mm ± {uncertainty} mm</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -489,6 +497,10 @@ wall [mm]</source>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>
         <translation>Brak analiz. Użyj polecenia Analizuj, aby ją wykonać.</translation>
+    </message>
+    <message>
+        <source>not determined</source>
+        <translation>nie wyznaczono</translation>
     </message>
     <message>
         <source>not found</source>

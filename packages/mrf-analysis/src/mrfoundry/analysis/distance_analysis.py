@@ -21,10 +21,13 @@
   the caller passes it as ``grid_generation_s``;
 * the grid provenance (:meth:`DistanceAnalysis.to_provenance`).
 
-The thinnest-wall estimate has an uncertainty of about +-1.5 voxels on flat walls and +-2
-voxels on curved ones (see :mod:`mrfoundry.mesh.generate` for the measured accuracy), so the
-check is a resolution guard, not a measurement of the casting. A wall thickness given to the
-grid generator (``thinnest_wall_m``) is used as given.
+The thinnest-wall estimate carries its stated uncertainty, two voxels of the grid it is
+taken on (:data:`mrfoundry.mesh.resolution.WALL_ESTIMATE_UNCERTAINTY_VOXELS`, derived in
+:mod:`mrfoundry.mesh.resolution`; :mod:`mrfoundry.mesh.generate` gives the measured
+accuracy), so the check is a resolution guard, not a measurement of the casting. A wall
+thickness given to the grid generator (``thinnest_wall_m``) is used as given, without an
+uncertainty. When the generated grid does not resolve the whole solid, the generator leaves
+an estimated thinnest wall undetermined (``None``) and this analysis carries that.
 
 The distance field is not converted to a modulus here: that conversion is the subject of
 ADR 0005, which is not accepted yet.
@@ -67,7 +70,7 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "3"
+ANALYSIS_VERSION = "4"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
 
 STAGE_GRID_GENERATION = "grid_generation"
@@ -102,12 +105,16 @@ class DistanceAnalysis:
             generated grid (given, or estimated on this grid), the estimate for a bare
             grid. Every report shows this value.
         thinnest_wall_source: ``"given"`` or ``"estimated"``, or ``None`` without a value.
+            A generated grid can give ``"estimated"`` without a value: the estimate is not
+            determined because the grid does not resolve the whole solid.
         voxels_across_thinnest_wall: ``thinnest_wall_m`` over the largest voxel edge.
         min_voxels_across_wall: Required voxels across the thinnest wall.
         warnings: Warnings of the grid generation and of this analysis (rule 11).
         timings_s: Wall-clock time of each stage in seconds, keyed by stage name.
         generated: The generated grid with its generation parameters, when the analysis
             was given one rather than a bare grid.
+        thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall;
+            ``None`` for a given one or without a value.
     """
 
     field: DistanceField
@@ -119,6 +126,7 @@ class DistanceAnalysis:
     warnings: tuple[RuleWarning, ...]
     timings_s: Mapping[str, float]
     generated: GeneratedVoxelGrid | None = None
+    thinnest_wall_uncertainty_m: float | None = None
 
     @property
     def grid(self) -> VoxelGrid:
@@ -151,6 +159,7 @@ class DistanceAnalysis:
                 "max_distance_m": self.max_distance_m,
                 "thinnest_wall_m": self.thinnest_wall_m,
                 "thinnest_wall_source": self.thinnest_wall_source,
+                "thinnest_wall_uncertainty_m": self.thinnest_wall_uncertainty_m,
                 "voxels_across_thinnest_wall": self.voxels_across_thinnest_wall,
                 "min_voxels_across_wall": self.min_voxels_across_wall,
                 "timings_s": dict(self.timings_s),
@@ -220,12 +229,14 @@ def analyze_distance_field(
     thickness: float | None
     source: str | None
     count: float | None = None
+    uncertainty: float | None = None
     warnings: list[RuleWarning] = []
     if generated is not None:
         # The thinnest wall was decided by the generator on this very grid; carry it.
         estimate = generated.wall_estimate
         thickness, source = generated.thinnest_wall_m, generated.thinnest_wall_source
         count = generated.voxels_across_thinnest_wall
+        uncertainty = generated.thinnest_wall_uncertainty_m
         warnings.extend(generated.warnings)
         if (
             thickness is not None
@@ -246,6 +257,7 @@ def analyze_distance_field(
         thickness = None if estimate is None else estimate.thickness_m
         source = None if estimate is None else "estimated"
         if estimate is not None:
+            uncertainty = estimate.uncertainty_m
             warnings.extend(hidden_section_warnings(estimate))
         if thickness is not None:
             check = wall_resolution_check(
@@ -275,6 +287,7 @@ def analyze_distance_field(
         warnings=tuple(warnings),
         timings_s=MappingProxyType(timings),
         generated=generated,
+        thinnest_wall_uncertainty_m=uncertainty,
     )
 
 

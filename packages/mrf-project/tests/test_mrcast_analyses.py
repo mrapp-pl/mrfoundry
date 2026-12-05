@@ -112,6 +112,38 @@ def test_analyses_are_plain_json_in_project_json(tmp_path: Path) -> None:
     assert entry["warnings"][0]["code"] == "out_of_range"
 
 
+def test_the_thinnest_wall_uncertainty_is_stored(tmp_path: Path) -> None:
+    path = tmp_path / "cube.mrcast"
+    record = _record(thinnest_wall_uncertainty_m=0.002)
+    save_project(_project(record), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+
+    with zipfile.ZipFile(path) as archive:
+        entry = json.loads(archive.read("project.json"))["analyses"][0]
+    assert entry["thinnest_wall_uncertainty_m"] == 0.002
+    assert load_project(path).project.analyses[0].thinnest_wall_uncertainty_m == 0.002
+
+
+def test_an_analysis_stored_without_the_uncertainty_still_loads(tmp_path: Path) -> None:
+    # Analyses stored before the uncertainty was recorded have no such entry.
+    path = tmp_path / "cube.mrcast"
+    save_project(_project(_record()), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+    older = tmp_path / "older.mrcast"
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(older, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                for entry in document["analyses"]:
+                    del entry["thinnest_wall_uncertainty_m"]
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    record = load_project(older).project.analyses[0]
+
+    assert record.thinnest_wall_uncertainty_m is None
+    assert record.thinnest_wall_m == 0.0101
+
+
 def test_save_requires_the_results_file_of_an_analysis(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"results file .* is missing"):
         save_project(_project(_record()), tmp_path / "p.mrcast", {"input/cube.stl": STL_BYTES})
@@ -139,6 +171,8 @@ def test_load_reports_a_missing_results_file(tmp_path: Path) -> None:
         ("max_distance_m", math.inf),
         ("timings_s", {"distance_field": -1.0}),
         ("thinnest_wall_source", "guessed"),
+        ("thinnest_wall_uncertainty_m", -0.001),
+        ("thinnest_wall_uncertainty_m", math.nan),
     ],
 )
 def test_invalid_analysis_records_are_rejected(field: str, value: Any) -> None:

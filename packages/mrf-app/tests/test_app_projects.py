@@ -169,13 +169,20 @@ def test_project_from_step_is_analyzed_and_stored(
     panel = window.project_panel
     assert panel.analyses_list.topLevelItemCount() == 1
     assert panel.selected_index == 0
-    from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
+    from mrfoundry.app.field_panel import format_spacing_mm, format_spacing_range_mm
+    from mrfoundry.app.wall_text import format_with_uncertainty_mm
 
     assert record.thinnest_wall_m is not None
+    assert record.thinnest_wall_source == "estimated"
+    assert record.thinnest_wall_uncertainty_m is not None
+    assert shown.thinnest_wall_uncertainty_m == record.thinnest_wall_uncertainty_m
+    value, plus_minus = format_with_uncertainty_mm(
+        record.thinnest_wall_m, record.thinnest_wall_uncertainty_m
+    )
     row = panel.row_texts(0)
     assert row[1:] == [
         format_spacing_range_mm(record.spacing_m),
-        format_mm(record.thinnest_wall_m),
+        f"{value} \u00b1 {plus_minus}",
         str(len(record.warnings)),
     ]
     item = panel.analyses_list.topLevelItem(0)
@@ -242,6 +249,7 @@ def test_gui_and_command_show_the_same_numbers(
 ) -> None:
     from mrfoundry.app.cli import main as mrf
     from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.app.wall_text import format_with_uncertainty_mm
     from mrfoundry.core.units import m_to_mm
     from mrfoundry.project import load_project
 
@@ -259,11 +267,17 @@ def test_gui_and_command_show_the_same_numbers(
     assert gui.max_distance_m == command.max_distance_m
     assert gui.spacing_m == command.spacing_m
     assert gui.grid["shape"] == command.grid["shape"]
-    # What each shows, in millimeters.
-    assert f"Thinnest wall (estimate): {format_mm(gui.thinnest_wall_m)} mm" in gui_info
+    assert gui.thinnest_wall_uncertainty_m is not None
+    assert gui.thinnest_wall_uncertainty_m == command.thinnest_wall_uncertainty_m
+    # What each shows, in millimeters: the estimate with its uncertainty, the same digits.
+    value, plus_minus = format_with_uncertainty_mm(
+        gui.thinnest_wall_m, gui.thinnest_wall_uncertainty_m
+    )
+    wall = f"{value} mm \u00b1 {plus_minus} mm"
+    assert f"Thinnest wall (estimate): {wall}" in gui_info
     assert f"Maximum distance: {format_mm(gui.max_distance_m)} mm" in gui_info
     printed = out.getvalue()
-    assert f"thinnest wall: {m_to_mm(command.thinnest_wall_m):.4g} mm" in printed
+    assert f"thinnest wall: {wall} (estimated, " in printed
     assert f"max distance: {m_to_mm(command.max_distance_m):.4g} mm" in printed
 
 

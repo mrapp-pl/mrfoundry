@@ -123,6 +123,14 @@ class AnalysisRecord(_FiniteFrozenModel):
     thinnest_wall_source: Literal["given", "estimated"] | None = Field(
         default=None, description="Whether the thinnest wall was given or estimated."
     )
+    thinnest_wall_uncertainty_m: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a "
+            "given wall and in analyses stored before it was recorded."
+        ),
+    )
     voxels_across_thinnest_wall: float | None = Field(
         default=None, description="Thinnest wall over the largest voxel edge."
     )

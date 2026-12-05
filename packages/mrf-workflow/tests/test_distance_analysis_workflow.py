@@ -79,6 +79,9 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
     assert all(h < PLATE_THICKNESS_M / 4 for h in record.spacing_m)
     assert record.thinnest_wall_source == "estimated"
     assert record.thinnest_wall_m == pytest.approx(PLATE_THICKNESS_M, rel=0.35)
+    # Stored with its stated uncertainty, as the analysis carries it.
+    assert record.thinnest_wall_uncertainty_m is not None
+    assert record.thinnest_wall_uncertainty_m == run.analysis.thinnest_wall_uncertainty_m
     assert record.voxels_across_thinnest_wall is not None
     assert record.voxels_across_thinnest_wall >= record.min_voxels_across_wall
     assert record.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, rel=0.35)
