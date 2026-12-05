@@ -8,6 +8,10 @@ loop keeps running. A job is a plain function without Qt: it gets its inputs as 
 worker's signals are delivered to the GUI thread through queued connections, so a job must
 not touch widgets; the window updates itself when the result or the error arrives.
 
+The jobs that read a casting model get a :data:`RegistrySource` instead of the reader registry
+and call it in the background thread: building the registry loads OCP, which takes about a
+second (see :mod:`mrfoundry.app.model_readers`).
+
 Cancelling a running job is not supported: the window waits for it when it closes.
 """
 
@@ -39,6 +43,7 @@ __all__ = [
     "Job",
     "JobWorker",
     "OpenedProject",
+    "RegistrySource",
     "create_project",
     "export_report",
     "import_model",
@@ -50,6 +55,12 @@ _log = logging.getLogger(__name__)
 
 Job = Callable[[StageReporter], object]
 """A job of :class:`JobWorker`: takes the stage reporter, returns the result."""
+
+RegistrySource = Callable[[], ReaderRegistry]
+"""Returns the reader registry; called by a job, so in the background thread.
+
+The window passes its ``mrfoundry.app.model_readers.ReaderRegistryProvider``.
+"""
 
 STAGE_PROJECT_FILE = "project_file"
 """Stage of :func:`create_project`: the model is imported, the project file is written."""
@@ -71,18 +82,18 @@ class OpenedProject:
 
 
 def import_model(
-    path: Path, source_unit: str | None, registry: ReaderRegistry, report_stage: StageReporter
+    path: Path, source_unit: str | None, registry: RegistrySource, report_stage: StageReporter
 ) -> ImportResult:
     """Import a casting model through ``mrfoundry.workflow.import_casting_model``."""
     report_stage(STAGE_MODEL_IMPORT)
-    return import_casting_model(path, source_unit, registry=registry)
+    return import_casting_model(path, source_unit, registry=registry())
 
 
 def create_project(
     model: Path,
     source_unit: str | None,
     project: Path,
-    registry: ReaderRegistry,
+    registry: RegistrySource,
     report_stage: StageReporter,
 ) -> OpenedProject:
     """Import ``model`` and create the project ``project`` from it, replacing an existing file.
@@ -92,20 +103,20 @@ def create_project(
     told apart by the last stage reported.
     """
     report_stage(STAGE_MODEL_IMPORT)
-    result = import_casting_model(model, source_unit, registry=registry)
+    result = import_casting_model(model, source_unit, registry=registry())
     report_stage(STAGE_PROJECT_FILE)
     create_project_from_import(result, project, overwrite=True)
     return OpenedProject(path=project, loaded=load_project(project), result=result)
 
 
 def open_project(
-    path: Path, registry: ReaderRegistry, report_stage: StageReporter
+    path: Path, registry: RegistrySource, report_stage: StageReporter
 ) -> OpenedProject:
     """Read the project ``path`` and import its stored casting model again (as ``mrf info``)."""
     report_stage(STAGE_PROJECT_FILE)
     loaded = load_project(path)
     return OpenedProject(
-        path=path, loaded=loaded, result=import_casting_model_from_project(loaded, registry)
+        path=path, loaded=loaded, result=import_casting_model_from_project(loaded, registry())
     )
 
 

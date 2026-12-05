@@ -10,13 +10,32 @@ Readers are not discovered through package entry points.
 in ``pyproject.toml``); no other module of ``mrf-app`` may import ``mrfoundry.cad``, except the
 bundle smoke test. The import sits inside :func:`build_reader_registry`, so importing the CLI
 does not load OCP. The module does not import Qt, so the CLI can use it without a display.
+
+Loading OCP takes about a second, so the desktop app does not build the registry on its GUI
+thread: its file dialogs ask :func:`model_format_for` (which reader a file needs and whether
+it declares its unit, without loading OCP), and its background jobs build the registry
+through a :class:`ReaderRegistryProvider`.
 """
 
 from __future__ import annotations
 
-from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
 
-__all__ = ["build_reader_registry"]
+from mrfoundry.geometry.model_readers import (
+    ReaderRegistry,
+    StlReader,
+    SurfaceMeshReadResult,
+)
+
+__all__ = [
+    "ModelFormat",
+    "ReaderRegistryProvider",
+    "build_reader_registry",
+    "model_format_for",
+]
 
 
 def build_reader_registry() -> ReaderRegistry:
@@ -26,3 +45,82 @@ def build_reader_registry() -> ReaderRegistry:
     registry = ReaderRegistry([StlReader()])
     registry.register(StepReader())
     return registry
+
+
+@dataclass(frozen=True)
+class ModelFormat:
+    """What a reader of :func:`build_reader_registry` is, without the reader itself.
+
+    It has the attributes of ``mrfoundry.geometry.model_readers.SurfaceMeshReader`` that the
+    file dialogs need; it cannot read files.
+
+    Attributes:
+        name: Short name of the reader, e.g. ``"stl"``.
+        suffixes: Lower-case file suffixes the reader handles.
+        declares_units: Whether files of this format declare their length unit themselves.
+    """
+
+    name: str
+    suffixes: frozenset[str]
+    declares_units: bool
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        """Always fail: a format description reads nothing (use the real registry)."""
+        raise NotImplementedError(f"{self.name} is a format description, not a reader")
+
+
+# The STEP reader of mrfoundry.cad as the registry sees it. Its class attributes cannot be read
+# without loading OCP; a test checks that they match.
+_STEP_FORMAT: Final = ModelFormat(
+    name="step", suffixes=frozenset({".step", ".stp"}), declares_units=True
+)
+
+_FORMATS: Final = ReaderRegistry(
+    [
+        ModelFormat(
+            name=StlReader.name,
+            suffixes=StlReader.suffixes,
+            declares_units=StlReader.declares_units,
+        ),
+        _STEP_FORMAT,
+    ]
+)
+
+
+def model_format_for(path: str | Path) -> ModelFormat:
+    """Return the format of ``path`` as :func:`build_reader_registry` would choose its reader.
+
+    The lookup is the registry's own (by suffix, case-insensitive), so an unsupported file
+    raises the same error as ``ReaderRegistry.reader_for``. OCP is not loaded.
+
+    Raises:
+        mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader handles the
+            suffix.
+    """
+    found = _FORMATS.reader_for(path)
+    assert isinstance(found, ModelFormat)
+    return found
+
+
+class ReaderRegistryProvider:
+    """Builds the reader registry on first use, once, from any thread.
+
+    The desktop app hands it to its background jobs, which call it to get the registry, so
+    loading OCP does not freeze the GUI thread.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._registry: ReaderRegistry | None = None
+
+    @property
+    def is_built(self) -> bool:
+        """Whether the registry has been built already."""
+        return self._registry is not None
+
+    def __call__(self) -> ReaderRegistry:
+        """Return the registry, building it with :func:`build_reader_registry` the first time."""
+        with self._lock:
+            if self._registry is None:
+                self._registry = build_reader_registry()
+            return self._registry
