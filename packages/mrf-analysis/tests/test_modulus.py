@@ -24,6 +24,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_RTOL,
     MODULUS_VOLUME_QUANTITY,
     SHAPE_FACTORS,
     attribute_surface,
@@ -255,20 +256,81 @@ def test_an_empty_region_warns() -> None:
     assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_QUANTITY]
 
 
-def test_a_volume_beyond_the_fill_check_tolerance_warns() -> None:
+def test_a_volume_beyond_the_modulus_tolerance_warns() -> None:
     solid = t0.cube(SIZE_M)
     grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
-    reference = solid.volume_m3 * (1.0 + 2.0 * VOLUME_DEVIATION_RTOL)
+    reference = solid.volume_m3 * (1.0 + 2.0 * MODULUS_VOLUME_DEVIATION_RTOL)
     result = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=reference)
     assert result.modulus_m == pytest.approx(solid.modulus_m)
     assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
     warning = result.warnings[0]
     assert warning.value == pytest.approx(result.volume_deviation)
     assert warning.valid_range is not None
-    assert warning.valid_range.max == VOLUME_DEVIATION_RTOL
+    assert warning.valid_range.max == MODULUS_VOLUME_DEVIATION_RTOL
+    assert "carries this error" in warning.message
     # Within the tolerance: no warning.
     within = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=solid.volume_m3)
     assert not within.warnings
+
+
+def test_the_modulus_tolerance_is_its_own_and_within_the_t0_criterion() -> None:
+    # The modulus error equals the voxel volume deviation (module docstring), so a grid
+    # without the warning meets the T0 acceptance criterion; the fill-check tolerance is
+    # far looser and only says whether a wall is missing.
+    assert MODULUS_VOLUME_DEVIATION_RTOL <= MODULUS_RTOL_T0
+    assert MODULUS_VOLUME_DEVIATION_RTOL < VOLUME_DEVIATION_RTOL
+
+
+EXPLICIT_SPACINGS_M = (0.02, SIZE_M / 6, 0.0125, 0.008, 0.00625, 0.005)
+"""Explicit spacings of the modulus accuracy sweep, 20 mm (5 voxels across the 100 mm
+solids, one across the 20 mm walls) to 5 mm; 16.67 mm is the review case (6 voxels across
+the sphere). Test geometry, not a physical constant."""
+
+IDENTITY_TOL = 1e-9
+"""The modulus error and the voxel volume deviation differ only by the floating-point
+summation of the cooling area (largest difference measured: 1.5e-11), as ``AREA_RTOL``. A
+numerical tolerance, not a physical constant."""
+
+MEASURED_DEVIATIONS = {
+    ("sphere", SIZE_M / 6): 0.2051,
+    ("cylinder", SIZE_M / 6): 0.1319,
+    ("t_junction", 0.00625): 0.0851,
+    ("x_junction", 0.00625): 0.2153,
+}
+"""Voxel volume deviations recorded in the module docstring of ``modulus.py`` (rounded to
+0.01 %). Measurements, not physical constants."""
+
+RECORDED_RTOL = 5e-4
+"""Rounding of the recorded deviations (0.01 % of the value, with room). A numerical
+tolerance, not a physical constant."""
+
+
+@pytest.mark.parametrize("spacing_m", EXPLICIT_SPACINGS_M, ids=lambda h: f"h={h * 1e3:.4g}mm")
+@pytest.mark.parametrize("solid", T0_SOLIDS, ids=lambda s: s.name)
+def test_the_modulus_carries_the_voxel_volume_error_and_warns_beyond_its_tolerance(
+    solid: t0.T0Solid, spacing_m: float
+) -> None:
+    # Review on #56: at an explicit spacing the modulus carries the full voxel volume
+    # error (the sphere at 6 voxels across: +20.5 %); beyond the modulus tolerance it warns.
+    mesh = solid.mesh
+    grid = generate_voxel_grid(mesh, spacing_m).grid
+    result = casting_modulus(grid, mesh.triangles_m, reference_volume_m3=mesh.volume_m3)
+    assert result.modulus_m is not None
+    assert result.unattributed_area_m2 == 0.0
+    deviation = result.volume_deviation
+    assert deviation is not None
+    error = result.modulus_m / _exact_modulus_m(solid) - 1.0
+    assert error == pytest.approx(deviation, abs=IDENTITY_TOL)
+    quantities = [w.quantity for w in result.warnings]
+    if abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL:
+        assert quantities == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+        assert result.warnings[0].value == pytest.approx(deviation)
+    else:
+        assert quantities == []
+    recorded = MEASURED_DEVIATIONS.get((solid.name, spacing_m))
+    if recorded is not None:
+        assert deviation == pytest.approx(recorded, rel=RECORDED_RTOL)
+        assert quantities == [MODULUS_VOLUME_DEVIATION_QUANTITY]
 
 
 def test_surface_far_from_every_region_is_unattributed_and_warns() -> None:

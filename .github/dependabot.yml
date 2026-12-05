@@ -10,3 +10,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # The workspace members (mrf-*) are resolved from this repo via
+    # [tool.uv.sources] (workspace = true), never from PyPI. Dependabot would
+    # otherwise look them up on PyPI, where an unrelated `mrf-core` exists, and
+    # run `uv lock --upgrade-package mrf-core==<that version>`, which cannot resolve.
+    ignore:
+      - dependency-name: "mrf-*"
