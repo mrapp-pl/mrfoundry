@@ -4,9 +4,11 @@ import math
 
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Pnt
 
 from mrfoundry.cad import (
     area_m2,
+    fuse_solids,
     fuse_with_casting,
     is_valid,
     make_box_with_cylinder,
@@ -114,6 +116,27 @@ def test_fuse_with_detached_riser_raises() -> None:
 
     with pytest.raises(ValueError, match="2 solids"):
         fuse_with_casting(casting, riser)
+
+
+def test_fuse_solids_merges_two_boxes_into_one_solid_without_a_seam() -> None:
+    first = BRepPrimAPI_MakeBox(0.1, 0.02, 0.05).Shape()
+    second = BRepPrimAPI_MakeBox(0.02, 0.1, 0.05).Shape()  # overlaps the first in a corner
+
+    fused = fuse_solids(first, second)
+
+    assert is_valid(fused)
+    assert volume_m3(fused) == pytest.approx((0.1 + 0.1 - 0.02) * 0.02 * 0.05, rel=REL_TOL)
+    # L-shaped section: perimeter 0.4 m, so no inner face is left at the seam.
+    section_m2 = (0.1 + 0.1 - 0.02) * 0.02
+    assert area_m2(fused) == pytest.approx(2 * section_m2 + 0.4 * 0.05, rel=REL_TOL)
+
+
+def test_fuse_solids_of_detached_solids_raises() -> None:
+    first = BRepPrimAPI_MakeBox(0.1, 0.1, 0.1).Shape()
+    second = BRepPrimAPI_MakeBox(gp_Pnt(0.2, 0.0, 0.0), gp_Pnt(0.3, 0.1, 0.1)).Shape()
+
+    with pytest.raises(ValueError, match="two boxes has 2 solids"):
+        fuse_solids(first, second, "two boxes")
 
 
 def test_box_with_cylinder_demo() -> None:
