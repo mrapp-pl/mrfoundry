@@ -62,7 +62,14 @@ from mrfoundry.app.languages import (
     language_decimal_point,
     save_language,
 )
-from mrfoundry.app.legend_labels import legend_tick_actors, legend_tick_texts
+from mrfoundry.app.legend_labels import (
+    LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_FORMAT,
+    LEGEND_POSITION,
+    LEGEND_SIZE,
+    legend_tick_actors,
+    legend_tick_texts,
+)
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
@@ -123,13 +130,6 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
 _FIELD_COLORMAP: Final = "viridis"
-_LEGEND_LABEL_COUNT = 5
-# The tick labels are formatted in Python with this printf format and drawn as text
-# actors with the decimal separator of the UI language (see legend_labels.py).
-_LEGEND_LABEL_FORMAT = "%.1f"
-# Horizontal legend along the bottom of the 3D view, in fractions of the view size.
-_LEGEND_POSITION = (0.25, 0.04)
-_LEGEND_SIZE = (0.5, 0.07)
 _PROGRESS_BAR_WIDTH_PX = 160
 
 
@@ -1152,13 +1152,13 @@ class MainWindow(QMainWindow):
             reset_camera=False,
             scalar_bar_args={
                 "title": self.legend_title(),
-                "n_labels": _LEGEND_LABEL_COUNT,
-                "fmt": _LEGEND_LABEL_FORMAT,
+                "n_labels": LEGEND_LABEL_COUNT,
+                "fmt": LEGEND_LABEL_FORMAT,
                 "vertical": False,
-                "position_x": _LEGEND_POSITION[0],
-                "position_y": _LEGEND_POSITION[1],
-                "width": _LEGEND_SIZE[0],
-                "height": _LEGEND_SIZE[1],
+                "position_x": LEGEND_POSITION[0],
+                "position_y": LEGEND_POSITION[1],
+                "width": LEGEND_SIZE[0],
+                "height": LEGEND_SIZE[1],
             },
         )
         self._add_legend_labels()
@@ -1177,9 +1177,9 @@ class MainWindow(QMainWindow):
         for bar in self.plotter.scalar_bars.values():
             low, high = bar.GetLookupTable().GetRange()
             texts = legend_tick_texts(
-                low, high, _LEGEND_LABEL_COUNT, _LEGEND_LABEL_FORMAT, self.decimal_point()
+                low, high, LEGEND_LABEL_COUNT, LEGEND_LABEL_FORMAT, self.decimal_point()
             )
-            for label in legend_tick_actors(bar, texts, _LEGEND_POSITION, _LEGEND_SIZE):
+            for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
                 self.plotter.renderer.add_actor(
                     label, reset_camera=False, pickable=False, render=False
                 )
