@@ -223,6 +223,22 @@ def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP21
         raise
 
 
+def _set_writer_parameter(name: str, value: str) -> None:
+    """Set an OCCT writer parameter and check that OCCT accepted it.
+
+    ``SetCVal_s`` returns ``False`` for a value it rejects and leaves the old one in place;
+    the value is also read back, so an OCP version that ignores it silently cannot produce
+    a file in the wrong schema or unit.
+    """
+    accepted = Interface_Static.SetCVal_s(name, value)
+    actual = Interface_Static.CVal_s(name)
+    if not accepted or actual != value:
+        raise StepError(
+            f"OCCT did not accept {name}={value!r} (SetCVal_s returned {accepted}, "
+            f"current value {actual!r}); nothing was written"
+        )
+
+
 def _write_step_file(shape: TopoDS_Shape, file_path: Path, schema: StepSchema) -> None:
     with _WRITER_LOCK:
         writer = STEPControl_Writer()
@@ -230,8 +246,8 @@ def _write_step_file(shape: TopoDS_Shape, file_path: Path, schema: StepSchema) -
             name: Interface_Static.CVal_s(name) for name in ("write.step.schema", "write.step.unit")
         }
         try:
-            Interface_Static.SetCVal_s("write.step.schema", _OCCT_SCHEMA[schema])
-            Interface_Static.SetCVal_s("write.step.unit", _FILE_LENGTH_UNIT)
+            _set_writer_parameter("write.step.schema", _OCCT_SCHEMA[schema])
+            _set_writer_parameter("write.step.unit", _FILE_LENGTH_UNIT)
             # The shape is in meters; the writer converts it to the file unit.
             writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
             if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
