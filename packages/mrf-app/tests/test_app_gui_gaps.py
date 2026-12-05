@@ -1,7 +1,8 @@
 """GUI paths that the other app tests do not reach.
 
 * a stored analysis without a distance field file, and one whose file cannot be read,
-* Analyze on a modified project when the user cancels the "changed on disk" question,
+* Analyze on a modified project when saving it first fails (the file now holds another
+  casting model),
 * closing the window while an analysis runs,
 * a missing compiled translation (``.qm``) at startup and when the language changes.
 """
@@ -209,37 +210,34 @@ def test_stored_distance_field_that_cannot_be_read_shows_a_warning(
     assert not window.is_modified
 
 
-def test_analyze_asks_about_a_changed_file_and_cancel_starts_nothing(
+def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import io
-    from contextlib import redirect_stdout
-
-    from PySide6.QtWidgets import QMessageBox
+    import trimesh
 
     from mrfoundry.app import analysis_worker
     from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
-    from mrfoundry.app.cli import main as mrf
-    from mrfoundry.project import load_project
+    from mrfoundry.workflow import create_project_from_import, import_casting_model
 
     project = _stl_project(window, tmp_path)
     assert window.set_mold_top("-y")  # a modified project
-    with redirect_stdout(io.StringIO()):
-        assert mrf(["analyze", str(project)]) == 0  # another program changes the file
-    asked: list[str] = []
-
-    def cancel(box: QMessageBox) -> int:
-        asked.append(box.windowTitle())
-        box.button(QMessageBox.StandardButton.Cancel).click()
-        return 0
-
+    ours = project.read_bytes()
+    # Another program writes a project of another casting model to the file, so the save
+    # before the analysis cannot merge with it and fails.
+    other_stl = tmp_path / "other.stl"
+    trimesh.creation.box(extents=[2.0 * size for size in _BOX_MM]).export(
+        other_stl, file_type="stl"
+    )
+    other = import_casting_model(other_stl, "mm", registry=window.reader_registry)
+    create_project_from_import(other, project, overwrite=True)
+    theirs = project.read_bytes()
+    messages = _Messages(monkeypatch)
     started: list[object] = []
 
     def job_started(*args: object, **_kwargs: object) -> None:
         started.append(args)
         raise AssertionError("no analysis may start")
 
-    monkeypatch.setattr(QMessageBox, "exec", cancel)
     monkeypatch.setattr("mrfoundry.app.main_window.analyze_project", job_started)
     monkeypatch.setattr(analysis_worker, "run_distance_analysis", job_started)
     monkeypatch.setattr(
@@ -247,30 +245,20 @@ def test_analyze_asks_about_a_changed_file_and_cancel_starts_nothing(
         "exec",
         lambda _self: AnalysisResolutionDialog.DialogCode.Accepted,
     )
-    status_before = window.statusBar().currentMessage()
 
     window.analyze_action.trigger()  # asks the resolution, then saves first
 
-    assert asked == ["Project changed on disk"]
+    assert [title for title, _text in messages.warnings] == ["Cannot save project"]
     assert started == []
     assert not window.is_analysis_running
     assert window.progress_bar.isHidden()
     assert window.is_modified  # still unsaved
-    assert window.statusBar().currentMessage() == status_before
-    assert len(load_project(project).project.analyses) == 1  # the file is untouched
-    # Save, so that closing the window in the fixture teardown asks nothing.
-    monkeypatch.undo()
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: _overwrite(box))
+    assert project.read_bytes() == theirs  # the other program's file is untouched
+    # Put the project's own file back and save, so that closing the window in the fixture
+    # teardown asks nothing.
+    project.write_bytes(ours)
     assert window.save_current_project()
     assert not window.is_modified
-
-
-def _overwrite(box: object) -> int:
-    from PySide6.QtWidgets import QMessageBox
-
-    assert isinstance(box, QMessageBox)
-    next(b for b in box.buttons() if b.text() == "Overwrite").click()
-    return 0
 
 
 def test_closing_during_an_analysis_waits_for_the_worker_and_drops_its_result(
