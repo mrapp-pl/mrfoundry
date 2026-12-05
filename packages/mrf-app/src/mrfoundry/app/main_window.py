@@ -16,6 +16,11 @@ distance field without recomputing it.
 Orientation > Mold top records which model axis points to the mold top (workflow step 2).
 The choice is kept in the open project, marks it as modified until File > Save, and turns
 the 3D view so the mold top is up, with an arrow pointing to it.
+
+The parting plane panel places a flat parting plane perpendicular to the mold top
+(workflow step 3, MVP). Like the mold top it is kept in the open project until File > Save,
+and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
+removes the parting plane, because its position is measured along the mold top.
 """
 
 from dataclasses import replace
@@ -67,14 +72,17 @@ from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import (
+    CastingModelRef,
     LoadedProject,
     MoldOrientation,
     MoldUpAxis,
+    PartingPlane,
     ProjectFileError,
     load_project,
 )
@@ -127,6 +135,11 @@ _PROGRESS_BAR_WIDTH_PX = 160
 # Mold-top arrow (pure display geometry): it starts on the bounding box of the model.
 _MOLD_TOP_ARROW_COLOR = "orangered"
 _MOLD_TOP_ARROW_LENGTH_PER_DIAGONAL = 0.3
+
+# Parting plane (pure display geometry): a square centered over the model.
+_PARTING_PLANE_COLOR = "royalblue"
+_PARTING_PLANE_OPACITY = 0.35
+_PARTING_PLANE_SIZE_PER_DIAGONAL = 1.2
 
 
 def oblique_view_vector(up: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -206,11 +219,16 @@ class MainWindow(QMainWindow):
         self._loaded_project: LoadedProject | None = None
         self._modified = False
         self._mold_top_actor: pv.Actor | None = None
+        self._parting_plane_actor: pv.Actor | None = None
 
         self.project_panel = ProjectPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.project_panel)
         self.project_panel.hide()
         self.project_panel.analysis_selected.connect(self.show_stored_analysis)
+        self.parting_plane_panel = PartingPlanePanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.parting_plane_panel)
+        self.parting_plane_panel.hide()
+        self.parting_plane_panel.offset_chosen.connect(self.set_parting_plane)
         self.model_panel = ModelPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.model_panel)
         self.model_panel.hide()
@@ -759,6 +777,7 @@ class MainWindow(QMainWindow):
 
         The change is kept in the open project and marks it as modified until it is saved.
         The 3D view turns so that the mold top is up and shows an arrow pointing to it.
+        Another mold top removes the parting plane, whose offset is measured along it.
         Returns ``False`` without a project or casting model and while an analysis runs.
         """
         loaded = self._loaded_project
@@ -767,20 +786,102 @@ class MainWindow(QMainWindow):
         reference = loaded.project.casting_model
         orientation = MoldOrientation.from_axis(axis)
         if reference.mold_orientation != orientation:
-            project = loaded.project.model_copy(
-                update={
-                    "casting_model": reference.model_copy(update={"mold_orientation": orientation}),
-                    "modified_at": datetime.now(UTC),
-                }
-            )
-            self._loaded_project = replace(loaded, project=project)
-            selected = self.project_panel.selected_index
-            self.project_panel.set_project(project, self._project_path)
-            self.project_panel.select(selected, notify=False)
-            self._set_modified(True)
+            had_plane = reference.parting_plane is not None
+            self._store_casting_model(mold_orientation=orientation, parting_plane=None)
+            if had_plane:
+                self.statusBar().showMessage(
+                    self.tr("The parting plane was removed: place it again for the new mold top.")
+                )
         self._update_actions()
         self._show_mold_top(turn_view=True)
+        self._show_parting_plane()
         return True
+
+    def _store_casting_model(self, **update: object) -> None:
+        """Change fields of the open project's casting model and mark the project modified.
+
+        The new casting model is validated, so its fields stay consistent (a parting plane
+        needs a mold orientation).
+        """
+        loaded = self._loaded_project
+        if loaded is None or loaded.project.casting_model is None:
+            msg = "the open project has no casting model to change"
+            raise RuntimeError(msg)
+        reference = CastingModelRef.model_validate(
+            {**loaded.project.casting_model.model_dump(), **update}
+        )
+        project = loaded.project.model_copy(
+            update={"casting_model": reference, "modified_at": datetime.now(UTC)}
+        )
+        self._loaded_project = replace(loaded, project=project)
+        selected = self.project_panel.selected_index
+        self.project_panel.set_project(project, self._project_path)
+        self.project_panel.select(selected, notify=False)
+        self._set_modified(True)
+
+    # -- parting plane -----------------------------------------------------------------
+
+    @property
+    def parting_plane(self) -> PartingPlane | None:
+        """The parting plane of the open project's casting model, or ``None`` if not set."""
+        loaded = self._loaded_project
+        if loaded is None or loaded.project.casting_model is None:
+            return None
+        return loaded.project.casting_model.parting_plane
+
+    def parting_plane_range_m(self) -> tuple[float, float] | None:
+        """Return the lowest and highest offset of the model along the mold top, in meters.
+
+        These are the offsets of the parting planes that touch the shown model from below
+        and from above. ``None`` without a mold top or a shown model.
+        """
+        orientation, surface = self.mold_orientation, self._surface_mesh
+        if orientation is None or surface is None:
+            return None
+        heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
+        return float(heights.min()), float(heights.max())
+
+    def set_parting_plane(self, offset_m: float | None) -> bool:
+        """Place the flat parting plane at ``offset_m`` along the mold top, or remove it.
+
+        The change is kept in the open project and marks it as modified until it is saved;
+        the plane is drawn semi-transparent in the 3D view. Returns ``False`` without a
+        project, casting model or mold top and while an analysis runs.
+        """
+        # TODO(undercut-check, A): workflow step 3 has the program check the chosen parting
+        # plane for undercuts. That geometry analysis belongs to partner A; run it here.
+        loaded = self._loaded_project
+        if loaded is None or self.mold_orientation is None or self.is_analysis_running:
+            return False
+        plane = PartingPlane(offset_m=offset_m) if offset_m is not None else None
+        if self.parting_plane != plane:
+            self._store_casting_model(parting_plane=plane)
+        self._update_actions()
+        self._show_parting_plane()
+        return True
+
+    def _show_parting_plane(self) -> None:
+        """Draw the parting plane as a semi-transparent square over the model."""
+        if self.plotter is None:
+            return
+        if self._parting_plane_actor is not None:
+            self.plotter.remove_actor(self._parting_plane_actor, render=False)
+            self._parting_plane_actor = None
+        orientation, plane, surface = self.mold_orientation, self.parting_plane, self._surface_mesh
+        if orientation is not None and plane is not None and surface is not None:
+            up = np.asarray(orientation.up, dtype=np.float64)
+            center = surface.bounds_m.mean(axis=0)
+            center += (plane.offset_m - float(center @ up)) * up  # onto the plane
+            size_m = _PARTING_PLANE_SIZE_PER_DIAGONAL * surface.diagonal_m
+            square = pv.Plane(center=center, direction=up, i_size=size_m, j_size=size_m)
+            self._parting_plane_actor = self.plotter.add_mesh(
+                square,
+                color=_PARTING_PLANE_COLOR,
+                opacity=_PARTING_PLANE_OPACITY,
+                render=False,
+                reset_camera=False,
+            )
+        self.plotter.render()
 
     def _show_mold_top(self, *, turn_view: bool) -> None:
         """Draw the mold-top arrow above the model; with ``turn_view``, turn the camera."""
@@ -814,6 +915,7 @@ class MainWindow(QMainWindow):
         self._modified = False
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
+        self.parting_plane_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
         self._update_actions()
 
@@ -824,6 +926,7 @@ class MainWindow(QMainWindow):
         self.model_panel.show()
         self._update_actions()
         self._show_mold_top(turn_view=True)
+        self._show_parting_plane()
         self.statusBar().showMessage(self.status_text())
 
     def _show_project_error(self, path: Path, error: Exception, *, saving: bool = False) -> None:
@@ -856,6 +959,7 @@ class MainWindow(QMainWindow):
         self._surface_mesh = surface
         self._model_actor = None
         self._mold_top_actor = None
+        self._parting_plane_actor = None
         if self.plotter is None:
             return
         self.plotter.clear_actors()
@@ -889,6 +993,11 @@ class MainWindow(QMainWindow):
     def mold_top_actor(self) -> pv.Actor | None:
         """The actor of the mold-top arrow, if one is shown."""
         return self._mold_top_actor
+
+    @property
+    def parting_plane_actor(self) -> pv.Actor | None:
+        """The actor of the parting plane, if one is shown."""
+        return self._parting_plane_actor
 
     def start_analysis(self) -> bool:
         """Start the distance-field analysis of the shown model in a background thread.
@@ -1051,6 +1160,13 @@ class MainWindow(QMainWindow):
             action.setToolTip(
                 action.text() if has_model else self.tr("Open a project to choose the mold top.")
             )
+        plane = self.parting_plane
+        self.parting_plane_panel.set_state(
+            self.parting_plane_range_m(),
+            plane.offset_m if plane is not None else None,
+            has_orientation=orientation is not None,
+            editable=idle,
+        )
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         self._show_slice()

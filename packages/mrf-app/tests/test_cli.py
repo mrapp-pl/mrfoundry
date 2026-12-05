@@ -82,6 +82,7 @@ def test_import_stl_with_unit_then_info(tmp_path: Path, unit: str, scale_to_unit
     assert f"original unit: {unit}" in info.stdout
     assert "watertight: yes" in info.stdout
     assert "mold top: not set" in info.stdout
+    assert "parting plane: not set" in info.stdout
     assert _size_line(info.stdout) == pytest.approx(list(BLOCK_M), rel=1e-6)
 
 
@@ -102,6 +103,32 @@ def test_info_prints_the_mold_top(tmp_path: Path) -> None:
 
     assert info.returncode == 0, info.stderr
     assert "mold top: -y" in info.stdout
+    assert "parting plane: not set" in info.stdout
+
+
+def test_info_prints_the_parting_plane(tmp_path: Path) -> None:
+    from mrfoundry.project import MoldOrientation, PartingPlane, save_project
+
+    project = tmp_path / "block.mrcast"
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    assert _mrf("import", model, "-o", project).returncode == 0
+    loaded = load_project(project)
+    reference = loaded.project.casting_model
+    assert reference is not None
+    parted = reference.model_copy(
+        update={
+            "mold_orientation": MoldOrientation.from_axis("+z"),
+            "parting_plane": PartingPlane(offset_m=0.025),
+        }
+    )
+    updated = loaded.project.model_copy(update={"casting_model": parted})
+    save_project(updated, project, loaded.files, provenance=loaded.provenance)
+
+    info = _mrf("info", project)
+
+    assert info.returncode == 0, info.stderr
+    assert "mold top: +z" in info.stdout
+    assert "parting plane: 0.025 m along the mold top (flat)" in info.stdout
 
 
 def test_import_stl_defaults_to_mm_with_a_note(tmp_path: Path) -> None:
