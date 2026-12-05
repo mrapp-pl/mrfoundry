@@ -6,12 +6,23 @@ name: Build Windows
 on:
   pull_request:
   workflow_dispatch:
+  # Reused by release.yml. The artifacts below are what the caller downloads.
+  workflow_call:
+    outputs:
+      onedir-artifact:
+        description: Name of the artifact with the onedir bundle (contents of dist/mrfoundry/)
+        value: ${{ jobs.build.outputs.onedir-artifact }}
+      setup-artifact:
+        description: Name of the artifact with the Inno Setup installer (*-setup.exe)
+        value: ${{ jobs.build.outputs.setup-artifact }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-windows-${{ github.ref }}
+  # github.workflow is the caller's name in a workflow_call run, so a called run does not
+  # cancel the standalone run of the same ref (and the other way round).
+  group: build-windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +30,9 @@ jobs:
     name: onedir + installer (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      onedir-artifact: mrfoundry-onedir-windows
+      setup-artifact: mrfoundry-setup-windows
     defaults:
       run:
         shell: pwsh

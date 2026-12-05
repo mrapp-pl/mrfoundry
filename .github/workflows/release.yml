@@ -1,0 +1,127 @@
+name: Release
+
+# Release artifacts: onedir bundle + Inno Setup installer (build-windows.yml), SBOMs (Syft reads
+# uv.lock since Syft v1.29.0), SHA256SUMS and, on a v* tag only, a build provenance attestation.
+#
+# This workflow never creates a tag and never publishes a GitHub release. A pull request that
+# changes this file or build-windows.yml runs the "package" job as a dry run: it uploads the
+# files as a run artifact and skips the attestation (attestations are permanent public records).
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/workflows/build-windows.yml'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Windows build (onedir + installer)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-windows.yml
+
+  package:
+    name: SBOM, SHA256SUMS${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      OUT: ${{ github.workspace }}/release-files
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Download the onedir bundle and the installer
+        uses: actions/download-artifact@v5
+        with:
+          pattern: mrfoundry-*-windows
+          path: ${{ runner.temp }}/in
+
+      - name: Collect the installer and zip the onedir bundle
+        run: |
+          mkdir -p "$OUT"
+          # The artifact names come from the build workflow (outputs onedir-artifact, setup-artifact).
+          ONEDIR='${{ needs.build.outputs.onedir-artifact }}'
+          SETUP='${{ needs.build.outputs.setup-artifact }}'
+          cp "$RUNNER_TEMP"/in/"$SETUP"/*-setup.exe "$OUT"/
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION="$GITHUB_REF_NAME"
+          else
+            VERSION="dryrun-${GITHUB_SHA::7}"
+          fi
+          mv "$RUNNER_TEMP/in/$ONEDIR" "$RUNNER_TEMP/mrfoundry"
+          (cd "$RUNNER_TEMP" && zip -q -r "$OUT/mrfoundry-$VERSION-windows-onedir.zip" mrfoundry)
+          ls -l "$OUT"
+
+      # Inputs per https://github.com/anchore/sbom-action (README, "Configuration").
+      # upload-artifact and upload-release-assets are off: this job uploads the files itself and
+      # must not touch a GitHub release.
+      - name: SBOM (SPDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: ${{ env.OUT }}/mrfoundry-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: SBOM (CycloneDX JSON)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: ${{ env.OUT }}/mrfoundry-sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: SHA256SUMS
+        working-directory: ${{ env.OUT }}
+        run: |
+          sha256sum -- *-setup.exe *-onedir.zip mrfoundry-sbom.spdx.json mrfoundry-sbom.cdx.json > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum --check SHA256SUMS
+          echo "uv.lock components in the SPDX SBOM:"
+          grep -c '"name"' mrfoundry-sbom.spdx.json || true
+
+      - name: Upload the release files${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: ${{ env.OUT }}/
+          compression-level: 0
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 90 || 7 }}
+
+  attest:
+    # Tags only: an attestation is a permanent public record, never made for a pull request.
+    name: Provenance attestation
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@v5
+        with:
+          name: release-files
+          path: release-files
+
+      # SHA256SUMS lists the installer, the zipped onedir bundle and both SBOMs, so one
+      # attestation covers all of them (subject-checksums, see actions/attest).
+      - uses: actions/attest@v4
+        with:
+          subject-checksums: release-files/SHA256SUMS
