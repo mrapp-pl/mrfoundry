@@ -549,15 +549,31 @@ class MainWindow(QMainWindow):
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
-        target, _selected_filter = QFileDialog.getSaveFileName(
-            self,
-            self.tr("Save the new project"),
-            str(model.with_suffix(PROJECT_SUFFIX)),
-            ";;".join(self.project_file_filters()),
-        )
-        if not target or not self.maybe_save_changes():
+        target = self.ask_project_target(model)
+        if target is None or not self.maybe_save_changes():
             return
-        self.create_project(model, unit, Path(target))
+        # The dialog confirmed an overwrite only for the name it returned. With the default
+        # suffix that name already ends in ``.mrcast``; a name that still lacks it (a dialog
+        # that ignored the default suffix) was not confirmed in its final form.
+        self.create_project(model, unit, target, overwrite=target.suffix.lower() == PROJECT_SUFFIX)
+
+    def ask_project_target(self, model: Path) -> Path | None:
+        """Ask where to save the new project of ``model``; return the path or ``None``.
+
+        A non-static :class:`~PySide6.QtWidgets.QFileDialog` in save mode is used with
+        ``defaultSuffix`` ``mrcast``, so Qt appends the suffix before its own overwrite
+        confirmation and the question is about the file that will really be written.
+        """
+        dialog = QFileDialog(self, self.tr("Save the new project"))
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setDefaultSuffix(PROJECT_SUFFIX.removeprefix("."))
+        dialog.setNameFilters(self.project_file_filters())
+        dialog.selectFile(str(model.with_suffix(PROJECT_SUFFIX)))
+        if not dialog.exec():
+            return None
+        files = dialog.selectedFiles()
+        return Path(files[0]) if files else None
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -647,31 +663,37 @@ class MainWindow(QMainWindow):
         self._show_import(result)
         return True
 
-    def create_project(self, model: Path, source_unit: str | None, project: Path) -> bool:
+    def create_project(
+        self, model: Path, source_unit: str | None, project: Path, *, overwrite: bool = False
+    ) -> bool:
         """Import the casting model ``model`` and create the project ``project`` from it.
 
         The model is imported as by :meth:`load_model` and stored in a new ``.mrcast`` file
-        by ``mrfoundry.workflow.create_project_from_import`` (an existing file is replaced:
-        the save dialog asked first). The suffix ``.mrcast`` is added when missing. The new
-        project is then open.
+        by ``mrfoundry.workflow.create_project_from_import``. The suffix ``.mrcast`` is added
+        when missing. An existing file is replaced only when ``overwrite`` is true, which the
+        caller may set only for a path the user confirmed (the save dialog's own overwrite
+        question). Adding the suffix drops that confirmation, as it was given for another
+        name, so then an existing file is never replaced. The new project is then open.
 
         Returns ``False`` (after a warning dialog) when the model cannot be imported or the
-        project cannot be written, and while an analysis is running.
+        project cannot be written (also when the file exists and is not to be replaced), and
+        while an analysis is running.
         """
         if self.is_analysis_running:
             return False
         if project.suffix.lower() != PROJECT_SUFFIX:
             project = project.with_name(project.name + PROJECT_SUFFIX)
+            overwrite = False
         try:
             result = import_casting_model(model, source_unit, registry=self.reader_registry)
         except (OSError, ModelImportError) as error:
             self._show_import_error(model, error)
             return False
         try:
-            create_project_from_import(result, project, overwrite=True)
+            create_project_from_import(result, project, overwrite=overwrite)
             loaded = load_project(project)
         except (OSError, ValueError, ProjectFileError) as error:
-            self._show_project_error(project, error)
+            self._show_project_error(project, error, saving=True)
             return False
         self._set_project(project, loaded)
         self._show_import(result)
