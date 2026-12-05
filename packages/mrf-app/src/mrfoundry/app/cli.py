@@ -24,7 +24,10 @@ Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
-unit a foundry engineer reads them in; the project stores them in meters.
+unit a foundry engineer reads them in; the project stores them in meters. The
+solidification modulus of the whole casting (ADR 0005) is printed in millimeters with its
+volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared with the
+desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -250,8 +254,27 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             file=out,
         )
     print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
+    print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    comparison = ", ".join(
+        f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
+    )
+    print(
+        f"{indent}shape-factor comparison, r = max distance (not the modulus): {comparison}",
+        file=out,
+    )
     print(f"{indent}warnings: {len(record.warnings)}", file=out)
     print(f"{indent}results file: {record.results_file or 'none'}", file=out)
+
+
+def _modulus_text(record: AnalysisRecord) -> str:
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    if record.modulus is None:
+        return "not computed (analysis stored before the modulus was added)"
+    texts = modulus_texts(record.modulus)
+    parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
+    if texts.modulus_mm is None:
+        return f"undefined {parts}"
+    return f"{texts.modulus_mm} mm {parts}"
 
 
 def _wall_text(record: AnalysisRecord) -> str:

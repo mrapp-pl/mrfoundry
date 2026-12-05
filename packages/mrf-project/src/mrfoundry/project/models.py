@@ -103,6 +103,39 @@ class AnalysisWarning(_FiniteFrozenModel):
     unit: str | None = Field(default=None, description="SI unit of the value and the range.")
 
 
+class ModulusRecord(_FiniteFrozenModel):
+    """Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).
+
+    In M0 the region is the whole casting (``region`` ``"whole_casting"``): ``V`` is the
+    voxel volume of the casting and ``A`` the area of its surface mesh. Analyses stored
+    before the modulus was computed have no such record.
+    """
+
+    method: str = Field(min_length=1, description="Name of the modulus method.")
+    version: str = Field(min_length=1, description="Version of the modulus method.")
+    region: Literal["whole_casting"] = Field(
+        default="whole_casting", description="The region the modulus is computed for."
+    )
+    modulus_m: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="V/A; None when the region has no voxel or no cooling surface.",
+    )
+    volume_m3: float = Field(ge=0.0, description="Voxel volume of the region.")
+    cooling_area_m2: float = Field(
+        ge=0.0, description="Area of the casting surface attributed to the region."
+    )
+    contact_area_m2: float = Field(
+        default=0.0, ge=0.0, description="Contact area with neighboring regions (not cooling)."
+    )
+    unattributed_area_m2: float = Field(
+        default=0.0, ge=0.0, description="Casting surface area with no region voxel near it."
+    )
+    reference_volume_m3: float | None = Field(
+        default=None, gt=0.0, description="Volume enclosed by the surface mesh, for the check."
+    )
+
+
 class AnalysisRecord(_FiniteFrozenModel):
     """Provenance of one analysis run on the project."""
 
@@ -145,6 +178,13 @@ class AnalysisRecord(_FiniteFrozenModel):
     )
     results_file: str | None = Field(
         default=None, description="Archive path of the results file under 'results/', if any."
+    )
+    modulus: ModulusRecord | None = Field(
+        default=None,
+        description=(
+            "Solidification modulus of the whole casting; None in analyses stored before it "
+            "was computed."
+        ),
     )
 
     @field_validator("created_at")

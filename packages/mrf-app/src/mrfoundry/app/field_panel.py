@@ -20,7 +20,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.modulus import (
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
+from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
     format_length_mm,
@@ -251,12 +257,35 @@ class FieldPanel(QDockWidget):
                 distance=format_mm(analysis.max_distance_m)
             )
         )
+        lines.append(self.modulus_text(analysis))
+        lines.append(self.comparison_text(analysis))
         lines.append(self.tr("Computed in {seconds} s").format(seconds=f"{analysis.elapsed_s:.2f}"))
         if analysis.record is None:
             lines.append(self.tr("Not saved: no project is open."))
         else:
             lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)
+
+    def modulus_text(self, analysis: ShownAnalysis) -> str:
+        """Return the solidification-modulus line: M = V/A of the whole casting."""
+        if analysis.modulus is None:
+            return self.tr("Solidification modulus: not computed (stored before it was added)")
+        texts = modulus_texts(analysis.modulus)
+        if texts.modulus_mm is None:
+            return self.tr(
+                "Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)"
+            ).format(volume=texts.volume_cm3, area=texts.area_cm2)
+        return self.tr(
+            "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
+        ).format(modulus=texts.modulus_mm, volume=texts.volume_cm3, area=texts.area_cm2)
+
+    def comparison_text(self, analysis: ShownAnalysis) -> str:
+        """Return the shape-factor comparison r/k (ADR 0005, option 2), not the modulus."""
+        values = {shape: value for shape, _k, value in comparison_mm(analysis.max_distance_m)}
+        return self.tr(
+            "For comparison only, r/k with r = maximum distance: plate {plate} mm, "
+            "cylinder {cylinder} mm, sphere {sphere} mm"
+        ).format(plate=values["plate"], cylinder=values["cylinder"], sphere=values["sphere"])
 
     def wall_text(self, analysis: ShownAnalysis) -> str:
         """Return the thinnest-wall line: given, or estimated with its uncertainty."""
@@ -330,4 +359,19 @@ class FieldPanel(QDockWidget):
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
             ).format(thickness=format_mm(warning.value))
+        if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus is unreliable: the voxel volume differs from the "
+                "volume of the model by {deviation} %. Give a finer voxel spacing."
+            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+        if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus may be too large: {share} % of the casting surface "
+                "has no voxel of the casting nearby, so its cooling area is not counted. Give "
+                "a finer voxel spacing."
+            ).format(share=f"{100.0 * warning.value:.1f}")
+        if warning.quantity == MODULUS_SURFACE_QUANTITY:
+            return self.tr(
+                "The solidification modulus is undefined: the region touches no casting surface."
+            )
         return warning.message

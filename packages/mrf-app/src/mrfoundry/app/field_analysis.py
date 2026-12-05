@@ -26,7 +26,7 @@ from numpy.typing import NDArray
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.project import AnalysisRecord, AnalysisWarning
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import CastingModelAnalysis
 
 __all__ = [
@@ -70,6 +70,8 @@ class ShownAnalysis:
         warnings: Warnings of the import (stored analyses only) and of the analysis.
         elapsed_s: Sum of the recorded stage times.
         record: The stored entry, or ``None`` for an analysis without a project.
+        modulus: The solidification modulus of the whole casting, or ``None`` for an
+            analysis stored before it was computed.
     """
 
     field: DistanceField
@@ -83,6 +85,7 @@ class ShownAnalysis:
     elapsed_s: float
     record: AnalysisRecord | None = None
     thinnest_wall_uncertainty_m: float | None = None
+    modulus: ModulusRecord | None = None
 
     @classmethod
     def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:
@@ -99,6 +102,7 @@ class ShownAnalysis:
             elapsed_s=math.fsum(record.timings_s.values()),
             record=record,
             thinnest_wall_uncertainty_m=record.thinnest_wall_uncertainty_m,
+            modulus=record.modulus,
         )
 
     @classmethod
@@ -116,6 +120,7 @@ class ShownAnalysis:
             warnings=result.warnings,
             elapsed_s=result.total_time_s,
             thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,
+            modulus=result.modulus_record,
         )
 
     @property

@@ -29,8 +29,9 @@ thickness given to the grid generator (``thinnest_wall_m``) is used as given, wi
 uncertainty. When the generated grid does not resolve the whole solid, the generator leaves
 an estimated thinnest wall undetermined (``None``) and this analysis carries that.
 
-The distance field is not converted to a modulus here: that conversion is the subject of
-ADR 0005, which is not accepted yet.
+The distance field is not converted to a modulus here: the modulus is V/A of a region of
+the voxel grid (ADR 0005, option 1), computed by :mod:`mrfoundry.analysis.modulus` from the
+grid and the surface mesh.
 """
 
 from __future__ import annotations

@@ -179,10 +179,17 @@ def test_project_from_step_is_analyzed_and_stored(
     value, plus_minus = format_with_uncertainty_mm(
         record.thinnest_wall_m, record.thinnest_wall_uncertainty_m
     )
+    from mrfoundry.app.modulus_text import modulus_texts
+
+    assert record.modulus is not None
+    assert shown.modulus == record.modulus
+    modulus = modulus_texts(record.modulus)
+    assert modulus.modulus_mm is not None
     row = panel.row_texts(0)
     assert row[1:] == [
         format_spacing_range_mm(record.spacing_m),
         f"{value} \u00b1 {plus_minus}",
+        modulus.modulus_mm,
         str(len(record.warnings)),
     ]
     item = panel.analyses_list.topLevelItem(0)
@@ -279,6 +286,17 @@ def test_gui_and_command_show_the_same_numbers(
     printed = out.getvalue()
     assert f"thinnest wall: {wall} (estimated, " in printed
     assert f"max distance: {m_to_mm(command.max_distance_m):.4g} mm" in printed
+    # The solidification modulus of the whole casting: the same value, the same digits.
+    from mrfoundry.app.modulus_text import modulus_texts
+
+    assert gui.modulus is not None
+    assert command.modulus is not None
+    assert gui.modulus.modulus_m == command.modulus.modulus_m
+    texts = modulus_texts(gui.modulus)
+    parts = f"(V = {texts.volume_cm3} cm\u00b3, A = {texts.area_cm2} cm\u00b2)"
+    assert f"Solidification modulus: {texts.modulus_mm} mm {parts}" in gui_info
+    printed_parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
+    assert f"modulus: {texts.modulus_mm} mm {printed_parts}" in printed
 
 
 def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
@@ -390,12 +408,19 @@ def test_polish_texts_after_switching(
     panel = window.project_panel
     assert panel.windowTitle() == pl("ProjectPanel", "Project")
     header = panel.analyses_list.headerItem()
-    assert [header.text(column) for column in range(4)] == [
+    assert [header.text(column) for column in range(5)] == [
         pl("ProjectPanel", "Date"),
         pl("ProjectPanel", "Spacing\n[mm]"),
         pl("ProjectPanel", "Thinnest\nwall [mm]"),
+        pl("ProjectPanel", "Modulus\n[mm]"),
         pl("ProjectPanel", "Warnings"),
     ]
+    assert pl("ProjectPanel", "Modulus\n[mm]").startswith("Moduł")
+    modulus_line = pl(
+        "FieldPanel", "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
+    )
+    assert modulus_line.startswith("Moduł krzepnięcia")
+    assert modulus_line.split("{")[0] in window.field_panel.info_text()
     assert panel.info_text().startswith(pl("ProjectPanel", "Project: {name}").split("{")[0])
     assert pl("FieldPanel", "Stored in the project.") in window.field_panel.info_text()
     assert window.stage_text("results_file") == pl(
@@ -547,13 +572,14 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
 
         tree = window.project_panel.analyses_list
         header = tree.header()
-        warnings_column = 3
+        warnings_column = 4
         assert header.model().headerData(warnings_column, header.orientation()) == (
             ui_translation("pl", "ProjectPanel", "Warnings")
         )
-        for column in range(4):
+        columns = warnings_column + 1
+        for column in range(columns):
             assert header.sectionSize(column) >= header.sectionSizeHint(column)
-        assert sum(header.sectionSize(c) for c in range(4)) <= tree.viewport().width()
+        assert sum(header.sectionSize(c) for c in range(columns)) <= tree.viewport().width()
         assert not tree.horizontalScrollBar().isVisible()
     finally:
         window.set_language("en")

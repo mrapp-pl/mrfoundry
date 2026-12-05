@@ -3,8 +3,10 @@
 STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import json
 import subprocess
 import sys
+import zipfile
 from importlib import metadata
 from pathlib import Path
 
@@ -182,9 +184,43 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
     assert abs(max_distance_mm - 20.0) <= spacing_mm
     assert "analyses: 1" in info
     assert "  results file: results/distance_field_001.npz" in info
+    # The block's faces lie on voxel faces, so V is exact: 120 x 80 x 40 mm gives
+    # V = 384 cm3, A = 352 cm2 and M = V/A = 10.91 mm (the whole casting, ADR 0005).
+    modulus_line = "modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)"
+    assert _line(summary, "modulus: ") == modulus_line
+    assert f"  {modulus_line}" in info
+    comparison = _line(summary, "shape-factor comparison")
+    assert "(not the modulus)" in comparison
     record = load_project(project).project.analyses[0]
+    r_mm = record.max_distance_m * 1000.0
+    assert f"r/1 = {r_mm:.4g} mm (plate)" in comparison
+    assert f"r/3 = {r_mm / 3:.4g} mm (sphere)" in comparison
+    assert record.modulus is not None
+    assert record.modulus.modulus_m == pytest.approx(0.384e-3 / 0.0352)
     assert record.input_model.path == "input/block.stl"
     assert record.results_file == "results/distance_field_001.npz"
+
+
+def test_info_on_an_analysis_stored_before_the_modulus(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+    assert _mrf("analyze", project, "--no-field").returncode == 0
+    older = tmp_path / "older.mrcast"
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(older, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                for entry in document["analyses"]:
+                    del entry["modulus"]
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    shown = _mrf("info", older)
+
+    assert shown.returncode == 0, shown.stderr
+    assert "  modulus: not computed (analysis stored before the modulus was added)" in shown.stdout
 
 
 def test_import_analyze_info_on_step(tmp_path: Path) -> None:
@@ -305,9 +341,13 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     not_determined = "thinnest wall: not determined (part of the solid is not resolved)"
     assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
     assert "voxels across" not in analyzed.stdout
-    # The warnings are kept, with the hint at a finer spacing.
-    assert _line(analyzed.stdout, "warnings: ") == "warnings: 2"
+    # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
+    # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
+    # far below the model's and much of the casting surface has no voxel near it.
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 4"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
+    assert "warning: the modulus is unreliable" in analyzed.stderr
+    assert "warning: the modulus may be too large" in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr
