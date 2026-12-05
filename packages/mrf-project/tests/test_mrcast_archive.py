@@ -25,6 +25,7 @@ from mrfoundry.project import (
     UnsupportedSchemaVersionError,
     load_project,
     save_project,
+    validate_cad_file_name,
 )
 
 CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
@@ -442,3 +443,32 @@ def test_load_ignores_directory_entries(tmp_path: Path) -> None:
 def test_every_load_error_is_a_project_file_error() -> None:
     for error in (CorruptedProjectError, UnsafeArchiveError, ArchiveTooLargeError):
         assert issubclass(error, ProjectFileError)
+
+
+def test_cad_files_lists_only_files_under_cad(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "p.mrcast"
+    save_project(project, path, {**files, "cad/a.step": STEP_BYTES})
+
+    loaded = load_project(path)
+
+    assert loaded.cad_files == {"cad/a.step": STEP_BYTES, "cad/riser_1.step": STEP_BYTES}
+    assert list(loaded.cad_files) == ["cad/a.step", "cad/riser_1.step"]
+
+
+@pytest.mark.parametrize("name", ["cad/a.step", "cad/sub/a.stp"])
+def test_validate_cad_file_name_accepts_files_under_cad(name: str) -> None:
+    validate_cad_file_name(name)
+
+
+@pytest.mark.parametrize("name", ["cad/", "input/a.step", "results/a.step", "a.step"])
+def test_validate_cad_file_name_rejects_other_paths(name: str) -> None:
+    with pytest.raises(ValueError, match="must be a file under 'cad/'"):
+        validate_cad_file_name(name)
+
+
+@pytest.mark.parametrize("name", ["cad/../a.step", "cad\\a.step", "/cad/a.step", ""])
+def test_validate_cad_file_name_rejects_unsafe_paths(name: str) -> None:
+    with pytest.raises(UnsafeArchiveError):
+        validate_cad_file_name(name)

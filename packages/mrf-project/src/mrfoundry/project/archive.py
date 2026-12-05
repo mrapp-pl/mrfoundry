@@ -33,6 +33,7 @@ from mrfoundry.project.errors import (
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
 from mrfoundry.project.paths import (
+    CAD_DIR,
     DATA_DIRS,
     PROJECT_JSON,
     PROVENANCE_JSON,
@@ -68,6 +69,11 @@ class LoadedProject:
     provenance: Provenance
     files: Mapping[str, bytes] = field(default_factory=dict)
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
+
+    @property
+    def cad_files(self) -> dict[str, bytes]:
+        """The files under ``cad/`` by archive path, sorted by path."""
+        return {name: self.files[name] for name in sorted(self.files) if name.startswith(CAD_DIR)}
 
 
 def _default_file_mode() -> int:

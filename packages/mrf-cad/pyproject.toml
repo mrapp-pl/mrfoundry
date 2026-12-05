@@ -8,6 +8,7 @@ dependencies = [
     "numpy>=2.2",
     "mrf-core",
     "mrf-geometry",
+    "mrf-project",
 ]
 
 [build-system]
