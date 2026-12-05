@@ -91,8 +91,21 @@ jobs:
           sha256sum -- *-setup.exe *-onedir.zip mrfoundry-sbom.spdx.json mrfoundry-sbom.cdx.json > SHA256SUMS
           cat SHA256SUMS
           sha256sum --check SHA256SUMS
-          echo "uv.lock components in the SPDX SBOM:"
-          grep -c '"name"' mrfoundry-sbom.spdx.json || true
+
+      - name: Check that the SBOMs list the uv.lock packages
+        working-directory: ${{ env.OUT }}
+        run: |
+          # Syft reads uv.lock since v1.29.0. Names below are in uv.lock (name = "...").
+          echo "SPDX packages:      $(jq '.packages | length' mrfoundry-sbom.spdx.json)"
+          echo "CycloneDX components: $(jq '.components | length' mrfoundry-sbom.cdx.json)"
+          missing=0
+          for pkg in pyside6 numpy cadquery-ocp-novtk scipy; do
+            spdx=$(jq --arg p "$pkg" '[.packages[].name | ascii_downcase | gsub("_"; "-") | select(. == $p)] | length' mrfoundry-sbom.spdx.json)
+            cdx=$(jq --arg p "$pkg" '[.components[].name | ascii_downcase | gsub("_"; "-") | select(. == $p)] | length' mrfoundry-sbom.cdx.json)
+            echo "$pkg: SPDX $spdx, CycloneDX $cdx"
+            if [ "$spdx" -eq 0 ] || [ "$cdx" -eq 0 ]; then missing=1; fi
+          done
+          if [ "$missing" -ne 0 ]; then echo "::error::uv.lock packages missing from an SBOM"; exit 1; fi
 
       - name: Upload the release files${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
         uses: actions/upload-artifact@v4
