@@ -215,7 +215,7 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v2"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v3"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -241,7 +241,7 @@ def test_import_analyze_info_on_step(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v2" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v3" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]
@@ -284,6 +284,30 @@ def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_pat
     assert analyzed.returncode == 0, analyzed.stderr
     assert "thinnest-wall estimate are unreliable" in analyzed.stderr
     assert "hint: give the thinnest wall with --thinnest-wall-mm" in analyzed.stderr
+
+
+def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Path) -> None:
+    # A 2 mm fin on the block falls between the voxel centers of a 10 mm grid (issue #21).
+    from mrfoundry.geometry import t0
+
+    fin = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), tuple(BLOCK_M)), ((0.0611, 0.0, 0.04), (0.0631, 0.08, 0.08))]
+    )
+    model = tmp_path / "fin.stl"
+    trimesh.Trimesh(np.asarray(fin.vertices) * 1000.0, fin.faces, process=False).export(
+        model, file_type="stl"
+    )
+    project = tmp_path / "fin.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "10", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
+    assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
+    assert "--thinnest-wall-mm" in analyzed.stderr
+    record = load_project(project).project.analyses[0]
+    assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
 
 
 def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) -> None:

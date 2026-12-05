@@ -7,7 +7,7 @@ for display only (rule 1).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
@@ -21,12 +21,20 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import m_to_mm
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
 
-__all__ = ["DEFAULT_SLICE_AXIS", "FieldPanel", "format_mm"]
+__all__ = [
+    "DEFAULT_SLICE_AXIS",
+    "FieldPanel",
+    "format_mm",
+    "format_spacing_mm",
+    "format_spacing_range_mm",
+]
 
 DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
@@ -38,11 +46,38 @@ _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
+_TIMES = " \u00d7 "
+_EN_DASH = "\u2013"
 
 
 def format_mm(length_m: float) -> str:
     """Format a length given in meters as a number of millimeters (without the unit)."""
     return f"{m_to_mm(length_m):.{_SIGNIFICANT_DIGITS}g}"
+
+
+def format_spacing_mm(spacing_m: Sequence[float]) -> str:
+    """Format the voxel spacing along x, y and z in millimeters (without the unit).
+
+    One number when the three edges show the same, otherwise all three, joined by
+    multiplication signs.
+    """
+    texts = [format_mm(edge_m) for edge_m in spacing_m]
+    if len(set(texts)) == 1:
+        return texts[0]
+    return _TIMES.join(texts)
+
+
+def format_spacing_range_mm(spacing_m: Sequence[float]) -> str:
+    """Format the voxel spacing as its range in millimeters (without the unit).
+
+    One number when the three edges show the same, otherwise the smallest and the largest
+    joined by an en dash, for a narrow table column; :func:`format_spacing_mm` gives all
+    three.
+    """
+    smallest, largest = format_mm(min(spacing_m)), format_mm(max(spacing_m))
+    if smallest == largest:
+        return smallest
+    return f"{smallest}{_EN_DASH}{largest}"
 
 
 class FieldPanel(QDockWidget):
@@ -93,7 +128,7 @@ class FieldPanel(QDockWidget):
         self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
-        self.setWidget(body)
+        self.scroll_area = set_scrollable_body(self, body)
 
         self.axis_combo.currentIndexChanged.connect(self._on_axis_changed)
         self.slider.valueChanged.connect(self._on_slider_changed)
@@ -158,6 +193,7 @@ class FieldPanel(QDockWidget):
         self._update_position()
         self.info_label.setText(self.info_text())
         self.warnings_label.setText(self.warnings_text())
+        fit_width_to_body(self.scroll_area)
 
     def _update_position(self) -> None:
         self.position_label.setText(self.position_text())
@@ -253,6 +289,18 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
+                "from the volume of the model by {deviation} %, so walls thinner than a voxel "
+                "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+        if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
+                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=f"{100.0 * warning.value:.1f}")
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
