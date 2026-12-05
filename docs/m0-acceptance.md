@@ -1,0 +1,74 @@
+# M0 acceptance suite
+
+The M0 milestone has six acceptance criteria. The acceptance suite checks each of them on
+the T0 reference solids (cube, cylinder, sphere, plate and the L, T and X junctions,
+generated in code by `mrfoundry.geometry.t0`) and on the **default path**: the path the
+`mrf` CLI and the desktop app take, with the automatic voxel spacing and the default
+(bounding-box) grid alignment.
+
+## How to run it
+
+The report (a Markdown table with one row per criterion and T0 solid):
+
+```sh
+uv run python tools/m0_acceptance_report.py
+uv run python tools/m0_acceptance_report.py --threads 4 --out m0-acceptance.md
+uv run python tools/m0_acceptance_report.py --solids cube l_junction
+```
+
+OCCT prints its own log lines while it writes the STEP files; `--out` writes the report
+alone to a file. The tool exits with status 1 when a criterion fails, and with status 0
+otherwise, including when a known gap is listed as a pending decision.
+
+The test suite (marker `acceptance`, file `tools/tests/test_m0_acceptance.py`):
+
+```sh
+uv run pytest -m acceptance
+```
+
+It takes a few seconds, so it is part of the default check (`uv run pytest -m "not slow"`).
+The nightly job prints the report in its job summary.
+
+## What is checked
+
+All T0 solids have a characteristic size of 100 mm and, for the plate and the junctions, a
+wall of 20 mm.
+
+| # | Criterion | How it is checked |
+|---|---|---|
+| 1 | STL and STEP import | The T0 surface mesh is written as a binary STL file in millimeters, and the exact B-rep solid of the same T0 solid (`mrfoundry.cad.make_t0_solid`) as a STEP file. Both are read through `mrfoundry.workflow.import_casting_model` with the reader registry of the app. The imported mesh must be closed, without import warnings, in the expected unit, and match the volume and bounding box: STL within single-precision rounding, STEP within the tessellation deflection `d` (`\|V - V_exact\| <= A d`). |
+| 2 | Distance field maximum = inscribed sphere radius ± ½ voxel | `mrfoundry.workflow.analyze_casting_model` on the default grid; the maximum of the distance field is compared with the closed-form inscribed radius, with the single-precision allowance of the distance transform. |
+| 3 | Modulus after conversion matches V/A | The whole-casting modulus of the same analysis against V/A of the meshed solid, with the criterion of `packages/mrf-analysis/tests/test_modulus.py`: within 8 % and within one voxel edge, without warnings. |
+| 4 | 4 to 8 voxels across the wall | On the default grid the true thinnest wall and the generator's estimate must both span 4 to 8 voxels, the estimate must lie within its stated uncertainty of the true wall, and there must be no resolution warning. A grid with 3 voxels across the wall must give the resolution warning (rule 11). |
+| 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the analytic inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
+| 6 | Analysis time | Wall-clock time of the import and of each analysis stage (grid generation, distance field, modulus) on the default path. M0 sets no limit, so this row is only measured. |
+
+## Statuses
+
+- `pass`: the criterion holds.
+- `FAIL`: the criterion does not hold. The tool exits with status 1 and the test fails.
+- `pending decision`: a known gap that waits for a decision of the project owner. The gaps
+  are listed in `PENDING_DECISIONS` in the tool, with the reason, and are strict xfails in
+  the test suite. The tool lists them under "Pending decisions" and does not fail on them.
+- `FAIL (unexpected pass)`: a listed gap now passes; remove it from `PENDING_DECISIONS`.
+- `measured`: the analysis time.
+
+The known gaps at the time of writing:
+
+- Criterion 2, L junction: at a reentrant corner the distance from a voxel center to the
+  nearest outside voxel center can exceed the inscribed radius by more than half a voxel
+  (issue #22, the distance convention for junctions is pending a decision).
+- Criterion 5 on the default path, cylinder, sphere and X junction: with the default
+  bounding-box alignment, halving the spacing moves the center of the inscribed sphere off
+  the voxel centers (cylinder, sphere) and keeps the inner wall faces of the X junction
+  off the voxel faces, so the error of a single grid does not decrease from h to h/2 (see
+  the module docstring of `mrfoundry.analysis.convergence`); on the X junction the
+  overshoot of issue #22 adds to it. With the controlled placement of ADR 0007 the error
+  decreases on every T0 solid.
+
+## Updating the suite
+
+When a gap is closed, the strict xfail fails with an unexpected pass and the report shows
+`FAIL (unexpected pass)`: remove the entry from `PENDING_DECISIONS`. Do not widen a
+tolerance to make a row pass; an acceptance criterion changes only by a decision recorded
+in an ADR.

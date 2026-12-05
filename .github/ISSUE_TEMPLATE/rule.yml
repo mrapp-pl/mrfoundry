@@ -1,0 +1,25 @@
+name: Rule
+description: A new or changed design rule, formula or constant
+labels: [physics]
+body:
+  - type: textarea
+    id: rule
+    attributes:
+      label: Rule or formula
+      description: Variables with SI units and the validity range.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: Author, title, edition, year and page. Do not paste text or tables from standards or handbooks. Without a source, use the label source-needed.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Worked example
+      description: Input values and the expected result from the source, used as the test.
+    validations:
+      required: true
