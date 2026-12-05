@@ -189,6 +189,16 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
     modulus_line = "modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)"
     assert _line(summary, "modulus: ") == modulus_line
     assert f"  {modulus_line}" in info
+    # The voxel volume deviation the modulus carries is always shown next to it (review on
+    # #56): zero here, since V is exact.
+    deviation_line = (
+        "modulus voxel volume deviation: +0.0 % from the model volume "
+        "(the modulus carries this error; tolerance 8 %)"
+    )
+    assert _line(summary, "modulus voxel volume deviation: ") == deviation_line
+    assert f"  {deviation_line}" in info
+    lines = summary.splitlines()
+    assert lines.index(deviation_line) == lines.index(modulus_line) + 1
     comparison = _line(summary, "shape-factor comparison")
     assert "(not the modulus)" in comparison
     record = load_project(project).project.analyses[0]
@@ -347,6 +357,8 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert _line(analyzed.stdout, "warnings: ") == "warnings: 4"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
     assert "warning: the modulus is unreliable" in analyzed.stderr
+    deviation = _line(analyzed.stdout, "modulus voxel volume deviation: ")
+    assert deviation.startswith("modulus voxel volume deviation: -")
     assert "warning: the modulus may be too large" in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)

@@ -70,7 +70,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # Runs even when an earlier step (the M0 report, the slow tests) failed, so a failure
+      # there does not hide the convergence report; it is skipped only on cancellation.
       - name: Convergence report of the T0 solids
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           {
