@@ -151,7 +151,6 @@ jobs:
             }
           }
           if (-not ($copied -contains 'opengl32.dll')) { throw "opengl32.dll not in the archive" }
-          "MESA_DLLS=$($copied -join ',')" >> $env:GITHUB_ENV
 
       - name: Smoke test of the bundle (Mesa llvmpipe OpenGL)
         if: steps.mesa.outcome == 'success'
@@ -162,9 +161,25 @@ jobs:
             -Log "$env:RUNNER_TEMP\smoke-mesa.log" -Name MESA
 
       - name: Remove the Mesa DLLs from the bundle
-        if: always() && env.MESA_DLLS != ''
+        # Independent of MESA_DLLS: the Mesa step may fail after copying some DLLs.
+        if: always()
         run: |
-          foreach ($name in $env:MESA_DLLS.Split(',')) { Remove-Item "dist\mrfoundry\$name" }
+          $mesa = @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll')
+          if (Test-Path dist\mrfoundry) {
+            foreach ($name in $mesa) {
+              if (Test-Path "dist\mrfoundry\$name") {
+                Remove-Item "dist\mrfoundry\$name" -Force
+                Write-Host "Removed $name from the bundle"
+              }
+            }
+          }
+
+      - name: Check that no Mesa DLL remains in the bundle
+        run: |
+          $mesa = @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll')
+          $left = @($mesa | Where-Object { Test-Path "dist\mrfoundry\$_" })
+          if ($left.Count -gt 0) { throw "Mesa DLLs still in the bundle: $($left -join ', ')" }
+          Write-Host "OK: none of the Mesa DLLs ($($mesa -join ', ')) is in dist\mrfoundry"
 
       - name: Measure the onedir bundle
         run: |
