@@ -11,9 +11,9 @@ its computation stack works there, and how long that takes.
 * STEP: a small solid is written to a STEP file in a temporary directory with
   ``mrfoundry.cad`` (OCP) and read back twice: once directly, and once through the app's
   one model import path (ADR 0008), ``mrfoundry.workflow.import_casting_model`` with the
-  reader registry of :mod:`mrfoundry.app.model_readers`. ``mrfoundry.cad`` is loaded by
-  name (:data:`~mrfoundry.app.model_readers.CAD_PACKAGE`), as that registry loads it,
-  because the import contracts allow no static import of OCP outside ``mrfoundry.cad``.
+  reader registry of :mod:`mrfoundry.app.model_readers`. ``mrfoundry.cad`` is imported
+  statically inside the check; the contract "Only mrfoundry.cad imports OCP" names this
+  module as an allowed exception (``ignore_imports`` in ``pyproject.toml``, ADR 0008).
   The STEP reader is required: the run fails when ``mrfoundry.cad`` cannot be loaded.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
@@ -32,7 +32,6 @@ Exit codes: 0 success, 1 failure.
 """
 
 import faulthandler
-import importlib
 import platform
 import sys
 import tempfile
@@ -192,22 +191,22 @@ def _check_analysis(log: _Log) -> None:
 
 def _check_step(log: _Log) -> None:
     """Write a STEP solid with ``mrfoundry.cad`` and import it back; raise on failure."""
-    from mrfoundry.app.model_readers import CAD_PACKAGE, build_reader_registry
+    from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.workflow import import_casting_model
 
     start_s = time.perf_counter()  # includes loading OCP
-    # Loaded by name, like the STEP reader of the app's registry: the import contracts keep
-    # OCP out of the static imports of every package but mrfoundry.cad.
-    cad = importlib.import_module(CAD_PACKAGE)
-    solid = cad.make_box_with_cylinder()
+    # Allowed edge to mrfoundry.cad (ignore_imports in pyproject.toml, ADR 0008).
+    from mrfoundry.cad import is_valid, make_box_with_cylinder, read_step, volume_m3, write_step
+
+    solid = make_box_with_cylinder()
     with tempfile.TemporaryDirectory() as step_dir:
         path = Path(step_dir) / "smoke-test.step"
-        cad.write_step(solid, path)
+        write_step(solid, path)
         size_bytes = path.stat().st_size
-        shape = cad.read_step(path)
-        if not cad.is_valid(shape):
+        shape = read_step(path)
+        if not is_valid(shape):
             raise RuntimeError("the STEP solid read back is not valid")
-        written_m3, read_m3 = cad.volume_m3(solid), cad.volume_m3(shape)
+        written_m3, read_m3 = volume_m3(solid), volume_m3(shape)
         volume_change = abs(read_m3 - written_m3) / written_m3
         if volume_change > _STEP_VOLUME_REL_TOL:
             raise RuntimeError(f"the STEP round trip changed the volume by {volume_change:.2e}")
