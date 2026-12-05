@@ -1,5 +1,6 @@
 """Tests for STEP import/export and the meter/millimeter conversion at the boundary."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -28,10 +29,10 @@ from mrfoundry.cad import (
 # Acceptance tolerance of the STEP round trip: volume within +-0.1 %.
 REL_TOL = 1e-3
 
-# Markers of the FILE_SCHEMA header line written by OCCT for each protocol.
-SCHEMA_MARKERS: dict[str, str] = {
-    "AP214": "AUTOMOTIVE_DESIGN",
-    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING",
+# The FILE_SCHEMA schema identifier written by OCCT for each protocol (observed with OCCT).
+SCHEMA_IDENTIFIERS: dict[str, str] = {
+    "AP214": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }",
 }
 
 
@@ -51,7 +52,8 @@ def test_step_round_trip_keeps_volume(tmp_path: Path, schema: StepSchema) -> Non
     write_step(solid, path, schema)
     shape = read_step(path)
 
-    assert SCHEMA_MARKERS[schema] in _file_schema(path)
+    header = _file_schema(path)
+    assert re.findall(r"'([^']*)'", header) == [SCHEMA_IDENTIFIERS[schema]]
     assert is_valid(shape)
     assert volume_m3(shape) == pytest.approx(volume_m3(solid), rel=REL_TOL)
 

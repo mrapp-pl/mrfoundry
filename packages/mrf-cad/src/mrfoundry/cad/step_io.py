@@ -44,7 +44,10 @@ __all__ = [
 StepSchema = Literal["AP214", "AP242"]
 """STEP application protocols supported by :func:`write_step`."""
 
-# Values of the OCCT ``write.step.schema`` parameter for each supported protocol.
+# Values of the OCCT ``write.step.schema`` parameter for each supported protocol. AP242 is
+# written as ``AP242DIS``, the Draft International Standard version of AP242 (OCCT user
+# guide, "Setting the translation parameters", ``write.step.schema``). The FILE_SCHEMA
+# header of the file does not contain the token ``AP242DIS``; see :func:`write_step`.
 _OCCT_SCHEMA: dict[str, str] = {
     "AP214": "AP214IS",
     "AP242": "AP242DIS",
@@ -184,7 +187,18 @@ def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP21
     Args:
         shape: the shape to export, in meters.
         path: the output file; its parent directory must exist.
-        schema: ``"AP214"`` or ``"AP242"``.
+        schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
+            ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
+            Standard version of AP242 (OCCT user guide, "Setting the translation
+            parameters"). The header does not contain the token ``AP242DIS``.
+
+    The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
+
+        FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }'));
+
+    and for AP214::
+
+        FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 
     The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
     written to a temporary file in the target directory and moved into place with
