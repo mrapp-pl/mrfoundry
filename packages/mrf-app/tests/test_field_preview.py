@@ -113,6 +113,30 @@ def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis
     return result
 
 
+def _english_labels(window: "MainWindow") -> list[str]:
+    """Return the legend's tick labels as the English UI draws them (with a dot)."""
+    from mrfoundry.app.legend_labels import legend_tick_texts
+
+    actor = window.slice_actor
+    assert actor is not None
+    low_mm, high_mm = actor.mapper.scalar_range
+    return legend_tick_texts(low_mm, high_mm, 5, "%.1f")
+
+
+def _text_actors_in_view(window: "MainWindow") -> list[str]:
+    """Return the texts of the text actors in the 3D view (the legend's tick labels)."""
+    from vtkmodules.vtkRenderingCore import vtkTextActor
+
+    assert window.plotter is not None
+    actors = window.plotter.renderer.GetActors2D()
+    texts: list[str] = []
+    for index in range(actors.GetNumberOfItems()):
+        actor = actors.GetItemAsObject(index)
+        if isinstance(actor, vtkTextActor):
+            texts.append(str(actor.GetInput()))
+    return texts
+
+
 def test_analysis_of_the_demo_model_shows_a_slice(
     window: "MainWindow", wait_until: WaitUntil
 ) -> None:
@@ -226,6 +250,16 @@ def test_legend_and_slice_values_are_in_millimeters(
     shown = actor.mapper.dataset.cell_data[DISTANCE_MM_ARRAY]
     assert np.nanmax(shown) <= high_mm * (1.0 + 1e-12)
     assert "mm" in window.field_panel.position_text()
+    # VTK's own tick labels are off; the same five values are drawn as text actors.
+    assert window.plotter is not None
+    (bar,) = window.plotter.scalar_bars.values()
+    assert not bar.GetDrawTickLabels()
+    labels = window.shown_legend_labels()
+    assert labels == _english_labels(window)
+    assert sorted(_text_actors_in_view(window)) == sorted(labels)
+    assert len(labels) == 5
+    assert labels[0] == "0.0"
+    assert labels[-1] == f"{high_mm:.1f}"
 
 
 def test_polish_texts_after_switching(
@@ -242,6 +276,12 @@ def test_polish_texts_after_switching(
     legend = pl("MainWindow", _LEGEND_TITLE)
     assert legend.endswith("[mm]")
     assert window.shown_legend_title() == legend
+    english_labels = _english_labels(window)
+    assert all("." in label for label in english_labels)
+    polish_labels = window.shown_legend_labels()
+    assert polish_labels == [label.replace(".", ",") for label in english_labels]
+    assert polish_labels[0] == "0,0"
+    assert sorted(_text_actors_in_view(window)) == sorted(polish_labels)
     panel = window.field_panel
     assert panel.windowTitle() == pl("FieldPanel", "Distance field")
     assert panel.axis_label.text() == pl("FieldPanel", "Slice &axis:")
@@ -256,6 +296,7 @@ def test_polish_texts_after_switching(
     window.language_actions["en"].trigger()
     assert window.analyze_action.text() == "&Analyze"
     assert window.shown_legend_title() == _LEGEND_TITLE
+    assert window.shown_legend_labels() == english_labels
     assert panel.windowTitle() == "Distance field"
 
 
@@ -303,6 +344,9 @@ def test_loading_a_new_model_discards_the_field(
     assert window.shown_analysis is None
     assert window.slice_actor is None
     assert window.shown_legend_title() is None
+    assert window.shown_legend_labels() == []
+    assert window.plotter is not None
+    assert _text_actors_in_view(window) == []
     assert window.field_panel.isHidden()
 
 
@@ -331,6 +375,7 @@ def test_analysis_without_3d_view_shows_numbers_only(
         assert result.field.max_m > 0.0
         assert window.slice_actor is None
         assert window.shown_legend_title() is None
+        assert window.shown_legend_labels() == []
         panel = window.field_panel
         assert not panel.isHidden()
         assert "Voxel spacing: " in panel.info_text()
