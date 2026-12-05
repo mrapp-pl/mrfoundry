@@ -83,3 +83,21 @@ def test_rejects_invalid_input(tmp_path: Path) -> None:
         tool.main(["--t0", "--t0-size-mm", "10", "--t0-wall-mm", "20"])
     with pytest.raises(SystemExit, match="threads"):
         tool.main(["--threads", "0"])
+
+
+def test_check_passes_when_both_grids_are_exact(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #26: with the bounding-box alignment alone, the cube (20 -> 40 voxels) and the
+    # plate (4 -> 8 voxels across the wall) have even voxel counts, and the distance field
+    # maximum is exact on both grids up to the float32 rounding of the edt package.
+    from mrfoundry.mesh import DEFAULT_ALIGNMENT
+
+    tool = _load_tool()
+    monkeypatch.setattr(tool, "_centered", lambda **planes: DEFAULT_ALIGNMENT)
+    assert tool.main(["--t0-solids", "cube", "plate", "--voxel-mm", "5", "--check"]) == 0
+    captured = capsys.readouterr()
+    assert "error did not decrease" not in captured.err
+    assert "| T0 cube | 5 | 2.5 | analytic | 50 | 50 | 50 |" in captured.out
+    assert "| T0 plate | 5 | 2.5 | analytic | 10 | 10 | 10 |" in captured.out
+    assert "**no**" not in captured.out
