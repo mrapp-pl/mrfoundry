@@ -268,7 +268,7 @@ jobs:
           Write-Host "mrf.exe --help (installed): exit code $code"
           if ($code -ne 0) { throw "installed mrf.exe --help exited with $code" }
 
-      - name: "[installer checks] upgrade removes stale files from _internal"
+      - name: "[installer checks] upgrade removes stale files from _internal and licenses"
         run: |
           $dir = "$env:RUNNER_TEMP\installed"
           function Install-Setup {
@@ -283,18 +283,26 @@ jobs:
           "from the previous version" | Set-Content $sentinel
           New-Item -ItemType Directory $sentinelDir | Out-Null
           "x" | Set-Content "$sentinelDir\file.txt"
+          # A license of a dependency dropped by a later version must not survive the upgrade.
+          if (-not (Test-Path "$dir\licenses\packages")) { throw "no licenses\packages folder after the first install" }
+          $licSentinelDir = "$dir\licenses\packages\dropped-dependency-1.0"
+          New-Item -ItemType Directory $licSentinelDir | Out-Null
+          "stale license" | Set-Content "$licSentinelDir\LICENSE"
           $userFile = "$dir\user-file.txt"
           "kept" | Set-Content $userFile
-          Write-Host "sentinels present before the upgrade: $((Test-Path $sentinel) -and (Test-Path $sentinelDir))"
+          Write-Host "sentinels present before the upgrade: $((Test-Path $sentinel) -and (Test-Path $sentinelDir) -and (Test-Path $licSentinelDir))"
           Install-Setup
           Write-Host "stale file present after the upgrade: $(Test-Path $sentinel)"
           Write-Host "stale folder present after the upgrade: $(Test-Path $sentinelDir)"
           if (Test-Path $sentinel) { throw "the upgrade left the stale file in _internal" }
           if (Test-Path $sentinelDir) { throw "the upgrade left the stale folder in _internal" }
-          if (-not (Test-Path $userFile)) { throw "the upgrade removed a file outside _internal" }
+          Write-Host "stale license sentinel present after the upgrade: $(Test-Path $licSentinelDir)"
+          if (Test-Path $licSentinelDir) { throw "the upgrade left the stale license in licenses\packages" }
+          if (-not (Test-Path "$dir\licenses\THIRD-PARTY-NOTICES.txt")) { throw "the upgrade did not reinstall licenses\THIRD-PARTY-NOTICES.txt" }
+          if (-not (Test-Path $userFile)) { throw "the upgrade removed a file outside _internal and licenses" }
           $out = & "$dir\mrf.exe" --help
           if ($LASTEXITCODE -ne 0) { throw "mrf.exe does not work after the upgrade" }
-          Write-Host "upgrade check passed: stale files removed, user file kept, mrf.exe works"
+          Write-Host "upgrade check passed: stale files and licenses removed, user file kept, mrf.exe works"
 
       - name: "[installer checks] .mrcast file association (per-user)"
         run: |
