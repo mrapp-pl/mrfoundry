@@ -59,6 +59,7 @@ from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, ProjectPanel
+from mrfoundry.app.report_export import write_project_report
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
@@ -86,6 +87,7 @@ STL files carry no unit, so the user states it when opening one; the first, mill
 is preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
+REPORT_SUFFIX: Final = ".html"
 """File name suffix of a project."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
@@ -215,6 +217,9 @@ class MainWindow(QMainWindow):
         self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
         self.save_project_action.triggered.connect(self.save_current_project)
         self.file_menu.addAction(self.save_project_action)
+        self.export_report_action = QAction(self)
+        self.export_report_action.triggered.connect(self.export_report_dialog)
+        self.file_menu.addAction(self.export_report_action)
         self.file_menu.addSeparator()
         self.open_model_action = QAction(self)
         self.open_model_action.triggered.connect(self.open_model_dialog)
@@ -287,6 +292,10 @@ class MainWindow(QMainWindow):
         self.open_project_action.setStatusTip(self.tr("Open a project (.mrcast)"))
         self.save_project_action.setText(self.tr("&Save"))
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
+        self.export_report_action.setText(self.tr("&Export report..."))
+        self.export_report_action.setStatusTip(
+            self.tr("Write an HTML report of the open project as saved in its file")
+        )
         self.open_model_action.setText(self.tr("Open &model..."))
         self.open_model_action.setStatusTip(
             self.tr(
@@ -611,6 +620,52 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
         return True
 
+    def report_file_filters(self) -> list[str]:
+        """Return the file dialog filters of report files."""
+        return [self.tr("HTML reports (*.html)")]
+
+    def export_report_dialog(self) -> bool:
+        """Ask for an HTML file and write the report of the open project to it.
+
+        The report is rendered from the project file as saved (analyses are stored when they
+        finish, so the file matches the window). Returns whether the report was written.
+        """
+        path = self._project_path
+        if path is None or self._loaded_project is None or self.is_analysis_running:
+            return False
+        target, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Export report"),
+            str(path.with_suffix(REPORT_SUFFIX)),
+            ";;".join(self.report_file_filters()),
+        )
+        if not target:
+            return False
+        return self.export_report(Path(target))
+
+    def export_report(self, output: Path) -> bool:
+        """Write the report of the open project to ``output``; return whether it was written.
+
+        The file dialog has already confirmed overwriting an existing file. Errors are shown
+        in a message box.
+        """
+        path = self._project_path
+        if path is None or self._loaded_project is None or self.is_analysis_running:
+            return False
+        try:
+            write_project_report(path, output, overwrite=True)
+        except (OSError, ValueError, ProjectFileError) as error:
+            QMessageBox.warning(
+                self,
+                self.tr("Cannot export report"),
+                self.tr("The report {name} could not be written:\n{reason}").format(
+                    name=output.name, reason=error
+                ),
+            )
+            return False
+        self.statusBar().showMessage(self.tr("Report written: {file}").format(file=output.name))
+        return True
+
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
         self._loaded_project = loaded
@@ -805,6 +860,7 @@ class MainWindow(QMainWindow):
         for action in (self.new_project_action, self.open_project_action, self.open_model_action):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
+        self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.project_panel.analyses_list.setEnabled(idle)
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
