@@ -248,6 +248,84 @@ jobs:
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe "$dir\mrfoundry.exe" `
             -Log "$env:RUNNER_TEMP\smoke-installed.log" -Name INSTALLED
 
+      # ---- Installer upgrade, .mrcast association and mrf.exe checks --------------------
+      # (kept together in this block on purpose: it is the only part of this file that
+      # these checks touch)
+
+      - name: "[installer checks] mrf.exe --help (bundle)"
+        run: |
+          $out = & dist\mrfoundry\mrf.exe --help
+          $code = $LASTEXITCODE
+          $out | Select-Object -First 5 | ForEach-Object { Write-Host "mrf --help: $_" }
+          Write-Host "mrf.exe --help (bundle): exit code $code"
+          if ($code -ne 0) { throw "mrf.exe --help exited with $code" }
+          if (-not ($out -match 'mrFOUNDRY Cast Design')) { throw "unexpected mrf.exe --help output" }
+
+      - name: "[installer checks] mrf.exe --help (installed)"
+        run: |
+          $out = & "$env:RUNNER_TEMP\installed\mrf.exe" --help
+          $code = $LASTEXITCODE
+          Write-Host "mrf.exe --help (installed): exit code $code"
+          if ($code -ne 0) { throw "installed mrf.exe --help exited with $code" }
+
+      - name: "[installer checks] upgrade removes stale files from _internal"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          function Install-Setup {
+            $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+            if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          }
+          # $dir is the folder of the silent install above: this install is the upgrade.
+          if (-not (Test-Path "$dir\_internal")) { throw "no _internal folder after the first install" }
+          $sentinel = "$dir\_internal\stale-sentinel.txt"
+          $sentinelDir = "$dir\_internal\stale-dir"
+          "from the previous version" | Set-Content $sentinel
+          New-Item -ItemType Directory $sentinelDir | Out-Null
+          "x" | Set-Content "$sentinelDir\file.txt"
+          $userFile = "$dir\user-file.txt"
+          "kept" | Set-Content $userFile
+          Write-Host "sentinels present before the upgrade: $((Test-Path $sentinel) -and (Test-Path $sentinelDir))"
+          Install-Setup
+          Write-Host "stale file present after the upgrade: $(Test-Path $sentinel)"
+          Write-Host "stale folder present after the upgrade: $(Test-Path $sentinelDir)"
+          if (Test-Path $sentinel) { throw "the upgrade left the stale file in _internal" }
+          if (Test-Path $sentinelDir) { throw "the upgrade left the stale folder in _internal" }
+          if (-not (Test-Path $userFile)) { throw "the upgrade removed a file outside _internal" }
+          $out = & "$dir\mrf.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "mrf.exe does not work after the upgrade" }
+          Write-Host "upgrade check passed: stale files removed, user file kept, mrf.exe works"
+
+      - name: "[installer checks] .mrcast file association (per-user)"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast'
+          Write-Host "HKCU\Software\Classes\.mrcast = '$($ext.'(default)')'"
+          if ($ext.'(default)' -ne 'mrFOUNDRY.Project') { throw ".mrcast is not associated with mrFOUNDRY.Project" }
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\mrFOUNDRY.Project\shell\open\command').'(default)'
+          Write-Host "open command: $cmd"
+          $expected = "`"$dir\mrfoundry.exe`" `"%1`""
+          if ($cmd -ne $expected) { throw "open command differs, expected: $expected" }
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "the executable in the command does not exist" }
+          if (Test-Path 'HKLM:\Software\Classes\.mrcast') { throw "unexpected machine-wide association" }
+          Write-Host "association check passed (HKCU only, no administrator rights used)"
+
+      - name: "[installer checks] uninstall removes the association"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          $prog = Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project'
+          Write-Host "ProgID key present after uninstall: $prog"
+          if ($prog) { throw "uninstall left the ProgID key" }
+          $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
+          if ($ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project') { throw "uninstall left the .mrcast default value" }
+          Write-Host "uninstall check passed"
+
+      # ---- end of the installer checks ----------------------------------------------
+
       - name: Job summary
         if: always()
         run: |
