@@ -17,6 +17,7 @@ import math
 from pathlib import Path
 from typing import Final
 
+import numpy as np
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 
@@ -129,6 +130,7 @@ class StepReader:
             mesh = SurfaceMesh.from_arrays(
                 triangles.vertices_m, triangles.faces, source_unit=unit.name
             )
+            mesh, collapsed = _drop_collapsed_triangles(mesh)
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(f"cannot tessellate {path}: {exc}") from exc
         found.extend(check_surface_mesh(mesh, source_unit=unit.name))
@@ -142,6 +144,7 @@ class StepReader:
                 "linear_deflection_m": linear_deflection_m,
                 "angular_deflection_rad": self.angular_deflection_rad,
                 "relative_linear_deflection": self.relative_linear_deflection,
+                "collapsed_triangles_removed": collapsed,
             },
         )
 
@@ -161,6 +164,28 @@ def _same_unit(source_unit: str, scale_to_m: float) -> bool:
     except ValueError:
         return False
     return math.isclose(requested_m, scale_to_m, rel_tol=_UNIT_MATCH_RTOL)
+
+
+def _drop_collapsed_triangles(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
+    """Remove the triangles whose corners coincide once equal vertices are merged.
+
+    OCCT triangulates a face with a degenerate edge, such as a pole of a sphere, with
+    distinct nodes at the same point, so a triangle along that edge collapses to a line
+    when the vertices are merged. It encloses no area, and its edges would count as
+    unshared, so the closed surface would look open. Returns the mesh and the number of
+    triangles removed.
+    """
+    faces = mesh.faces
+    collapsed = (
+        (faces[:, 0] == faces[:, 1]) | (faces[:, 1] == faces[:, 2]) | (faces[:, 0] == faces[:, 2])
+    )
+    count = int(np.count_nonzero(collapsed))
+    if count == 0 or count == len(faces):
+        return mesh, count
+    kept = SurfaceMesh.from_arrays(
+        mesh.vertices_m, faces[~collapsed], merge_vertices=False, source_unit=mesh.source_unit
+    )
+    return kept, count
 
 
 def _bounding_box_diagonal_m(shape: object) -> float:
