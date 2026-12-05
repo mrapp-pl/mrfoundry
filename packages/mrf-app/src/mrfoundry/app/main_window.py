@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from pyvistaqt import QtInteractor
+from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.analysis_worker import (
@@ -61,6 +62,7 @@ from mrfoundry.app.languages import (
     language_decimal_point,
     save_language,
 )
+from mrfoundry.app.legend_labels import legend_tick_actors, legend_tick_texts
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
@@ -121,9 +123,8 @@ _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
 _FIELD_COLORMAP: Final = "viridis"
 _LEGEND_LABEL_COUNT = 5
-# TODO(F3.5): VTK formats the tick labels with this printf format, always with a dot; a
-# Polish UI would need the labels drawn another way (vtkScalarBarActor annotations clip
-# below the bar and move the title in the current layout).
+# The tick labels are formatted in Python with this printf format and drawn as text
+# actors with the decimal separator of the UI language (see legend_labels.py).
 _LEGEND_LABEL_FORMAT = "%.1f"
 # Horizontal legend along the bottom of the 3D view, in fractions of the view size.
 _LEGEND_POSITION = (0.25, 0.04)
@@ -187,6 +188,7 @@ class MainWindow(QMainWindow):
         self._reader_registry: ReaderRegistry | None = None
         self._model_actor: pv.Actor | None = None
         self._slice_actor: pv.Actor | None = None
+        self._legend_label_actors: list[vtkTextActor] = []
         self._shown: ShownAnalysis | None = None
         self._shown_is_stored = False
         # The one background job (see _start_job): its worker and kind until the thread
@@ -1114,6 +1116,9 @@ class MainWindow(QMainWindow):
         if self._slice_actor is not None:
             self.plotter.remove_actor(self._slice_actor, render=False)
             self._slice_actor = None
+        for label in self._legend_label_actors:
+            self.plotter.renderer.remove_actor(label, render=False)
+        self._legend_label_actors = []
         for title in list(self.plotter.scalar_bars.keys()):
             self.plotter.remove_scalar_bar(title, render=False)
 
@@ -1145,9 +1150,33 @@ class MainWindow(QMainWindow):
                 "height": _LEGEND_SIZE[1],
             },
         )
+        self._add_legend_labels()
         if self._model_actor is not None:
             self._model_actor.prop.opacity = _MODEL_OPACITY_WITH_FIELD
         self.plotter.render()
+
+    def _add_legend_labels(self) -> None:
+        """Label the legend's ticks with the decimal separator of the UI language.
+
+        VTK would print them with a dot (its label format is printf-style), so its own
+        tick labels are replaced by text actors with the same values and rounding.
+        """
+        if self.plotter is None:
+            return
+        for bar in self.plotter.scalar_bars.values():
+            low, high = bar.GetLookupTable().GetRange()
+            texts = legend_tick_texts(
+                low, high, _LEGEND_LABEL_COUNT, _LEGEND_LABEL_FORMAT, self.decimal_point()
+            )
+            for label in legend_tick_actors(bar, texts, _LEGEND_POSITION, _LEGEND_SIZE):
+                self.plotter.renderer.add_actor(
+                    label, reset_camera=False, pickable=False, render=False
+                )
+                self._legend_label_actors.append(label)
+
+    def shown_legend_labels(self) -> list[str]:
+        """Return the tick labels drawn on the color legend (empty without a legend)."""
+        return [str(label.GetInput()) for label in self._legend_label_actors]
 
     def shown_legend_title(self) -> str | None:
         """Return the title drawn on the color legend, or ``None`` without a legend."""
