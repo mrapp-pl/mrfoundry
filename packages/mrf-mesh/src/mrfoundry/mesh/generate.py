@@ -15,7 +15,9 @@
    grid than requested, or when part of the solid is not resolved by the grid: a wall
    thinner than about one voxel can vanish from it (:mod:`mrfoundry.mesh.fill_check`
    compares the voxel volume with the mesh volume and looks for surface with no inside
-   voxel near it).
+   voxel near it), or when the model lies so far from the origin, measured in voxels, that
+   float32 rounding of its coordinates (an STL file) may change the mask (the coordinate
+   band of :mod:`mrfoundry.mesh.alignment` exceeds its cap).
 
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate taken on the very grid that is returned, with its stated
@@ -117,7 +119,15 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.alignment import COUNT_RTOL, Alignment, GridLayout, layout_voxel_grid
+from mrfoundry.mesh.alignment import (
+    COUNT_RTOL,
+    MAX_COORDINATE_BAND_VOXELS,
+    Alignment,
+    GridLayout,
+    coordinate_band_voxels,
+    layout_voxel_grid,
+    max_abs_coordinate_m,
+)
 from mrfoundry.mesh.fill_check import FillCheck, check_fill, fill_check_warnings
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
@@ -627,6 +637,29 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
     )
 
 
+def _coordinate_band_warning(
+    bounds_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
+) -> RuleWarning | None:
+    """Warning that float32 rounding of the coordinates may change the mask (rule 11)."""
+    largest = max_abs_coordinate_m(bounds_m)
+    band = float(np.max(coordinate_band_voxels(largest, spacing_m, capped=False)))
+    if band <= MAX_COORDINATE_BAND_VOXELS:
+        return None
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity="coordinate_band_voxels",
+        value=band,
+        valid_range=ValidityRange(min=0.0, max=MAX_COORDINATE_BAND_VOXELS, unit="1"),
+        message=(
+            f"the model reaches {largest:.6g} m from the origin, which is large compared "
+            f"with the voxel spacing of {min(spacing_m):.6g} m: rounding its coordinates to "
+            "float32 (as an STL file stores them) may move a face to the other side of a "
+            "voxel center, so the same model stored with other precision may give a "
+            "different mask; move the model nearer the origin"
+        ),
+    )
+
+
 def generate_voxel_grid(
     surface_mesh: SurfaceMesh,
     spacing_m: ArrayLike | None = None,
@@ -765,6 +798,10 @@ def generate_voxel_grid(
                 message="no voxel center lies inside the solid; the spacing is too coarse",
             )
         )
+
+    band_warning = _coordinate_band_warning(bounds, grid.spacing_m)
+    if band_warning is not None:
+        warnings.append(band_warning)
 
     return GeneratedVoxelGrid(
         grid=grid,
