@@ -10,6 +10,12 @@ voxel centers). Without alignment the sampled maximum can be off by more than ha
 voxel: the nearest voxel center can be up to sqrt(3)/2 voxel from the sphere center, and a
 flat face can be misplaced by up to half a voxel on each side. That case is characterized
 separately: it can exceed half a voxel, and it stays within the 1-voxel bound.
+
+The L, T and X junctions do not meet the criterion yet (issue #22): the reentrant corners
+add up to sqrt(2)/2 voxel, and the X junction on a grid with symmetry planes through voxel
+centers (the inner faces then lie on voxel centers) reaches 1.29 voxel at 4 to 40 voxels
+across the wall. A strict xfail test below documents the gap until the distance convention
+or the criterion is decided.
 """
 
 import math
@@ -286,3 +292,77 @@ def test_junction_inscribed_radius_matches_a_fine_distance_field(solid: t0.T0Sol
     voxel_xy_m = 0.02 / 100
     field = _field(solid.mesh, (voxel_xy_m, voxel_xy_m, 0.02), Alignment.none())
     assert abs(field.max_m - radius) <= voxel_xy_m
+
+
+# L, T and X junctions (issue #22). M0 test 1 is checked above on the cube, plate, cylinder
+# and sphere only. On the junctions the current convention (voxel center to the nearest
+# outside voxel center) overshoots at the reentrant corners: the nearest outside voxel
+# center lies beyond the corner, up to sqrt(2)/2 voxel further than the corner itself.
+# The tests below measure the gap at 4 to 16 voxels across the wall; the decision on the
+# distance convention or the criterion for junctions is open (issue #22).
+JUNCTION_WALL_M = 0.02
+JUNCTION_DEPTH_M = 0.06
+JUNCTION_VOXELS_ACROSS_WALL = tuple(range(4, 17))
+JUNCTION_CASES = [
+    (t0.l_junction(JUNCTION_WALL_M, 0.1, JUNCTION_DEPTH_M), FLAT, "bounding_box"),
+    (t0.t_junction(JUNCTION_WALL_M, 0.12, 0.08, JUNCTION_DEPTH_M), FLAT, "bounding_box"),
+    (
+        t0.t_junction(JUNCTION_WALL_M, 0.12, 0.08, JUNCTION_DEPTH_M),
+        _through_centers("x"),
+        "symmetry_planes",
+    ),
+    (t0.x_junction(JUNCTION_WALL_M, 0.12, JUNCTION_DEPTH_M), FLAT, "bounding_box"),
+    (
+        t0.x_junction(JUNCTION_WALL_M, 0.12, JUNCTION_DEPTH_M),
+        _through_centers("x", "y"),
+        "symmetry_planes",
+    ),
+]
+
+
+def _junction_error_voxels(
+    solid: t0.T0Solid, alignment: Alignment, voxels_across: int
+) -> tuple[float, float]:
+    """(EDT max - inscribed radius) in voxels, and the single-precision allowance in voxels."""
+    radius = _radius(solid)
+    field = _field(solid.mesh, JUNCTION_WALL_M / voxels_across, alignment)
+    voxel_m = field.grid.max_spacing_m
+    return (field.max_m - radius) / voxel_m, FLOAT32_RTOL * radius / voxel_m
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "issue #22: at reentrant corners the distance to the nearest outside voxel center "
+        "exceeds the inscribed radius by more than half a voxel; the distance convention or "
+        "the criterion for junctions needs a decision (ADR 0005 amendment)"
+    ),
+)
+@pytest.mark.parametrize(
+    ("solid", "alignment"),
+    [(solid, alignment) for solid, alignment, _ in JUNCTION_CASES],
+    ids=[f"{solid.name}-{name}" for solid, _, name in JUNCTION_CASES],
+)
+def test_m0_edt_max_on_junctions_within_half_voxel(solid: t0.T0Solid, alignment: Alignment) -> None:
+    """M0 test 1 on the L, T and X junctions, at 4 to 16 voxels across the wall."""
+    outside = {}
+    for n in JUNCTION_VOXELS_ACROSS_WALL:
+        error, allowance = _junction_error_voxels(solid, alignment, n)
+        if abs(error) > 0.5 + allowance:
+            outside[n] = round(error, 3)
+    assert not outside
+
+
+@pytest.mark.parametrize("voxels_across", [5, 6, 7, 8])
+def test_x_junction_overshoot_is_half_a_voxel_diagonal(voxels_across: int) -> None:
+    """The cause of issue #22, pinned on the X junction with bounding-box alignment.
+
+    With an odd number of voxels across the wall the nearest outside voxel center lies
+    diagonally beyond the reentrant corner, so the maximum is r + h / sqrt(2); with an even
+    number it is r.
+    """
+    solid = t0.x_junction(JUNCTION_WALL_M, 0.12, JUNCTION_DEPTH_M)
+    expected = 1.0 / math.sqrt(2.0) if voxels_across % 2 else 0.0
+    error, allowance = _junction_error_voxels(solid, FLAT, voxels_across)
+    assert error == pytest.approx(expected, abs=allowance)
