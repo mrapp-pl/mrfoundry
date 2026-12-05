@@ -200,6 +200,11 @@ class MainWindow(QMainWindow):
         self._job_failure_handler: Callable[[str], None] | None = None
         # A success message the status bar shows when the job has ended (Save, Export).
         self._job_done_message: str | None = None
+        # A result or error handler of the job is running (it may hold a modal dialog); the
+        # end of the thread is handled after it returns.
+        self._in_job_handler = False
+        self._finish_pending = False
+        self._closed = False
         self._analysis_failed = False
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
@@ -907,6 +912,7 @@ class MainWindow(QMainWindow):
         self._job_stage = first_stage
         self._job_succeeded = False
         self._job_done_message = None
+        self._finish_pending = False
         self._job_success_handler = on_success
         self._job_failure_handler = on_failure
         self._update_actions()
@@ -915,26 +921,63 @@ class MainWindow(QMainWindow):
         worker.start()
         return True
 
+    def _job_is_current(self) -> bool:
+        """Whether a signal of the job worker should still be handled.
+
+        Not after the window has closed: Qt still delivers a call that was queued before
+        :meth:`closeEvent` disconnected the worker, and the 3D view is gone by then.
+        """
+        return not self._closed and self._worker is not None
+
     def _on_job_stage(self, stage: str) -> None:
-        if self._worker is None or self._job_status_kind is None:
+        if not self._job_is_current() or self._job_status_kind is None:
             return
         self._job_stage = stage
         self.statusBar().showMessage(self.status_text())
 
     def _on_job_succeeded(self, result: object) -> None:
+        if not self._job_is_current():
+            return
         self._job_status_kind = None
-        self._job_succeeded = True
         handler, self._job_success_handler = self._job_success_handler, None
-        if handler is not None:
-            handler(result)
+        self._in_job_handler = True
+        try:
+            if handler is not None:
+                handler(result)
+            self._job_succeeded = True
+        finally:
+            self._after_job_handler()
 
     def _on_job_failed(self, reason: str) -> None:
+        if not self._job_is_current():
+            return
         self._job_status_kind = None
         handler, self._job_failure_handler = self._job_failure_handler, None
-        if handler is not None:
-            handler(reason)
+        self._in_job_handler = True
+        try:
+            if handler is not None:
+                handler(reason)  # may show a modal dialog with its own event loop
+        finally:
+            self._after_job_handler()
+
+    def _after_job_handler(self) -> None:
+        # The thread may have ended while the handler ran (for example while its error
+        # dialog was open): the job is finished only now, after the user saw the result.
+        self._in_job_handler = False
+        if self._finish_pending:
+            self._finish_pending = False
+            self._finish_job()
 
     def _on_worker_finished(self) -> None:
+        if not self._job_is_current():
+            return
+        if self._in_job_handler:
+            self._finish_pending = True
+            return
+        self._finish_job()
+
+    def _finish_job(self) -> None:
+        """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
         worker, kind = self._worker, self._worker_kind
         self._worker = None
         self._worker_kind = None
@@ -1113,12 +1156,27 @@ class MainWindow(QMainWindow):
         bars = list(self.plotter.scalar_bars.values())
         return str(bars[0].GetTitle()) if bars else None
 
+    def close_refused_text(self) -> str:
+        """Return the status bar message when the window cannot close while a job runs."""
+        return self.tr("Please wait until the current operation has finished, then close.")
+
     def closeEvent(self, event: QCloseEvent) -> None:
+        """Close the window, but not while a job other than Save runs.
+
+        A job cannot be interrupted. Quit is disabled while one runs; closing the window
+        otherwise (its close button) is refused with a message in the status bar, so the
+        window does not freeze until the job ends. A running save is waited for, so the
+        project file is complete; its result is dropped, as the 3D view is closed.
+        """
         worker = self._worker
+        if worker is not None and self._worker_kind != JOB_SAVE_PROJECT:
+            event.ignore()
+            self.statusBar().showMessage(self.close_refused_text())
+            return
+        self._closed = True
+        self._job_success_handler = None
+        self._job_failure_handler = None
         if worker is not None:
-            # A job cannot be interrupted (the distance transform, a file being written):
-            # let it finish first, and drop its result, which would arrive after the 3D view
-            # is closed.
             for signal in (worker.stage_changed, worker.succeeded, worker.failed):
                 signal.disconnect()
             worker.finished.disconnect()

@@ -411,6 +411,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Please wait until the current operation has finished, then close.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem zamknij okno.</translation>
+    </message>
+    <message>
         <source>Report written: {file}</source>
         <translation>Zapisano raport: {file}</translation>
     </message>

@@ -353,3 +353,132 @@ def test_closing_the_window_waits_for_a_running_save(
     assert written == [True]
     assert not window.is_busy
     assert load_project(project).project.casting_model is not None
+
+
+@pytest.mark.parametrize("save_fails", [False, True])
+def test_a_save_result_queued_before_closing_is_dropped(
+    qapp: "QApplication",
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    save_fails: bool,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import background_jobs
+
+    _new_project(window, tmp_path)
+    if save_fails:
+
+        def failing_write(*_args: object, **_kwargs: object) -> None:
+            raise OSError("the disk is full")
+
+        monkeypatch.setattr(background_jobs, "write_project", failing_write)
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    finished: list[tuple[str, bool]] = []
+    window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
+
+    window.save_project_action.trigger()
+    worker = window._worker  # the job's thread, to let it end before the window closes
+    assert worker is not None
+    assert worker.wait(int(_WAIT_TIMEOUT_S * 1000))
+    # The result (or error) is now queued for the GUI thread; Qt delivers it even after
+    # closeEvent disconnected the worker, and the window must drop it.
+    assert window.close()
+    for _ in range(_MIN_TICKS * 10):
+        qapp.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+    assert shown == []
+    assert finished == []
+    assert window.statusBar().currentMessage() != "Project saved: block.mrcast"
+
+
+def test_closing_is_refused_while_another_job_runs(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import background_jobs
+    from mrfoundry.workflow import import_casting_model as real_import
+
+    released = threading.Event()
+
+    def blocking_import(*args: object, **kwargs: object) -> object:
+        assert released.wait(_BLOCK_TIMEOUT_S)
+        return real_import(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(background_jobs, "import_casting_model", blocking_import)
+    try:
+        assert _start_import(window, tmp_path)
+        assert not window.quit_action.isEnabled()
+        # The window's close button: refused at once, with a message; the GUI is not blocked.
+        assert not window.close()
+        assert window.isVisible()
+        assert window.statusBar().currentMessage() == window.close_refused_text()
+        assert window.is_busy
+    finally:
+        released.set()
+    assert _wait_until(lambda: not window.is_busy)
+    assert window.import_result is not None
+    assert window.close()
+
+
+@pytest.mark.parametrize("kind", ["import", "analysis"])
+def test_actions_stay_disabled_while_the_error_dialog_is_open(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import analysis_worker, background_jobs
+
+    def failing_step(*_args: object, **_kwargs: object) -> object:
+        raise ValueError("cannot do it")
+
+    if kind == "import":
+        monkeypatch.setattr(background_jobs, "import_casting_model", failing_step)
+    else:
+        monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_step)
+    finished: list[tuple[str, bool]] = []
+    window.job_finished.connect(lambda job, ok: finished.append((job, ok)))
+    analyses: list[bool] = []
+    window.analysis_finished.connect(analyses.append)
+    during: list[tuple[bool, bool, list[tuple[str, bool]], list[bool]]] = []
+
+    def modal_warning(_parent: object, _title: str, _text: str) -> None:
+        # As a real modal dialog does: run a nested event loop while it is open, here until
+        # the job's thread has ended and its "finished" signal had time to arrive.
+        worker = window._worker
+        assert worker is not None
+        loop = QEventLoop()
+        spins: list[int] = []
+
+        def tick() -> None:
+            if worker.isFinished():
+                spins.append(1)
+                if len(spins) > _MIN_TICKS * 10:
+                    loop.quit()
+
+        timer = QTimer()
+        timer.setInterval(_TIMER_INTERVAL_MS)
+        timer.timeout.connect(tick)
+        timer.start()
+        loop.exec()
+        timer.stop()
+        enabled = window.open_model_action.isEnabled()
+        during.append((window.is_busy, enabled, list(finished), list(analyses)))
+
+    monkeypatch.setattr(QMessageBox, "warning", modal_warning)
+
+    if kind == "import":
+        assert _start_import(window, tmp_path)
+    else:
+        assert window.start_analysis()
+    assert _wait_until(lambda: not window.is_busy)
+
+    # While the dialog was open the job counted as running; it ended when the dialog closed.
+    assert during == [(True, False, [], [])]
+    job = "import" if kind == "import" else "analysis"
+    assert finished == [(job, False)]
+    assert analyses == ([False] if kind == "analysis" else [])
+    assert window.open_model_action.isEnabled()
