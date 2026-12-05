@@ -333,6 +333,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
     </message>
     <message>
+        <source>The parting plane was removed: place it again for the new mold top.</source>
+        <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -457,6 +461,49 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     </message>
 </context>
 <context>
+    <name>PartingPlanePanel</name>
+    <message>
+        <source>Parting plane</source>
+        <translation>Płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Flat parting plane</source>
+        <translation>Płaska płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>A flat parting plane perpendicular to the mold-top direction</source>
+        <translation>Płaska płaszczyzna podziału prostopadła do kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Height along the mold top:</source>
+        <translation>&amp;Wysokość w kierunku góry formy:</translation>
+    </message>
+    <message>
+        <source> mm</source>
+        <translation> mm</translation>
+    </message>
+    <message>
+        <source>Distance from the model origin to the plane, along the mold-top direction</source>
+        <translation>Odległość płaszczyzny od początku układu współrzędnych modelu, w kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Mid-height</source>
+        <translation>W &amp;połowie wysokości</translation>
+    </message>
+    <message>
+        <source>Move the plane halfway between the lowest and highest point of the model</source>
+        <translation>Przesuń płaszczyznę w połowę odległości między najniższym a najwyższym punktem modelu</translation>
+    </message>
+    <message>
+        <source>Choose the mold top first (Orientation menu).</source>
+        <translation>Najpierw wybierz górę formy (menu Orientacja).</translation>
+    </message>
+    <message>
+        <source>Undercuts are not checked yet.</source>
+        <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectPanel</name>
     <message>
         <source>Project</source>
@@ -509,6 +556,14 @@ wall [mm]</source>
     <message>
         <source>Mold top: {direction}</source>
         <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>Parting plane: not set</source>
+        <translation>Płaszczyzna podziału: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Parting plane: {offset} mm along the mold top</source>
+        <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>

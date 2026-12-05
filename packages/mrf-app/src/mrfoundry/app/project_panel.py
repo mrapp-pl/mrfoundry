@@ -200,6 +200,15 @@ class ProjectPanel(QDockWidget):
                 lines.append(
                     self.tr("Mold top: {direction}").format(direction=mold_top_label(orientation))
                 )
+            plane = model.parting_plane
+            if plane is None:
+                lines.append(self.tr("Parting plane: not set"))
+            else:
+                lines.append(
+                    self.tr("Parting plane: {offset} mm along the mold top").format(
+                        offset=format_mm(plane.offset_m)
+                    )
+                )
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)
