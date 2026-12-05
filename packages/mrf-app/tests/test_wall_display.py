@@ -1,0 +1,196 @@
+"""How the thinnest wall is shown: estimate with uncertainty, given, not determined.
+
+The ``mrf`` command and the desktop app format the figures with the same functions
+(:mod:`mrfoundry.app.wall_text`), so they show the same digits.
+"""
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pytest
+
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.wall_text import format_with_uncertainty_mm, wall_not_determined
+from mrfoundry.mesh import VoxelGrid
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+_NOT_DETERMINED = "Thinnest wall: not determined (part of the solid is not resolved)"
+_ESTIMATE = "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
+_VOXELS_ACROSS = "Voxels across the thinnest wall"
+
+
+@pytest.mark.parametrize(
+    ("value_m", "uncertainty_m", "expected"),
+    [
+        # The wave-5 cases: 60 mm cylinder on the finer grid, the 40 mm one, and the
+        # 32.19 mm the coarse grid gave (two voxels of 6.875 mm).
+        (0.0383326, 0.00579, ("38", "6")),
+        (0.0384655, 0.0032, ("38.5", "3.2")),
+        (0.0321895, 0.01375, ("32", "14")),
+        # Two significant digits from 100 to 354, one from 355, 950 rounds up to 1000.
+        (0.0058, 0.0023, ("5.8", "2.3")),
+        (0.0058, 0.000355, ("5.8", "0.4")),
+        (0.0058, 0.00098, ("5.8", "1.0")),
+        (0.2, 0.0961, ("200", "100")),
+        (0.1, 0.0333, ("100", "33")),
+        # Halves round up, not to even.
+        (0.0425, 0.004, ("43", "4")),
+    ],
+)
+def test_an_estimate_is_rounded_to_its_uncertainty(
+    value_m: float, uncertainty_m: float, expected: tuple[str, str]
+) -> None:
+    assert format_with_uncertainty_mm(value_m, uncertainty_m) == expected
+
+
+@pytest.mark.parametrize("uncertainty_m", [0.0, -0.001, float("nan"), float("inf")])
+def test_an_invalid_uncertainty_is_rejected(uncertainty_m: float) -> None:
+    with pytest.raises(ValueError, match="uncertainty"):
+        format_with_uncertainty_mm(0.04, uncertainty_m)
+
+
+def _warning(quantity: str) -> AnalysisWarning:
+    return AnalysisWarning(code="out_of_range", message="x", quantity=quantity, value=-0.5)
+
+
+def test_only_an_estimate_on_an_unresolved_grid_is_not_determined() -> None:
+    lost = [_warning(VOLUME_DEVIATION_QUANTITY)]
+    assert wall_not_determined(None, "estimated", lost)
+    # Stored before the generator left such estimates out: the value is not shown either.
+    assert wall_not_determined(0.09, "estimated", [_warning(UNRESOLVED_SURFACE_QUANTITY)])
+    assert not wall_not_determined(0.006, "given", lost)
+    assert not wall_not_determined(0.09, "estimated", [_warning("spacing_m")])
+    assert not wall_not_determined(None, None, lost)
+
+
+def _record(**overrides: Any) -> AnalysisRecord:
+    values: dict[str, Any] = {
+        "name": "mrfoundry.analysis.distance_field",
+        "version": "3",
+        "created_at": datetime(2026, 11, 2, 9, 0, tzinfo=UTC),
+        "input_model": AnalysisInputRef(
+            path="input/housing.stl", sha256="0" * 64, source_unit="mm", scale_to_m=1e-3
+        ),
+        "grid": {"shape": [3, 3, 3]},
+        "spacing_m": (0.0029, 0.0029, 0.0029),
+        "max_distance_m": 0.02,
+        "thinnest_wall_m": 0.0383326,
+        "thinnest_wall_source": "estimated",
+        "voxels_across_thinnest_wall": 13.2,
+        "min_voxels_across_wall": 4.0,
+    }
+    values.update(overrides)
+    return AnalysisRecord(**values)
+
+
+def _shown(record: AnalysisRecord) -> ShownAnalysis:
+    mask = np.zeros((3, 3, 3), dtype=bool)
+    mask[1, 1, 1] = True
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=record.spacing_m)
+    return ShownAnalysis.from_record(record, distance_field_m(grid))
+
+
+@pytest.fixture
+def qapp() -> "QApplication":
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture
+def polish(qapp: "QApplication") -> Iterator[None]:
+    """Install the Polish translation for the duration of a test."""
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    qapp.installTranslator(translator)
+    yield
+    qapp.removeTranslator(translator)
+
+
+def _translated(context: str, source: str) -> str:
+    from PySide6.QtCore import QCoreApplication
+
+    text = QCoreApplication.translate(context, source)
+    assert text != source, f"no Polish translation for {source!r}"
+    return text
+
+
+@pytest.mark.gui
+def test_the_field_panel_shows_an_estimate_with_its_uncertainty(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    panel.set_result(_shown(_record(thinnest_wall_uncertainty_m=0.00579)))
+    info = panel.info_text()
+    assert _ESTIMATE.format(thickness="38", uncertainty="6") in info
+    assert f"{_VOXELS_ACROSS}: 13.2" in info
+
+
+@pytest.mark.gui
+def test_older_and_given_walls_are_shown_without_an_uncertainty(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    panel, table = FieldPanel(), ProjectPanel()
+    older = _record()  # stored before the uncertainty was recorded
+    panel.set_result(_shown(older))
+    assert "Thinnest wall (estimate): 38.33 mm\n" in panel.info_text()
+    assert table.wall_cell_text(older) == "38.33"
+    given = _record(thinnest_wall_m=0.04, thinnest_wall_source="given")
+    panel.set_result(_shown(given))
+    assert "Thinnest wall (given): 40 mm\n" in panel.info_text()
+    assert table.wall_cell_text(given) == "40"
+    assert table.wall_cell_text(_record(thinnest_wall_uncertainty_m=0.00579)) == "38 ± 6"
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("stored_value", [None, 0.09], ids=["current", "older"])
+def test_a_wall_on_an_unresolved_grid_is_not_determined(
+    qapp: "QApplication", stored_value: float | None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    record = _record(
+        spacing_m=(0.015, 0.015, 0.015),
+        thinnest_wall_m=stored_value,
+        voxels_across_thinnest_wall=None if stored_value is None else 6.0,
+        warnings=[_warning(VOLUME_DEVIATION_QUANTITY), _warning(UNRESOLVED_SURFACE_QUANTITY)],
+    )
+    panel, table = FieldPanel(), ProjectPanel()
+    panel.set_result(_shown(record))
+    info = panel.info_text()
+    assert _NOT_DETERMINED in info
+    assert _VOXELS_ACROSS not in info
+    assert "90" not in info
+    # The warnings are kept.
+    assert panel.warnings_text().count("Part of the solid is not resolved") == 2
+    assert table.wall_cell_text(record) == "not determined"
+
+
+@pytest.mark.gui
+def test_the_new_wall_texts_are_translated(qapp: "QApplication", polish: None) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    panel, table = FieldPanel(), ProjectPanel()
+    panel.set_result(_shown(_record(thinnest_wall_uncertainty_m=0.00579)))
+    estimate = _translated("FieldPanel", _ESTIMATE)
+    assert estimate.format(thickness="38", uncertainty="6") in panel.info_text()
+    lost = _record(thinnest_wall_m=None, warnings=[_warning(VOLUME_DEVIATION_QUANTITY)])
+    panel.set_result(_shown(lost))
+    assert _translated("FieldPanel", _NOT_DETERMINED) in panel.info_text()
+    assert table.wall_cell_text(lost) == _translated("ProjectPanel", "not determined")
