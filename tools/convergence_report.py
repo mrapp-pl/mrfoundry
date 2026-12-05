@@ -33,9 +33,12 @@ Inputs:
   bounding-box alignment.
 
 ``--check`` exits with status 1 when an error against a given reference did not decrease
-from h to h/2. Lengths are shown in millimeters and volumes in cubic centimeters; the
-conversion happens only here, on output (rule 1). ``--out`` writes the full provenance of
-every study (grid parameters, warnings, timings) as JSON in SI units.
+from h to h/2. An error within the rounding error of its grid counts as zero, so a result
+that is exact on both grids (for example an even number of voxels across a flat wall, where
+only the float32 rounding of the distance transform remains) passes. Lengths are shown in
+millimeters and volumes in cubic centimeters; the conversion happens only here, on output
+(rule 1). ``--out`` writes the full provenance of every study (grid parameters, warnings,
+timings) as JSON in SI units.
 """
 
 from __future__ import annotations
