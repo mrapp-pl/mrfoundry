@@ -5,6 +5,7 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
+    mrf report <project.mrcast> -o <report.html> [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -15,24 +16,30 @@ does not import Qt, so it runs without a display.
 analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
 desktop app calls the same function when a project is open. The thinnest wall it prints is
 the one value decided by the grid generator (``--thinnest-wall-mm`` as given, or the
-estimate refined until it settles, with its stated uncertainty, or "not determined" when
-the grid does not resolve the whole solid); the desktop app shows the same value from the
-same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
-exit code.
+estimate refined until it settles, with its stated uncertainty when it has at least four
+voxels across it, or "not determined" when the grid does not resolve the whole solid); the
+desktop app shows the same value from the same stored record, formatted by
+:mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+
+An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
+stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
 
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
 unit a foundry engineer reads them in; the project stores them in meters. The
 solidification modulus of the whole casting (ADR 0005) is printed in millimeters with its
 volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared with the
-desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
+desktop app) and the deviation of its voxel volume from the model volume in percent, which
+the modulus carries (rule 11 warns beyond the modulus tolerance), followed by the
+shape-factor values ``r/k`` as a comparison only.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 import os
 import sys
@@ -40,8 +47,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -60,6 +68,7 @@ from mrfoundry.project import (
     ProjectFileError,
     load_project,
 )
+from mrfoundry.report import render_project_file
 from mrfoundry.workflow import (
     ImportResult,
     create_project_from_import,
@@ -78,6 +87,8 @@ _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
 )
 """Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
 
+_log = logging.getLogger(__name__)
+
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
@@ -92,19 +103,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
     parser = _parser()
     args = parser.parse_args(argv)
+    configure_cli_logging(verbose=args.verbose)
     try:
         if args.command == "import":
             return _import(args, sys.stdout, sys.stderr)
         if args.command == "analyze":
             return _analyze(args, sys.stdout, sys.stderr)
+        if args.command == "report":
+            return _report(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:
+        _log.exception("unexpected error in 'mrf %s'", args.command)
+        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mrf", description="mrFOUNDRY Cast Design")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="show the traceback of an unexpected error on stderr (give it before the command)",
+    )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     importer = commands.add_parser(
@@ -163,6 +186,18 @@ def _parser() -> argparse.ArgumentParser:
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
+
+    report = commands.add_parser(
+        "report",
+        help="write a self-contained HTML report of a .mrcast project",
+        description=(
+            "Write an HTML report of the project and its stored analyses. The report only "
+            "shows values stored in the project; nothing is recomputed."
+        ),
+    )
+    report.add_argument("project", help="the .mrcast project file")
+    report.add_argument("-o", "--output", required=True, help="the HTML file to create")
+    report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
     return parser
 
 
@@ -261,6 +296,9 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         )
     print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    deviation = _deviation_text(record)
+    if deviation is not None:
+        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
     comparison = ", ".join(
         f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
     )
@@ -283,8 +321,21 @@ def _modulus_text(record: AnalysisRecord) -> str:
     return f"{texts.modulus_mm} mm {parts}"
 
 
+def _deviation_text(record: AnalysisRecord) -> str | None:
+    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``."""
+    if record.modulus is None:
+        return None
+    deviation = modulus_texts(record.modulus).volume_deviation_percent
+    if deviation is None:
+        return None
+    return (
+        f"{deviation} % from the model volume (the modulus carries this error; "
+        f"tolerance {DEVIATION_LIMIT_PERCENT} %)"
+    )
+
+
 def _wall_text(record: AnalysisRecord) -> str:
-    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` for a given or older record."""
+    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` without a stated uncertainty."""
     assert record.thinnest_wall_m is not None
     uncertainty = record.thinnest_wall_uncertainty_m
     if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:
@@ -340,6 +391,21 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
         _print_analysis(record, out, "  ")
+    return EXIT_OK
+
+
+def _report(args: argparse.Namespace, out: TextIO) -> int:
+    project, output = Path(args.project), Path(args.output)
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    if output.resolve() == project.resolve() or (
+        output.exists() and os.path.samefile(output, project)
+    ):
+        raise ValueError(f"the report file must differ from the project file: {output}")
+    if output.exists() and not args.force:
+        raise FileExistsError(f"report file already exists: {output} (use --force)")
+    output.write_text(render_project_file(project), encoding="utf-8")
+    print(f"wrote {output}", file=out)
     return EXIT_OK
 
 
