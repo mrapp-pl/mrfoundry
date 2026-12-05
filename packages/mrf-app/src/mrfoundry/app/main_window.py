@@ -53,6 +53,7 @@ from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
     LanguageSwitcher,
+    language_decimal_point,
     save_language,
 )
 from mrfoundry.app.logging_setup import current_log_file
@@ -106,6 +107,9 @@ _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
 _FIELD_COLORMAP: Final = "viridis"
 _LEGEND_LABEL_COUNT = 5
+# TODO(F3.5): VTK formats the tick labels with this printf format, always with a dot; a
+# Polish UI would need the labels drawn another way (vtkScalarBarActor annotations clip
+# below the bar and move the title in the current layout).
 _LEGEND_LABEL_FORMAT = "%.1f"
 # Horizontal legend along the bottom of the 3D view, in fractions of the view size.
 _LEGEND_POSITION = (0.25, 0.04)
@@ -186,6 +190,9 @@ class MainWindow(QMainWindow):
         self.field_panel.hide()
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
+        # The panels show numbers with the decimal separator of the current UI language.
+        for panel in (self.project_panel, self.model_panel, self.field_panel):
+            panel.decimal_point = self.decimal_point
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
@@ -280,6 +287,10 @@ class MainWindow(QMainWindow):
         self.field_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
 
+    def decimal_point(self) -> str:
+        """Return the decimal separator of the current UI language (``","`` for Polish)."""
+        return language_decimal_point(self._switcher.language)
+
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
@@ -352,7 +363,8 @@ class MainWindow(QMainWindow):
         if self._analysis_failed:
             parts.append(self.tr("The analysis failed."))
         if shown is not None:
-            spacing, count = format_spacing_mm(shown.spacing_m), len(shown.warnings)
+            spacing = format_spacing_mm(shown.spacing_m, decimal_point=self.decimal_point())
+            count = len(shown.warnings)
             created_at = shown.created_at
             if self._shown_is_stored and created_at is not None:
                 parts.append(
