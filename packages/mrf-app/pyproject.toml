@@ -16,6 +16,7 @@ dependencies = [
     "mrf-analysis",
     "mrf-cad",
     "mrf-workflow",
+    "mrf-report",
 ]
 
 [project.scripts]

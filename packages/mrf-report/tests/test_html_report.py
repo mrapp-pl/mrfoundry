@@ -1,0 +1,177 @@
+"""Tests of the HTML report. Projects are built from stored records; nothing is analyzed."""
+
+import hashlib
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
+    CastingModelRef,
+    Project,
+    Provenance,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
+from mrfoundry.report import render_html, render_project_file
+
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+MODEL_BYTES = b"solid fake\nendsolid fake\n"
+RESULTS_BYTES = b"fake distance field"
+MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
+RESULTS_PATH = "results/distance_field_001.npz"
+
+
+def _record(
+    *,
+    spacing_m: float = 0.004,
+    wall_m: float | None = 0.04,
+    warnings: tuple[AnalysisWarning, ...] = (),
+    results_file: str | None = None,
+) -> AnalysisRecord:
+    return AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="2",
+        created_at=NOW,
+        input_model=AnalysisInputRef(
+            path="input/part.stl", sha256=MODEL_SHA, source_unit="mm", scale_to_m=0.001
+        ),
+        grid={"shape": [30, 20, 10]},
+        spacing_m=(spacing_m, spacing_m, spacing_m),
+        max_distance_m=0.02,
+        thinnest_wall_m=wall_m,
+        thinnest_wall_source="estimated" if wall_m is not None else None,
+        voxels_across_thinnest_wall=10.0 if wall_m is not None else None,
+        min_voxels_across_wall=4.0,
+        timings_s={"distance_field": 0.5},
+        warnings=list(warnings),
+        results_file=results_file,
+    )
+
+
+def _save(
+    tmp_path: Path, analyses: list[AnalysisRecord], *, name: str = "Bracket"
+) -> tuple[Path, str]:
+    project = Project(
+        name=name,
+        casting_model=CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001),
+        created_at=NOW,
+        modified_at=NOW,
+        analyses=analyses,
+    )
+    files = {"input/part.stl": MODEL_BYTES}
+    if any(a.results_file for a in analyses):
+        files[RESULTS_PATH] = RESULTS_BYTES
+    provenance = Provenance(
+        tool_versions={"numpy": "9.9.9"},
+        steps=[ProvenanceStep(name="import", timestamp=NOW, parameters={"unit": "mm"})],
+    )
+    path = tmp_path / "p.mrcast"
+    save_project(project, path, files, provenance=provenance)
+    return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_project_without_analyses(tmp_path: Path) -> None:
+    path, project_sha = _save(tmp_path, [])
+    report = render_project_file(path)
+    assert report.startswith("<!DOCTYPE html>")
+    assert "<h1>Bracket</h1>" in report
+    assert "No analysis is stored" in report
+    assert "Analysis 1" not in report
+    assert "input/part.stl" in report
+    assert "numpy" in report
+    assert "9.9.9" in report
+    assert "mm per original unit" not in report  # the scale is in meters per unit
+    assert "m per original unit" in report
+    assert project_sha in report
+
+
+def test_one_analysis_shows_millimeters_and_si(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_project_file(path)
+    assert "Analysis 1: mrfoundry.analysis.distance_field" in report
+    assert "Analysis 2" not in report
+    assert "4 mm</span> x" in report  # spacing 0.004 m
+    assert 'data-si="0.004 m"' in report
+    assert 'data-si="0.04 m"' in report  # thinnest wall
+    assert "30 x 20 x 10 voxels" in report
+    assert "No warnings." in report
+    assert hashlib.sha256(RESULTS_BYTES).hexdigest() in report
+    assert MODEL_SHA in report
+
+
+def test_two_analyses_get_two_sections(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record(), _record(spacing_m=0.002, wall_m=None)])
+    report = render_project_file(path)
+    assert report.count("<h2 id=") == 2
+    assert 'id="analysis-1"' in report
+    assert 'id="analysis-2"' in report
+    assert 'data-si="0.002 m"' in report
+    assert "not found" in report  # no thinnest wall in the second record
+
+
+def test_warnings_are_shown_prominently(tmp_path: Path) -> None:
+    warning = AnalysisWarning(
+        code="resolution",
+        message="only 2.5 voxels across the wall",
+        quantity="voxels_across_wall",
+        value=2.5,
+        valid_min=4.0,
+        unit="1",
+    )
+    path, _ = _save(tmp_path, [_record(warnings=(warning,))])
+    report = render_project_file(path)
+    assert 'class="warnings"' in report
+    assert "Warnings (1)" in report
+    assert "only 2.5 voxels across the wall" in report
+    assert "valid range [4, +inf]" in report
+    assert "No warnings." not in report
+    assert "Warnings in all analyses</th><td>1</td>" in report
+
+
+def test_project_hash_matches_sha256_of_the_file(tmp_path: Path) -> None:
+    path, project_sha = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    assert project_sha == hashlib.sha256(path.read_bytes()).hexdigest()
+    report = render_project_file(path)
+    assert re.search(rf"\.mrcast\) SHA-256</th><td><code>{project_sha}</code>", report)
+    # render_html takes the hash as given.
+    html = render_html(load_project(path), project_sha256="0" * 64)
+    assert "0" * 64 in html
+    assert project_sha not in html
+
+
+def test_report_is_self_contained(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record()])
+    report = render_project_file(path)
+    assert "<script" not in report
+    assert "http://" not in report
+    assert "https://" not in report
+    assert "<link" not in report
+
+
+def test_report_is_deterministic(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record()])
+    assert render_project_file(path) == render_project_file(path)
+
+
+@pytest.mark.parametrize(
+    "name", ['<script>alert("x")</script>', '"><img src=x onerror=alert(1)>', "a & b <i>"]
+)
+def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
+    warning = AnalysisWarning(code="<b>c</b>", message="<script>boom()</script>")
+    path, _ = _save(tmp_path, [_record(warnings=(warning,))], name=name)
+    report = render_project_file(path)
+    assert "<script" not in report
+    assert "<img" not in report
+    assert "<b>" not in report
+    assert "<i>" not in report
+    assert "&lt;script&gt;boom()&lt;/script&gt;" in report
+    assert name not in report
+    import html as html_module
+
+    assert html_module.escape(name) in report

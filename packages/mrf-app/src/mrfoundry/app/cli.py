@@ -5,6 +5,7 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
+    mrf report <project.mrcast> -o <report.html> [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -20,8 +21,10 @@ the grid does not resolve the whole solid); the desktop app shows the same value
 same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
 exit code.
 
-Exit codes: 0 success (warnings allowed), 1 error (an unexpected one is logged with its traceback),
-2 invalid command line.
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+
+An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
+stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
 
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
@@ -42,6 +45,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
 from mrfoundry.app.wall_text import (
@@ -56,6 +60,7 @@ from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
+from mrfoundry.report import render_project_file
 from mrfoundry.workflow import (
     ImportResult,
     create_project_from_import,
@@ -90,11 +95,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
     parser = _parser()
     args = parser.parse_args(argv)
+    configure_cli_logging(verbose=args.verbose)
     try:
         if args.command == "import":
             return _import(args, sys.stdout, sys.stderr)
         if args.command == "analyze":
             return _analyze(args, sys.stdout, sys.stderr)
+        if args.command == "report":
+            return _report(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -107,6 +115,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mrf", description="mrFOUNDRY Cast Design")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="show the traceback of an unexpected error on stderr (give it before the command)",
+    )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     importer = commands.add_parser(
@@ -165,6 +178,18 @@ def _parser() -> argparse.ArgumentParser:
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
+
+    report = commands.add_parser(
+        "report",
+        help="write a self-contained HTML report of a .mrcast project",
+        description=(
+            "Write an HTML report of the project and its stored analyses. The report only "
+            "shows values stored in the project; nothing is recomputed."
+        ),
+    )
+    report.add_argument("project", help="the .mrcast project file")
+    report.add_argument("-o", "--output", required=True, help="the HTML file to create")
+    report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
     return parser
 
 
@@ -340,6 +365,21 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
         _print_analysis(record, out, "  ")
+    return EXIT_OK
+
+
+def _report(args: argparse.Namespace, out: TextIO) -> int:
+    project, output = Path(args.project), Path(args.output)
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    if output.resolve() == project.resolve() or (
+        output.exists() and os.path.samefile(output, project)
+    ):
+        raise ValueError(f"the report file must differ from the project file: {output}")
+    if output.exists() and not args.force:
+        raise FileExistsError(f"report file already exists: {output} (use --force)")
+    output.write_text(render_project_file(project), encoding="utf-8")
+    print(f"wrote {output}", file=out)
     return EXIT_OK
 
 

@@ -50,6 +50,14 @@ pass a different ``max_uncompressed_bytes``.
 _READ_CHUNK_BYTES = 1024**2
 _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 """Entry timestamp written to every entry so that saving is reproducible."""
+_ZIP_CREATE_SYSTEM_UNIX = 3
+"""ZIP "version made by" host system written to every entry.
+
+The stdlib picks it from ``sys.platform`` (0 on Windows, 3 elsewhere), which would make
+the saved bytes differ between operating systems. It is fixed to 3 (Unix) because
+``external_attr`` stores a Unix mode in its high 16 bits, and readers only interpret
+those bits as a mode when the creator system is Unix.
+"""
 
 
 @dataclass(frozen=True)
@@ -121,6 +129,7 @@ def save_project(
         with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
             for name, content in entries.items():
                 info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
+                info.create_system = _ZIP_CREATE_SYSTEM_UNIX
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 archive.writestr(info, content)
