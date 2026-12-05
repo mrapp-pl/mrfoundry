@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -542,15 +542,53 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
     assert window.statusBar().currentMessage().startswith("Stored analysis of ")
 
 
+_SIDE_PANEL_FONTS = {
+    "platform": (1.0, 100.0),
+    "large": (1.6, 100.0),
+    "wide": (1.0, 150.0),
+}
+"""Window fonts for the side-panel layout test: name -> (factor on the platform's point size,
+letter spacing in percent). Test inputs, not physical constants.
+
+The layout must hold whatever font the platform gives, so the test does not rely on the
+platform's font alone. "large" makes the field panel's lines need more height than the
+default dock split gives the panel, so the test sees whether the panel is fitted to them.
+"wide" makes a one-line text wider than Qt's preferred width for wrapped labels, so the
+label's size hint asks for two lines where its real width needs one (QLabel height 14 vs
+sizeHint 28, as under offscreen Qt on Windows 11).
+"""
+_MAX_LAYOUT_PASSES = 20
+"""How many event-loop passes the layout may take to settle (a test limit)."""
+
+
+def _settle_layout(qapp: "QApplication", widgets: "list[QWidget]") -> None:
+    """Process events and activate the layouts of ``widgets`` until no geometry changes."""
+    previous = None
+    for _ in range(_MAX_LAYOUT_PASSES):
+        qapp.processEvents()
+        for widget in widgets:
+            layout = widget.layout()
+            if layout is not None:
+                layout.activate()
+        current = [widget.geometry() for widget in widgets]
+        if current == previous:
+            return
+        previous = current
+    raise AssertionError(f"the layout did not settle in {_MAX_LAYOUT_PASSES} passes")
+
+
+@pytest.mark.parametrize("font_name", list(_SIDE_PANEL_FONTS))
 def test_polish_side_panels_show_every_line_and_whole_headers(
     qapp: "QApplication",
     step_file: Path,
     tmp_path: Path,
     wait_until: WaitUntil,
     ui_translation: Translate,
+    font_name: str,
 ) -> None:
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QWidget
+    from PySide6.QtGui import QFont
+    from PySide6.QtWidgets import QLabel, QWidget
 
     from mrfoundry.app.main import create_main_window
 
@@ -559,6 +597,15 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
     # are laid out the same way.
     window = create_main_window(qapp, settings, language="pl", view_3d=False)
     try:
+        # The font is set on the window, not on the application, so other tests keep theirs.
+        size_factor, letter_spacing_percent = _SIDE_PANEL_FONTS[font_name]
+        font = QFont(window.font())
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * size_factor)
+        else:
+            font.setPixelSize(round(font.pixelSize() * size_factor))
+        font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, letter_spacing_percent)
+        window.setFont(font)
         window.show()
         # The default size, 1280x800 px, where the screen is large enough (the Windows CI
         # runners have a smaller one, and the window is then fitted to it).
@@ -567,23 +614,52 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
             assert (window.width(), window.height()) == (1280, 800)
         _new_project(window, step_file, tmp_path)
         _analyze(window, wait_until)
-        for _ in range(5):
-            qapp.processEvents()
 
         stored = ui_translation("pl", "FieldPanel", "Stored in the project.")
         panel = window.field_panel
         assert panel.info_label.text().endswith(stored)
-        body = panel.scroll_area.widget()
+        area = panel.scroll_area
+        body = area.widget()
         assert isinstance(body, QWidget)
-        viewport_height = panel.scroll_area.viewport().height()
-        scroll_range = panel.scroll_area.verticalScrollBar().maximum()
-        for label in (panel.info_label, panel.warnings_label):
-            # Every wrapped line fits in the label, and the label is in view or in reach.
-            assert label.height() >= label.heightForWidth(label.width())
-            assert label.height() >= label.sizeHint().height()
+        labels = [label for label in body.findChildren(QLabel) if label.isVisibleTo(body)]
+        assert panel.info_label in labels
+        assert panel.warnings_label in labels
+        _settle_layout(qapp, [window, panel, area, body, *labels])
+
+        viewport_height = area.viewport().height()
+        scroll_range = area.verticalScrollBar().maximum()
+        for label in labels:
+            # Every line fits in the label at the width the layout gave it. (Its size hint
+            # is no measure: Qt computes the hint of wrapped text at a width of its own.)
+            if label.hasHeightForWidth():
+                needed = label.heightForWidth(label.width())
+            else:
+                needed = label.sizeHint().height()
+            assert label.height() >= needed, label.text()
+            # The label is in view or the scroll bar reaches its last line.
             bottom = label.mapTo(body, label.rect().bottomLeft()).y()
-            assert bottom <= body.height()
-            assert bottom <= viewport_height + scroll_range
+            assert bottom <= body.height(), label.text()
+            assert bottom <= viewport_height + scroll_range, label.text()
+
+        # Where the window has room, the panel is fitted to its lines, so all of them are in
+        # view without scrolling. The room is the panel's height plus what the model panel,
+        # in the same dock area, can give up down to its minimum height.
+        body_width = max(area.contentsRect().width(), body.minimumSizeHint().width())
+        if body.hasHeightForWidth():
+            body_needed = body.heightForWidth(body_width)
+        else:
+            body_needed = body.sizeHint().height()
+        model = window.model_panel
+        shares_area = window.dockWidgetArea(model) == window.dockWidgetArea(panel)
+        shares_area = shares_area and not model.isHidden()
+        model_minimum = max(model.minimumHeight(), model.minimumSizeHint().height())
+        room = panel.height() + (model.height() - model_minimum if shares_area else 0)
+        if panel.height() - viewport_height + body_needed <= room:
+            assert scroll_range == 0
+            assert viewport_height >= body_needed
+        elif shares_area:
+            # Otherwise the panel has all the room there is: the model panel is at its minimum.
+            assert model.height() == model_minimum
 
         tree = window.project_panel.analyses_list
         header = tree.header()
