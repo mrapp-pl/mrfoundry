@@ -279,8 +279,7 @@ def test_failed_analysis_shows_a_warning(
     assert shown == [
         (
             "Analysis failed",
-            "The distance field could not be computed:\n"
-            "voxelization needs a non-empty watertight surface mesh",
+            "The distance field could not be computed:\nThe data is not valid for this operation.",
         )
     ]
     assert window.slice_actor is None

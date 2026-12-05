@@ -101,8 +101,8 @@ class AnalysisWorker(QThread):
     """The analysis entered a new stage (a ``mrfoundry.workflow`` ``STAGE_*`` key)."""
     succeeded = Signal(object)
     """The analysis finished; the argument is the job's result."""
-    failed = Signal(str)
-    """The analysis failed; the argument is the (English) technical reason."""
+    failed = Signal(object)
+    """The analysis failed; the argument is the exception (its message is English)."""
 
     def __init__(self, job: AnalysisJob) -> None:
         super().__init__()
@@ -120,6 +120,6 @@ class AnalysisWorker(QThread):
             ModelImportError,
             ProjectFileError,
         ) as error:
-            self.failed.emit(str(error) or type(error).__name__)
+            self.failed.emit(error)
             return
         self.succeeded.emit(result)
