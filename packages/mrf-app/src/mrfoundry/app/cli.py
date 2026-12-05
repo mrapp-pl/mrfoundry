@@ -31,7 +31,9 @@ Voxel spacing, wall thickness and distances of an analysis are printed in millim
 unit a foundry engineer reads them in; the project stores them in meters. The
 solidification modulus of the whole casting (ADR 0005) is printed in millimeters with its
 volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared with the
-desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
+desktop app) and the deviation of its voxel volume from the model volume in percent, which
+the modulus carries (rule 11 warns beyond the modulus tolerance), followed by the
+shape-factor values ``r/k`` as a comparison only.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ from typing import Final, TextIO
 
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -288,6 +290,9 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         )
     print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    deviation = _deviation_text(record)
+    if deviation is not None:
+        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
     comparison = ", ".join(
         f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
     )
@@ -308,6 +313,19 @@ def _modulus_text(record: AnalysisRecord) -> str:
     if texts.modulus_mm is None:
         return f"undefined {parts}"
     return f"{texts.modulus_mm} mm {parts}"
+
+
+def _deviation_text(record: AnalysisRecord) -> str | None:
+    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``."""
+    if record.modulus is None:
+        return None
+    deviation = modulus_texts(record.modulus).volume_deviation_percent
+    if deviation is None:
+        return None
+    return (
+        f"{deviation} % from the model volume (the modulus carries this error; "
+        f"tolerance {DEVIATION_LIMIT_PERCENT} %)"
+    )
 
 
 def _wall_text(record: AnalysisRecord) -> str:
