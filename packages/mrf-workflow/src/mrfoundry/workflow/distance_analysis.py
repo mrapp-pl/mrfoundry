@@ -274,7 +274,7 @@ def run_distance_analysis(
         report_stage(STAGE_RESULTS_FILE)
     if store_field:
         start = time.perf_counter()
-        results_file = _next_results_file(files)
+        results_file = next_results_file(files)
         files[results_file] = _distance_field_npz(analysis)
         timings[STAGE_RESULTS_FILE] = time.perf_counter() - start
 
@@ -377,7 +377,8 @@ def _check_positive(name: str, value: float | None) -> None:
         raise ValueError(f"{name} must be positive and finite, got {value!r}")
 
 
-def _next_results_file(files: dict[str, bytes]) -> str:
+def next_results_file(files: Mapping[str, bytes]) -> str:
+    """Return the first free archive path ``results/distance_field_NNN.npz`` in ``files``."""
     index = 1
     while (name := f"{RESULTS_DIR}{_RESULTS_FILE_STEM}_{index:03d}.npz") in files:
         index += 1

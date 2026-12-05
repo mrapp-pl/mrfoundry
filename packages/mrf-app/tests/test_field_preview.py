@@ -276,6 +276,7 @@ def test_failed_analysis_shows_a_warning(
     assert window.start_analysis()
     assert wait_until(lambda: bool(finished))
     assert finished == [False]
+    assert window.statusBar().currentMessage().startswith("The analysis failed.")
     assert shown == [
         (
             "Analysis failed",
@@ -310,7 +311,7 @@ def test_analysis_without_3d_view_shows_numbers_only(
 ) -> None:
     from PySide6.QtCore import QSettings
 
-    from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.app.field_panel import format_spacing_mm
     from mrfoundry.app.main import create_main_window
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -335,7 +336,7 @@ def test_analysis_without_3d_view_shows_numbers_only(
         ready_source = "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
         no_view_source = "The 3D view is not available, so no slice is shown."
         values = {
-            "spacing": format_mm(result.max_spacing_m),
+            "spacing": format_spacing_mm(result.spacing_m),
             "count": len(result.warnings),
         }
         expected = [ready_source.format(**values), no_view_source, _NOT_SAVED]

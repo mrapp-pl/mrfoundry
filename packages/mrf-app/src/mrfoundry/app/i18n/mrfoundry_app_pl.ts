@@ -241,6 +241,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza...</translation>
     </message>
     <message>
+        <source>The analysis failed.</source>
+        <translation>Analiza nie powiodła się.</translation>
+    </message>
+    <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
         <translation>Zapisana analiza z {date}. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
@@ -465,6 +469,10 @@ wall [mm]</source>
     <message>
         <source>Select an analysis to show its stored distance field</source>
         <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+    </message>
+    <message>
+        <source>Voxel spacing: {spacing} mm</source>
+        <translation>Rozmiar woksela: {spacing} mm</translation>
     </message>
     <message>
         <source>No project is open.</source>

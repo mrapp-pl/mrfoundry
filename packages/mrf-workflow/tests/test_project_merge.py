@@ -1,0 +1,108 @@
+"""Merging the analyses held in memory into the project file on disk keeps every analysis."""
+
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from mrfoundry.geometry import t0
+from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.project import load_project, save_project
+from mrfoundry.workflow import (
+    ANALYSIS_STEP_NAME,
+    ProjectMismatchError,
+    create_project_from_import,
+    import_casting_model,
+    load_distance_field,
+    merge_stored_analyses,
+    run_distance_analysis,
+)
+
+STL_ONLY = ReaderRegistry([StlReader()])
+NOW = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
+LATER = NOW + timedelta(hours=1)
+MM_PER_M = 1000.0
+COARSE_SPACING_M = 0.004
+FINER_SPACING_M = 0.003
+
+
+def _project(tmp_path: Path, name: str, solid: t0.T0Solid) -> Path:
+    stl = tmp_path / f"{name}.stl"
+    mesh = solid.mesh.to_trimesh()
+    mesh.vertices = mesh.vertices * MM_PER_M
+    mesh.export(stl, file_type="stl")
+    project = tmp_path / f"{name}.mrcast"
+    create_project_from_import(
+        import_casting_model(stl, "mm", registry=STL_ONLY, now=NOW), project, now=NOW
+    )
+    return project
+
+
+def _analyze(project: Path, spacing_m: float, now: datetime) -> None:
+    run_distance_analysis(project, spacing_m, registry=STL_ONLY, now=now)
+
+
+@pytest.fixture
+def plate_project(tmp_path: Path) -> Path:
+    return _project(tmp_path, "plate", t0.plate(0.01, 0.06, 0.04))
+
+
+def test_analyses_added_by_someone_else_are_kept(plate_project: Path) -> None:
+    # The app holds the project after its own analysis; then "mrf analyze" runs twice.
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    held = load_project(plate_project)
+    _analyze(plate_project, COARSE_SPACING_M, LATER)
+    _analyze(plate_project, FINER_SPACING_M, LATER + timedelta(minutes=1))
+    on_disk = load_project(plate_project)
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged is on_disk
+    assert len(merged.project.analyses) == 3
+
+
+def test_an_analysis_missing_from_the_file_is_added_back_with_its_results(
+    plate_project: Path, tmp_path: Path
+) -> None:
+    # Two copies of the same project, each with its own analysis in results/..._001.npz.
+    copy = tmp_path / "copy.mrcast"
+    shutil.copyfile(plate_project, copy)
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    _analyze(copy, FINER_SPACING_M, LATER)
+    held, on_disk = load_project(plate_project), load_project(copy)
+    held_record, disk_record = held.project.analyses[0], on_disk.project.analyses[0]
+    assert held_record.results_file == disk_record.results_file
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    first, second = merged.project.analyses  # oldest first
+    assert second == disk_record
+    assert first.created_at == held_record.created_at
+    assert first.spacing_m == held_record.spacing_m
+    assert first.results_file is not None
+    assert first.results_file != disk_record.results_file
+    assert held_record.results_file is not None
+    assert merged.files[first.results_file] == held.files[held_record.results_file]
+    analysis_steps = [s for s in merged.provenance.steps if s.name == ANALYSIS_STEP_NAME]
+    assert [s.outputs for s in analysis_steps] == [
+        [first.results_file],
+        [disk_record.results_file],
+    ]
+    assert merged.project.modified_at == on_disk.project.modified_at
+
+    # The merged project is complete: it saves and every stored field reads back.
+    save_project(merged.project, copy, merged.files, provenance=merged.provenance)
+    reloaded = load_project(copy)
+    assert reloaded.project == merged.project
+    np.testing.assert_array_equal(
+        load_distance_field(reloaded, first).values_m,
+        load_distance_field(held, held_record).values_m,
+    )
+
+
+def test_another_casting_model_is_not_merged(plate_project: Path, tmp_path: Path) -> None:
+    other = _project(tmp_path, "cube", t0.cube(0.02))
+    with pytest.raises(ProjectMismatchError, match="another casting model"):
+        merge_stored_analyses(load_project(other), load_project(plate_project))

@@ -169,17 +169,23 @@ def test_project_from_step_is_analyzed_and_stored(
     panel = window.project_panel
     assert panel.analyses_list.topLevelItemCount() == 1
     assert panel.selected_index == 0
-    from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
 
     assert record.thinnest_wall_m is not None
     row = panel.row_texts(0)
     assert row[1:] == [
-        format_mm(max(record.spacing_m)),
+        format_spacing_range_mm(record.spacing_m),
         format_mm(record.thinnest_wall_m),
         str(len(record.warnings)),
     ]
+    item = panel.analyses_list.topLevelItem(0)
+    assert item is not None
+    spacing_tip = item.toolTip(1)
+    assert spacing_tip == f"Voxel spacing: {format_spacing_mm(record.spacing_m)} mm"
     assert "Stored in the project." in window.field_panel.info_text()
-    assert _NOT_SAVED not in window.statusBar().currentMessage()
+    status = window.statusBar().currentMessage()
+    assert f"Voxel spacing {format_spacing_mm(record.spacing_m)} mm" in status
+    assert _NOT_SAVED not in status
     if window.plotter is not None and sys.platform != "win32":
         assert window.slice_actor is not None
 
@@ -385,3 +391,153 @@ def test_polish_texts_after_switching(
     window.language_actions["en"].trigger()
     assert panel.windowTitle() == "Project"
     assert window.save_project_action.text() == "&Save"
+
+
+def test_save_keeps_analyses_stored_by_the_command(
+    window: "MainWindow", step_file: Path, tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    from mrfoundry.app.cli import main as mrf
+    from mrfoundry.project import load_project
+
+    # One analysis in the app, two more by "mrf analyze" on the same file, then File > Save
+    # in the window that is still open.
+    project = _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    for _ in range(2):
+        with redirect_stdout(io.StringIO()):
+            assert mrf(["analyze", str(project)]) == 0
+    stored = load_project(project).project.analyses
+    assert len(stored) == 3
+
+    window.save_project_action.trigger()
+
+    assert window.statusBar().currentMessage() == "Project saved: housing.mrcast"
+    assert load_project(project).project.analyses == stored
+    panel = window.project_panel
+    assert panel.analyses_list.topLevelItemCount() == 3
+    assert panel.selected_index == 0  # the app's own analysis is still the shown one
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.analyses == stored
+    panel.select(2)  # an analysis of the command shows from its stored field
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == stored[2]
+
+
+def test_save_refuses_a_file_with_another_casting_model(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.workflow import create_project_from_import, import_casting_model
+
+    project = _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    other = import_casting_model(
+        _stl_file(tmp_path / "block.stl"), "mm", registry=window.reader_registry
+    )
+    create_project_from_import(other, project, overwrite=True)
+    before = project.read_bytes()
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+
+    assert not window.save_current_project()
+
+    assert shown == ["Cannot save project"]
+    assert project.read_bytes() == before
+
+
+def test_failed_analysis_replaces_the_status_of_the_shown_one(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import analysis_worker
+
+    _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    assert window.show_stored_analysis(0)  # as a click on the stored analysis
+    assert window.statusBar().currentMessage().startswith("Stored analysis of ")
+    shown_before = window.shown_analysis
+
+    def failing_analysis(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("the voxel grid would need too many cells")
+
+    monkeypatch.setattr(analysis_worker, "run_distance_analysis", failing_analysis)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+
+    assert finished == [False]
+    status = window.statusBar().currentMessage()
+    assert status.startswith("The analysis failed. Stored analysis of ")
+    assert window.shown_analysis is shown_before  # the earlier field stays on view
+
+    assert window.show_stored_analysis(0)  # showing an analysis clears the failure
+    assert window.statusBar().currentMessage().startswith("Stored analysis of ")
+
+
+def test_polish_side_panels_show_every_line_and_whole_headers(
+    qapp: "QApplication",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    ui_translation: Translate,
+) -> None:
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    # Without the 3D view, so the window can be shown on every CI runner; the side panels
+    # are laid out the same way.
+    window = create_main_window(qapp, settings, language="pl", view_3d=False)
+    try:
+        window.show()
+        assert (window.width(), window.height()) == (1280, 800)
+        _new_project(window, step_file, tmp_path)
+        _analyze(window, wait_until)
+        for _ in range(5):
+            qapp.processEvents()
+
+        stored = ui_translation("pl", "FieldPanel", "Stored in the project.")
+        panel = window.field_panel
+        assert panel.info_label.text().endswith(stored)
+        body = panel.scroll_area.widget()
+        assert isinstance(body, QWidget)
+        viewport_height = panel.scroll_area.viewport().height()
+        scroll_range = panel.scroll_area.verticalScrollBar().maximum()
+        for label in (panel.info_label, panel.warnings_label):
+            # Every wrapped line fits in the label, and the label is in view or in reach.
+            assert label.height() >= label.heightForWidth(label.width())
+            assert label.height() >= label.sizeHint().height()
+            bottom = label.mapTo(body, label.rect().bottomLeft()).y()
+            assert bottom <= body.height()
+            assert bottom <= viewport_height + scroll_range
+
+        tree = window.project_panel.analyses_list
+        header = tree.header()
+        warnings_column = 3
+        assert header.model().headerData(warnings_column, header.orientation()) == (
+            ui_translation("pl", "ProjectPanel", "Warnings")
+        )
+        for column in range(4):
+            assert header.sectionSize(column) >= header.sectionSizeHint(column)
+        assert sum(header.sectionSize(c) for c in range(4)) <= tree.viewport().width()
+        assert not tree.horizontalScrollBar().isVisible()
+    finally:
+        window.set_language("en")
+        window.close()
+        qapp.processEvents()

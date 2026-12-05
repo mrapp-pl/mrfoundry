@@ -22,6 +22,7 @@ from mrfoundry.workflow.model_import import (
     import_casting_model,
     import_casting_model_from_project,
 )
+from mrfoundry.workflow.project_merge import ProjectMismatchError, merge_stored_analyses
 
 __all__ = [
     "ANALYSIS_STEP_NAME",
@@ -34,12 +35,14 @@ __all__ = [
     "CastingModelAnalysis",
     "DistanceAnalysisRun",
     "ImportResult",
+    "ProjectMismatchError",
     "StageReporter",
     "analyze_casting_model",
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",
     "load_distance_field",
+    "merge_stored_analyses",
     "read_distance_field",
     "run_distance_analysis",
 ]
