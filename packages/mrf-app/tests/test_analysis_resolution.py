@@ -113,7 +113,8 @@ def test_default_is_automatic(
     assert AUTOMATIC.spacing_m is None
     assert AUTOMATIC.thinnest_wall_m is None
     dialog = AnalysisResolutionDialog()
-    assert dialog.automatic_radio.isChecked()
+    assert not dialog.wall_check.isChecked()
+    assert not dialog.spacing_check.isChecked()
     dialog.accept()
     assert dialog.resolution == AUTOMATIC
 
@@ -193,7 +194,8 @@ def test_dialog_returns_the_chosen_value(qapp: "QApplication") -> None:
     from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
 
     dialog = AnalysisResolutionDialog()
-    dialog.wall_radio.setChecked(True)
+    assert not dialog.wall_edit.isEnabled()
+    dialog.wall_check.setChecked(True)
     assert dialog.wall_edit.isEnabled()
     assert not dialog.spacing_edit.isEnabled()
     dialog.wall_edit.setText("2,5")  # a decimal comma
@@ -201,10 +203,117 @@ def test_dialog_returns_the_chosen_value(qapp: "QApplication") -> None:
     assert dialog.resolution == AnalysisResolution(thinnest_wall_mm=2.5)
 
     dialog = AnalysisResolutionDialog()
-    dialog.spacing_radio.setChecked(True)
+    dialog.spacing_check.setChecked(True)
     dialog.spacing_edit.setText(" 1.25 ")
     dialog.accept()
     assert dialog.resolution == AnalysisResolution(spacing_mm=1.25)
+
+
+def test_dialog_allows_both_values_as_the_cli_does(qapp: "QApplication") -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    dialog.wall_check.setChecked(True)
+    dialog.spacing_check.setChecked(True)
+    dialog.wall_edit.setText(str(_WALL_MM))
+    dialog.spacing_edit.setText(str(_SPACING_MM))
+    dialog.accept()
+    both = AnalysisResolution(spacing_mm=_SPACING_MM, thinnest_wall_mm=_WALL_MM)
+    assert dialog.resolution == both
+
+
+def test_both_values_reach_the_project_analysis_and_the_record(
+    project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    calls = _record_calls(monkeypatch, "run_distance_analysis")
+    both = AnalysisResolution(spacing_mm=_SPACING_MM, thinnest_wall_mm=_WALL_MM)
+    _analyze(project_window, wait_until, both)
+
+    assert calls[0]["args"][1] == pytest.approx(_SPACING_MM / _MM_PER_M)
+    assert calls[0]["kwargs"]["thinnest_wall_m"] == pytest.approx(_WALL_MM / _MM_PER_M)
+    shown = project_window.shown_analysis
+    assert shown is not None
+    assert shown.record is not None
+    assert shown.record.thinnest_wall_source == "given"
+    assert shown.record.thinnest_wall_m == pytest.approx(_WALL_MM / _MM_PER_M)
+
+
+def test_dialog_shows_the_initial_choice(qapp: "QApplication") -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
+
+    both = AnalysisResolution(spacing_mm=_SPACING_MM, thinnest_wall_mm=_WALL_MM)
+    dialog = AnalysisResolutionDialog(initial=both)
+    assert dialog.wall_check.isChecked()
+    assert dialog.spacing_check.isChecked()
+    assert dialog.wall_edit.isEnabled()
+    dialog.accept()
+    assert dialog.resolution == both
+
+    only_wall = AnalysisResolutionDialog(initial=AnalysisResolution(thinnest_wall_mm=_WALL_MM))
+    assert only_wall.wall_check.isChecked()
+    assert not only_wall.spacing_check.isChecked()
+
+
+def test_dialog_remembers_the_last_choice_of_the_project(
+    project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AUTOMATIC, AnalysisResolution
+
+    shown: list[AnalysisResolution] = []
+    real_init = __import__(
+        "mrfoundry.app.analysis_resolution", fromlist=["AnalysisResolutionDialog"]
+    ).AnalysisResolutionDialog.__init__
+
+    def spy(self: Any, parent: Any = None, initial: Any = AUTOMATIC) -> None:
+        shown.append(initial)
+        real_init(self, parent, initial)
+
+    monkeypatch.setattr("mrfoundry.app.analysis_resolution.AnalysisResolutionDialog.__init__", spy)
+    monkeypatch.setattr(
+        "mrfoundry.app.analysis_resolution.AnalysisResolutionDialog.exec", lambda self: 0
+    )
+
+    assert project_window._ask_analysis_resolution() is None
+    assert shown == [AUTOMATIC]  # no analysis yet
+
+    chosen = AnalysisResolution(spacing_mm=_SPACING_MM, thinnest_wall_mm=_WALL_MM)
+    _analyze(project_window, wait_until, chosen)
+    assert project_window._ask_analysis_resolution() is None
+    assert shown[-1] == chosen
+
+    _analyze(project_window, wait_until, AUTOMATIC)
+    assert project_window._ask_analysis_resolution() is None
+    assert shown[-1] == AUTOMATIC
+
+
+def test_last_resolution_reads_the_last_analysis_step() -> None:
+    from datetime import UTC, datetime
+
+    from mrfoundry.app.analysis_resolution import AUTOMATIC, AnalysisResolution, last_resolution
+    from mrfoundry.project import Provenance, ProvenanceStep
+    from mrfoundry.workflow import ANALYSIS_STEP_NAME
+
+    def step(name: str, spacing: float | None, wall: float | None) -> ProvenanceStep:
+        return ProvenanceStep(
+            name=name,
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            parameters={"requested_spacing_m": spacing, "given_thinnest_wall_m": wall},
+        )
+
+    assert last_resolution(Provenance()) == AUTOMATIC
+    steps = [
+        step(ANALYSIS_STEP_NAME, 0.008, None),
+        step(ANALYSIS_STEP_NAME, 0.008, 0.04),
+        step("import", None, None),
+    ]
+    assert last_resolution(Provenance(steps=steps)) == AnalysisResolution(
+        spacing_mm=8.0, thinnest_wall_mm=40.0
+    )
+    assert last_resolution(Provenance(steps=[*steps, step(ANALYSIS_STEP_NAME, None, None)])) == (
+        AUTOMATIC
+    )
 
 
 @pytest.mark.parametrize("bad", ["", "0", "-1", "nan", "inf", "abc"])
@@ -216,10 +325,10 @@ def test_invalid_input_is_rejected(qapp: "QApplication", which: str, bad: str) -
 
     dialog = AnalysisResolutionDialog()
     if which == "wall":
-        dialog.wall_radio.setChecked(True)
+        dialog.wall_check.setChecked(True)
         dialog.wall_edit.setText(bad)
     else:
-        dialog.spacing_radio.setChecked(True)
+        dialog.spacing_check.setChecked(True)
         dialog.spacing_edit.setText(bad)
     dialog.accept()
 
