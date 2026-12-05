@@ -10,6 +10,12 @@ voxel centers). Without alignment the sampled maximum can be off by more than ha
 voxel: the nearest voxel center can be up to sqrt(3)/2 voxel from the sphere center, and a
 flat face can be misplaced by up to half a voxel on each side. That case is characterized
 separately: it can exceed half a voxel, and it stays within the 1-voxel bound.
+
+The L, T and X junctions do not meet the criterion yet (issue #22): the reentrant corners
+add up to sqrt(2)/2 voxel, and the X junction on a grid with symmetry planes through voxel
+centers (the inner faces then lie on voxel centers) reaches 1.29 voxel at 4 to 40 voxels
+across the wall. A strict xfail test below documents the gap until the distance convention
+or the criterion is decided.
 """
 
 import math
@@ -17,7 +23,12 @@ import math
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.edt_field import (
+    EDT_ROUNDING_EPS_OFFSET,
+    EDT_ROUNDING_EPS_PER_VOXEL,
+    DistanceField,
+    distance_field_m,
+)
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     Alignment,
@@ -102,6 +113,45 @@ def test_invalid_input_raises() -> None:
     grid = _grid(np.ones((2, 2, 2), dtype=bool), (1.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="shape"):
         DistanceField(grid=grid, values_m=np.zeros((2, 2, 1)))
+    with pytest.raises(ValueError, match="computed_dtype"):
+        DistanceField(grid=grid, values_m=np.zeros((2, 2, 2)), computed_dtype=np.dtype(np.int32))
+
+
+def test_field_records_the_precision_it_was_computed_in() -> None:
+    grid = _grid(np.ones((4, 1, 1), dtype=bool), (0.01, 1.0, 2.0))
+    field = distance_field_m(grid)
+    # The edt package computes in float32; the values are float64.
+    assert field.computed_dtype == np.dtype(np.float32)
+    assert field.values_m.dtype == np.float64
+    eps32 = float(np.finfo(np.float32).eps)
+    # The bound grows with the distance counted in the smallest voxel edge (0.01 m).
+    assert field.rounding_rtol(0.0) == pytest.approx(EDT_ROUNDING_EPS_OFFSET * eps32)
+    assert field.rounding_rtol(0.04) == pytest.approx(
+        (EDT_ROUNDING_EPS_OFFSET + 4 * EDT_ROUNDING_EPS_PER_VOXEL) * eps32
+    )
+    # A field built directly from float64 values defaults to float64.
+    direct = DistanceField(grid=grid, values_m=np.zeros(grid.shape))
+    assert direct.computed_dtype == np.dtype(np.float64)
+    assert direct.rounding_rtol(0.0) == pytest.approx(
+        EDT_ROUNDING_EPS_OFFSET * float(np.finfo(np.float64).eps)
+    )
+    assert (
+        DistanceField(grid, np.zeros(grid.shape), np.dtype(np.float32)).computed_dtype == np.float32
+    )
+
+
+@pytest.mark.parametrize("voxels", [4, 16, 64, 256, 1024, 4096])
+@pytest.mark.parametrize("spacing_m", [3.7e-4, 0.001, 0.005, 0.0125, 1.0 / 3.0])
+def test_rounding_bound_covers_the_float32_error(voxels: int, spacing_m: float) -> None:
+    # A line of voxels: the exact distance of voxel k is min(k + 1, n - k) voxels. The
+    # float32 error of the edt package grows with the distance (about 0.1 eps per voxel).
+    grid = _grid(np.ones((voxels, 1, 1), dtype=bool), (spacing_m, 1e9, 1e9))
+    field = distance_field_m(grid)
+    k = np.arange(voxels, dtype=np.float64)
+    exact = np.minimum(k + 1, voxels - k) * spacing_m
+    relative = np.abs(field.values_m[:, 0, 0] - exact) / exact
+    bound = np.array([field.rounding_rtol(d) for d in exact])
+    assert np.all(relative <= bound)
 
 
 # (solid, alignment, voxels across the inscribed diameter) at several resolutions.
@@ -155,8 +205,10 @@ def test_m0_edt_max_at_fine_resolution(
 @pytest.mark.parametrize(
     ("solid", "voxels_across", "expected_error_voxels"),
     [
-        # Plate: 8.5 voxels across the thickness, the far face in the middle of a voxel.
-        (t0.plate(0.02, 0.2, 0.15), 8.5, 0.75),
+        # Plate: 8.6 voxels across the thickness, the far face 0.1 voxel above a
+        # voxel-center plane. Nine layers of centers are inside, so the maximum is 5 voxels
+        # against a radius of 4.3 voxels.
+        (t0.plate(0.02, 0.2, 0.15), 8.6, 0.70),
         # Sphere: an even count puts the center on a voxel corner, sqrt(3)/2 voxel away
         # from the nearest voxel center.
         (t0.sphere(0.05, subdivisions=5), 12, -0.80),
@@ -184,6 +236,21 @@ def test_unaligned_grid_can_exceed_half_a_voxel(
     aligned = _field(solid.mesh, spacing_m, alignment)
     aligned_error = (aligned.max_m - radius) / aligned.grid.max_spacing_m
     assert abs(aligned_error) <= 0.5 + FLOAT32_RTOL * radius / aligned.grid.max_spacing_m
+
+
+def test_unaligned_plate_with_far_face_on_a_center_plane_is_deterministic() -> None:
+    """Plate 8.5 voxels thick on a bounding-box grid: the far face on a voxel-center plane.
+
+    The voxel fill counts a center on an upper face as outside (issue #24), so the layer on
+    the far face is empty as a whole: 8 layers inside, maximum 4 voxels against a radius
+    of 4.25 voxels.
+    """
+    solid = t0.plate(0.02, 0.2, 0.15)
+    radius = _radius(solid)
+    field = _field(solid.mesh, 2.0 * radius / 8.5, Alignment.none())
+    assert np.count_nonzero(field.grid.mask.any(axis=(0, 1))) == 8
+    error = (field.max_m - radius) / field.grid.max_spacing_m
+    assert error == pytest.approx(-0.25, abs=0.01)
 
 
 def _placement_errors(solid: t0.T0Solid, placements: int, seed: int) -> np.ndarray:
@@ -269,3 +336,77 @@ def test_junction_inscribed_radius_matches_a_fine_distance_field(solid: t0.T0Sol
     voxel_xy_m = 0.02 / 100
     field = _field(solid.mesh, (voxel_xy_m, voxel_xy_m, 0.02), Alignment.none())
     assert abs(field.max_m - radius) <= voxel_xy_m
+
+
+# L, T and X junctions (issue #22). M0 test 1 is checked above on the cube, plate, cylinder
+# and sphere only. On the junctions the current convention (voxel center to the nearest
+# outside voxel center) overshoots at the reentrant corners: the nearest outside voxel
+# center lies beyond the corner, up to sqrt(2)/2 voxel further than the corner itself.
+# The tests below measure the gap at 4 to 16 voxels across the wall; the decision on the
+# distance convention or the criterion for junctions is open (issue #22).
+JUNCTION_WALL_M = 0.02
+JUNCTION_DEPTH_M = 0.06
+JUNCTION_VOXELS_ACROSS_WALL = tuple(range(4, 17))
+JUNCTION_CASES = [
+    (t0.l_junction(JUNCTION_WALL_M, 0.1, JUNCTION_DEPTH_M), FLAT, "bounding_box"),
+    (t0.t_junction(JUNCTION_WALL_M, 0.12, 0.08, JUNCTION_DEPTH_M), FLAT, "bounding_box"),
+    (
+        t0.t_junction(JUNCTION_WALL_M, 0.12, 0.08, JUNCTION_DEPTH_M),
+        _through_centers("x"),
+        "symmetry_planes",
+    ),
+    (t0.x_junction(JUNCTION_WALL_M, 0.12, JUNCTION_DEPTH_M), FLAT, "bounding_box"),
+    (
+        t0.x_junction(JUNCTION_WALL_M, 0.12, JUNCTION_DEPTH_M),
+        _through_centers("x", "y"),
+        "symmetry_planes",
+    ),
+]
+
+
+def _junction_error_voxels(
+    solid: t0.T0Solid, alignment: Alignment, voxels_across: int
+) -> tuple[float, float]:
+    """(EDT max - inscribed radius) in voxels, and the single-precision allowance in voxels."""
+    radius = _radius(solid)
+    field = _field(solid.mesh, JUNCTION_WALL_M / voxels_across, alignment)
+    voxel_m = field.grid.max_spacing_m
+    return (field.max_m - radius) / voxel_m, FLOAT32_RTOL * radius / voxel_m
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "issue #22: at reentrant corners the distance to the nearest outside voxel center "
+        "exceeds the inscribed radius by more than half a voxel; the distance convention or "
+        "the criterion for junctions needs a decision (ADR 0005 amendment)"
+    ),
+)
+@pytest.mark.parametrize(
+    ("solid", "alignment"),
+    [(solid, alignment) for solid, alignment, _ in JUNCTION_CASES],
+    ids=[f"{solid.name}-{name}" for solid, _, name in JUNCTION_CASES],
+)
+def test_m0_edt_max_on_junctions_within_half_voxel(solid: t0.T0Solid, alignment: Alignment) -> None:
+    """M0 test 1 on the L, T and X junctions, at 4 to 16 voxels across the wall."""
+    outside = {}
+    for n in JUNCTION_VOXELS_ACROSS_WALL:
+        error, allowance = _junction_error_voxels(solid, alignment, n)
+        if abs(error) > 0.5 + allowance:
+            outside[n] = round(error, 3)
+    assert not outside
+
+
+@pytest.mark.parametrize("voxels_across", [5, 6, 7, 8])
+def test_x_junction_overshoot_is_half_a_voxel_diagonal(voxels_across: int) -> None:
+    """The cause of issue #22, pinned on the X junction with bounding-box alignment.
+
+    With an odd number of voxels across the wall the nearest outside voxel center lies
+    diagonally beyond the reentrant corner, so the maximum is r + h / sqrt(2); with an even
+    number it is r.
+    """
+    solid = t0.x_junction(JUNCTION_WALL_M, 0.12, JUNCTION_DEPTH_M)
+    expected = 1.0 / math.sqrt(2.0) if voxels_across % 2 else 0.0
+    error, allowance = _junction_error_voxels(solid, FLAT, voxels_across)
+    assert error == pytest.approx(expected, abs=allowance)
