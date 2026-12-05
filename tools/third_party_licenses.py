@@ -13,6 +13,11 @@ environment (``uv sync --all-packages --locked`` installs exactly the locked ver
 Distributions installed from a local directory (the workspace packages ``mrf-*``) are the
 project's own code and are not covered here.
 
+The PyInstaller bundle also contains runtime components that are not Python distributions:
+the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visual C++ runtime
+DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``). They get their own entries, see
+``runtime_notices``.
+
 Usage (from the repository root)::
 
     uv run python tools/third_party_licenses.py OUTPUT_DIR [--check]
@@ -28,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import platform
 import re
 import shutil
 import sys
@@ -73,6 +79,7 @@ class PackageNotice:
     classifiers: list[str]
     home_page: str | None
     license_files: list[LicenseFile] = field(default_factory=list)
+    note: str | None = None  # a fixed statement for entries that are not Python distributions
 
     @property
     def declared(self) -> str:
@@ -85,6 +92,8 @@ class PackageNotice:
         parts.extend(self.classifiers)
         if not parts and self.license_field:
             parts.append("see the License field text below")
+        if not parts and self.note:
+            return "Microsoft Software License Terms; text not included, see the note below"
         return "; ".join(parts) if parts else "not declared in package metadata"
 
     @property
@@ -95,6 +104,8 @@ class PackageNotice:
         reference, for example Qt's commercial license) that the declared license expression
         does not mention. It states what the package ships and declares and decides nothing.
         """
+        if self.note:
+            return self.note
         expression = self.license_expression or self.license_field
         if not self.license_files or not expression or _is_license_text(expression):
             return None
@@ -220,11 +231,93 @@ def collect_notice(dist: Distribution) -> PackageNotice:
     )
 
 
+# --- Runtime components bundled by PyInstaller that are not Python distributions ---------
+
+# The CPython license is read from the interpreter that runs the build (and that PyInstaller
+# bundles): the file LICENSE.txt in ``sys.base_prefix`` of a python.org or uv
+# (python-build-standalone) Windows interpreter. It is the PSF license text of that release.
+CPYTHON_LICENSE_NAMES = ("LICENSE.txt", "LICENSE")
+
+# Microsoft's own statement about redistributing the VC++ runtime files, from "Redistribute
+# Visual C++ Files", section "Redistributable files and licensing":
+# https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files
+# Distribution of the individual binaries is limited to licensed Visual Studio users and is
+# subject to the Microsoft Software License Terms, listed in the Visual Studio License
+# Directory. The text of those terms is NOT copied here.
+# TODO(source): the license text itself must come from Microsoft (License Directory,
+# "Distributable Code" section of the Visual Studio 2022 terms); a human decides what to ship.
+MSVC_REDISTRIBUTION_DOC = (
+    "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files"
+)
+MSVC_LICENSE_DIRECTORY = "https://visualstudio.microsoft.com/license-terms/"
+MSVC_NOTE = (
+    "The bundle contains Microsoft Visual C++ runtime DLLs (vcruntime140*.dll, "
+    "msvcp140*.dll, vcomp140*.dll, in the application folder and inside several packages). "
+    "Microsoft states that distributing these files is limited to licensed Visual Studio "
+    f"users and subject to the Microsoft Software License Terms ({MSVC_REDISTRIBUTION_DOC}). "
+    f"The terms are listed in the Visual Studio License Directory ({MSVC_LICENSE_DIRECTORY}). "
+    "Their text is not included in this file."
+)
+
+
+def cpython_notice(base_prefix: str | None = None) -> tuple[PackageNotice | None, list[str]]:
+    """The notice for the bundled CPython: PSF license text from the interpreter's own file."""
+    prefix = Path(sys.base_prefix if base_prefix is None else base_prefix)
+    for name in CPYTHON_LICENSE_NAMES:
+        path = prefix / name
+        if path.is_file():
+            notice = PackageNotice(
+                name="CPython",
+                version=platform.python_version(),
+                license_expression="PSF-2.0",
+                license_field=None,
+                classifiers=[],
+                home_page="https://www.python.org/",
+                license_files=[LicenseFile(name, path.read_bytes(), path)],
+            )
+            return notice, []
+    return None, [f"no CPython license file ({' or '.join(CPYTHON_LICENSE_NAMES)}) in {prefix}"]
+
+
+def msvc_notice() -> PackageNotice:
+    """The notice for the Microsoft VC++ runtime DLLs (no license text, see ``MSVC_NOTE``)."""
+    return PackageNotice(
+        name="Microsoft Visual C++ Runtime",
+        version="14.x (vcruntime140, msvcp140, vcomp140)",
+        license_expression=None,
+        license_field=None,
+        classifiers=[],
+        home_page=MSVC_REDISTRIBUTION_DOC,
+        note=MSVC_NOTE,
+    )
+
+
+def runtime_notices(
+    base_prefix: str | None = None, windows: bool | None = None
+) -> tuple[list[PackageNotice], list[str]]:
+    """Notices for the runtime components bundled with the app; the VC++ one only on Windows."""
+    found: list[PackageNotice] = []
+    notice, problems = cpython_notice(base_prefix)
+    if notice is not None:
+        found.append(notice)
+    if (sys.platform == "win32") if windows is None else windows:
+        found.append(msvc_notice())
+    return found, problems
+
+
 def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice], list[str]]:
-    """Notices of the runtime closure of ``root``, sorted by name, and the problems found."""
+    """Notices of the runtime closure of ``root``, sorted by name, and the problems found.
+
+    For the real application (``mrf-app``) the bundled CPython and VC++ runtime entries are
+    included as well.
+    """
     dists, problems = runtime_closure(root)
-    notices = sorted((collect_notice(d) for d in dists), key=lambda n: n.name.lower())
-    return notices, problems
+    notices = [collect_notice(d) for d in dists]
+    if root == ROOT_DISTRIBUTION:
+        extra, extra_problems = runtime_notices()
+        notices += extra
+        problems += extra_problems
+    return sorted(notices, key=lambda n: n.name.lower()), problems
 
 
 def render_notices(notices: list[PackageNotice]) -> str:
@@ -237,13 +330,15 @@ def render_notices(notices: list[PackageNotice]) -> str:
         "on at run time, generated from the metadata of the installed packages. For each one",
         "it gives the name, the version, the license as declared in the package metadata,",
         "the home page and the license files shipped inside the package itself, copied",
-        "verbatim. Nothing here was written by hand. Where a package ships no license file",
-        f"the entry says: {NO_LICENSE_FILE_NOTE}.",
+        "verbatim. Where a package ships no license file the entry says:",
+        f"{NO_LICENSE_FILE_NOTE}. It also lists the runtime components bundled with the",
+        "application that are not Python packages: CPython (license text from the",
+        "interpreter's own LICENSE file) and, on Windows, the Microsoft Visual C++ runtime.",
         "",
         f"Copies of the license files are also in the {PACKAGES_DIRNAME}/ folder next to this",
         "file. The application's own packages (mrf-*) are not covered by this file.",
         "",
-        f"Packages: {len(notices)}",
+        f"Entries: {len(notices)}",
         "",
         "INDEX",
         "",
@@ -259,6 +354,8 @@ def render_notices(notices: list[PackageNotice]) -> str:
             out.append(f"NOTE: {n.license_note}")
         if n.license_files:
             out.append(f"License files: {len(n.license_files)}")
+        elif n.note:
+            out.append("License files: none included, see the note above")
         else:
             out.append(f"License files: {NO_LICENSE_FILE_NOTE}")
         for lf in n.license_files:
@@ -335,8 +432,8 @@ def main(argv: list[str] | None = None) -> int:
         problems += check_output(notices, args.output_dir)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
-    without = [n for n in notices if not n.license_files]
-    print(f"{len(notices)} packages, {len(notices) - len(without)} with license files")
+    without = [n for n in notices if not n.license_files and not n.note]
+    print(f"{len(notices)} entries, {len(notices) - len(without)} with license files")
     for n in without:
         print(f"  no license file in metadata: {n.name} {n.version} (declared: {n.declared})")
     print(f"Wrote {args.output_dir / NOTICES_NAME}")
