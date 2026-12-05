@@ -3,6 +3,8 @@
 All STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 from OCP.Bnd import Bnd_Box
@@ -10,10 +12,12 @@ from OCP.BRepBndLib import BRepBndLib
 
 from mrfoundry.cad import (
     T0_SOLID_NAMES,
+    StepReader,
     area_m2,
     is_valid,
     make_t0_solid,
     volume_m3,
+    write_step,
 )
 from mrfoundry.geometry import t0
 
@@ -66,6 +70,30 @@ def test_t0_solid_is_placed_as_its_surface_mesh(solid: t0.T0Solid) -> None:
     np.testing.assert_allclose(
         _bounds_m(solid), solid.mesh.bounds_m, atol=BOUNDS_ATOL_M + sagitta_m
     )
+
+
+@pytest.mark.parametrize("solid", SOLIDS, ids=lambda s: s.name)
+def test_t0_step_file_reads_back_as_a_closed_mesh(tmp_path: Path, solid: t0.T0Solid) -> None:
+    path = tmp_path / f"{solid.name}.step"
+    write_step(make_t0_solid(solid), path)
+    result = StepReader().read(path, None)
+    assert result.source_unit == "mm"
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    # The tessellation lies within the linear deflection d of the exact surface.
+    deflection_m = float(result.parameters["linear_deflection_m"])  # type: ignore[arg-type]
+    assert abs(result.mesh.volume_m3 - solid.volume_m3) <= solid.area_m2 * deflection_m
+
+
+def test_sphere_poles_do_not_open_the_step_mesh(tmp_path: Path) -> None:
+    """OCCT puts several nodes on a sphere pole; the triangles there collapse when merged."""
+    path = tmp_path / "sphere.step"
+    write_step(make_t0_solid(t0.sphere(SIZE_M / 2)), path)
+    result = StepReader().read(path, None)
+    assert int(result.parameters["collapsed_triangles_removed"]) >= 1  # type: ignore[arg-type]
+    faces = result.mesh.faces
+    assert np.all((faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]))
+    assert result.mesh.is_watertight
 
 
 def test_unknown_t0_solid_is_rejected() -> None:
