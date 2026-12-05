@@ -1,8 +1,8 @@
 name: Nightly
 
-# Slow tests and the mesh convergence study of the T0 solids, once a day and on demand.
-# The convergence report (Markdown) is appended to the job summary; its JSON provenance is
-# kept as an artifact.
+# Slow tests, the M0 acceptance report and the mesh convergence study of the T0 solids,
+# once a day and on demand. Both reports (Markdown) are appended to the job summary; the
+# JSON provenance of the convergence study is kept as an artifact.
 #
 # It also runs on a pull request that changes this file, so that a change to the job is
 # tested before it lands (scheduled runs use the default branch only). That run also
@@ -55,6 +55,20 @@ jobs:
 
       - name: pytest (slow)
         run: uv run pytest -m slow
+
+      # The M0 acceptance suite also runs in the default check (ci); here its report goes to
+      # the job summary. The job fails on a real failure, not on a pending decision.
+      - name: M0 acceptance report
+        run: |
+          status=0
+          uv run python tools/m0_acceptance_report.py --threads 2 \
+            --out "$RUNNER_TEMP/m0-acceptance.md" || status=$?
+          {
+            echo "Commit ${GITHUB_SHA}, \`tools/m0_acceptance_report.py\`."
+            echo
+            cat "$RUNNER_TEMP/m0-acceptance.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Convergence report of the T0 solids
         run: |

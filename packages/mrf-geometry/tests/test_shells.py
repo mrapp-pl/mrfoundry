@@ -1,0 +1,245 @@
+"""Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
+
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import ArrayLike
+from scipy.spatial.transform import Rotation
+
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
+from mrfoundry.geometry.shells import ShellRole, find_shells, overlapping_shells
+
+Part = tuple[np.ndarray, np.ndarray]
+
+
+def _box(lo_m: ArrayLike, hi_m: ArrayLike, *, inward: bool = False) -> Part:
+    """An axis-aligned box; ``inward`` reverses its triangles (normals into the box)."""
+    box = trimesh.creation.box(bounds=np.array([lo_m, hi_m], dtype=np.float64))
+    faces = np.asarray(box.faces)
+    return np.asarray(box.vertices), faces[:, ::-1] if inward else faces
+
+
+def _mesh(*parts: Part) -> SurfaceMesh:
+    vertices, faces, offset = [], [], 0
+    for part_vertices, part_faces in parts:
+        vertices.append(part_vertices)
+        faces.append(part_faces + offset)
+        offset += len(part_vertices)
+    return SurfaceMesh.from_arrays(np.vstack(vertices), np.vstack(faces))
+
+
+def _box_100mm(dx_m: float = 0.0, dy_m: float = 0.0, dz_m: float = 0.0) -> Part:
+    lo = np.array([dx_m, dy_m, dz_m])
+    return _box(lo, lo + 0.1)
+
+
+def _codes(mesh: SurfaceMesh) -> set[ImportWarningCode]:
+    return {warning.code for warning in check_surface_mesh(mesh, source_unit="m")}
+
+
+def test_single_solid_is_one_body() -> None:
+    mesh = t0.sphere(0.05).mesh
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY]
+    assert structure.oriented
+    assert structure.material_volume_m3 == pytest.approx(mesh.volume_m3, rel=1e-12)
+    assert overlapping_shells(mesh, structure) == ()
+    weights = structure.face_weights
+    assert weights is not None
+    assert np.all(weights == 1)
+
+
+def test_boxes_overlapping_by_half_are_reported() -> None:
+    # Issue #23: two 100 mm boxes overlapping by 50 mm.
+    mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    # The surface counts the 0.0005 m3 overlap twice: 0.0020 m3, the union is 0.0015 m3.
+    assert structure.material_volume_m3 == pytest.approx(0.002, rel=1e-12)
+    assert overlapping_shells(mesh, structure) == (0, 1)
+    assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
+    (warning,) = check_surface_mesh(mesh, source_unit="mm")
+    assert "2 of the 2 closed shells" in warning.message
+    assert "union" in warning.message
+
+
+def test_disjoint_boxes_are_not_reported() -> None:
+    mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.2))
+    structure = find_shells(mesh)
+    assert len(structure.shells) == 2
+    assert overlapping_shells(mesh, structure) == ()
+    assert _codes(mesh) == set()
+
+
+@pytest.mark.parametrize(
+    "riser",
+    [
+        _box([0.1, 0.02, 0.02], [0.2, 0.08, 0.08]),  # on a side face
+        _box([0.02, 0.02, 0.1], [0.08, 0.08, 0.2]),  # on the top face
+        _box([0.1, 0.1, 0.1], [0.2, 0.2, 0.2]),  # at a corner only
+    ],
+    ids=["side", "top", "corner"],
+)
+def test_touching_bodies_are_not_reported(riser: Part) -> None:
+    mesh = _mesh(_box_100mm(), riser)
+    assert len(find_shells(mesh).shells) == 2
+    assert _codes(mesh) == set()
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        _box([0.05, 0.0, 0.0], [0.2, 0.1, 0.1]),  # issue #23 with a 150 mm second box
+        _box_100mm(dy_m=0.075),  # 25 mm along y
+        _box_100mm(dz_m=-0.075),  # 25 mm along -z
+        _box([0.025, 0.0, 0.0], [0.09, 0.1, 0.075]),  # inside, flush on three faces
+    ],
+    ids=["x-long", "y", "minus-z", "inside-flush"],
+)
+@pytest.mark.parametrize("first_box_first", [True, False])
+def test_overlap_with_flush_side_faces_is_reported(second: Part, first_box_first: bool) -> None:
+    # The side faces are coplanar: no edge of one box passes through a triangle interior of
+    # the other, so only the test points can see the overlap.
+    parts = (_box_100mm(), second) if first_box_first else (second, _box_100mm())
+    mesh = _mesh(*parts)
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_one_axis_overlaps_of_a_flush_box_are_all_reported() -> None:
+    # Every one-axis shift of a box with the cross-section of the 100 mm box: 6 directions,
+    # 3 depths and 3 lengths, both shell orders. A box that ends in the far face of the
+    # first shares that face and is not watertight; it is left out.
+    missed = []
+    for axis in range(3):
+        for direction in (1.0, -1.0):
+            for depth_m in (0.025, 0.05, 0.075):
+                for length_m in (0.075, 0.1, 0.15):
+                    if depth_m == length_m:
+                        continue
+                    lo, hi = np.zeros(3), np.full(3, 0.1)
+                    if direction > 0.0:
+                        lo[axis] = 0.1 - depth_m
+                        hi[axis] = lo[axis] + length_m
+                    else:
+                        hi[axis] = depth_m
+                        lo[axis] = hi[axis] - length_m
+                    for parts in [(_box_100mm(), _box(lo, hi)), (_box(lo, hi), _box_100mm())]:
+                        mesh = _mesh(*parts)
+                        if overlapping_shells(mesh, find_shells(mesh)) != (0, 1):
+                            missed.append((axis, direction, depth_m, length_m))
+    assert missed == []
+
+
+def test_rotated_touching_bodies_are_not_reported() -> None:
+    # A box standing exactly on the top face of another, both turned by the same rotation:
+    # the rounding of the rotation must not be taken for an overlap.
+    rotations = Rotation.random(50, random_state=np.random.default_rng(23)).as_matrix()
+    reported = 0
+    for rotation in rotations:
+        touching = _mesh(_box_100mm(), _box([0.02, 0.03, 0.1], [0.07, 0.08, 0.2]))
+        mesh = SurfaceMesh.from_arrays(touching.vertices_m @ rotation.T, touching.faces)
+        reported += bool(overlapping_shells(mesh, find_shells(mesh)))
+    assert reported == 0
+
+
+@pytest.mark.parametrize("box_first", [True, False])
+def test_inverted_shell_crossing_a_body_is_reported(box_first: bool) -> None:
+    # Half inside and half outside the body: neither a void nor a separate body, so its
+    # role is a guess and the import must say so.
+    inverted = _box([0.05, 0.0, 0.0], [0.15, 0.1, 0.1], inward=True)
+    mesh = _mesh(_box_100mm(), inverted) if box_first else _mesh(inverted, _box_100mm())
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def _fine_sphere(radius_m: float, *, inward: bool = False) -> Part:
+    """A sphere of 20,480 triangles, sorted by height: the top cap comes last."""
+    sphere = trimesh.creation.icosphere(subdivisions=5, radius=radius_m)
+    vertices, faces = np.asarray(sphere.vertices), np.asarray(sphere.faces)
+    faces = faces[np.argsort(vertices[faces][:, :, 2].mean(axis=1), kind="stable")]
+    return vertices, faces[:, ::-1] if inward else faces
+
+
+def test_fine_shells_are_tested_beyond_the_first_test_points() -> None:
+    # Only the top cap of the sphere reaches into the box, and no test point of the box lies
+    # in the sphere: the overlap shows in the last test points of the sphere.
+    mesh = _mesh(_fine_sphere(0.05), _box([-0.06, -0.06, 0.045], [0.06, 0.06, 0.1]))
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+    hollow = _mesh(_fine_sphere(0.05), _fine_sphere(0.04, inward=True))
+    structure = find_shells(hollow)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert overlapping_shells(hollow, structure) == ()
+
+
+def test_crossing_bars_are_reported() -> None:
+    # No corner of either bar lies inside the other: only their surfaces cross.
+    mesh = _mesh(
+        _box([-0.05, -0.15, -0.04], [0.05, 0.15, 0.04]),
+        _box([-0.15, -0.05, -0.05], [0.15, 0.05, 0.05]),
+    )
+    assert overlapping_shells(mesh, find_shells(mesh)) == (0, 1)
+
+
+def test_body_inside_another_body_is_reported() -> None:
+    # A riser modeled wholly inside the casting, normals outwards: a second body.
+    mesh = _mesh(_box_100mm(), _box([0.03, 0.03, 0.03], [0.07, 0.07, 0.07]))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert overlapping_shells(mesh, structure) == (0, 1)
+    assert _codes(mesh) == {ImportWarningCode.OVERLAPPING_SHELLS}
+
+
+def test_inner_shell_facing_inwards_bounds_a_void() -> None:
+    mesh = _mesh(_box_100mm(), _box([0.03, 0.03, 0.03], [0.07, 0.07, 0.07], inward=True))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.04**3, rel=1e-12)
+    assert overlapping_shells(mesh, structure) == ()
+    assert _codes(mesh) == set()
+    # Both shells are oriented as the convention requires: plain winding numbers.
+    assert np.all(structure.face_weights == 1)
+
+
+def test_body_inside_a_void_is_a_body() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True),
+        _box([0.04, 0.04, 0.04], [0.06, 0.06, 0.06]),
+    )
+    structure = find_shells(mesh)
+    roles = [shell.role for shell in structure.shells]
+    assert roles == [ShellRole.BODY, ShellRole.VOID, ShellRole.BODY]
+    assert structure.material_volume_m3 == pytest.approx(0.001 - 0.06**3 + 0.02**3, rel=1e-12)
+    assert overlapping_shells(mesh, structure) == ()
+
+
+def test_inverted_shell_outside_every_body_is_a_body() -> None:
+    mesh = _mesh(_box_100mm(), _box([0.2, 0.0, 0.0], [0.3, 0.1, 0.1], inward=True))
+    structure = find_shells(mesh)
+    assert [shell.role for shell in structure.shells] == [ShellRole.BODY, ShellRole.BODY]
+    assert structure.shells[1].volume_m3 < 0.0
+    assert structure.material_volume_m3 == pytest.approx(0.002, rel=1e-12)
+    weights = structure.face_weights
+    assert weights is not None
+    np.testing.assert_array_equal(np.unique(weights[structure.face_shell == 1]), [-1])
+
+
+def test_inconsistent_orientation_gives_no_weights() -> None:
+    vertices, faces = _box_100mm()
+    faces = faces.copy()
+    faces[0] = faces[0, ::-1]
+    mesh = _mesh(_box_100mm(dx_m=0.05), (vertices, faces))
+    structure = find_shells(mesh)
+    assert not structure.oriented
+    assert structure.face_weights is None
+    assert all(shell.role is ShellRole.BODY for shell in structure.shells)
+    # The import already reports the orientation; the overlap test needs the roles.
+    assert _codes(mesh) == {ImportWarningCode.INCONSISTENT_WINDING}
+
+
+def test_shells_follow_the_order_of_the_triangles() -> None:
+    mesh = _mesh(_box_100mm(dx_m=0.2), _box_100mm())
+    structure = find_shells(mesh)
+    np.testing.assert_array_equal(structure.face_shell, np.repeat([0, 1], 12))
+    np.testing.assert_array_equal(structure.shells[1].face_indices, np.arange(12, 24))
