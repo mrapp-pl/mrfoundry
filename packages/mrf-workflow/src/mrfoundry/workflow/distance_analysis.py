@@ -356,7 +356,8 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     missing = [name for name in DISTANCE_FIELD_ARRAYS if name not in arrays]
     if missing:
         raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
-    values = np.array(arrays["distance_m"], dtype=np.float64)
+    stored = np.asarray(arrays["distance_m"])
+    values = np.array(stored, dtype=np.float64)
     shape = record.grid.get("shape")
     if values.ndim != 3 or (isinstance(shape, list) and list(values.shape) != shape):
         raise ValueError(
@@ -367,7 +368,8 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     sx, sy, sz = (float(v) for v in arrays["spacing_m"])
     grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))
     values.flags.writeable = False
-    return DistanceField(grid=grid, values_m=values)
+    # The stored type is the precision the values carry (float32 from the transform).
+    return DistanceField(grid=grid, values_m=values, computed_dtype=stored.dtype)
 
 
 def _check_positive(name: str, value: float | None) -> None:

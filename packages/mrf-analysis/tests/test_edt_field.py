@@ -23,7 +23,12 @@ import math
 import numpy as np
 import pytest
 
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.edt_field import (
+    EDT_ROUNDING_EPS_OFFSET,
+    EDT_ROUNDING_EPS_PER_VOXEL,
+    DistanceField,
+    distance_field_m,
+)
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     Alignment,
@@ -108,6 +113,45 @@ def test_invalid_input_raises() -> None:
     grid = _grid(np.ones((2, 2, 2), dtype=bool), (1.0, 1.0, 1.0))
     with pytest.raises(ValueError, match="shape"):
         DistanceField(grid=grid, values_m=np.zeros((2, 2, 1)))
+    with pytest.raises(ValueError, match="computed_dtype"):
+        DistanceField(grid=grid, values_m=np.zeros((2, 2, 2)), computed_dtype=np.dtype(np.int32))
+
+
+def test_field_records_the_precision_it_was_computed_in() -> None:
+    grid = _grid(np.ones((4, 1, 1), dtype=bool), (0.01, 1.0, 2.0))
+    field = distance_field_m(grid)
+    # The edt package computes in float32; the values are float64.
+    assert field.computed_dtype == np.dtype(np.float32)
+    assert field.values_m.dtype == np.float64
+    eps32 = float(np.finfo(np.float32).eps)
+    # The bound grows with the distance counted in the smallest voxel edge (0.01 m).
+    assert field.rounding_rtol(0.0) == pytest.approx(EDT_ROUNDING_EPS_OFFSET * eps32)
+    assert field.rounding_rtol(0.04) == pytest.approx(
+        (EDT_ROUNDING_EPS_OFFSET + 4 * EDT_ROUNDING_EPS_PER_VOXEL) * eps32
+    )
+    # A field built directly from float64 values defaults to float64.
+    direct = DistanceField(grid=grid, values_m=np.zeros(grid.shape))
+    assert direct.computed_dtype == np.dtype(np.float64)
+    assert direct.rounding_rtol(0.0) == pytest.approx(
+        EDT_ROUNDING_EPS_OFFSET * float(np.finfo(np.float64).eps)
+    )
+    assert (
+        DistanceField(grid, np.zeros(grid.shape), np.dtype(np.float32)).computed_dtype == np.float32
+    )
+
+
+@pytest.mark.parametrize("voxels", [4, 16, 64, 256, 1024, 4096])
+@pytest.mark.parametrize("spacing_m", [3.7e-4, 0.001, 0.005, 0.0125, 1.0 / 3.0])
+def test_rounding_bound_covers_the_float32_error(voxels: int, spacing_m: float) -> None:
+    # A line of voxels: the exact distance of voxel k is min(k + 1, n - k) voxels. The
+    # float32 error of the edt package grows with the distance (about 0.1 eps per voxel).
+    grid = _grid(np.ones((voxels, 1, 1), dtype=bool), (spacing_m, 1e9, 1e9))
+    field = distance_field_m(grid)
+    k = np.arange(voxels, dtype=np.float64)
+    exact = np.minimum(k + 1, voxels - k) * spacing_m
+    relative = np.abs(field.values_m[:, 0, 0] - exact) / exact
+    bound = np.array([field.rounding_rtol(d) for d in exact])
+    assert np.all(relative <= bound)
 
 
 # (solid, alignment, voxels across the inscribed diameter) at several resolutions.

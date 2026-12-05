@@ -24,6 +24,14 @@ does not reduce the error of every single grid placement; it reduces the error b
 convergence check on the error itself needs a controlled placement (ADR 0007), for example
 flat faces on voxel faces and the center of the inscribed sphere on a voxel center, which
 is what the T0 tests and ``tools/convergence_report.py`` use.
+
+An error counts as zero when it is within the rounding error of the computation. The voxel
+volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field comes from the
+``edt`` package in float32, whose rounding error grows with the distance counted in voxels;
+its bound is taken from the analysis on each grid
+(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). With an even number of
+voxels across a flat wall both grids are exact, and the study reports the error as zero at
+both spacings and as decreased, with no observed order.
 """
 
 from __future__ import annotations
@@ -56,9 +64,12 @@ REFINEMENT_FACTOR = 2.0
 """Ratio of the requested coarse and fine spacings (h and h/2)."""
 
 ZERO_ERROR_RTOL = 1e-9
-"""Relative errors at or below this are treated as zero (floating-point rounding of exact
-results, such as the voxel volume of a box whose faces lie on voxel faces). A numerical
-tolerance, not a physical constant."""
+"""Relative errors at or below this are treated as zero for quantities computed in float64
+(rounding of exact results, such as the voxel volume of a box whose faces lie on voxel
+faces). The default of :attr:`ConvergenceQuantity.coarse_zero_rtol` and
+:attr:`ConvergenceQuantity.fine_zero_rtol`. It is far below the float32 rounding of the
+distance field, which uses the bound of the field instead. A numerical tolerance, not a
+physical constant."""
 
 ReferenceKind = Literal["given", "finer"]
 
@@ -82,6 +93,9 @@ class ConvergenceQuantity:
         reference_kind: ``"given"`` or ``"finer"``.
         coarse_spacing_m: Largest voxel edge of the coarse grid.
         fine_spacing_m: Largest voxel edge of the fine grid.
+        coarse_zero_rtol: Relative errors of the coarse value at or below this count as
+            zero: the rounding error of the computation on the coarse grid.
+        fine_zero_rtol: The same for the fine value.
     """
 
     name: str
@@ -92,6 +106,8 @@ class ConvergenceQuantity:
     reference_kind: ReferenceKind
     coarse_spacing_m: float
     fine_spacing_m: float
+    coarse_zero_rtol: float = ZERO_ERROR_RTOL
+    fine_zero_rtol: float = ZERO_ERROR_RTOL
 
     @property
     def relative_change(self) -> float:
@@ -112,29 +128,48 @@ class ConvergenceQuantity:
         return _relative(self.fine, self.reference)
 
     @property
-    def error_decreased(self) -> bool | None:
-        """Whether the error at h/2 is smaller than at h (or both are zero).
+    def coarse_error_is_zero(self) -> bool:
+        """Whether the coarse error is within the rounding error of the coarse grid."""
+        return self.coarse_error <= self.coarse_zero_rtol
+
+    @property
+    def fine_error_is_zero(self) -> bool | None:
+        """Whether the fine error is within the rounding error of the fine grid.
 
         ``None`` when the fine value is the reference.
         """
         fine = self.fine_error
         if fine is None:
             return None
-        coarse = self.coarse_error
-        if coarse <= ZERO_ERROR_RTOL:
-            return fine <= ZERO_ERROR_RTOL
-        return fine < coarse
+        return fine <= self.fine_zero_rtol
+
+    @property
+    def error_decreased(self) -> bool | None:
+        """Whether the error at h/2 is smaller than at h, or zero at h/2.
+
+        An error within the rounding error of its grid counts as zero, so a result that is
+        exact on both grids counts as decreased. ``None`` when the fine value is the
+        reference.
+        """
+        fine = self.fine_error
+        if fine is None:
+            return None
+        if self.fine_error_is_zero:
+            return True
+        if self.coarse_error_is_zero:
+            return False
+        return fine < self.coarse_error
 
     @property
     def observed_order(self) -> float | None:
         """Observed order of convergence, or ``None`` when it is not defined.
 
-        It is not defined without a given reference, when an error is zero, or when the
-        two grids have the same spacing.
+        It is not defined without a given reference, when an error is zero (within the
+        rounding error of its grid), or when the two grids have the same spacing.
         """
         fine = self.fine_error
         coarse = self.coarse_error
-        if fine is None or fine <= ZERO_ERROR_RTOL or coarse <= ZERO_ERROR_RTOL:
+        if fine is None or self.fine_error_is_zero or self.coarse_error_is_zero:
             return None
         if not math.isfinite(fine) or not math.isfinite(coarse):
             return None
@@ -154,6 +189,8 @@ class ConvergenceQuantity:
             "reference_kind": self.reference_kind,
             "coarse_error": self.coarse_error,
             "fine_error": self.fine_error,
+            "coarse_zero_rtol": self.coarse_zero_rtol,
+            "fine_zero_rtol": self.fine_zero_rtol,
             "relative_change": self.relative_change,
             "observed_order": self.observed_order,
         }
@@ -272,7 +309,12 @@ def convergence_study(
     fine = _analyze(surface_mesh, fine_spacing, alignment, min_voxels_across_wall, parallel)
 
     def quantity(
-        name: str, unit: str, c: float, f: float, ref: float | None
+        name: str,
+        unit: str,
+        c: float,
+        f: float,
+        ref: float | None,
+        zero_rtol: tuple[float, float] = (ZERO_ERROR_RTOL, ZERO_ERROR_RTOL),
     ) -> ConvergenceQuantity:
         return ConvergenceQuantity(
             name=name,
@@ -283,6 +325,8 @@ def convergence_study(
             reference_kind="finer" if ref is None else "given",
             coarse_spacing_m=coarse.grid.max_spacing_m,
             fine_spacing_m=fine.grid.max_spacing_m,
+            coarse_zero_rtol=zero_rtol[0],
+            fine_zero_rtol=zero_rtol[1],
         )
 
     return ConvergenceStudy(
@@ -295,6 +339,11 @@ def convergence_study(
             coarse.max_distance_m,
             fine.max_distance_m,
             reference_max_distance_m,
+            # The float32 rounding bound of each field, at least the float64 tolerance.
+            (
+                max(ZERO_ERROR_RTOL, coarse.field.rounding_rtol(coarse.max_distance_m)),
+                max(ZERO_ERROR_RTOL, fine.field.rounding_rtol(fine.max_distance_m)),
+            ),
         ),
         volume=quantity(
             "volume_m3", "m^3", coarse.grid.volume_m3, fine.grid.volume_m3, reference_volume_m3
