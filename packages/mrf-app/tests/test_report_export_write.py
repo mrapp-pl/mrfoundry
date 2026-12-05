@@ -89,16 +89,15 @@ def test_new_file_gets_the_umask_mode(project: Path, tmp_path: Path) -> None:
     assert output.stat().st_mode & 0o777 == 0o644
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX umask")
-def test_default_file_mode_is_666_masked_by_umask() -> None:
-    mask = os.umask(0o027)
-    try:
-        assert report_export._default_file_mode() == 0o640
-    finally:
-        os.umask(mask)
-    current = os.umask(0)
-    os.umask(current)
-    assert current == mask
+def test_write_never_touches_the_process_umask(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(_mask: int) -> int:
+        raise AssertionError("os.umask is process-wide; writing a report must not call it")
+
+    monkeypatch.setattr(os, "umask", forbidden)
+    write_project_report(project, tmp_path / "u.html", overwrite=False)
+    assert (tmp_path / "u.html").is_file()
 
 
 def test_failed_replace_removes_the_temporary_and_keeps_the_output(

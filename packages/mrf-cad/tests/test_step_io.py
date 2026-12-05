@@ -213,6 +213,18 @@ def test_write_step_file_mode_follows_the_umask(tmp_path: Path) -> None:
     assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
 
 
+def test_write_step_never_touches_the_process_umask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(_mask: int) -> int:
+        raise AssertionError("os.umask is process-wide; writing STEP must not call it")
+
+    monkeypatch.setattr(os, "umask", forbidden)
+    path = tmp_path / "out.step"
+    write_step(make_box_with_cylinder(), path)
+    assert path.is_file()
+
+
 def _requested_value(name: str) -> str:
     return {"write.step.schema": "AP242DIS", "write.step.unit": "MM"}[name]
 
