@@ -15,12 +15,16 @@
    grid than requested, or when part of the solid is not resolved by the grid: a wall
    thinner than about one voxel can vanish from it (:mod:`mrfoundry.mesh.fill_check`
    compares the voxel volume with the mesh volume and looks for surface with no inside
-   voxel near it).
+   voxel near it), or when the model lies so far from the origin, measured in voxels, that
+   float32 rounding of its coordinates (an STL file) may change the mask (the coordinate
+   band of :mod:`mrfoundry.mesh.alignment` exceeds its cap).
 
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate taken on the very grid that is returned, with its stated
 uncertainty (:attr:`GeneratedVoxelGrid.thinnest_wall_uncertainty_m`, two voxels of that grid,
-see :mod:`mrfoundry.mesh.resolution`; a given thickness has none). An estimate on a grid
+see :mod:`mrfoundry.mesh.resolution`; a given thickness has none, and neither has an estimate
+of fewer than four voxels, which may come from a step of the voxelized surface and comes
+with the warning that the grid is too coarse). An estimate on a grid
 that does not resolve the whole solid is not a thinnest wall: a wall that vanished from the
 grid cannot be seen by it, so the thinnest wall is then *not determined* (``None``), and
 the fill-check warnings say why. The analysis
@@ -85,7 +89,8 @@ voxels of it; axis-aligned, the estimate is exact for the plate and the L juncti
 wall faces lie on voxel faces. The T0 cube gets 6 voxels across and an exact estimate; the
 cylinder and the sphere of 100 mm diameter get 7 voxels and an estimate at most 0.6 voxels
 too small (a curved ridge is missed by voxel centers by up to ``sqrt(3) / 2 h``, so the
-bound tested for curved walls on any grid is 2 voxels, the stated uncertainty). A box of
+bound tested for curved walls on any grid is 2 voxels, the stated uncertainty of an
+estimate of at least four voxels). A box of
 100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
 voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
 cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
@@ -117,7 +122,15 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.alignment import COUNT_RTOL, Alignment, GridLayout, layout_voxel_grid
+from mrfoundry.mesh.alignment import (
+    COUNT_RTOL,
+    MAX_COORDINATE_BAND_VOXELS,
+    Alignment,
+    GridLayout,
+    coordinate_band_voxels,
+    layout_voxel_grid,
+    max_abs_coordinate_m,
+)
 from mrfoundry.mesh.fill_check import FillCheck, check_fill, fill_check_warnings
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
@@ -269,7 +282,9 @@ class GeneratedVoxelGrid:
             mesh volume, surface with no inside voxel near it).
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated
             ``thinnest_wall_m`` (:attr:`~mrfoundry.mesh.WallEstimate.uncertainty_m`);
-            ``None`` for a given thickness or without a value.
+            ``None`` for a given thickness, without a value, or for an estimate of fewer
+            than :data:`~mrfoundry.mesh.resolution.WALL_ESTIMATE_BOUNDED_MIN_VOXELS`
+            voxels (not stated).
     """
 
     grid: VoxelGrid
@@ -627,6 +642,29 @@ def _cell_limit_warning(used_m: float, target_m: float, max_cells: int) -> RuleW
     )
 
 
+def _coordinate_band_warning(
+    bounds_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
+) -> RuleWarning | None:
+    """Warning that float32 rounding of the coordinates may change the mask (rule 11)."""
+    largest = max_abs_coordinate_m(bounds_m)
+    band = float(np.max(coordinate_band_voxels(largest, spacing_m, capped=False)))
+    if band <= MAX_COORDINATE_BAND_VOXELS:
+        return None
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity="coordinate_band_voxels",
+        value=band,
+        valid_range=ValidityRange(min=0.0, max=MAX_COORDINATE_BAND_VOXELS, unit="1"),
+        message=(
+            f"the model reaches {largest:.6g} m from the origin, which is large compared "
+            f"with the voxel spacing of {min(spacing_m):.6g} m: rounding its coordinates to "
+            "float32 (as an STL file stores them) may move a face to the other side of a "
+            "voxel center, so the same model stored with other precision may give a "
+            "different mask; move the model nearer the origin"
+        ),
+    )
+
+
 def generate_voxel_grid(
     surface_mesh: SurfaceMesh,
     spacing_m: ArrayLike | None = None,
@@ -765,6 +803,10 @@ def generate_voxel_grid(
                 message="no voxel center lies inside the solid; the spacing is too coarse",
             )
         )
+
+    band_warning = _coordinate_band_warning(bounds, grid.spacing_m)
+    if band_warning is not None:
+        warnings.append(band_warning)
 
     return GeneratedVoxelGrid(
         grid=grid,

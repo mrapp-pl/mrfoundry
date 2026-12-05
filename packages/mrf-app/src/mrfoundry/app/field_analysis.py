@@ -64,7 +64,8 @@ class ShownAnalysis:
         thinnest_wall_m: The thinnest wall of the analysis, or ``None``.
         thinnest_wall_source: ``"given"``, ``"estimated"`` or ``None``.
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall, or
-            ``None`` (a given wall, or an analysis stored before it was recorded).
+            ``None`` (a given wall, an estimate of fewer than four voxels, or an analysis
+            stored before it was recorded).
         voxels_across_thinnest_wall: Thinnest wall over the largest voxel edge.
         min_voxels_across_wall: Required voxels across the thinnest wall.
         warnings: Warnings of the import (stored analyses only) and of the analysis.

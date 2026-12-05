@@ -17,10 +17,10 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_RTOL,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
-from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import CURRENT_SCHEMA_VERSION, AnalysisRecord, Project, load_project
 from mrfoundry.workflow import (
@@ -133,7 +133,7 @@ def test_the_modulus_of_the_whole_casting_is_stored(tmp_path: Path) -> None:
 
 def test_an_unreliable_modulus_is_stored_with_a_warning(tmp_path: Path) -> None:
     # A 20 mm sphere on 8 mm voxels (reduced to 6.7 mm by the alignment): the voxel volume
-    # is 35 % above the sphere's, beyond the fill-check tolerance, so the modulus is stored
+    # is 35 % above the sphere's, beyond the modulus tolerance, so the modulus is stored
     # with a warning (rule 11), not silently.
     project_path = _plate_project(tmp_path, t0.sphere(0.01), "sphere")
     run = run_distance_analysis(project_path, 0.008, store_field=False, registry=STL_ONLY)
@@ -147,7 +147,7 @@ def test_an_unreliable_modulus_is_stored_with_a_warning(tmp_path: Path) -> None:
     assert modulus.reference_volume_m3 is not None
     deviation = modulus.volume_m3 / modulus.reference_volume_m3 - 1.0
     assert modulus_warnings[0].value == pytest.approx(deviation)
-    assert modulus_warnings[0].valid_max == VOLUME_DEVIATION_RTOL
+    assert modulus_warnings[0].valid_max == MODULUS_VOLUME_DEVIATION_RTOL
 
 
 def test_results_file_holds_the_distance_field_in_meters(tmp_path: Path) -> None:
