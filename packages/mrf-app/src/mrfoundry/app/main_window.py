@@ -74,6 +74,7 @@ from mrfoundry.app.languages import (
     LanguageSwitcher,
     save_language,
 )
+from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
@@ -487,11 +488,15 @@ class MainWindow(QMainWindow):
 
     def about_text(self) -> str:
         """Return the text of the About dialog."""
-        return self.tr(
+        text = self.tr(
             "{app}, version {version}.\n\n"
             "Design of risers and gating systems for castings, "
             "with a source for every number."
         ).format(app=APP_NAME, version=app_version())
+        log_file = current_log_file()
+        if log_file is not None:
+            text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
+        return text
 
     def show_about(self) -> None:
         """Show the About dialog."""

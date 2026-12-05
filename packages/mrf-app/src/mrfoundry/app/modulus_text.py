@@ -9,6 +9,10 @@ cubic centimeters and the cooling area ``A`` in square centimeters, the units a 
 engineer reads them in; the project stores them in SI units and they are converted here,
 for display only (rule 1).
 
+Next to the modulus, the relative deviation of the voxel volume from the volume of the model
+is shown in percent: the modulus ``V/A`` of the whole casting carries this error, because
+``A`` is the area of the surface mesh (:mod:`mrfoundry.analysis.modulus`, "Accuracy").
+
 The shape-factor values ``r / k`` (ADR 0005, option 2: ``k`` = 1 plate, 2 cylinder,
 3 sphere, ``r`` the maximum of the distance field) are a comparison column only, never the
 reported modulus.
@@ -19,14 +23,31 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, get_args
 
-from mrfoundry.analysis.modulus import SHAPE_FACTORS, Shape, shape_factor_modulus_m
+from mrfoundry.analysis.modulus import (
+    MODULUS_VOLUME_DEVIATION_RTOL,
+    SHAPE_FACTORS,
+    Shape,
+    shape_factor_modulus_m,
+)
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3, m_to_mm
 from mrfoundry.project import ModulusRecord
 
-__all__ = ["COMPARISON_SHAPES", "ModulusTexts", "comparison_mm", "modulus_texts"]
+__all__ = [
+    "COMPARISON_SHAPES",
+    "DEVIATION_LIMIT_PERCENT",
+    "ModulusTexts",
+    "comparison_mm",
+    "modulus_texts",
+]
 
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of the modulus, the volume and the area."""
+
+_DEVIATION_DECIMALS: Final = 1
+"""Decimals of the voxel volume deviation in percent."""
+
+DEVIATION_LIMIT_PERCENT: Final = f"{100.0 * MODULUS_VOLUME_DEVIATION_RTOL:g}"
+"""The modulus tolerance on the voxel volume deviation, in percent, as shown next to it."""
 
 COMPARISON_SHAPES: Final[tuple[Shape, ...]] = get_args(Shape)
 """The ideal solids of the shape-factor comparison, in the order they are shown."""
@@ -40,23 +61,34 @@ class ModulusTexts:
         modulus_mm: The modulus in millimeters, or ``None`` when it is undefined.
         volume_cm3: The voxel volume of the casting in cubic centimeters.
         area_cm2: The cooling area in square centimeters.
+        volume_deviation_percent: ``(V_voxels - V_model) / V_model`` in percent with its
+            sign, e.g. ``"+20.5"``; ``None`` when the record has no reference volume.
     """
 
     modulus_mm: str | None
     volume_cm3: str
     area_cm2: str
+    volume_deviation_percent: str | None = None
 
 
 def _number(value: float) -> str:
     return f"{value:.{_SIGNIFICANT_DIGITS}g}"
 
 
+def _percent(fraction: float) -> str:
+    # Adding 0.0 turns a rounded -0.0 into 0.0, so no "-0.0" is shown.
+    return f"{round(100.0 * fraction, _DEVIATION_DECIMALS) + 0.0:+.{_DEVIATION_DECIMALS}f}"
+
+
 def modulus_texts(record: ModulusRecord) -> ModulusTexts:
-    """Return the modulus, volume and cooling area of ``record`` as texts."""
+    """Return the modulus, volume, cooling area and voxel volume deviation as texts."""
+    reference = record.reference_volume_m3
+    deviation = None if reference is None else _percent((record.volume_m3 - reference) / reference)
     return ModulusTexts(
         modulus_mm=None if record.modulus_m is None else _number(m_to_mm(record.modulus_m)),
         volume_cm3=_number(m3_to_cm3(record.volume_m3)),
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
+        volume_deviation_percent=deviation,
     )
 
 

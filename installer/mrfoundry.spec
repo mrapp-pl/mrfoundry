@@ -7,6 +7,8 @@
 # PyInstaller runs this file with SPECPATH, Analysis, PYZ, EXE and COLLECT predefined.
 # ruff: noqa: F821
 
+import importlib.util
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import copy_metadata
@@ -86,3 +88,17 @@ coll = COLLECT(
     upx=False,
     name="mrfoundry",
 )
+
+# Third-party license notices, generated from the metadata of the installed dependencies
+# (tools/third_party_licenses.py) and written next to the executable as licenses/ (not into
+# _internal/), where the installer picks them up. COLLECT above has already built the folder.
+_spec = importlib.util.spec_from_file_location(
+    "third_party_licenses", REPO_ROOT / "tools" / "third_party_licenses.py"
+)
+_licenses_tool = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _licenses_tool  # dataclasses looks the module up
+_spec.loader.exec_module(_licenses_tool)
+_notices, _problems = _licenses_tool.collect_notices()
+if _problems:
+    raise SystemExit("third-party licenses: " + "; ".join(_problems))
+_licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")

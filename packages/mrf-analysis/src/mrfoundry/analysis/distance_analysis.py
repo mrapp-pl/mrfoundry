@@ -24,7 +24,9 @@
 The thinnest-wall estimate carries its stated uncertainty, two voxels of the grid it is
 taken on (:data:`mrfoundry.mesh.resolution.WALL_ESTIMATE_UNCERTAINTY_VOXELS`, derived in
 :mod:`mrfoundry.mesh.resolution`; :mod:`mrfoundry.mesh.generate` gives the measured
-accuracy), so the check is a resolution guard, not a measurement of the casting. A wall
+accuracy), so the check is a resolution guard, not a measurement of the casting. An
+estimate of fewer than four voxels has no stated uncertainty (``None``): it may come from a
+step of the voxelized surface, and the resolution warning says that it is unreliable. A wall
 thickness given to the grid generator (``thinnest_wall_m``) is used as given, without an
 uncertainty. When the generated grid does not resolve the whole solid, the generator leaves
 an estimated thinnest wall undetermined (``None``) and this analysis carries that.
@@ -115,7 +117,8 @@ class DistanceAnalysis:
         generated: The generated grid with its generation parameters, when the analysis
             was given one rather than a bare grid.
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall;
-            ``None`` for a given one or without a value.
+            ``None`` for a given one, without a value, or for an estimate of fewer than
+            four voxels (not stated).
     """
 
     field: DistanceField
