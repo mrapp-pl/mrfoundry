@@ -147,6 +147,7 @@ addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
 markers = [
     "slow: long-running test, excluded from the default check with -m 'not slow'",
     "gui: needs a usable Qt platform; skipped automatically when none is available",
+    "acceptance: M0 acceptance suite (tools/tests/test_m0_acceptance.py); run with -m acceptance",
 ]
 xfail_strict = true
 

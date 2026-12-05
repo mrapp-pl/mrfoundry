@@ -5,7 +5,8 @@ The reference values were recorded with the previous ``trimesh.Trimesh`` input o
 switch of the input type: grid shape, spacing and the number of voxels inside the solid must
 not change. The automatic-spacing entries of the plate, the sphere and the junctions were
 recorded again when the automatic spacing became a refinement until the thinnest-wall
-estimate settles (the returned grid is now the one the estimate was taken on); the
+estimate settles (the returned grid is now the one the estimate was taken on), and the
+L junction again when the estimate lost its parity bias of half a voxel (issue #25); the
 explicit-spacing entries are unchanged.
 """
 
@@ -36,7 +37,7 @@ PREVIOUS_RESULTS = {
     ("cylinder", "explicit"): ((17, 17, 17), 2655, 0.1 / 15, 0),
     ("sphere", "auto"): ((9, 9, 9), 179, 0.1 / 7, 0),
     ("sphere", "explicit"): ((17, 17, 17), 1791, 0.1 / 15, 0),
-    ("l_junction", "auto"): ((29, 29, 24), 5390, 0.0037037037037037, 0),
+    ("l_junction", "auto"): ((27, 27, 22), 4500, 0.004, 0),
     ("l_junction", "explicit"): ((17, 17, 14), 972, 0.1 / 15, 1),
     ("t_junction", "auto"): ((33, 28, 28), 6760, 0.0038709677419355, 0),
     ("t_junction", "explicit"): ((20, 17, 17), 1350, 0.1 / 15, 1),
