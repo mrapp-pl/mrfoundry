@@ -398,3 +398,55 @@ def test_analyze_errors(tmp_path: Path) -> None:
         result = _mrf("analyze", project, "--spacing-mm", bad)
         assert result.returncode == 2, bad
         assert "--spacing-mm" in result.stderr
+
+
+def test_report_writes_a_self_contained_html_file(tmp_path: Path) -> None:
+    import hashlib
+
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    assert _mrf("analyze", project, "--spacing-mm", "15", "--no-field").returncode == 0
+    output = tmp_path / "report.html"
+
+    reported = _mrf("report", project, "-o", output)
+
+    assert reported.returncode == 0, reported.stderr
+    assert reported.stdout == f"wrote {output}\n"
+    report = output.read_text(encoding="utf-8")
+    assert report.startswith("<!DOCTYPE html>")
+    assert "Analysis 1: mrfoundry.analysis.distance_field" in report
+    assert "Warnings (1)" in report
+    assert hashlib.sha256(project.read_bytes()).hexdigest() in report
+
+    again = _mrf("report", project, "-o", output)
+    assert again.returncode == 1
+    assert "already exists" in again.stderr
+    assert _mrf("report", project, "-o", output, "--force").returncode == 0
+
+
+def test_report_errors_exit_with_one(tmp_path: Path) -> None:
+    missing = _mrf("report", tmp_path / "nope.mrcast", "-o", tmp_path / "r.html")
+    assert missing.returncode == 1
+    assert "project file not found" in missing.stderr
+    damaged = tmp_path / "bad.mrcast"
+    damaged.write_bytes(b"not a zip")
+    result = _mrf("report", damaged, "-o", tmp_path / "r.html")
+    assert result.returncode == 1
+    assert result.stderr.startswith("error: ")
+    assert not (tmp_path / "r.html").exists()
+    assert _mrf("report", damaged).returncode == 2
+
+
+def test_report_refuses_to_overwrite_the_project_itself(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    before = project.read_bytes()
+
+    for output in (project, tmp_path / "." / "block.mrcast"):
+        result = _mrf("report", project, "-o", output, "--force")
+        assert result.returncode == 1
+        assert "must differ from the project file" in result.stderr
+        assert project.read_bytes() == before
+    assert _mrf("info", project).returncode == 0

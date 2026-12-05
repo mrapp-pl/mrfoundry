@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -940,6 +940,7 @@ dependencies = [
     { name = "mrf-geometry" },
     { name = "mrf-mesh" },
     { name = "mrf-project" },
+    { name = "mrf-report" },
     { name = "mrf-workflow" },
     { name = "numpy" },
     { name = "pyside6" },
@@ -956,6 +957,7 @@ requires-dist = [
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "mrf-mesh", editable = "packages/mrf-mesh" },
     { name = "mrf-project", editable = "packages/mrf-project" },
+    { name = "mrf-report", editable = "packages/mrf-report" },
     { name = "mrf-workflow", editable = "packages/mrf-workflow" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "pyside6", specifier = ">=6.8" },
@@ -1068,10 +1070,14 @@ version = "0.0.0"
 source = { editable = "packages/mrf-report" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "mrf-project" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mrf-core", editable = "packages/mrf-core" }]
+requires-dist = [
+    { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
+]
 
 [[package]]
 name = "mrf-rules"
