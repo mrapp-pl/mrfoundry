@@ -23,7 +23,9 @@ concurrency:
   # github.workflow is the caller's name in a workflow_call run, so a called run does not
   # cancel the standalone run of the same ref (and the other way round).
   group: build-windows-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only PR runs are superseded. In a workflow_call run github.event_name is the caller's
+  # event (e.g. a release), so a release build is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
