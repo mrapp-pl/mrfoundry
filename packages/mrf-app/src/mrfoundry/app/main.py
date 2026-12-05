@@ -54,7 +54,12 @@ def create_main_window(
     if settings is None:
         settings = QSettings()
     switcher = LanguageSwitcher(app)
-    switcher.set_language(language if language is not None else load_language(settings))
+    wanted = language if language is not None else load_language(settings)
+    try:
+        switcher.set_language(wanted)
+    except FileNotFoundError as error:
+        # A missing compiled translation must not stop the app: stay in English.
+        _log.warning("cannot use the language %r, staying in English: %s", wanted, error)
     return MainWindow(switcher, settings, view_3d=view_3d)
 
 

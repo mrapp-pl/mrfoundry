@@ -23,12 +23,14 @@ and it is drawn as a semi-transparent plane in the 3D view. Choosing another mol
 removes the parting plane, because its position is measured along the mold top.
 """
 
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
+from zipfile import BadZipFile
 
 import numpy as np
 import pyvista as pv
@@ -104,6 +106,8 @@ from mrfoundry.workflow import (
     import_casting_model_from_project,
     load_distance_field,
 )
+
+_log = logging.getLogger(__name__)
 
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
@@ -346,7 +350,13 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
-        self._switcher.set_language(language)
+        try:
+            self._switcher.set_language(language)
+        except FileNotFoundError as error:
+            # A missing compiled translation: keep the current language and its menu mark.
+            _log.warning("cannot switch to the language %r: %s", language, error)
+            self.language_actions[self._switcher.language].setChecked(True)
+            return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
         # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
@@ -1107,7 +1117,7 @@ class MainWindow(QMainWindow):
             return False
         try:
             field = load_distance_field(loaded, record)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
             QMessageBox.warning(
                 self,
                 self.tr("Cannot show analysis"),
