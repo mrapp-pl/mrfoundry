@@ -18,6 +18,7 @@ from mrfoundry.project import (
     Provenance,
     ProvenanceStep,
     UnsafeArchiveError,
+    UnsupportedSchemaVersionError,
     load_project,
     save_project,
 )
@@ -349,6 +350,41 @@ def test_load_rejects_unexpected_entries(tmp_path: Path) -> None:
     path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"secrets.txt": b"x"}))
 
     with pytest.raises(CorruptedProjectError, match=r"unexpected archive entry 'secrets\.txt'"):
+        load_project(path)
+
+
+def test_load_reports_a_newer_schema_even_with_unknown_entries(tmp_path: Path) -> None:
+    entries = _valid_entries(
+        **{
+            "project.json": _project_json(schema_version=CURRENT_SCHEMA_VERSION + 1),
+            "extra.bin": b"x",
+        }
+    )
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(
+        UnsupportedSchemaVersionError, match=f"supports up to version {CURRENT_SCHEMA_VERSION}"
+    ):
+        load_project(path)
+
+
+def test_load_still_rejects_unknown_entries_for_the_current_schema(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"extra.bin": b"x"}))
+
+    with pytest.raises(CorruptedProjectError, match=r"unexpected archive entry 'extra\.bin'"):
+        load_project(path)
+
+
+def test_load_rejects_unsafe_names_for_a_newer_schema(tmp_path: Path) -> None:
+    entries = _valid_entries(
+        **{
+            "project.json": _project_json(schema_version=CURRENT_SCHEMA_VERSION + 1),
+            "../evil": b"x",
+        }
+    )
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(UnsafeArchiveError, match="archive entry"):
         load_project(path)
 
 

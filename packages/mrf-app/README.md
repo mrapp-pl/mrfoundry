@@ -26,10 +26,10 @@ The app works with `.mrcast` projects (see `mrf-project`):
 
 - **File > New project from model...** asks for an STL or STEP file (and, for STL, its length unit), then for the project file; the model is imported as below and `mrfoundry.workflow.create_project_from_import` creates the project, as `mrf import` does.
 - **File > Open project...** opens a `.mrcast` file; the stored model is imported again with `mrfoundry.workflow.import_casting_model_from_project`.
-- **File > Save** writes the open project to its file. Analyses are stored when they finish, so the file is normally up to date already.
+- **File > Save** writes the open project to its file. Analyses are stored when they finish, so the file is normally up to date already. Another program (for example `mrf analyze`) may have added analyses to the file while the window had it open, so Save reads the file again and merges with `mrfoundry.workflow.merge_stored_analyses`: no stored analysis is removed, and the "Project" panel then lists them all. A file that now holds another casting model is not overwritten.
 - **File > Open model...** shows a model without a project; analysis results are then not saved, and the status bar says so.
 
-The "Project" panel lists the analyses stored in the open project: date, voxel spacing and thinnest wall in millimeters, and the number of warnings. Selecting one shows its stored distance field, read from the results file under `results/` without recomputing it (`mrfoundry.workflow.load_distance_field`).
+The "Project" panel lists the analyses stored in the open project: date, voxel spacing (one number, or its range when the voxel edges differ, with all three in the tool tip) and thinnest wall in millimeters (an estimate with its uncertainty, e.g. `38 ± 6`; a given wall as given; "not determined" when part of the solid is not resolved by the grid), and the number of warnings. Selecting one shows its stored distance field, read from the results file under `results/` without recomputing it (`mrfoundry.workflow.load_distance_field`).
 
 ## Opening a casting model
 
@@ -42,7 +42,7 @@ The "Project" panel lists the analyses stored in the open project: date, voxel s
 - With a project open, `mrfoundry.workflow.run_distance_analysis` (the function behind `mrf analyze`) analyzes the project's model and stores the entry and the distance field in the project.
 - Without a project, `mrfoundry.workflow.analyze_casting_model` runs the same analysis and nothing is stored.
 
-Either way, `mrfoundry.mesh.generate_voxel_grid` generates the voxel grid with automatic spacing (at least 4 voxels across the thinnest wall, ADR 0007) and `mrfoundry.analysis` computes the Euclidean distance transform on it. The analysis runs in a background `QThread` (`mrfoundry.app.analysis_worker`); the window stays responsive and shows the stage in the status bar with a busy indicator. The result is shown as one voxel layer along a chosen axis (slider in the "Distance field" panel), colored with a legend in millimeters. The panel also lists the grid parameters and any warnings from the grid generator (for example, fewer than 4 voxels across a wall). Values are in meters internally; the app converts them to millimeters only for display.
+Either way, `mrfoundry.mesh.generate_voxel_grid` generates the voxel grid with automatic spacing (at least 4 voxels across the thinnest wall, ADR 0007) and `mrfoundry.analysis` computes the Euclidean distance transform on it. The analysis runs in a background `QThread` (`mrfoundry.app.analysis_worker`); the window stays responsive and shows the stage in the status bar with a busy indicator. The result is shown as one voxel layer along a chosen axis (slider in the "Distance field" panel), colored with a legend in millimeters. The panel also lists the grid parameters, the thinnest wall (an estimate is shown with its stated uncertainty of two voxels, rounded to a sensible number of digits, the same digits `mrf analyze` and `mrf info` print; no figure when part of the solid is not resolved by the grid) and any warnings from the grid generator (for example, fewer than 4 voxels across a wall). Values are in meters internally; the app converts them to millimeters only for display.
 
 ## Start-up smoke test and computers without OpenGL
 

@@ -18,6 +18,7 @@ from mrfoundry.cad.solids import (
     volume_m3,
 )
 from mrfoundry.cad.step_io import (
+    InvalidShapeError,
     StepError,
     StepLengthUnit,
     StepSchema,
@@ -26,9 +27,12 @@ from mrfoundry.cad.step_io import (
     write_step,
 )
 from mrfoundry.cad.step_reader import StepReader, register_step_reader
+from mrfoundry.cad.t0_solids import T0_SOLID_NAMES, make_t0_solid
 from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessellate
 
 __all__ = [
+    "T0_SOLID_NAMES",
+    "InvalidShapeError",
     "ShapeSignature",
     "StepError",
     "StepLengthUnit",
@@ -42,6 +46,7 @@ __all__ = [
     "is_valid",
     "make_box_with_cylinder",
     "make_cylindrical_riser",
+    "make_t0_solid",
     "read_step",
     "read_step_with_unit",
     "register_step_reader",
