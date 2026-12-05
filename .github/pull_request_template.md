@@ -1,0 +1,23 @@
+## What changes
+
+<!-- One topic per PR (AGENTS.md rule 9). -->
+
+## How it was tested
+
+<!-- Paste the output of the AGENTS.md rule 8 commands:
+uv run ruff check, uv run ruff format --check, uv run mypy, uv run pytest -m "not slow" -->
+
+## Source of formulas and constants
+
+<!-- Author, edition, page for every new formula or constant, or "none". Never invent a source (AGENTS.md rule 4). -->
+
+## Checklist
+
+- [ ] Numeric path touched (`mrf-rules`, `mrf-analysis`, `data/`, `tests/golden/`): needs a human partner's approval before merge
+- [ ] Results carry units and a validity range; out of range gives a warning
+- [ ] Tool contract changed: both partners agreed
+- [ ] Architectural decision: new ADR in `mrfoundry-internal`
+
+## Written by
+
+<!-- Human, or which agent (e.g. Claude, for Maciej). -->

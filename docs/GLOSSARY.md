@@ -60,6 +60,9 @@ Add new terms here in the same PR that first uses them.
 |---|---|---|---|
 | krzepnięcie | solidification | `solidification` | |
 | moduł krzepnięcia | solidification modulus | `modulus_m` | Volume-to-cooling-surface ratio, in meters. |
+| powierzchnia oddawania ciepła | cooling surface | `cooling_area_m2` | The part of the casting surface a region (zone) gives off heat through; the area A in the modulus V/A. |
+| przekrój styku | contact section | `contact_area_m2` | Section a zone shares with a neighboring zone; not a cooling surface. |
+| współczynnik kształtu | shape factor | `SHAPE_FACTORS` | k in M = r/k: 1 plate, 2 cylinder, 3 sphere (V/A of the ideal solids). |
 | gorący węzeł, węzeł cieplny | hot spot | `hot_spot` | |
 | strefa zasilania | feeding zone | `feeding_zone` | |
 | zasięg zasilania | feeding distance | `feeding_distance_m` | |

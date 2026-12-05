@@ -1,0 +1,553 @@
+"""Solidification modulus M = V/A of a region of the voxel grid (ADR 0005).
+
+ADR 0005 proposes two ways to get a modulus from the voxel analysis:
+
+1. **V/A of a region** (the basis). A region is a set of voxels inside the solid, given as
+   a label array on the grid: the whole casting in M0, a feeding zone once the zones are
+   segmented (M1). :func:`region_modulus` computes
+
+   * ``V``: the number of voxels of the region times the voxel volume;
+   * ``A``: the **cooling surface** of the region, the part of the casting surface that
+     belongs to the region. It is taken from the surface mesh, not counted from voxel
+     faces: the faces of a voxel staircase overestimate the area of an oblique or curved
+     surface (by up to a factor of ``sqrt(3)``), however fine the grid. A point of the
+     surface belongs to the region of the nearest labeled voxel center in the 3 x 3 x 3
+     voxel neighborhood of the voxel that contains it (see "Surface attribution" below).
+   * The **contact sections** with neighboring regions are not part of the casting
+     surface, so they never enter ``A``: a zone does not cool through the section it shares
+     with a neighboring zone. Their area is reported (``contact_area_m2``) for information,
+     counted from the voxel faces between the region and another labeled region, so it
+     carries the staircase overestimate of an oblique section.
+
+   :func:`casting_modulus` is the M0 case: the whole casting is one region, so ``A`` is the
+   area of the casting surface and the contact area is zero.
+
+2. **Shape factor** (a comparison only, never the reported modulus):
+   :func:`shape_factor_modulus_m` gives ``r / k`` with ``k`` = 1 for a plate, 2 for a
+   cylinder and 3 for a sphere, ``r`` being the radius of the largest inscribed sphere (the
+   maximum of the distance field approximates it). These factors are not literature
+   constants: they follow from ``V/A`` of the ideal solids. An infinite plate of thickness
+   ``2 r`` has ``V/A = (2 r S) / (2 S) = r``; an infinite cylinder of radius ``r`` has
+   ``V/A = (pi r^2 L) / (2 pi r L) = r / 2``; a sphere of radius ``r`` has
+   ``V/A = (4/3 pi r^3) / (4 pi r^2) = r / 3``.
+
+Surface attribution
+-------------------
+
+Every triangle of the surface mesh is split into ``s x s`` congruent sub-triangles, with
+``s`` chosen so that a sub-triangle edge is at most the smallest voxel edge
+(:data:`SURFACE_SAMPLES_PER_VOXEL_EDGE` per edge); the centroid of each sub-triangle carries
+its area. The areas of all sub-triangles add up to the triangle area exactly, so a region
+that owns the whole surface gets exactly the mesh area: the only discretization error of
+``A`` is the attribution along the borders between regions, at most about one voxel wide.
+A sample point is attributed to the region of the nearest voxel center with a nonzero
+label among the 27 voxels around it. A point with no labeled voxel among them lies on a
+part of the solid the grid does not resolve (a wall thinner than a voxel, compare
+:mod:`mrfoundry.mesh.fill_check`); its area is left unattributed and reported.
+
+Warnings (rule 11)
+------------------
+
+* The voxel volume of the region deviates from a given reference volume (for the whole
+  casting: the volume enclosed by the surface mesh) by more than the fill-check tolerance
+  :data:`mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`.
+* More of the casting surface than the fill-check tolerance
+  :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` has no labeled voxel near
+  it, so cooling surface may be missing from the regions.
+* The region has no voxel, or touches no casting surface: the modulus is undefined
+  (``modulus_m`` is ``None``).
+
+Limitation: where separate bodies overlap, their surfaces inside the other body count as
+casting surface (the import warns about overlapping bodies).
+
+All quantities are SI. Nothing here is a physical constant; the numerical parameters are
+named and marked as such.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, Final, Literal
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh import VoxelGrid
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE, VOLUME_DEVIATION_RTOL
+
+__all__ = [
+    "CASTING_REGION",
+    "MAX_SURFACE_SAMPLES",
+    "MODULUS_METHOD",
+    "MODULUS_METHOD_VERSION",
+    "MODULUS_SURFACE_QUANTITY",
+    "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
+    "MODULUS_VOLUME_DEVIATION_QUANTITY",
+    "MODULUS_VOLUME_QUANTITY",
+    "SHAPE_FACTORS",
+    "SURFACE_SAMPLES_PER_VOXEL_EDGE",
+    "RegionModulus",
+    "Shape",
+    "SurfaceAttribution",
+    "attribute_surface",
+    "casting_modulus",
+    "region_modulus",
+    "shape_factor_modulus_m",
+]
+
+MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
+"""Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
+
+MODULUS_METHOD_VERSION: Final = "1"
+"""Version of the modulus method. Bump it whenever the same grid and surface mesh would
+give a different modulus."""
+
+CASTING_REGION: Final = 1
+"""Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
+
+Shape = Literal["plate", "cylinder", "sphere"]
+"""Ideal solids of the shape-factor comparison (ADR 0005, option 2)."""
+
+SHAPE_FACTORS: Final[dict[Shape, int]] = {"plate": 1, "cylinder": 2, "sphere": 3}
+"""``k`` in ``M = r / k``: exact ``V/A`` ratios of the ideal solids (module docstring), not
+literature constants."""
+
+SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
+"""Sub-triangle edges per smallest voxel edge in the surface attribution. A numerical
+parameter, not a physical constant."""
+
+MAX_SURFACE_SAMPLES: Final = 4_000_000
+"""Upper bound on the number of surface sample points; above it the subdivision is made
+coarser (the total area stays exact, only the attribution along region borders gets
+coarser). A software limit, not a physical constant."""
+
+MODULUS_VOLUME_DEVIATION_QUANTITY: Final = "modulus_voxel_volume_deviation"
+"""Quantity of the warning that the region's voxel volume deviates from its reference."""
+
+MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: Final = "modulus_unattributed_surface_fraction"
+"""Quantity of the warning that part of the casting surface has no labeled voxel near it."""
+
+MODULUS_SURFACE_QUANTITY: Final = "modulus_cooling_area"
+"""Quantity of the warning that the region touches no casting surface."""
+
+MODULUS_VOLUME_QUANTITY: Final = "modulus_region_cells"
+"""Quantity of the warning that the region has no voxel."""
+
+# Number of sample points next to a region border handled at once in the attribution
+# (memory bound, 27 neighbors per point). A software parameter.
+_CHUNK: Final = 200_000
+_NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
+
+
+@dataclass(frozen=True)
+class SurfaceAttribution:
+    """The casting surface split among the regions of a label array.
+
+    Attributes:
+        area_by_label_m2: Cooling area of each label that owns part of the surface.
+        unattributed_area_m2: Surface area with no labeled voxel among the 27 voxels
+            around it.
+        total_area_m2: Area of the surface mesh (the sum of all the above).
+    """
+
+    area_by_label_m2: dict[int, float]
+    unattributed_area_m2: float
+    total_area_m2: float
+
+    @property
+    def unattributed_fraction(self) -> float:
+        """Share of the surface area left unattributed (0 for an empty surface)."""
+        if self.total_area_m2 <= 0.0:
+            return 0.0
+        return self.unattributed_area_m2 / self.total_area_m2
+
+
+@dataclass(frozen=True)
+class RegionModulus:
+    """Modulus of one region (:func:`region_modulus`).
+
+    Attributes:
+        region: Label of the region.
+        modulus_m: ``volume_m3 / cooling_area_m2``; ``None`` when the region has no voxel
+            or touches no casting surface (a warning says which).
+        volume_m3: Voxel count of the region times the voxel volume.
+        cooling_area_m2: Area of the casting surface attributed to the region.
+        contact_area_m2: Area of the voxel faces shared with other labeled regions
+            (excluded from the cooling area; staircase count, for information).
+        voxel_count: Number of voxels of the region.
+        reference_volume_m3: The volume ``volume_m3`` was compared with, if given.
+        unattributed_area_m2: Casting surface area attributed to no region (whole label
+            array, not only this region).
+        surface_area_m2: Area of the whole surface mesh.
+        warnings: Warnings (rule 11).
+    """
+
+    region: int
+    modulus_m: float | None
+    volume_m3: float
+    cooling_area_m2: float
+    contact_area_m2: float
+    voxel_count: int
+    reference_volume_m3: float | None
+    unattributed_area_m2: float
+    surface_area_m2: float
+    warnings: tuple[RuleWarning, ...] = ()
+
+    @property
+    def volume_deviation(self) -> float | None:
+        """``(V_voxels - V_reference) / V_reference``, or ``None`` without a reference."""
+        if self.reference_volume_m3 is None:
+            return None
+        return (self.volume_m3 - self.reference_volume_m3) / self.reference_volume_m3
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the result and the method."""
+        return {
+            "method": MODULUS_METHOD,
+            "version": MODULUS_METHOD_VERSION,
+            "region": self.region,
+            "modulus_m": self.modulus_m,
+            "volume_m3": self.volume_m3,
+            "cooling_area_m2": self.cooling_area_m2,
+            "contact_area_m2": self.contact_area_m2,
+            "voxel_count": self.voxel_count,
+            "reference_volume_m3": self.reference_volume_m3,
+            "volume_deviation": self.volume_deviation,
+            "unattributed_area_m2": self.unattributed_area_m2,
+            "surface_area_m2": self.surface_area_m2,
+        }
+
+
+def shape_factor_modulus_m(inscribed_radius_m: float, shape: Shape) -> float:
+    """``r / k`` of ADR 0005 option 2, for comparison only.
+
+    ``k`` is the exact ``V/A`` ratio of the ideal solid (:data:`SHAPE_FACTORS`): 1 for an
+    infinite plate of thickness ``2 r``, 2 for an infinite cylinder of radius ``r``, 3 for a
+    sphere of radius ``r``. No literature constant is involved. For a real casting the
+    shape is not one of these, so this is not the reported modulus.
+
+    Raises:
+        ValueError: ``inscribed_radius_m`` is negative or not finite, or ``shape`` is
+            unknown.
+    """
+    if not (math.isfinite(inscribed_radius_m) and inscribed_radius_m >= 0.0):
+        raise ValueError(f"inscribed radius must be finite and >= 0, got {inscribed_radius_m!r}")
+    if shape not in SHAPE_FACTORS:
+        raise ValueError(f"unknown shape {shape!r}; expected one of {sorted(SHAPE_FACTORS)}")
+    return inscribed_radius_m / SHAPE_FACTORS[shape]
+
+
+def _triangles(triangles_m: ArrayLike) -> NDArray[np.float64]:
+    array = np.asarray(triangles_m, dtype=np.float64)
+    if array.ndim != 3 or array.shape[1:] != (3, 3):
+        raise ValueError(f"triangles must have shape (n, 3, 3), got {array.shape}")
+    if not np.all(np.isfinite(array)):
+        raise ValueError("triangle coordinates must be finite")
+    return array
+
+
+def _labels(grid: VoxelGrid, labels: ArrayLike) -> NDArray[np.int64]:
+    array = np.asarray(labels)
+    if array.shape != grid.shape:
+        raise ValueError(f"labels shape {array.shape} does not match the grid {grid.shape}")
+    if array.dtype.kind not in "biu":
+        raise ValueError(f"labels must be integers or booleans, got {array.dtype}")
+    result = array.astype(np.int64)
+    if np.any(result < 0):
+        raise ValueError("labels must not be negative (0 means no region)")
+    if np.any((result != 0) & ~grid.mask):
+        raise ValueError("labeled voxels must lie inside the solid (grid.mask)")
+    return result
+
+
+def _barycentric_centroids(s: int) -> NDArray[np.float64]:
+    """Barycentric ``(u, v)`` of the centroids of the ``s * s`` sub-triangles."""
+    i, j = np.meshgrid(np.arange(s), np.arange(s), indexing="ij")
+    up = (i + j) <= s - 1
+    down = (i + j) <= s - 2
+    upward = np.stack([(i[up] + 1.0 / 3.0) / s, (j[up] + 1.0 / 3.0) / s], axis=1)
+    downward = np.stack([(i[down] + 2.0 / 3.0) / s, (j[down] + 2.0 / 3.0) / s], axis=1)
+    return np.concatenate([upward, downward])
+
+
+def _surface_samples(
+    triangles: NDArray[np.float64], edge_m: float
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Sample points of the surface and the area each carries (sums to the mesh area)."""
+    a = triangles[:, 0]
+    e1 = triangles[:, 1] - a
+    e2 = triangles[:, 2] - a
+    areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+    longest = np.max(
+        np.linalg.norm(np.stack([e1, e2, triangles[:, 2] - triangles[:, 1]]), axis=2), axis=0
+    )
+    subdivision = np.maximum(np.ceil(longest / edge_m), 1.0)
+    total = float(np.sum(subdivision**2))
+    if total > MAX_SURFACE_SAMPLES:
+        subdivision = np.maximum(
+            np.floor(subdivision * math.sqrt(MAX_SURFACE_SAMPLES / total)), 1.0
+        )
+    counts = subdivision.astype(np.int64)
+    points: list[NDArray[np.float64]] = []
+    weights: list[NDArray[np.float64]] = []
+    for s in np.unique(counts):
+        index = np.flatnonzero(counts == s)
+        uv = _barycentric_centroids(int(s))
+        p = (
+            a[index, None, :]
+            + uv[None, :, :1] * e1[index, None, :]
+            + uv[None, :, 1:] * e2[index, None, :]
+        )
+        points.append(p.reshape(-1, 3))
+        weights.append(np.repeat(areas[index] / float(s * s), len(uv)))
+    if not points:
+        return np.zeros((0, 3)), np.zeros(0)
+    return np.concatenate(points), np.concatenate(weights)
+
+
+def attribute_surface(
+    grid: VoxelGrid,
+    labels: ArrayLike,
+    triangles_m: ArrayLike,
+) -> SurfaceAttribution:
+    """Split the casting surface among the labeled regions (module docstring).
+
+    Args:
+        grid: The voxel grid the labels live on.
+        labels: Integer array of the grid shape; 0 is no region, a positive value the
+            region of the voxel. Labeled voxels must lie inside the solid.
+        triangles_m: Triangles of the closed surface mesh of the casting, shape
+            ``(n, 3, 3)``, in meters.
+    """
+    label_array = _labels(grid, labels)
+    triangles = _triangles(triangles_m)
+    spacing = np.asarray(grid.spacing_m)
+    origin = np.asarray(grid.origin_m)
+    shape = np.asarray(grid.shape)
+    points, weights = _surface_samples(
+        triangles, min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
+    )
+    total_area = float(math.fsum(weights)) if len(weights) else 0.0
+    owner = np.zeros(len(points), dtype=np.int64)
+    if len(points):
+        voxel = np.clip(np.floor((points - origin) / spacing).astype(np.int64), 0, shape - 1)
+        linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid.shape)
+        cells_linear, cell_of_point = np.unique(linear, return_inverse=True)
+        cells = np.stack(np.unravel_index(cells_linear, grid.shape), axis=1)
+        # The labels around each voxel that holds a sample point: one label decides all
+        # its points at once; only voxels next to a region border need the distances.
+        labels_around = _labels_around(label_array, cells, shape)
+        nonzero = labels_around != 0
+        highest = np.max(np.where(nonzero, labels_around, 0), axis=1)
+        lowest = np.min(np.where(nonzero, labels_around, np.iinfo(np.int64).max), axis=1)
+        owner = np.where(highest == 0, 0, lowest)[cell_of_point]
+        border = np.flatnonzero(((highest != lowest) & (highest != 0))[cell_of_point])
+        for begin in range(0, len(border), _CHUNK):
+            index = border[begin : begin + _CHUNK]
+            owner[index] = _nearest_label(
+                label_array, points[index], voxel[index], origin, spacing, shape
+            )
+    unattributed = float(math.fsum(weights[owner == 0]))
+    sums: dict[int, float] = {}
+    attributed = owner != 0
+    if np.any(attributed):
+        keys, inverse = np.unique(owner[attributed], return_inverse=True)
+        partial = np.bincount(inverse, weights=weights[attributed])
+        sums = {int(k): float(v) for k, v in zip(keys.tolist(), partial.tolist(), strict=True)}
+    return SurfaceAttribution(
+        area_by_label_m2=sums, unattributed_area_m2=unattributed, total_area_m2=total_area
+    )
+
+
+def _labels_around(
+    labels: NDArray[np.int64], cells: NDArray[np.int64], shape: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """Labels of the 27 voxels around each cell, 0 beyond the grid; shape ``(n, 27)``."""
+    neighbors = cells[:, None, :] + _NEIGHBOR_OFFSETS[None, :, :]
+    valid = np.all((neighbors >= 0) & (neighbors < shape), axis=2)
+    clipped = np.clip(neighbors, 0, shape - 1)
+    around = labels[clipped[..., 0], clipped[..., 1], clipped[..., 2]]
+    return np.where(valid, around, 0)
+
+
+def _nearest_label(
+    labels: NDArray[np.int64],
+    points: NDArray[np.float64],
+    voxel: NDArray[np.int64],
+    origin: NDArray[np.float64],
+    spacing: NDArray[np.float64],
+    shape: NDArray[np.int64],
+) -> NDArray[np.int64]:
+    """Label of the nearest labeled voxel center among the 27 around each point."""
+    neighbors = voxel[:, None, :] + _NEIGHBOR_OFFSETS[None, :, :]
+    around = _labels_around(labels, voxel, shape)
+    centers = origin + (neighbors + 0.5) * spacing
+    distance2 = np.sum((centers - points[:, None, :]) ** 2, axis=2)
+    distance2 = np.where(around != 0, distance2, np.inf)
+    nearest = np.argmin(distance2, axis=1)
+    result: NDArray[np.int64] = around[np.arange(len(points)), nearest]
+    return result
+
+
+def _contact_area_m2(grid: VoxelGrid, labels: NDArray[np.int64], region: int) -> float:
+    """Area of the voxel faces between ``region`` and other labeled regions."""
+    inside = labels == region
+    other = (labels != 0) & ~inside
+    sx, sy, sz = grid.spacing_m
+    face_areas = (sy * sz, sx * sz, sx * sy)
+    total = 0.0
+    for axis, face in enumerate(face_areas):
+        lo = [slice(None)] * 3
+        hi = [slice(None)] * 3
+        lo[axis] = slice(None, -1)
+        hi[axis] = slice(1, None)
+        a, b = inside[tuple(lo)], inside[tuple(hi)]
+        oa, ob = other[tuple(lo)], other[tuple(hi)]
+        count = int(np.count_nonzero(a & ob)) + int(np.count_nonzero(b & oa))
+        total += count * face
+    return total
+
+
+def region_modulus(
+    grid: VoxelGrid,
+    labels: ArrayLike,
+    region: int,
+    triangles_m: ArrayLike,
+    *,
+    reference_volume_m3: float | None = None,
+    attribution: SurfaceAttribution | None = None,
+) -> RegionModulus:
+    """Modulus ``V/A`` of one region of the voxel grid (ADR 0005, option 1).
+
+    Args:
+        grid: The voxel grid.
+        labels: Integer array of the grid shape: 0 outside every region, otherwise the
+            region of the voxel (for M0, ``grid.mask`` itself: the whole casting is region
+            1). Labeled voxels must lie inside the solid.
+        region: The label of the region; positive.
+        triangles_m: Triangles of the closed surface mesh of the casting, shape
+            ``(n, 3, 3)``, in meters.
+        reference_volume_m3: Volume the voxel volume of the region should match (for the
+            whole casting, the volume enclosed by the surface mesh); a deviation beyond
+            :data:`~mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL` gives a warning.
+        attribution: A precomputed :func:`attribute_surface` of the same grid, labels and
+            surface, to share between the regions of one label array.
+
+    Returns:
+        The modulus with its volume, cooling area, contact area and warnings.
+
+    Raises:
+        ValueError: Invalid labels, region, triangles or reference volume.
+    """
+    if region <= 0:
+        raise ValueError(f"region labels are positive, got {region!r}")
+    if reference_volume_m3 is not None and not (
+        math.isfinite(reference_volume_m3) and reference_volume_m3 > 0.0
+    ):
+        raise ValueError(
+            f"reference volume must be positive and finite, got {reference_volume_m3!r}"
+        )
+    label_array = _labels(grid, labels)
+    if attribution is None:
+        attribution = attribute_surface(grid, label_array, triangles_m)
+    count = int(np.count_nonzero(label_array == region))
+    volume = count * grid.voxel_volume_m3
+    cooling = attribution.area_by_label_m2.get(region, 0.0)
+    contact = _contact_area_m2(grid, label_array, region)
+
+    warnings: list[RuleWarning] = []
+    modulus: float | None = None
+    if count == 0:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=MODULUS_VOLUME_QUANTITY,
+                value=0.0,
+                valid_range=ValidityRange(min=1.0, max=math.inf, unit="1"),
+                message=f"region {region} has no voxel; its modulus is undefined",
+            )
+        )
+    elif cooling <= 0.0:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=MODULUS_SURFACE_QUANTITY,
+                value=0.0,
+                valid_range=ValidityRange(min=0.0, max=math.inf, unit="m2"),
+                message=(
+                    f"region {region} touches no casting surface, so it has no cooling "
+                    f"surface and its modulus V/A is undefined"
+                ),
+            )
+        )
+    else:
+        modulus = volume / cooling
+    if reference_volume_m3 is not None and count > 0:
+        deviation = (volume - reference_volume_m3) / reference_volume_m3
+        if abs(deviation) > VOLUME_DEVIATION_RTOL:
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
+                    value=deviation,
+                    valid_range=ValidityRange(
+                        min=-VOLUME_DEVIATION_RTOL, max=VOLUME_DEVIATION_RTOL, unit="1"
+                    ),
+                    message=(
+                        f"the modulus is unreliable: the voxel volume of region {region} "
+                        f"differs from the volume enclosed by the surface mesh by "
+                        f"{deviation:+.1%} (at most {VOLUME_DEVIATION_RTOL:.0%} allowed); "
+                        f"give a finer voxel spacing"
+                    ),
+                )
+            )
+    share = attribution.unattributed_fraction
+    if share > UNRESOLVED_SURFACE_TOLERANCE:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+                value=share,
+                valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+                message=(
+                    f"the modulus may be too large: {share:.1%} of the casting surface has "
+                    f"no voxel of a region within one voxel (at most "
+                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so its cooling area is "
+                    f"not counted; give a finer voxel spacing"
+                ),
+            )
+        )
+    return RegionModulus(
+        region=region,
+        modulus_m=modulus,
+        volume_m3=volume,
+        cooling_area_m2=cooling,
+        contact_area_m2=contact,
+        voxel_count=count,
+        reference_volume_m3=reference_volume_m3,
+        unattributed_area_m2=attribution.unattributed_area_m2,
+        surface_area_m2=attribution.total_area_m2,
+        warnings=tuple(warnings),
+    )
+
+
+def casting_modulus(
+    grid: VoxelGrid,
+    triangles_m: ArrayLike,
+    *,
+    reference_volume_m3: float | None = None,
+) -> RegionModulus:
+    """Modulus of the whole casting as one region (M0): ``V`` of all inside voxels over
+    the area of the casting surface.
+
+    Args:
+        grid: The voxel grid of the casting.
+        triangles_m: Triangles of its closed surface mesh, shape ``(n, 3, 3)``, in meters.
+        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check.
+    """
+    labels = grid.mask.astype(np.int64) * CASTING_REGION
+    return region_modulus(
+        grid, labels, CASTING_REGION, triangles_m, reference_volume_m3=reference_volume_m3
+    )
