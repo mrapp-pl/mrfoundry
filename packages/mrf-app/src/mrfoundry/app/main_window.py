@@ -62,10 +62,17 @@ from mrfoundry.app.languages import (
     language_decimal_point,
     save_language,
 )
-from mrfoundry.app.legend_labels import legend_tick_actors, legend_tick_texts
+from mrfoundry.app.legend_labels import (
+    LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_FORMAT,
+    LEGEND_POSITION,
+    LEGEND_SIZE,
+    legend_tick_actors,
+    legend_tick_texts,
+)
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, ProjectPanel
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
@@ -123,13 +130,6 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
 _FIELD_COLORMAP: Final = "viridis"
-_LEGEND_LABEL_COUNT = 5
-# The tick labels are formatted in Python with this printf format and drawn as text
-# actors with the decimal separator of the UI language (see legend_labels.py).
-_LEGEND_LABEL_FORMAT = "%.1f"
-# Horizontal legend along the bottom of the 3D view, in fractions of the view size.
-_LEGEND_POSITION = (0.25, 0.04)
-_LEGEND_SIZE = (0.5, 0.07)
 _PROGRESS_BAR_WIDTH_PX = 160
 
 
@@ -186,7 +186,8 @@ class MainWindow(QMainWindow):
         self._settings = settings
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
-        self._reader_registry: ReaderRegistry | None = None
+        # Built by the first job that reads a model, in its thread (it loads OCP).
+        self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
         self._slice_actor: pv.Actor | None = None
         self._legend_label_actors: list[vtkTextActor] = []
@@ -490,12 +491,12 @@ class MainWindow(QMainWindow):
             return
         model = Path(path)
         try:
-            reader = self.reader_registry.reader_for(model)
+            model_format = model_format_for(model)  # without building the registry
         except ModelImportError as error:
             self._show_import_error(model, error)
             return
         unit = None
-        if not reader.declares_units:
+        if not model_format.declares_units:
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
@@ -517,12 +518,12 @@ class MainWindow(QMainWindow):
             return
         model = Path(path)
         try:
-            reader = self.reader_registry.reader_for(model)
+            model_format = model_format_for(model)  # without building the registry
         except ModelImportError as error:
             self._show_import_error(model, error)
             return
         unit = None
-        if not reader.declares_units:
+        if not model_format.declares_units:
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
@@ -585,10 +586,12 @@ class MainWindow(QMainWindow):
 
     @property
     def reader_registry(self) -> ReaderRegistry:
-        """The readers of the model import (STL and STEP), built on first use."""
-        if self._reader_registry is None:
-            self._reader_registry = build_reader_registry()
-        return self._reader_registry
+        """The readers of the model import (STL and STEP), built on first use.
+
+        Building it loads OCP, which takes about a second, so the window itself never asks
+        for it on the GUI thread: its jobs get the provider and build it in their thread.
+        """
+        return self._reader_registry()
 
     @property
     def import_result(self) -> ImportResult | None:
@@ -628,7 +631,7 @@ class MainWindow(QMainWindow):
             return False
         return self._start_job(
             JOB_IMPORT,
-            partial(background_jobs.import_model, path, source_unit, self.reader_registry),
+            partial(background_jobs.import_model, path, source_unit, self._reader_registry),
             on_success=self._on_model_imported,
             on_failure=partial(self._show_import_error, path),
         )
@@ -657,7 +660,7 @@ class MainWindow(QMainWindow):
         return self._start_job(
             JOB_CREATE_PROJECT,
             partial(
-                background_jobs.create_project, model, source_unit, project, self.reader_registry
+                background_jobs.create_project, model, source_unit, project, self._reader_registry
             ),
             on_success=self._on_project_opened,
             on_failure=partial(self._on_create_project_failed, model, project),
@@ -682,7 +685,7 @@ class MainWindow(QMainWindow):
             return False
         return self._start_job(
             JOB_OPEN_PROJECT,
-            partial(background_jobs.open_project, path, self.reader_registry),
+            partial(background_jobs.open_project, path, self._reader_registry),
             on_success=self._on_project_opened,
             on_failure=partial(self._show_project_error, path),
         )
@@ -877,7 +880,7 @@ class MainWindow(QMainWindow):
             return False
         job: Job
         if self._project_path is not None:
-            job = partial(analyze_project, self._project_path, self.reader_registry)
+            job = partial(analyze_project, self._project_path, self._reader_registry)
             first_stage = STAGE_MODEL_IMPORT
         else:
             job = partial(analyze_model, self._surface_mesh)
@@ -1152,13 +1155,13 @@ class MainWindow(QMainWindow):
             reset_camera=False,
             scalar_bar_args={
                 "title": self.legend_title(),
-                "n_labels": _LEGEND_LABEL_COUNT,
-                "fmt": _LEGEND_LABEL_FORMAT,
+                "n_labels": LEGEND_LABEL_COUNT,
+                "fmt": LEGEND_LABEL_FORMAT,
                 "vertical": False,
-                "position_x": _LEGEND_POSITION[0],
-                "position_y": _LEGEND_POSITION[1],
-                "width": _LEGEND_SIZE[0],
-                "height": _LEGEND_SIZE[1],
+                "position_x": LEGEND_POSITION[0],
+                "position_y": LEGEND_POSITION[1],
+                "width": LEGEND_SIZE[0],
+                "height": LEGEND_SIZE[1],
             },
         )
         self._add_legend_labels()
@@ -1177,9 +1180,9 @@ class MainWindow(QMainWindow):
         for bar in self.plotter.scalar_bars.values():
             low, high = bar.GetLookupTable().GetRange()
             texts = legend_tick_texts(
-                low, high, _LEGEND_LABEL_COUNT, _LEGEND_LABEL_FORMAT, self.decimal_point()
+                low, high, LEGEND_LABEL_COUNT, LEGEND_LABEL_FORMAT, self.decimal_point()
             )
-            for label in legend_tick_actors(bar, texts, _LEGEND_POSITION, _LEGEND_SIZE):
+            for label in legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE):
                 self.plotter.renderer.add_actor(
                     label, reset_camera=False, pickable=False, render=False
                 )

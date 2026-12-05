@@ -21,7 +21,9 @@ permissions:
 
 concurrency:
   group: geometry-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only PR runs are superseded; runs for pushes to main always finish, so every commit
+  # gets a full result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   geometry:

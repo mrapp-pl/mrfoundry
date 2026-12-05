@@ -55,7 +55,9 @@ options:
 ```
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
-and a `note:` on stderr says so. A STEP file declares its own unit.
+and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
+length unit is read as millimeters, and a `warning:` on stderr reads
+`<file> declares no length unit; millimeters were assumed`.
 
 ```text
 $ mrf import block.stl -o block.mrcast
