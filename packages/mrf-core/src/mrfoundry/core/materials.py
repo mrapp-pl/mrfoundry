@@ -1,0 +1,762 @@
+"""Material and thermophysical data: the schema of ``data/materials/*.toml`` and a layered loader.
+
+The format follows the proposed ADR 0009 and is described for users in
+``data/materials/README.md``. In short, one file holds one material (an alloy, a mold material or
+a metal-mold interface). Each property is either a scalar (``[[properties]]``) or a table over
+temperature in K (``[[tables]]``), and each entry records its origin, confidence and source.
+
+Two layers are loaded: the public layer (``data/materials``, only fully referenced values) and an
+optional user/foundry layer passed explicitly by the caller. The user layer may add materials and
+override public ones per property; the resolved entry remembers what it overrode, so a report can
+show it.
+
+Rule 11 in AGENTS.md: a value of low confidence, from a default, or without a source yet carries a
+warning, and a table is never extrapolated.
+"""
+
+import math
+import re
+import tomllib
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, Final, Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from mrfoundry.core.constants import TODO_SOURCE, Confidence, SourceRef
+from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+
+__all__ = [
+    "CONFIDENCE_CEILINGS",
+    "PROPERTY_CATALOG",
+    "AlloyFamily",
+    "Layer",
+    "Material",
+    "MaterialKind",
+    "MaterialLoadError",
+    "MaterialRegistry",
+    "Origin",
+    "PropertyForm",
+    "PropertySpec",
+    "ResolvedEntry",
+    "ResolvedMaterial",
+    "ScalarProperty",
+    "TableProperty",
+    "ThermalModel",
+    "load_material_file",
+    "load_materials",
+    "lowest_confidence",
+]
+
+_ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
+_ELEMENT_PATTERN: Final = re.compile(r"^[A-Z][a-z]?$")
+
+
+class MaterialKind(StrEnum):
+    """What a material file describes."""
+
+    ALLOY = "alloy"
+    MOLD = "mold"
+    INTERFACE = "interface"
+
+
+class AlloyFamily(StrEnum):
+    """Alloy family. Rules and rule sets are keyed by family (ADR 0009, section 1)."""
+
+    CAST_STEEL = "cast_steel"
+    GRAY_IRON = "gray_iron"
+    DUCTILE_IRON = "ductile_iron"
+    ALUMINUM = "aluminum"
+    OTHER = "other"
+
+
+class Origin(StrEnum):
+    """Where a value comes from, most reliable first (levels A-E of the literature review)."""
+
+    FOUNDRY_MEASUREMENT = "foundry_measurement"
+    LAB_MEASUREMENT = "lab_measurement"
+    CALPHAD = "calphad"
+    LITERATURE = "literature"
+    DEFAULT = "default"
+
+
+class ThermalModel(StrEnum):
+    """How an alloy describes the heat it releases: never both, so latent heat is counted once."""
+
+    CP_LATENT = "cp_latent"
+    ENTHALPY = "enthalpy"
+
+
+class Layer(StrEnum):
+    """The layer an entry was loaded from."""
+
+    PUBLIC = "public"
+    USER = "user"
+
+
+class PropertyForm(StrEnum):
+    """Whether a property is a scalar, a table over temperature, or may be either."""
+
+    SCALAR = "scalar"
+    TABLE = "table"
+    EITHER = "either"
+
+
+@dataclass(frozen=True)
+class PropertySpec:
+    """A property the format knows: its SI unit, form, the kinds it applies to and qualifiers.
+
+    ``qualifiers`` maps each required qualifier to its closed set of allowed values; ``None``
+    means a free value checked elsewhere (an element symbol, a temperature).
+    """
+
+    unit: str
+    form: PropertyForm
+    kinds: frozenset[MaterialKind]
+    qualifiers: Mapping[str, frozenset[str] | None]
+
+
+_ALLOY: Final = frozenset({MaterialKind.ALLOY})
+_ALLOY_MOLD: Final = frozenset({MaterialKind.ALLOY, MaterialKind.MOLD})
+_MOLD: Final = frozenset({MaterialKind.MOLD})
+_INTERFACE: Final = frozenset({MaterialKind.INTERFACE})
+
+CARBON_EQUIVALENT_DEFINITIONS: Final[frozenset[str]] = frozenset()
+"""Allowed carbon equivalent definitions, each tied to a sourced equation in docs/theory.
+
+Empty until the definitions are added with their sources (TODO(source), ADR 0009): until then a
+carbon equivalent cannot be entered, because a value without its definition is ambiguous.
+"""
+
+PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
+    "composition": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {"element": None}),
+    "carbon_equivalent": PropertySpec(
+        "1", PropertyForm.SCALAR, _ALLOY, {"definition": CARBON_EQUIVALENT_DEFINITIONS}
+    ),
+    "liquidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}),
+    "solidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}),
+    "density_solid_kg_per_m3": PropertySpec(
+        "kg/m3", PropertyForm.SCALAR, _ALLOY_MOLD, {"at_temperature_k": None}
+    ),
+    "density_liquid_kg_per_m3": PropertySpec(
+        "kg/m3", PropertyForm.SCALAR, _ALLOY, {"at_temperature_k": None}
+    ),
+    "solidification_shrinkage": PropertySpec(
+        "1",
+        PropertyForm.SCALAR,
+        _ALLOY,
+        {"definition": frozenset({"relative_to_liquid_density", "relative_to_solid_density"})},
+    ),
+    "pattern_allowance": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {}),
+    "density_kg_per_m3": PropertySpec("kg/m3", PropertyForm.TABLE, _ALLOY_MOLD, {}),
+    "specific_heat_j_per_kg_k": PropertySpec("J/(kg*K)", PropertyForm.TABLE, _ALLOY_MOLD, {}),
+    "enthalpy_j_per_kg": PropertySpec("J/kg", PropertyForm.TABLE, _ALLOY, {}),
+    "latent_heat_j_per_kg": PropertySpec("J/kg", PropertyForm.SCALAR, _ALLOY, {}),
+    "solid_fraction": PropertySpec(
+        "1", PropertyForm.TABLE, _ALLOY, {"basis": frozenset({"mass", "volume"})}
+    ),
+    "thermal_conductivity_w_per_m_k": PropertySpec("W/(m*K)", PropertyForm.TABLE, _ALLOY_MOLD, {}),
+    "critical_liquid_fraction": PropertySpec(
+        "1",
+        PropertyForm.SCALAR,
+        _ALLOY,
+        {
+            "refers_to": frozenset({"liquid_fraction", "solid_fraction"}),
+            "feeding_mode": frozenset({"mass", "interdendritic"}),
+        },
+    ),
+    "liquid_dynamic_viscosity_pa_s": PropertySpec("Pa*s", PropertyForm.SCALAR, _ALLOY, {}),
+    "moisture_mass_fraction": PropertySpec("1", PropertyForm.SCALAR, _MOLD, {}),
+    "binder_mass_fraction": PropertySpec("1", PropertyForm.SCALAR, _MOLD, {}),
+    "heat_transfer_coefficient_w_per_m2_k": PropertySpec(
+        "W/(m2*K)", PropertyForm.EITHER, _INTERFACE, {}
+    ),
+}
+"""Every property the format accepts (ADR 0009, section 1). New properties are added by PR."""
+
+_THERMAL_CP_LATENT: Final = frozenset(
+    {"specific_heat_j_per_kg_k", "latent_heat_j_per_kg", "solid_fraction"}
+)
+_THERMAL_ENTHALPY: Final = frozenset({"enthalpy_j_per_kg"})
+
+_REQUIRED_METADATA: Final[Mapping[Origin, tuple[str, ...]]] = {
+    Origin.FOUNDRY_MEASUREMENT: ("method", "instrument", "date", "sample_reference"),
+    Origin.LAB_MEASUREMENT: ("method", "laboratory", "instrument", "date"),
+    Origin.CALPHAD: (
+        "software",
+        "software_version",
+        "database",
+        "database_version",
+        "license",
+        "composition_reference",
+    ),
+    Origin.LITERATURE: ("source",),
+    Origin.DEFAULT: ("source", "reason"),
+}
+
+_CONFIDENCE_RANK: Final = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
+
+CONFIDENCE_CEILINGS: Final[Mapping[Origin, Confidence]] = {
+    Origin.FOUNDRY_MEASUREMENT: Confidence.HIGH,
+    Origin.LAB_MEASUREMENT: Confidence.HIGH,
+    Origin.CALPHAD: Confidence.MEDIUM,
+    Origin.LITERATURE: Confidence.HIGH,
+    Origin.DEFAULT: Confidence.LOW,
+}
+"""Highest confidence an origin allows (ADR 0009, section 3). A reviewer judges within it."""
+
+_CALPHAD_LOW_FAMILIES: Final = frozenset({AlloyFamily.GRAY_IRON, AlloyFamily.DUCTILE_IRON})
+
+
+def lowest_confidence(confidences: Iterable[Confidence]) -> Confidence:
+    """Return the lowest of ``confidences``: a result is as trustworthy as its weakest input.
+
+    Raises:
+        ValueError: if ``confidences`` is empty.
+    """
+    ordered = sorted(confidences, key=_CONFIDENCE_RANK.__getitem__)
+    if not ordered:
+        raise ValueError("at least one confidence is needed")
+    return ordered[0]
+
+
+def _not_blank(value: str | None, field: str) -> str | None:
+    if value is not None and not value.strip():
+        raise ValueError(f"{field} must not be blank")
+    return value
+
+
+class _Entry(BaseModel):
+    """Fields shared by scalar properties and tables: identity, qualifiers and provenance."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    prop: str = Field(alias="property")
+    """The property id, written ``property = "..."`` in TOML."""
+    unit: str
+    description: str = Field(min_length=1)
+    confidence: Confidence
+    origin: Origin
+    source: SourceRef | Literal["TODO(source)"] | None = None
+
+    # Qualifiers (ADR 0009, section 2). Which ones are required depends on the property.
+    element: str | None = None
+    definition: str | None = None
+    basis: str | None = None
+    refers_to: str | None = None
+    feeding_mode: str | None = None
+    at_temperature_k: float | None = None
+
+    # Provenance metadata (ADR 0009, section 3).
+    method: str | None = None
+    instrument: str | None = None
+    laboratory: str | None = None
+    cup_type: str | None = None
+    date: str | None = None
+    sample_reference: str | None = None
+    software: str | None = None
+    software_version: str | None = None
+    database: str | None = None
+    database_version: str | None = None
+    license: str | None = None
+    composition_reference: str | None = None
+    reason: str | None = None
+    notes: str | None = None
+
+    @field_validator(
+        "description",
+        "element",
+        "definition",
+        "basis",
+        "refers_to",
+        "feeding_mode",
+        "method",
+        "instrument",
+        "laboratory",
+        "cup_type",
+        "date",
+        "sample_reference",
+        "software",
+        "software_version",
+        "database",
+        "database_version",
+        "license",
+        "composition_reference",
+        "reason",
+        "notes",
+    )
+    @classmethod
+    def _strings_not_blank(cls, value: str | None, info: Any) -> str | None:
+        return _not_blank(value, info.field_name)
+
+    @field_validator("prop")
+    @classmethod
+    def _known_property(cls, name: str) -> str:
+        if name not in PROPERTY_CATALOG:
+            raise ValueError(f"unknown property {name!r}; known: {', '.join(PROPERTY_CATALOG)}")
+        return name
+
+    @field_validator("at_temperature_k")
+    @classmethod
+    def _positive_temperature(cls, value: float | None) -> float | None:
+        if value is not None and not (math.isfinite(value) and value > 0.0):
+            raise ValueError("at_temperature_k must be a finite temperature above 0 K")
+        return value
+
+    @model_validator(mode="after")
+    def _check_entry(self) -> Self:
+        spec = PROPERTY_CATALOG[self.prop]
+        if self.unit != spec.unit:
+            raise ValueError(f"{self.prop} must be given in {spec.unit!r}, not {self.unit!r}")
+        all_qualifiers = ("element", "definition", "basis", "refers_to", "feeding_mode")
+        for name in (*all_qualifiers, "at_temperature_k"):
+            value = getattr(self, name)
+            if name in spec.qualifiers:
+                if value is None:
+                    raise ValueError(f"{self.prop} needs the qualifier {name!r}")
+                allowed = spec.qualifiers[name]
+                if allowed is not None and value not in allowed:
+                    choices = ", ".join(sorted(allowed)) or "none defined yet (TODO(source))"
+                    raise ValueError(f"{name} = {value!r} is not allowed; allowed: {choices}")
+            elif value is not None:
+                raise ValueError(f"{self.prop} does not take the qualifier {name!r}")
+        if self.element is not None and not _ELEMENT_PATTERN.match(self.element):
+            raise ValueError(f"element {self.element!r} is not a chemical symbol")
+        for field in _REQUIRED_METADATA[self.origin]:
+            if getattr(self, field) is None:
+                raise ValueError(f"origin {self.origin.value!r} needs {field!r}")
+        ceiling = CONFIDENCE_CEILINGS[self.origin]
+        if _CONFIDENCE_RANK[self.confidence] > _CONFIDENCE_RANK[ceiling]:
+            raise ValueError(
+                f"confidence {self.confidence.value!r} is above the ceiling {ceiling.value!r} "
+                f"for origin {self.origin.value!r}"
+            )
+        return self
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        """What identifies the entry inside a material: the property and its qualifiers."""
+        qualifiers = PROPERTY_CATALOG[self.prop].qualifiers
+        return (self.prop, *(f"{name}={getattr(self, name)}" for name in sorted(qualifiers)))
+
+    @property
+    def needs_source(self) -> bool:
+        """Whether the source is still ``TODO(source)``."""
+        return self.source == TODO_SOURCE
+
+    @property
+    def source_keys(self) -> tuple[str, ...]:
+        """BibTeX keys this entry cites."""
+        return (self.source.bibtex_key,) if isinstance(self.source, SourceRef) else ()
+
+    def warnings(self, *, material_id: str) -> tuple[RuleWarning, ...]:
+        """Warnings any result using this entry must carry (rule 11)."""
+        quantity = f"{material_id}.{self.prop}"
+        found: list[RuleWarning] = []
+        if self.needs_source:
+            found.append(
+                RuleWarning(
+                    code=WarningCode.MISSING_SOURCE,
+                    quantity=quantity,
+                    message=f"{quantity} has no source yet ({TODO_SOURCE})",
+                )
+            )
+        if self.confidence is Confidence.LOW or self.origin is Origin.DEFAULT:
+            found.append(
+                RuleWarning(
+                    code=WarningCode.LOW_CONFIDENCE,
+                    quantity=quantity,
+                    message=(
+                        f"{quantity} has {self.confidence.value} confidence "
+                        f"(origin: {self.origin.value})"
+                    ),
+                )
+            )
+        return tuple(found)
+
+
+class ScalarProperty(_Entry):
+    """One scalar property value with its validity range."""
+
+    value: float
+    valid_range: ValidityRange
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _value_is_number(cls, value: object) -> object:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError("value must be a number")
+        return value
+
+    @field_validator("value")
+    @classmethod
+    def _value_finite(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("value must be finite")
+        return value
+
+    @model_validator(mode="after")
+    def _check_scalar(self) -> Self:
+        if PROPERTY_CATALOG[self.prop].form is PropertyForm.TABLE:
+            raise ValueError(f"{self.prop} is a table over temperature; use [[tables]]")
+        if self.valid_range.unit != self.unit:
+            raise ValueError(
+                f"valid_range unit {self.valid_range.unit!r} differs from unit {self.unit!r}"
+            )
+        if not self.valid_range.contains(self.value):
+            raise ValueError(
+                f"value {self.value} is outside its own valid_range "
+                f"[{self.valid_range.min}, {self.valid_range.max}] {self.unit}"
+            )
+        return self
+
+
+class TableProperty(_Entry):
+    """A property tabulated over temperature in K, interpolated linearly, never extrapolated."""
+
+    temperature_k: tuple[float, ...] = Field(min_length=2)
+    values: tuple[float, ...] = Field(min_length=2)
+
+    @field_validator("temperature_k", "values", mode="before")
+    @classmethod
+    def _numbers(cls, values: object) -> object:
+        if isinstance(values, list | tuple):
+            for value in values:
+                if isinstance(value, bool) or not isinstance(value, int | float):
+                    raise ValueError("every point must be a number")
+        return values
+
+    @model_validator(mode="after")
+    def _check_table(self) -> Self:
+        if PROPERTY_CATALOG[self.prop].form is PropertyForm.SCALAR:
+            raise ValueError(f"{self.prop} is a scalar; use [[properties]]")
+        if self.temperature_k[0] <= 0.0:
+            raise ValueError("temperature_k must be above 0 K")
+        self.table()  # validates lengths, finiteness and strictly increasing temperatures
+        return self
+
+    def table(self) -> PiecewiseLinearTable:
+        """The points as a :class:`PiecewiseLinearTable` over temperature in K."""
+        try:
+            return PiecewiseLinearTable.from_points(
+                self.temperature_k, self.values, x_unit="K", y_unit=self.unit
+            )
+        except ValidationError as error:
+            raise ValueError(_format_validation_error(error)) from None
+
+
+class Material(BaseModel):
+    """The top level of one ``data/materials/*.toml`` file: one material."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str = Field(pattern=_ID_PATTERN)
+    kind: MaterialKind
+    description: str = Field(min_length=1)
+    designation: str | None = None
+    standard: str | None = None
+    family: AlloyFamily | None = None
+    alloy_id: str | None = Field(default=None, pattern=_ID_PATTERN)
+    mold_id: str | None = Field(default=None, pattern=_ID_PATTERN)
+    binder: str | None = None
+    thermal_model: ThermalModel | None = None
+    reference_temperature_k: float | None = None
+    properties: tuple[ScalarProperty, ...] = ()
+    tables: tuple[TableProperty, ...] = ()
+
+    @field_validator("description", "designation", "standard", "binder")
+    @classmethod
+    def _strings_not_blank(cls, value: str | None, info: Any) -> str | None:
+        return _not_blank(value, info.field_name)
+
+    @model_validator(mode="after")
+    def _check_material(self) -> Self:
+        is_alloy = self.kind is MaterialKind.ALLOY
+        if is_alloy and self.family is None:
+            raise ValueError("an alloy needs a family")
+        if not is_alloy and self.family is not None:
+            raise ValueError(f"a {self.kind.value} material has no family")
+        is_interface = self.kind is MaterialKind.INTERFACE
+        pair = (self.alloy_id is not None, self.mold_id is not None)
+        if pair != (is_interface, is_interface):
+            raise ValueError("alloy_id and mold_id are required for, and only for, an interface")
+        if self.binder is not None and self.kind is not MaterialKind.MOLD:
+            raise ValueError("binder applies only to a mold material")
+        if self.thermal_model is not None and not is_alloy:
+            raise ValueError("thermal_model applies only to an alloy")
+        self._check_entries()
+        self._check_thermal_model()
+        return self
+
+    def _check_entries(self) -> None:
+        if not self.entries:
+            raise ValueError("a material needs at least one property or table")
+        seen: set[tuple[str, ...]] = set()
+        for entry in self.entries:
+            spec = PROPERTY_CATALOG[entry.prop]
+            if self.kind not in spec.kinds:
+                raise ValueError(f"{entry.prop} does not apply to a {self.kind.value}")
+            if (
+                entry.origin is Origin.CALPHAD
+                and self.family in _CALPHAD_LOW_FAMILIES
+                and entry.confidence is not Confidence.LOW
+            ):
+                raise ValueError(
+                    f"{entry.prop}: CALPHAD values for {self.family} are low confidence "
+                    "(no undercooling or graphitization)"
+                )
+            if entry.key in seen:
+                raise ValueError(f"{' '.join(entry.key)} is given more than once")
+            seen.add(entry.key)
+
+    def _check_thermal_model(self) -> None:
+        names = {entry.prop for entry in self.entries}
+        uses_cp = bool(names & _THERMAL_CP_LATENT)
+        uses_enthalpy = bool(names & _THERMAL_ENTHALPY)
+        if uses_cp and uses_enthalpy:
+            raise ValueError(
+                "give either specific heat, latent heat and solid fraction (cp_latent) or an "
+                "enthalpy table (enthalpy), not both: latent heat would be counted twice"
+            )
+        if (uses_cp or uses_enthalpy) and self.thermal_model is None:
+            raise ValueError("thermal properties need thermal_model = 'cp_latent' or 'enthalpy'")
+        if self.thermal_model is ThermalModel.CP_LATENT and uses_enthalpy:
+            raise ValueError("thermal_model 'cp_latent' does not take an enthalpy table")
+        if self.thermal_model is ThermalModel.ENTHALPY and uses_cp:
+            raise ValueError("thermal_model 'enthalpy' does not take cp, latent heat or fs tables")
+        needs_reference = self.thermal_model is ThermalModel.ENTHALPY
+        if needs_reference != (self.reference_temperature_k is not None):
+            raise ValueError(
+                "reference_temperature_k is required for, and only for, thermal_model 'enthalpy'"
+            )
+        if self.reference_temperature_k is not None and not (
+            math.isfinite(self.reference_temperature_k) and self.reference_temperature_k > 0.0
+        ):
+            raise ValueError("reference_temperature_k must be a finite temperature above 0 K")
+
+    @property
+    def entries(self) -> tuple[ScalarProperty | TableProperty, ...]:
+        """Scalar properties and tables together."""
+        return (*self.properties, *self.tables)
+
+
+class MaterialLoadError(Exception):
+    """A material file cannot be read, parsed or validated, or layers are inconsistent."""
+
+    def __init__(self, path: Path, message: str) -> None:
+        super().__init__(f"{path}: {message}")
+        self.path = path
+        self.message = message
+
+
+def _format_validation_error(error: ValidationError) -> str:
+    parts = []
+    for item in error.errors():
+        location = ".".join(str(part) for part in item["loc"])
+        message = item["msg"].removeprefix("Value error, ")
+        parts.append(f"{location}: {message}" if location else message)
+    return "; ".join(parts)
+
+
+def load_material_file(path: Path) -> Material:
+    """Load and validate one material TOML file.
+
+    Raises:
+        MaterialLoadError: if the file cannot be read, is not valid TOML, or fails the schema.
+    """
+    try:
+        with path.open("rb") as stream:
+            raw: dict[str, Any] = tomllib.load(stream)
+    except OSError as error:
+        raise MaterialLoadError(path, f"cannot read file: {error}") from error
+    except tomllib.TOMLDecodeError as error:
+        raise MaterialLoadError(path, f"invalid TOML: {error}") from error
+    try:
+        return Material.model_validate(raw)
+    except ValidationError as error:
+        raise MaterialLoadError(path, _format_validation_error(error)) from error
+
+
+@dataclass(frozen=True)
+class ResolvedEntry:
+    """An entry after layering: the one in use, its layer and the public entry it overrode."""
+
+    entry: ScalarProperty | TableProperty
+    layer: Layer
+    path: Path
+    overridden: ScalarProperty | TableProperty | None = None
+
+
+@dataclass(frozen=True)
+class ResolvedMaterial:
+    """A material with every property resolved across the layers."""
+
+    material: Material
+    entries: Mapping[tuple[str, ...], ResolvedEntry]
+
+    @property
+    def id(self) -> str:
+        """The material id."""
+        return self.material.id
+
+    def find(self, prop: str, **qualifiers: str | float) -> ResolvedEntry | None:
+        """Return the resolved entry of ``prop`` with exactly these qualifiers, or ``None``."""
+        spec = PROPERTY_CATALOG.get(prop)
+        if spec is None:
+            raise KeyError(f"unknown property {prop!r}")
+        if set(qualifiers) != set(spec.qualifiers):
+            raise KeyError(f"{prop} is identified by the qualifiers {sorted(spec.qualifiers)}")
+        normalized = {
+            name: float(value) if name == "at_temperature_k" else value
+            for name, value in qualifiers.items()
+        }
+        key = (prop, *(f"{name}={normalized[name]}" for name in sorted(spec.qualifiers)))
+        return self.entries.get(key)
+
+    def _require(self, prop: str, qualifiers: Mapping[str, str | float]) -> ResolvedEntry:
+        resolved = self.find(prop, **qualifiers)
+        if resolved is None:
+            raise KeyError(f"material {self.id!r} has no {prop} {dict(qualifiers) or ''}".strip())
+        return resolved
+
+    def scalar(self, prop: str, **qualifiers: str | float) -> Result[float]:
+        """Return a scalar property as a :class:`Result`, with its warnings and sources.
+
+        Raises:
+            KeyError: if the material has no such property, or it is a table.
+        """
+        entry = self._require(prop, qualifiers).entry
+        if not isinstance(entry, ScalarProperty):
+            raise KeyError(f"{prop} of {self.id!r} is a table; use at_temperature()")
+        return Result[float](
+            value=entry.value,
+            unit=entry.unit,
+            warnings=entry.warnings(material_id=self.id),
+            source_keys=entry.source_keys,
+        )
+
+    def at_temperature(
+        self, prop: str, temperature_k: float, **qualifiers: str | float
+    ) -> Result[float | None]:
+        """Evaluate a tabulated property at ``temperature_k``.
+
+        Outside the table the result has no value and an ``out_of_range`` warning; a scalar
+        property of the ``either`` form is returned as it is, with its own validity range check.
+
+        Raises:
+            KeyError: if the material has no such property.
+        """
+        entry = self._require(prop, qualifiers).entry
+        warnings = entry.warnings(material_id=self.id)
+        quantity = f"{self.id}.{prop}"
+        if isinstance(entry, TableProperty):
+            result = entry.table().evaluate_result(temperature_k, quantity=quantity)
+        else:
+            result = Result[float | None](value=entry.value, unit=entry.unit)
+        return result.with_warnings(*warnings).with_source_keys(*entry.source_keys)
+
+    def confidence(self) -> Confidence:
+        """The lowest confidence of the material's resolved entries."""
+        return lowest_confidence(resolved.entry.confidence for resolved in self.entries.values())
+
+
+class MaterialRegistry(Mapping[str, ResolvedMaterial]):
+    """Read-only mapping from material id to :class:`ResolvedMaterial`."""
+
+    def __init__(self, materials: Mapping[str, ResolvedMaterial]) -> None:
+        self._materials = dict(materials)
+
+    def __getitem__(self, material_id: str) -> ResolvedMaterial:
+        return self._materials[material_id]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._materials)
+
+    def __len__(self) -> int:
+        return len(self._materials)
+
+
+def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
+    if not directory.is_dir():
+        raise MaterialLoadError(directory, "materials directory does not exist")
+    found: dict[str, tuple[Material, Path]] = {}
+    for path in sorted(directory.glob("*.toml")):
+        material = load_material_file(path)
+        if material.id in found:
+            raise MaterialLoadError(
+                path, f"material id {material.id!r} is already defined in {found[material.id][1]}"
+            )
+        found[material.id] = (material, path)
+    return found
+
+
+_IDENTITY_FIELDS: Final = ("kind", "family", "alloy_id", "mold_id", "thermal_model")
+
+
+def _merge(
+    public: tuple[Material, Path] | None, user: tuple[Material, Path] | None
+) -> ResolvedMaterial:
+    entries: dict[tuple[str, ...], ResolvedEntry] = {}
+    if public is not None:
+        for entry in public[0].entries:
+            entries[entry.key] = ResolvedEntry(entry, Layer.PUBLIC, public[1])
+    if user is not None:
+        for entry in user[0].entries:
+            previous = entries.get(entry.key)
+            overridden = previous.entry if previous is not None else None
+            if overridden is not None and type(overridden) is not type(entry):
+                form = "table" if isinstance(overridden, TableProperty) else "scalar"
+                raise MaterialLoadError(
+                    user[1],
+                    f"{entry.prop} is a {form} in the public layer and must stay one in the "
+                    "user layer",
+                )
+            entries[entry.key] = ResolvedEntry(entry, Layer.USER, user[1], overridden)
+    base = user[0] if user is not None else public[0] if public is not None else None
+    if base is None:  # pragma: no cover - callers pass at least one layer
+        raise ValueError("no layer given")
+    if public is not None and user is not None:
+        for name in _IDENTITY_FIELDS:
+            if getattr(public[0], name) != getattr(user[0], name):
+                raise MaterialLoadError(
+                    user[1],
+                    f"{name} = {getattr(user[0], name)!r} differs from the public layer "
+                    f"({getattr(public[0], name)!r}, {public[1]})",
+                )
+        resolved = [item.entry for item in entries.values()]
+        merged = Material.model_validate(
+            {
+                **public[0].model_dump(exclude={"properties", "tables"}),
+                "properties": [e for e in resolved if isinstance(e, ScalarProperty)],
+                "tables": [e for e in resolved if isinstance(e, TableProperty)],
+            }
+        )
+        return ResolvedMaterial(merged, entries)
+    return ResolvedMaterial(base, entries)
+
+
+def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRegistry:
+    """Load the public layer and, if given, the user/foundry layer on top of it.
+
+    The user layer may add materials and override public ones per property (matched by the
+    property and its qualifiers). It may not change a material's kind, family, interface pair
+    or thermal model, and the merged material must still pass every check (for example, a user
+    enthalpy table cannot be added to a public ``cp_latent`` alloy).
+
+    Raises:
+        MaterialLoadError: if a directory does not exist, a file fails to load, an id repeats
+            within a layer, or the layers are inconsistent.
+    """
+    public = _load_layer(public_dir)
+    user = _load_layer(user_dir) if user_dir is not None else {}
+    resolved: dict[str, ResolvedMaterial] = {}
+    for material_id in sorted(public.keys() | user.keys()):
+        try:
+            resolved[material_id] = _merge(public.get(material_id), user.get(material_id))
+        except ValidationError as error:
+            path = user[material_id][1] if material_id in user else public[material_id][1]
+            raise MaterialLoadError(path, _format_validation_error(error)) from error
+    return MaterialRegistry(resolved)
