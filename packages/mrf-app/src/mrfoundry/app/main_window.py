@@ -23,6 +23,7 @@ and it is drawn as a semi-transparent plane in the 3D view. Choosing another mol
 removes the parting plane, because its position is measured along the mold top.
 """
 
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -60,6 +61,7 @@ from mrfoundry.app.analysis_worker import (
     analyze_model,
     analyze_project,
 )
+from mrfoundry.app.error_texts import describe_error, log_error
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     ShownAnalysis,
@@ -129,6 +131,8 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
+_log = logging.getLogger(__name__)
+
 _FIELD_COLORMAP: Final = "viridis"
 _LEGEND_LABEL_COUNT = 5
 _LEGEND_LABEL_FORMAT = "%.1f"
@@ -937,14 +941,16 @@ class MainWindow(QMainWindow):
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
-        QMessageBox.warning(self, title, text.format(name=path.name, reason=error))
+        log_error(_log, f"project {path.name}", error)
+        QMessageBox.warning(self, title, text.format(name=path.name, reason=describe_error(error)))
 
     def _show_import_error(self, path: Path, error: Exception) -> None:
+        log_error(_log, f"opening model {path.name}", error)
         QMessageBox.warning(
             self,
             self.tr("Cannot open model"),
             self.tr("The file {name} could not be opened as a casting model:\n{reason}").format(
-                name=path.name, reason=error
+                name=path.name, reason=describe_error(error)
             ),
         )
 
@@ -1096,11 +1102,12 @@ class MainWindow(QMainWindow):
         try:
             field = load_distance_field(loaded, record)
         except (OSError, ValueError, KeyError) as error:
+            log_error(_log, "reading the stored distance field", error)
             QMessageBox.warning(
                 self,
                 self.tr("Cannot show analysis"),
                 self.tr("The stored distance field could not be read:\n{reason}").format(
-                    reason=error
+                    reason=describe_error(error)
                 ),
             )
             return False
@@ -1139,14 +1146,17 @@ class MainWindow(QMainWindow):
             Qt.Orientation.Vertical,
         )
 
-    def _on_analysis_failed(self, reason: str) -> None:
+    def _on_analysis_failed(self, error: BaseException) -> None:
+        log_error(_log, "analysis", error)
         self._analysis_stage = None
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
         QMessageBox.warning(
             self,
             self.tr("Analysis failed"),
-            self.tr("The distance field could not be computed:\n{reason}").format(reason=reason),
+            self.tr("The distance field could not be computed:\n{reason}").format(
+                reason=describe_error(error)
+            ),
         )
 
     def _on_worker_finished(self) -> None:

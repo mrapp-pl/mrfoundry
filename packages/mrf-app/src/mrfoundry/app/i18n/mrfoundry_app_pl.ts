@@ -4,8 +4,8 @@
 <context>
     <name>AnalysisResolutionDialog</name>
     <message>
-        <source>Invalid length: {reason}</source>
-        <translation>Nieprawidłowa długość: {reason}</translation>
+        <source>Invalid length: enter a positive number of millimeters, e.g. 2.5.</source>
+        <translation>Nieprawidłowa długość: podaj dodatnią liczbę milimetrów, np. 2,5.</translation>
     </message>
     <message>
         <source>Analysis resolution</source>
@@ -22,6 +22,69 @@
     <message>
         <source>Explicit &amp;voxel spacing (mm):</source>
         <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
+    <name>ErrorTexts</name>
+    <message>
+        <source>Not enough memory. Try a coarser resolution or close other programs.</source>
+        <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>The project was created by an unsupported version of mrFOUNDRY.</source>
+        <translation>Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file contains unsafe paths and was not opened.</source>
+        <translation>Plik projektu zawiera niebezpieczne ścieżki i nie został otwarty.</translation>
+    </message>
+    <message>
+        <source>The project would be too large when unpacked.</source>
+        <translation>Projekt byłby zbyt duży po rozpakowaniu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid mrFOUNDRY project.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file could not be read or written.</source>
+        <translation>Nie można odczytać ani zapisać pliku projektu.</translation>
+    </message>
+    <message>
+        <source>This file format is not supported.</source>
+        <translation>Ten format pliku nie jest obsługiwany.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid casting model.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+    </message>
+    <message>
+        <source>The file was not found.</source>
+        <translation>Nie znaleziono pliku.</translation>
+    </message>
+    <message>
+        <source>Access to the file was denied.</source>
+        <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>A file operation failed (disk, permissions, or the file is in use).</source>
+        <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
+    </message>
+    <message>
+        <source>The stored data is incomplete.</source>
+        <translation>Zapisane dane są niekompletne.</translation>
+    </message>
+    <message>
+        <source>The data is not valid for this operation.</source>
+        <translation>Dane są nieprawidłowe dla tej operacji.</translation>
+    </message>
+    <message>
+        <source>An internal error occurred.</source>
+        <translation>Wystąpił błąd wewnętrzny.</translation>
+    </message>
+    <message>
+        <source>An unexpected error occurred.</source>
+        <translation>Wystąpił nieoczekiwany błąd.</translation>
     </message>
 </context>
 <context>
