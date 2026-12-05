@@ -12,6 +12,10 @@ behind ``mrf analyze``, which stores the entry and the results file in the proje
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
 distance field without recomputing it.
+
+The analysis, the model import, opening, creating and saving a project, and the report
+export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
+the window stays responsive; the actions that would conflict are disabled meanwhile.
 """
 
 from collections.abc import Callable
@@ -35,6 +39,7 @@ from PySide6.QtWidgets import (
 )
 from pyvistaqt import QtInteractor
 
+from mrfoundry.app import background_jobs
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
     analyze_model,
@@ -61,12 +66,10 @@ from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, ProjectPanel
-from mrfoundry.app.report_export import write_project_report
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
-from mrfoundry.project import LoadedProject, ProjectFileError, load_project
-from mrfoundry.project import save_project as write_project
+from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
@@ -75,11 +78,7 @@ from mrfoundry.workflow import (
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
     ImportResult,
-    create_project_from_import,
-    import_casting_model,
-    import_casting_model_from_project,
     load_distance_field,
-    merge_stored_analyses,
 )
 
 APP_NAME = "mrFOUNDRY Cast Design"
@@ -95,8 +94,19 @@ PROJECT_SUFFIX: Final = ".mrcast"
 REPORT_SUFFIX: Final = ".html"
 """File name suffix of a report."""
 
+# Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
-"""Kind of the background job that runs the distance-field analysis (Analyze)."""
+"""Analysis > Analyze: the distance-field analysis."""
+JOB_IMPORT: Final = "import"
+"""File > Open model: import a casting model without a project."""
+JOB_CREATE_PROJECT: Final = "create_project"
+"""File > New project from model: import a casting model and create a project."""
+JOB_OPEN_PROJECT: Final = "open_project"
+"""File > Open project."""
+JOB_SAVE_PROJECT: Final = "save_project"
+"""File > Save."""
+JOB_EXPORT_REPORT: Final = "export_report"
+"""File > Export report."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -188,6 +198,8 @@ class MainWindow(QMainWindow):
         self._job_succeeded = False
         self._job_success_handler: Callable[[object], None] | None = None
         self._job_failure_handler: Callable[[str], None] | None = None
+        # A success message the status bar shows when the job has ended (Save, Export).
+        self._job_done_message: str | None = None
         self._analysis_failed = False
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
@@ -367,10 +379,23 @@ class MainWindow(QMainWindow):
         }
         return texts.get(stage, self.tr("Analyzing..."))
 
+    def job_text(self, kind: str) -> str:
+        """Return the status bar message while a background job of ``kind`` runs."""
+        texts = {
+            JOB_IMPORT: self.tr("Opening the casting model..."),
+            JOB_CREATE_PROJECT: self.tr("Creating the project..."),
+            JOB_OPEN_PROJECT: self.tr("Opening the project..."),
+            JOB_SAVE_PROJECT: self.tr("Saving the project..."),
+            JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
+        }
+        return texts.get(kind, self.tr("Working..."))
+
     def status_text(self) -> str:
         """Return the status bar message for the current state."""
         if self._job_status_kind == JOB_ANALYSIS:
             return self.stage_text(self._job_stage or "")
+        if self._job_status_kind is not None:
+            return self.job_text(self._job_status_kind)
         parts: list[str] = []
         shown = self._shown
         result = self._import_result
@@ -576,20 +601,24 @@ class MainWindow(QMainWindow):
         open project is closed; analysis results of the model are not saved, as the status
         bar says.
 
-        When the file cannot be imported, a warning dialog tells the user, the view keeps
-        its current content and ``False`` is returned. Nothing is loaded while an analysis
-        is running.
+        The import runs as a background job; the model is shown when it ends, and
+        :attr:`job_finished` is emitted. When the file cannot be imported, a warning dialog
+        tells the user and the view keeps its current content. Returns whether the job
+        started: ``False`` while another job runs.
         """
         if self.is_busy:
             return False
-        try:
-            result = import_casting_model(path, source_unit, registry=self.reader_registry)
-        except (OSError, ModelImportError) as error:
-            self._show_import_error(path, error)
-            return False
+        return self._start_job(
+            JOB_IMPORT,
+            partial(background_jobs.import_model, path, source_unit, self.reader_registry),
+            on_success=self._on_model_imported,
+            on_failure=partial(self._show_import_error, path),
+        )
+
+    def _on_model_imported(self, result: object) -> None:
+        assert isinstance(result, ImportResult)
         self._set_project(None, None)
         self._show_import(result)
-        return True
 
     def create_project(self, model: Path, source_unit: str | None, project: Path) -> bool:
         """Import the casting model ``model`` and create the project ``project`` from it.
@@ -599,50 +628,54 @@ class MainWindow(QMainWindow):
         the save dialog asked first). The suffix ``.mrcast`` is added when missing. The new
         project is then open.
 
-        Returns ``False`` (after a warning dialog) when the model cannot be imported or the
-        project cannot be written, and while an analysis is running.
+        Both steps run as one background job. A warning dialog tells when the model cannot
+        be imported or the project cannot be written. Returns whether the job started:
+        ``False`` while another job runs.
         """
         if self.is_busy:
             return False
         if project.suffix.lower() != PROJECT_SUFFIX:
             project = project.with_name(project.name + PROJECT_SUFFIX)
-        try:
-            result = import_casting_model(model, source_unit, registry=self.reader_registry)
-        except (OSError, ModelImportError) as error:
-            self._show_import_error(model, error)
-            return False
-        try:
-            create_project_from_import(result, project, overwrite=True)
-            loaded = load_project(project)
-        except (OSError, ValueError, ProjectFileError) as error:
-            self._show_project_error(project, error)
-            return False
-        self._set_project(project, loaded)
-        self._show_import(result)
-        return True
+        return self._start_job(
+            JOB_CREATE_PROJECT,
+            partial(
+                background_jobs.create_project, model, source_unit, project, self.reader_registry
+            ),
+            on_success=self._on_project_opened,
+            on_failure=partial(self._on_create_project_failed, model, project),
+        )
+
+    def _on_create_project_failed(self, model: Path, project: Path, reason: str) -> None:
+        # The last stage the job reported tells which step failed.
+        if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
+            self._show_project_error(project, reason)
+        else:
+            self._show_import_error(model, reason)
 
     def open_project(self, path: Path) -> bool:
         """Open the project ``path``: show its casting model and list its analyses.
 
         The stored model is imported again through
-        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does.
-        Returns ``False`` (after a warning dialog) when the project cannot be opened, and
-        while an analysis is running.
+        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
+        background job. A warning dialog tells when the project cannot be opened. Returns
+        whether the job started: ``False`` while another job runs.
         """
         if self.is_busy:
             return False
-        try:
-            loaded = load_project(path)
-            result = import_casting_model_from_project(loaded, self.reader_registry)
-        except (OSError, ValueError, ProjectFileError, ModelImportError) as error:
-            self._show_project_error(path, error)
-            return False
-        self._set_project(path, loaded)
-        self._show_import(result)
-        return True
+        return self._start_job(
+            JOB_OPEN_PROJECT,
+            partial(background_jobs.open_project, path, self.reader_registry),
+            on_success=self._on_project_opened,
+            on_failure=partial(self._show_project_error, path),
+        )
+
+    def _on_project_opened(self, opened: object) -> None:
+        assert isinstance(opened, background_jobs.OpenedProject)
+        self._set_project(opened.path, opened.loaded)
+        self._show_import(opened.result)
 
     def save_current_project(self) -> bool:
-        """Write the open project to its file; return whether it was saved.
+        """Write the open project to its file in a background job; return whether it started.
 
         Analyses are stored when they finish, so the file is normally up to date already.
         Another program (for example ``mrf analyze``) may have added analyses to the file
@@ -650,23 +683,24 @@ class MainWindow(QMainWindow):
         ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
         and one the window holds but the file lacks is added back. When the file is gone
         (for example moved away), the state the window holds is written. The project panel
-        then lists the saved analyses. Returns ``False`` (after a warning dialog) when the
-        file cannot be read, holds another casting model, or cannot be written, and without
-        a project or while an analysis runs.
+        then lists the saved analyses. A warning dialog tells when the file cannot be read,
+        holds another casting model, or cannot be written. Returns ``False`` without a
+        project or while another job runs.
         """
         loaded, path = self._loaded_project, self._project_path
         if loaded is None or path is None or self.is_busy:
             return False
-        try:
-            if path.exists():
-                loaded = merge_stored_analyses(load_project(path), loaded)
-            write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
-        except (OSError, ValueError, ProjectFileError) as error:
-            self._show_project_error(path, error, saving=True)
-            return False
+        return self._start_job(
+            JOB_SAVE_PROJECT,
+            partial(background_jobs.save_project, path, loaded),
+            on_success=partial(self._on_project_saved, path),
+            on_failure=partial(self._show_project_error, path, saving=True),
+        )
+
+    def _on_project_saved(self, path: Path, loaded: object) -> None:
+        assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
-        self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
-        return True
+        self._job_done_message = self.tr("Project saved: {file}").format(file=path.name)
 
     def _refresh_project(self, loaded: LoadedProject) -> None:
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
@@ -685,7 +719,7 @@ class MainWindow(QMainWindow):
         """Ask for an HTML file and write the report of the open project to it.
 
         The report is rendered from the project file as saved (analyses are stored when they
-        finish, so the file matches the window). Returns whether the report was written.
+        finish, so the file matches the window). Returns whether the export job started.
         """
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
@@ -701,27 +735,34 @@ class MainWindow(QMainWindow):
         return self.export_report(Path(target))
 
     def export_report(self, output: Path) -> bool:
-        """Write the report of the open project to ``output``; return whether it was written.
+        """Write the report of the open project to ``output`` in a background job.
 
         The file dialog has already confirmed overwriting an existing file. Errors are shown
-        in a message box.
+        in a message box. Returns whether the job started: ``False`` without a project or
+        while another job runs.
         """
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
-        try:
-            write_project_report(path, output, overwrite=True)
-        except (OSError, ValueError, ProjectFileError) as error:
-            QMessageBox.warning(
-                self,
-                self.tr("Cannot export report"),
-                self.tr("The report {name} could not be written:\n{reason}").format(
-                    name=output.name, reason=error
-                ),
-            )
-            return False
-        self.statusBar().showMessage(self.tr("Report written: {file}").format(file=output.name))
-        return True
+        return self._start_job(
+            JOB_EXPORT_REPORT,
+            partial(background_jobs.export_report, path, output),
+            on_success=self._on_report_written,
+            on_failure=partial(self._show_export_error, output),
+        )
+
+    def _on_report_written(self, output: object) -> None:
+        assert isinstance(output, Path)
+        self._job_done_message = self.tr("Report written: {file}").format(file=output.name)
+
+    def _show_export_error(self, output: Path, reason: str) -> None:
+        QMessageBox.warning(
+            self,
+            self.tr("Cannot export report"),
+            self.tr("The report {name} could not be written:\n{reason}").format(
+                name=output.name, reason=reason
+            ),
+        )
 
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
@@ -739,7 +780,9 @@ class MainWindow(QMainWindow):
         self._update_actions()
         self.statusBar().showMessage(self.status_text())
 
-    def _show_project_error(self, path: Path, error: Exception, *, saving: bool = False) -> None:
+    def _show_project_error(
+        self, path: Path, error: Exception | str, *, saving: bool = False
+    ) -> None:
         if saving:
             title = self.tr("Cannot save project")
             text = self.tr("The project {name} could not be saved:\n{reason}")
@@ -748,7 +791,7 @@ class MainWindow(QMainWindow):
             text = self.tr("The project {name} could not be opened:\n{reason}")
         QMessageBox.warning(self, title, text.format(name=path.name, reason=error))
 
-    def _show_import_error(self, path: Path, error: Exception) -> None:
+    def _show_import_error(self, path: Path, error: Exception | str) -> None:
         QMessageBox.warning(
             self,
             self.tr("Cannot open model"),
@@ -863,6 +906,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = kind
         self._job_stage = first_stage
         self._job_succeeded = False
+        self._job_done_message = None
         self._job_success_handler = on_success
         self._job_failure_handler = on_failure
         self._update_actions()
@@ -898,9 +942,10 @@ class MainWindow(QMainWindow):
         self._job_stage = None
         self._job_success_handler = None
         self._job_failure_handler = None
+        message, self._job_done_message = self._job_done_message, None
         self._update_actions()
         self.progress_bar.hide()
-        self.statusBar().showMessage(self.status_text())
+        self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
             worker.deleteLater()
         if kind == JOB_ANALYSIS:
@@ -923,7 +968,7 @@ class MainWindow(QMainWindow):
 
         Nothing is recomputed: the numbers come from the stored entry and the field from
         ``mrfoundry.workflow.load_distance_field``. Returns ``False`` (after a dialog) when
-        the entry has no readable distance field, and while an analysis is running.
+        the entry has no readable distance field, and while a background job is running.
         """
         loaded = self._loaded_project
         if loaded is None or self.is_busy:
