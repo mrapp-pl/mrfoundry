@@ -66,7 +66,7 @@ from mrfoundry.app.field_analysis import (
     polydata_from_surface_mesh,
     surface_mesh_from_polydata,
 )
-from mrfoundry.app.field_panel import FieldPanel, format_mm
+from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
@@ -102,6 +102,7 @@ from mrfoundry.workflow import (
     import_casting_model,
     import_casting_model_from_project,
     load_distance_field,
+    merge_stored_analyses,
 )
 
 APP_NAME = "mrFOUNDRY Cast Design"
@@ -159,15 +160,6 @@ def oblique_view_vector(up: NDArray[np.float64]) -> NDArray[np.float64]:
     return view
 
 
-def file_stamp(path: Path) -> tuple[int, int] | None:
-    """Return the modification time (ns) and size of ``path``, or ``None`` if it is missing."""
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return stat.st_mtime_ns, stat.st_size
-
-
 def app_version() -> str:
     """Return the installed version of the ``mrf-app`` distribution."""
     try:
@@ -223,11 +215,12 @@ class MainWindow(QMainWindow):
         self._shown: ShownAnalysis | None = None
         self._shown_is_stored = False
         self._worker: AnalysisWorker | None = None
+        self._analysis_succeeded = False
+        self._analysis_failed = False
         self._analysis_stage: str | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
         self._modified = False
-        self._disk_stamp: tuple[int, int] | None = None  # project file as last read/written
         self._mold_top_actor: pv.Actor | None = None
         self._parting_plane_actor: pv.Actor | None = None
 
@@ -432,8 +425,10 @@ class MainWindow(QMainWindow):
         parts: list[str] = []
         shown = self._shown
         result = self._import_result
+        if self._analysis_failed:
+            parts.append(self.tr("The analysis failed."))
         if shown is not None:
-            spacing, count = format_mm(shown.max_spacing_m), len(shown.warnings)
+            spacing, count = format_spacing_mm(shown.spacing_m), len(shown.warnings)
             created_at = shown.created_at
             if self._shown_is_stored and created_at is not None:
                 parts.append(
@@ -458,7 +453,8 @@ class MainWindow(QMainWindow):
         elif result is not None:
             parts.append(self.tr("Casting model: {name}.").format(name=result.source_path.name))
         else:
-            return self.tr("Ready. Showing a demo solid.")
+            parts.append(self.tr("Ready. Showing a demo solid."))
+            return " ".join(parts)
         if shown is None and result is not None and result.warnings:
             parts.append(
                 self.tr("Import warnings: {count}, see the Casting model panel.").format(
@@ -695,46 +691,39 @@ class MainWindow(QMainWindow):
     def save_current_project(self) -> bool:
         """Write the open project to its file; return whether it was saved.
 
-        Analyses are stored when they finish, so the file is normally up to date already;
-        saving writes it again from the state the window holds (for example after the file
-        was moved away). Returns ``False`` without a project or while an analysis runs.
-
-        When another program (for example ``mrf analyze``) changed the file since the
-        window last read or wrote it, the user is asked whether to overwrite it; nothing is
-        written and ``False`` is returned if they cancel.
+        Analyses are stored when they finish, so the file is normally up to date already.
+        Another program (for example ``mrf analyze``) may have added analyses to the file
+        since the window read it, so saving reads the file again and merges with
+        ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
+        and one the window holds but the file lacks is added back. When the file is gone
+        (for example moved away), the state the window holds is written. The project panel
+        then lists the saved analyses. Returns ``False`` (after a warning dialog) when the
+        file cannot be read, holds another casting model, or cannot be written, and without
+        a project or while an analysis runs.
         """
         loaded, path = self._loaded_project, self._project_path
         if loaded is None or path is None or self.is_analysis_running:
             return False
-        stamp = file_stamp(path)
-        if stamp is not None and stamp != self._disk_stamp and not self.confirm_overwrite(path):
-            return False
         try:
+            if path.exists():
+                loaded = merge_stored_analyses(load_project(path), loaded)
             write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
         except (OSError, ValueError, ProjectFileError) as error:
             self._show_project_error(path, error, saving=True)
             return False
-        self._disk_stamp = file_stamp(path)
+        self._refresh_project(loaded)
         self._set_modified(False)
         self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
         return True
 
-    def confirm_overwrite(self, path: Path) -> bool:
-        """Ask whether to overwrite the project file ``path`` that another program changed."""
-        box = QMessageBox(
-            QMessageBox.Icon.Warning,
-            self.tr("Project changed on disk"),
-            self.tr(
-                "The project {name} was changed by another program, for example mrf analyze. "
-                "Overwriting it loses those changes."
-            ).format(name=path.name),
-            QMessageBox.StandardButton.Cancel,
-            self,
-        )
-        overwrite = box.addButton(self.tr("Overwrite"), QMessageBox.ButtonRole.AcceptRole)
-        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        box.exec()
-        return box.clickedButton() is overwrite
+    def _refresh_project(self, loaded: LoadedProject) -> None:
+        """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
+        self._loaded_project = loaded
+        self.project_panel.set_project(loaded.project, self._project_path)
+        record = self._shown.record if self._shown is not None else None
+        analyses = loaded.project.analyses
+        index = analyses.index(record) if record is not None and record in analyses else None
+        self.project_panel.select(index, notify=False)
 
     @property
     def is_modified(self) -> bool:
@@ -922,7 +911,6 @@ class MainWindow(QMainWindow):
         self._project_path = path
         self._loaded_project = loaded
         self._modified = False
-        self._disk_stamp = file_stamp(path) if path is not None else None
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.setVisible(loaded is not None)
@@ -1055,6 +1043,8 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_analysis_failed)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
+        self._analysis_succeeded = False
+        self._analysis_failed = False
         self._analysis_stage = first_stage
         self._update_actions()
         self.progress_bar.show()
@@ -1070,15 +1060,11 @@ class MainWindow(QMainWindow):
 
     def _on_analysis_succeeded(self, result: object) -> None:
         self._analysis_stage = None
+        self._analysis_succeeded = True
         if isinstance(result, ProjectAnalysis):
-            loaded = result.loaded
-            self._loaded_project = loaded
-            if self._project_path is not None:  # the analysis wrote the file
-                self._disk_stamp = file_stamp(self._project_path)
-            self.project_panel.set_project(loaded.project, self._project_path)
             shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
             self._show_analysis(shown, stored=False)
-            self.project_panel.select(len(loaded.project.analyses) - 1, notify=False)
+            self._refresh_project(result.loaded)
         elif isinstance(result, CastingModelAnalysis):
             self._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
 
@@ -1118,15 +1104,39 @@ class MainWindow(QMainWindow):
         return True
 
     def _show_analysis(self, shown: ShownAnalysis, *, stored: bool) -> None:
+        self._analysis_failed = False
         self._shown = shown
         self._shown_is_stored = stored
+        newly_shown = self.field_panel.isHidden()
         self.field_panel.set_result(shown)
         self.field_panel.show()
+        if newly_shown:
+            self._fit_field_panel_height()
         self._show_slice()
         self.statusBar().showMessage(self.status_text())
 
+    def _fit_field_panel_height(self) -> None:
+        """Give the field panel the height of its wrapped lines; the model panel gives way.
+
+        Both panels are resized together: the dock layout keeps their sum and splits it as
+        asked (a scroll bar still reaches what does not fit in a low window).
+        """
+        field_height = self.field_panel.sizeHint().height()
+        if self.model_panel.isHidden() or self.dockWidgetArea(
+            self.model_panel
+        ) != self.dockWidgetArea(self.field_panel):
+            self.resizeDocks([self.field_panel], [field_height], Qt.Orientation.Vertical)
+            return
+        total = self.model_panel.height() + self.field_panel.height()
+        self.resizeDocks(
+            [self.model_panel, self.field_panel],
+            [max(total - field_height, 0), field_height],
+            Qt.Orientation.Vertical,
+        )
+
     def _on_analysis_failed(self, reason: str) -> None:
         self._analysis_stage = None
+        self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
         QMessageBox.warning(
             self,
@@ -1143,7 +1153,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(self.status_text())
         if worker is not None:
             worker.deleteLater()
-        self.analysis_finished.emit(self._shown is not None)
+        self.analysis_finished.emit(self._analysis_succeeded)
 
     def _update_actions(self) -> None:
         """Enable the actions that fit the state: nothing that changes it during an analysis."""
@@ -1176,6 +1186,7 @@ class MainWindow(QMainWindow):
         self._show_slice()
 
     def _clear_field(self) -> None:
+        self._analysis_failed = False
         self._shown = None
         self._shown_is_stored = False
         self.project_panel.select(None, notify=False)

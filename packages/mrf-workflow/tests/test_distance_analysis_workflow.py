@@ -234,6 +234,7 @@ def test_stored_field_is_read_back_without_recomputing(tmp_path: Path) -> None:
 
     np.testing.assert_array_equal(field.values_m, run.analysis.field.values_m)
     assert field.values_m.dtype == np.float64
+    assert field.computed_dtype == run.analysis.field.computed_dtype == np.float32
     assert field.grid.shape == run.analysis.grid.shape
     assert field.grid.origin_m == run.analysis.grid.origin_m
     assert field.grid.spacing_m == run.analysis.grid.spacing_m

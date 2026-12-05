@@ -10,6 +10,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
 
@@ -52,7 +53,7 @@ class ModelPanel(QDockWidget):
         self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
-        self.setWidget(body)
+        self.scroll_area = set_scrollable_body(self, body)
         self.retranslate_ui()
 
     def set_result(self, result: ImportResult | None) -> None:
@@ -79,6 +80,7 @@ class ModelPanel(QDockWidget):
             else ""
         )
         self.warnings_label.setToolTip(details)
+        fit_width_to_body(self.scroll_area)
 
     def info_text(self) -> str:
         """Return the file, its length unit and the model size, one item per line."""
@@ -155,6 +157,11 @@ class ModelPanel(QDockWidget):
             ),
             ImportWarningCode.INVERTED: self.tr(
                 "The surface is closed but its normals point inwards."
+            ),
+            ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
+                "Separate bodies of the model overlap; the analysis uses their union, but the "
+                "volume of the surface counts the overlap more than once. Merge the bodies in "
+                "CAD if they form one casting."
             ),
             ImportWarningCode.UNIT_IGNORED: self.tr(
                 "The file declares its own length unit; the chosen unit was ignored."

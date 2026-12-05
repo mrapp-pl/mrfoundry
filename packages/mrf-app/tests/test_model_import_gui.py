@@ -103,6 +103,50 @@ def test_stl_file_opens_in_the_chosen_unit(
     assert window.surface_mesh.extent_m == pytest.approx(BOX_M, rel=1e-6)
 
 
+def _overlapping_boxes_stl_file(path: Path) -> Path:
+    """Two 100 mm boxes overlapping by 50 mm, exported as separate bodies (issue #23)."""
+    import trimesh
+
+    first = trimesh.creation.box(bounds=[[0, 0, 0], [100, 100, 100]])
+    second = trimesh.creation.box(bounds=[[50, 0, 0], [150, 100, 100]])
+    bodies = trimesh.util.concatenate([first, second])
+    assert isinstance(bodies, trimesh.Trimesh)
+    bodies.export(path, file_type="stl")
+    return path
+
+
+def test_overlapping_bodies_are_reported_in_both_languages(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+    from mrfoundry.geometry import ImportWarningCode
+
+    path = _overlapping_boxes_stl_file(tmp_path / "bodies.stl")
+    _open_through_the_dialog(window, monkeypatch, path, unit_choice=0)  # millimeters
+    result = window.import_result
+    assert result is not None
+    assert [warning.code for warning in result.warnings] == [ImportWarningCode.OVERLAPPING_SHELLS]
+    source = (
+        "Separate bodies of the model overlap; the analysis uses their union, but the "
+        "volume of the surface counts the overlap more than once. Merge the bodies in "
+        "CAD if they form one casting."
+    )
+    assert source in window.model_panel.warnings_text()
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    polish = translator.translate("ModelPanel", source)
+    assert polish
+    assert polish != source
+    try:
+        window.set_language("pl")
+        assert polish in window.model_panel.warnings_text()
+    finally:
+        window.set_language("en")
+
+
 def test_imported_step_model_is_analyzed(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

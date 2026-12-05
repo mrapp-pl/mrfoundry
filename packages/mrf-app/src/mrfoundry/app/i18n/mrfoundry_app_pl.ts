@@ -111,6 +111,14 @@
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby, so walls thinner than a voxel are missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>
@@ -268,6 +276,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza...</translation>
     </message>
     <message>
+        <source>The analysis failed.</source>
+        <translation>Analiza nie powiodła się.</translation>
+    </message>
+    <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
         <translation>Zapisana analiza z {date}. Rozmiar woksela {spacing} mm, ostrzeżenia: {count}.</translation>
     </message>
@@ -334,18 +346,6 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Project saved: {file}</source>
         <translation>Zapisano projekt: {file}</translation>
-    </message>
-    <message>
-        <source>Project changed on disk</source>
-        <translation>Projekt zmieniony na dysku</translation>
-    </message>
-    <message>
-        <source>The project {name} was changed by another program, for example mrf analyze. Overwriting it loses those changes.</source>
-        <translation>Projekt {name} został zmieniony przez inny program, na przykład mrf analyze. Nadpisanie go usunie te zmiany.</translation>
-    </message>
-    <message>
-        <source>Overwrite</source>
-        <translation>Nadpisz</translation>
     </message>
     <message>
         <source>Unsaved changes</source>
@@ -491,6 +491,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
     </message>
     <message>
+        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
         <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
     </message>
@@ -575,6 +579,10 @@ wall [mm]</source>
     <message>
         <source>Select an analysis to show its stored distance field</source>
         <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+    </message>
+    <message>
+        <source>Voxel spacing: {spacing} mm</source>
+        <translation>Rozmiar woksela: {spacing} mm</translation>
     </message>
     <message>
         <source>No project is open.</source>
