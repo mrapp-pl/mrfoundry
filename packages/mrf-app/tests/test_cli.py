@@ -29,6 +29,11 @@ def _mrf(*args: str | Path) -> subprocess.CompletedProcess[str]:
         [sys.executable, "-m", "mrfoundry.app.cli", *map(str, args)],
         capture_output=True,
         text=True,
+        # The CLI writes UTF-8 when PYTHONIOENCODING says so (as some CI and
+        # agent shells do) and the locale code page otherwise. Pin both sides
+        # so the test does not depend on the ambient environment.
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=CLI_TIMEOUT_S,
         check=False,
     )
