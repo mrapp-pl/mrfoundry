@@ -1,8 +1,8 @@
 name: Nightly
 
-# Slow tests and the mesh convergence study of the T0 solids, once a day and on demand.
-# The convergence report (Markdown) is appended to the job summary; its JSON provenance is
-# kept as an artifact.
+# Slow tests, the M0 acceptance report and the mesh convergence study of the T0 solids,
+# once a day and on demand. Both reports (Markdown) are appended to the job summary; the
+# JSON provenance of the convergence study is kept as an artifact.
 #
 # It also runs on a pull request that changes this file, so that a change to the job is
 # tested before it lands (scheduled runs use the default branch only). That run also
@@ -32,7 +32,7 @@ jobs:
     env:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install Qt runtime libraries
         run: |
@@ -45,7 +45,7 @@ jobs:
           echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -55,6 +55,20 @@ jobs:
 
       - name: pytest (slow)
         run: uv run pytest -m slow
+
+      # The M0 acceptance suite also runs in the default check (ci); here its report goes to
+      # the job summary. The job fails on a real failure, not on a pending decision.
+      - name: M0 acceptance report
+        run: |
+          status=0
+          uv run python tools/m0_acceptance_report.py --threads 2 \
+            --out "$RUNNER_TEMP/m0-acceptance.md" || status=$?
+          {
+            echo "Commit ${GITHUB_SHA}, \`tools/m0_acceptance_report.py\`."
+            echo
+            cat "$RUNNER_TEMP/m0-acceptance.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Convergence report of the T0 solids
         run: |
@@ -70,7 +84,7 @@ jobs:
 
       - name: Upload the convergence provenance
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: convergence-t0
           path: ${{ runner.temp }}/convergence-t0.json
