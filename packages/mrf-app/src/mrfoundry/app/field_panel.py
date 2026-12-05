@@ -296,7 +296,8 @@ class FieldPanel(QDockWidget):
             )
         uncertainty = analysis.thinnest_wall_uncertainty_m
         if uncertainty is None or uncertainty <= 0.0:
-            # Stored before the uncertainty was recorded: the value alone, as then.
+            # No stated uncertainty (fewer than four voxels, with a warning), or stored
+            # before the uncertainty was recorded: the value alone.
             return self.tr("Thinnest wall (estimate): {thickness} mm").format(
                 thickness=format_mm(analysis.thinnest_wall_m)
             )

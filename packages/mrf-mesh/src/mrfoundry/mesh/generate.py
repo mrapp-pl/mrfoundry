@@ -22,7 +22,9 @@
 The thinnest wall is decided here, once: :attr:`GeneratedVoxelGrid.thinnest_wall_m` is the
 given thickness, or the estimate taken on the very grid that is returned, with its stated
 uncertainty (:attr:`GeneratedVoxelGrid.thinnest_wall_uncertainty_m`, two voxels of that grid,
-see :mod:`mrfoundry.mesh.resolution`; a given thickness has none). An estimate on a grid
+see :mod:`mrfoundry.mesh.resolution`; a given thickness has none, and neither has an estimate
+of fewer than four voxels, which may come from a step of the voxelized surface and comes
+with the warning that the grid is too coarse). An estimate on a grid
 that does not resolve the whole solid is not a thinnest wall: a wall that vanished from the
 grid cannot be seen by it, so the thinnest wall is then *not determined* (``None``), and
 the fill-check warnings say why. The analysis
@@ -87,7 +89,8 @@ voxels of it; axis-aligned, the estimate is exact for the plate and the L juncti
 wall faces lie on voxel faces. The T0 cube gets 6 voxels across and an exact estimate; the
 cylinder and the sphere of 100 mm diameter get 7 voxels and an estimate at most 0.6 voxels
 too small (a curved ridge is missed by voxel centers by up to ``sqrt(3) / 2 h``, so the
-bound tested for curved walls on any grid is 2 voxels, the stated uncertainty). A box of
+bound tested for curved walls on any grid is 2 voxels, the stated uncertainty of an
+estimate of at least four voxels). A box of
 100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
 voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
 cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
@@ -279,7 +282,9 @@ class GeneratedVoxelGrid:
             mesh volume, surface with no inside voxel near it).
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated
             ``thinnest_wall_m`` (:attr:`~mrfoundry.mesh.WallEstimate.uncertainty_m`);
-            ``None`` for a given thickness or without a value.
+            ``None`` for a given thickness, without a value, or for an estimate of fewer
+            than :data:`~mrfoundry.mesh.resolution.WALL_ESTIMATE_BOUNDED_MIN_VOXELS`
+            voxels (not stated).
     """
 
     grid: VoxelGrid
