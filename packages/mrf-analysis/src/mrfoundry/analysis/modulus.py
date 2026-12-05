@@ -49,13 +49,36 @@ Warnings (rule 11)
 ------------------
 
 * The voxel volume of the region deviates from a given reference volume (for the whole
-  casting: the volume enclosed by the surface mesh) by more than the fill-check tolerance
-  :data:`mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`.
+  casting: the volume enclosed by the surface mesh) by more than the modulus tolerance
+  :data:`MODULUS_VOLUME_DEVIATION_RTOL` (see "Accuracy" below).
 * More of the casting surface than the fill-check tolerance
   :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` has no labeled voxel near
   it, so cooling surface may be missing from the regions.
 * The region has no voxel, or touches no casting surface: the modulus is undefined
   (``modulus_m`` is ``None``).
+
+Accuracy
+--------
+
+The cooling area is the area of the surface mesh, so for the whole casting, with the whole
+surface attributed, ``M / (V_mesh / A_mesh) - 1 = V_voxels / V_mesh - 1``: the relative
+error of the modulus is the relative deviation of the voxel volume, sign included. The
+modulus carries the full voxel-volume error, so its own tolerance
+:data:`MODULUS_VOLUME_DEVIATION_RTOL` bounds that deviation; the looser fill-check tolerance
+(:data:`mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`, 30 %) only tells whether a wall is
+missing from the grid. Measured on the T0 solids of ``tests/test_modulus.py`` (100 mm
+cube, cylinder and sphere; 20 mm plate and L, T and X junctions) with the default
+(bounding-box) alignment, modulus error against ``V/A`` of the surface mesh and voxel
+volume deviation, in percent:
+
+* explicit spacing 16.67 mm (6 voxels across 100 mm): sphere +20.51 and +20.51, cylinder
+  +13.19 and +13.19, T junction +23.46 and +23.46, X junction +54.32 and +54.32;
+* explicit spacing 6.25 mm: T junction +8.51 and +8.51, X junction +21.53 and +21.53;
+* every spacing from 25 mm to 2.5 mm where the whole surface is attributed: the two agree to
+  the floating-point summation of the cooling area (largest difference 1.5e-11);
+* the default grids (automatic spacing) and half their spacing, which the M0 acceptance
+  requires without warnings: at most 6.29 % (the L, T and X junctions at the default
+  spacing; cylinder -3.85 %, sphere -0.12 %, cube and plate 0.00 %).
 
 Limitation: where separate bodies overlap, their surfaces inside the other body count as
 casting surface (the import warns about overlapping bodies).
@@ -75,7 +98,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE, VOLUME_DEVIATION_RTOL
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
 
 __all__ = [
     "CASTING_REGION",
@@ -85,6 +108,7 @@ __all__ = [
     "MODULUS_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
+    "MODULUS_VOLUME_DEVIATION_RTOL",
     "MODULUS_VOLUME_QUANTITY",
     "SHAPE_FACTORS",
     "SURFACE_SAMPLES_PER_VOXEL_EDGE",
@@ -123,8 +147,18 @@ MAX_SURFACE_SAMPLES: Final = 4_000_000
 coarser (the total area stays exact, only the attribution along region borders gets
 coarser). A software limit, not a physical constant."""
 
+MODULUS_VOLUME_DEVIATION_RTOL: Final = 0.08
+"""Largest relative deviation of the region's voxel volume from its reference volume
+without a warning; for the whole casting this is the relative error of the modulus itself
+(module docstring, "Accuracy"). The largest deviation measured on the default grids of the
+T0 solids and on half their spacing is 6.29 %; the tolerance leaves a margin of about a
+quarter above it, so the default path of the T0 solids stays without a warning while a
+coarser explicit spacing (the sphere at 6 voxels across, +20.5 %) warns. A numerical
+acceptance criterion, not a physical constant."""
+
 MODULUS_VOLUME_DEVIATION_QUANTITY: Final = "modulus_voxel_volume_deviation"
-"""Quantity of the warning that the region's voxel volume deviates from its reference."""
+"""Quantity of the warning that the region's voxel volume deviates from its reference by
+more than :data:`MODULUS_VOLUME_DEVIATION_RTOL`."""
 
 MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: Final = "modulus_unattributed_surface_fraction"
 """Quantity of the warning that part of the casting surface has no labeled voxel near it."""
@@ -431,7 +465,7 @@ def region_modulus(
             ``(n, 3, 3)``, in meters.
         reference_volume_m3: Volume the voxel volume of the region should match (for the
             whole casting, the volume enclosed by the surface mesh); a deviation beyond
-            :data:`~mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL` gives a warning.
+            :data:`MODULUS_VOLUME_DEVIATION_RTOL` gives a warning.
         attribution: A precomputed :func:`attribute_surface` of the same grid, labels and
             surface, to share between the regions of one label array.
 
@@ -486,20 +520,23 @@ def region_modulus(
         modulus = volume / cooling
     if reference_volume_m3 is not None and count > 0:
         deviation = (volume - reference_volume_m3) / reference_volume_m3
-        if abs(deviation) > VOLUME_DEVIATION_RTOL:
+        if abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL:
             warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
                     quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
                     value=deviation,
                     valid_range=ValidityRange(
-                        min=-VOLUME_DEVIATION_RTOL, max=VOLUME_DEVIATION_RTOL, unit="1"
+                        min=-MODULUS_VOLUME_DEVIATION_RTOL,
+                        max=MODULUS_VOLUME_DEVIATION_RTOL,
+                        unit="1",
                     ),
                     message=(
                         f"the modulus is unreliable: the voxel volume of region {region} "
                         f"differs from the volume enclosed by the surface mesh by "
-                        f"{deviation:+.1%} (at most {VOLUME_DEVIATION_RTOL:.0%} allowed); "
-                        f"give a finer voxel spacing"
+                        f"{deviation:+.1%} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} "
+                        f"allowed), and the modulus V/A carries this error; give a finer "
+                        f"voxel spacing"
                     ),
                 )
             )
