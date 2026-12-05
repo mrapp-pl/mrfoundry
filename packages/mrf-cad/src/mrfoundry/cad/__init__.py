@@ -9,6 +9,7 @@ composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 from mrfoundry.cad.solids import (
     Vector3,
     area_m2,
+    fuse_solids,
     fuse_with_casting,
     is_valid,
     make_box_with_cylinder,
@@ -37,6 +38,7 @@ __all__ = [
     "TessellationError",
     "Vector3",
     "area_m2",
+    "fuse_solids",
     "fuse_with_casting",
     "is_valid",
     "make_box_with_cylinder",

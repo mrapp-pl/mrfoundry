@@ -22,6 +22,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Solid
 __all__ = [
     "Vector3",
     "area_m2",
+    "fuse_solids",
     "fuse_with_casting",
     "is_valid",
     "make_box_with_cylinder",
@@ -142,6 +143,27 @@ def make_cylindrical_riser(
     neck_axis = gp_Ax2(gp_Pnt(px, py, pz), direction)
     neck = BRepPrimAPI_MakeCylinder(neck_axis, neck_d_m / 2.0, neck_h_m).Shape()
     return _fuse(neck, body, "riser")
+
+
+def fuse_solids(
+    first: TopoDS_Shape, second: TopoDS_Shape, what: str = "union of two solids"
+) -> TopoDS_Solid:
+    """Boolean union of two touching or overlapping solids, returned as one solid.
+
+    Coplanar faces of the result are merged, so two boxes that share a face give a solid
+    with the faces of their union and no inner seam.
+
+    Args:
+        first: The first solid.
+        second: The second solid.
+        what: What is being fused, for the error messages.
+
+    Raises:
+        ValueError: the union is not exactly one solid, for example because the solids
+            do not touch.
+        RuntimeError: the OCCT boolean operation fails.
+    """
+    return _fuse(first, second, what)
 
 
 def fuse_with_casting(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Solid:
