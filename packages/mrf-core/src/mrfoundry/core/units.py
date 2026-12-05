@@ -23,6 +23,7 @@ __all__ = [
     "LENGTH_UNIT_SCALES_TO_M",
     "SI_UNIT_SYMBOLS",
     "LengthUnit",
+    "cm2_to_m2",
     "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
@@ -33,6 +34,7 @@ __all__ = [
     "k_to_degc",
     "kg_per_m3_to_g_per_cm3",
     "length_unit_scale_to_m",
+    "m2_to_cm2",
     "m2_to_mm2",
     "m3_to_cm3",
     "m3_to_mm3",
@@ -106,6 +108,16 @@ def mm2_to_m2(area_mm2: float) -> float:
 def m2_to_mm2(area_m2: float) -> float:
     """Convert an area from square meters to square millimeters."""
     return area_m2 * _MM_PER_M**2
+
+
+def cm2_to_m2(area_cm2: float) -> float:
+    """Convert an area from square centimeters to square meters."""
+    return area_cm2 * _M_PER_CM**2
+
+
+def m2_to_cm2(area_m2: float) -> float:
+    """Convert an area from square meters to square centimeters."""
+    return area_m2 * _CM_PER_M**2
 
 
 def mm3_to_m3(volume_mm3: float) -> float:

@@ -138,3 +138,20 @@ def test_rejects_invalid_input() -> None:
         analyze_distance_field(grid, grid_generation_s=-1.0)
     with pytest.raises(ValueError, match="parallel"):
         analyze_distance_field(grid, parallel=0)
+
+
+def test_the_thinnest_wall_uncertainty_is_carried_and_recorded() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 8)
+    analysis = analyze_distance_field(generated)
+    assert analysis.thinnest_wall_uncertainty_m is not None
+    assert analysis.thinnest_wall_uncertainty_m == generated.thinnest_wall_uncertainty_m
+    record = analysis.to_provenance()["analysis"]
+    assert record["thinnest_wall_uncertainty_m"] == analysis.thinnest_wall_uncertainty_m
+    # A bare grid is estimated here, with the same stated uncertainty.
+    bare = analyze_distance_field(generated.grid)
+    assert bare.wall_estimate is not None
+    assert bare.thinnest_wall_uncertainty_m == bare.wall_estimate.uncertainty_m
+    assert bare.thinnest_wall_uncertainty_m == analysis.thinnest_wall_uncertainty_m
+    # A given wall has none.
+    given = analyze_distance_field(generate_voxel_grid(PLATE.mesh, thinnest_wall_m=0.02))
+    assert given.thinnest_wall_uncertainty_m is None
