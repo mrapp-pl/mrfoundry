@@ -13,6 +13,7 @@ from mrfoundry.app.field_analysis import (
     slice_position_m,
     surface_mesh_from_polydata,
 )
+from mrfoundry.app.field_panel import format_spacing_mm, format_spacing_range_mm
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.workflow import analyze_casting_model
 
@@ -98,3 +99,18 @@ def test_shown_analysis_takes_the_numbers_of_the_workflow_result() -> None:
     assert shown.elapsed_s == result.total_time_s
     assert shown.record is None
     assert shown.created_at is None
+
+
+# The anisotropic spacing seen in the wave-4 QA: 6.667 x 6.667 x 6.875 mm.
+_ANISOTROPIC_SPACING_M = (0.0066667, 0.0066667, 0.006875)
+
+
+def test_anisotropic_spacing_is_shown_per_axis() -> None:
+    assert format_spacing_mm(_ANISOTROPIC_SPACING_M) == "6.667 \u00d7 6.667 \u00d7 6.875"
+    assert format_spacing_range_mm(_ANISOTROPIC_SPACING_M) == "6.667\u20136.875"
+
+
+def test_isotropic_spacing_is_one_number() -> None:
+    spacing_m = (0.0025, 0.0025, 0.0025)
+    assert format_spacing_mm(spacing_m) == "2.5"
+    assert format_spacing_range_mm(spacing_m) == "2.5"
