@@ -1,0 +1,364 @@
+"""Tests of the solidification modulus M = V/A (ADR 0005), including M0 test 2.
+
+M0 test 2 (ADR 0005): "modulus after conversion consistent with V/A for the T0 solids". The
+reference is the exact V/A of the meshed solid, computed from the surface mesh itself
+(enclosed volume over surface area), so the faceting of the cylinder and the sphere is not
+counted as an error of the modulus. For the plate this is V/A of the actual finite slab,
+not the infinite-plate value r.
+
+The cooling area is the area of the surface mesh, so it is exact; the only error of the
+modulus is that of the voxel volume, at most one voxel layer over the surface
+(``|V_voxels - V| <= A h``, as in ``test_convergence.py``), so ``|M - V/A| <= h``.
+"""
+
+import json
+import math
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.modulus import (
+    CASTING_REGION,
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_QUANTITY,
+    SHAPE_FACTORS,
+    attribute_surface,
+    casting_modulus,
+    region_modulus,
+    shape_factor_modulus_m,
+)
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import (
+    Alignment,
+    PlanePlacement,
+    ReferencePlane,
+    VoxelGrid,
+    generate_voxel_grid,
+)
+from mrfoundry.mesh.alignment import Axis
+from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
+
+SIZE_M = 0.1
+WALL_M = 0.02
+
+MODULUS_RTOL_T0 = 0.08
+"""Largest relative deviation of the modulus from the exact V/A of the meshed T0 solid on
+its default grid (automatic spacing) and on half that spacing. A numerical acceptance
+criterion, not a physical constant. Measured (``mrf-mesh`` generator version 6): cube and
+plate 0.00 %, cylinder -3.85 % (h/2: +1.35 %), sphere -0.12 % (h/2: +2.67 %), L, T and X
+junctions +6.29 % (h/2: -1.59 %, +2.40 %, +6.29 %). The junction walls do not lie on voxel
+faces of the bounding-box grid, so each of them gains up to one voxel layer; the
+tolerance leaves a margin of about a quarter above the largest value."""
+
+AREA_RTOL = 1e-9
+"""Relative tolerance of a cooling area that must equal the mesh area: floating-point
+summation only. A numerical tolerance, not a physical constant."""
+
+T0_SOLIDS = [
+    t0.cube(SIZE_M),
+    t0.plate(WALL_M, SIZE_M, SIZE_M),
+    t0.cylinder(SIZE_M / 2, SIZE_M),
+    t0.sphere(SIZE_M / 2),
+    t0.l_junction(WALL_M, SIZE_M, SIZE_M),
+    t0.t_junction(WALL_M, SIZE_M, SIZE_M - WALL_M, SIZE_M),
+    t0.x_junction(WALL_M, SIZE_M, SIZE_M),
+]
+
+
+def _exact_modulus_m(solid: t0.T0Solid) -> float:
+    """V/A of the meshed solid, from the mesh itself."""
+    return solid.mesh.volume_m3 / solid.mesh.area_m2
+
+
+@pytest.mark.parametrize("refine", [1, 2], ids=["default", "half"])
+@pytest.mark.parametrize("solid", T0_SOLIDS, ids=lambda s: s.name)
+def test_modulus_matches_v_over_a_of_the_t0_solids(solid: t0.T0Solid, refine: int) -> None:
+    mesh = solid.mesh
+    generated = generate_voxel_grid(mesh)
+    if refine > 1:
+        generated = generate_voxel_grid(mesh, generated.grid.max_spacing_m / refine)
+    grid = generated.grid
+
+    result = casting_modulus(grid, mesh.triangles_m, reference_volume_m3=mesh.volume_m3)
+
+    exact = _exact_modulus_m(solid)
+    assert result.modulus_m is not None
+    assert result.region == CASTING_REGION
+    # The cooling area is the casting surface, not a count of voxel faces.
+    assert result.cooling_area_m2 == pytest.approx(mesh.area_m2, rel=AREA_RTOL)
+    assert result.surface_area_m2 == pytest.approx(mesh.area_m2, rel=AREA_RTOL)
+    assert result.contact_area_m2 == 0.0
+    assert result.unattributed_area_m2 == 0.0
+    assert result.volume_m3 == grid.volume_m3
+    assert result.modulus_m == pytest.approx(result.volume_m3 / result.cooling_area_m2)
+    assert abs(result.modulus_m - exact) <= MODULUS_RTOL_T0 * exact
+    assert abs(result.modulus_m - exact) <= grid.max_spacing_m
+    assert not result.warnings
+
+
+def test_voxel_faces_would_overestimate_the_cooling_area_of_a_sphere() -> None:
+    # The reason A comes from the surface mesh: the staircase of voxel faces of a sphere
+    # has about 1.5 times its area, whatever the spacing.
+    solid = t0.sphere(SIZE_M / 2)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 40).grid
+    mask = grid.mask
+    faces = sum(
+        int(np.count_nonzero(np.diff(np.pad(mask, 1).astype(np.int8), axis=axis)))
+        for axis in range(3)
+    )
+    staircase_m2 = faces * grid.spacing_m[0] ** 2
+    result = casting_modulus(grid, solid.mesh.triangles_m)
+    assert staircase_m2 > 1.4 * result.cooling_area_m2
+    assert result.cooling_area_m2 == pytest.approx(solid.mesh.area_m2, rel=AREA_RTOL)
+
+
+def _centered(**planes: float) -> Alignment:
+    axes: dict[str, Axis] = {"x": "x", "y": "y", "z": "z"}
+    return Alignment.with_bounding_box(
+        *(
+            ReferencePlane(f"symmetry_{axis}", axes[axis], value, PlanePlacement.VOXEL_CENTERS)
+            for axis, value in planes.items()
+        )
+    )
+
+
+CONVERGENCE_CASES: list[tuple[t0.T0Solid, Alignment]] = [
+    (T0_SOLIDS[0], _centered(x=0.0, y=0.0, z=0.0)),
+    (T0_SOLIDS[1], _centered(x=0.0, y=0.0, z=0.0)),
+    (T0_SOLIDS[2], _centered(x=0.0, y=0.0, z=0.0)),
+    (T0_SOLIDS[3], _centered(x=0.0, y=0.0, z=0.0)),
+    (T0_SOLIDS[4], _centered(z=SIZE_M / 2)),
+    (T0_SOLIDS[5], _centered(x=0.0, z=SIZE_M / 2)),
+    (T0_SOLIDS[6], _centered(x=0.0, y=0.0, z=SIZE_M / 2)),
+]
+
+ZERO_ERROR_RTOL = 1e-9
+"""A relative modulus error within float64 summation counts as zero. A numerical
+tolerance, not a physical constant."""
+
+
+@pytest.mark.parametrize("spacing_m", [0.008, 0.005], ids=lambda h: f"h={h * 1e3:g}mm")
+@pytest.mark.parametrize("case", CONVERGENCE_CASES, ids=lambda c: c[0].name)
+def test_modulus_error_decreases_from_h_to_h_over_2(
+    case: tuple[t0.T0Solid, Alignment], spacing_m: float
+) -> None:
+    # Controlled placement as in test_convergence.py: with an uncontrolled one a wall can
+    # gain a voxel layer at h/2 that it did not have at h, so a single grid's error is not
+    # monotone in h (on the default grids the X junction is +6.29 % at both).
+    solid, alignment = case
+    exact = _exact_modulus_m(solid)
+    errors = []
+    for h in (spacing_m, spacing_m / 2):
+        grid = generate_voxel_grid(solid.mesh, h, alignment=alignment).grid
+        result = casting_modulus(grid, solid.mesh.triangles_m)
+        assert result.modulus_m is not None
+        error = abs(result.modulus_m - exact) / exact
+        assert abs(result.modulus_m - exact) <= grid.max_spacing_m
+        errors.append(0.0 if error <= ZERO_ERROR_RTOL else error)
+    coarse, fine = errors
+    assert fine < coarse or fine == coarse == 0.0
+
+
+def _split_plate(spacing_m: float) -> tuple[t0.T0Solid, VoxelGrid, NDArray[np.int64], float]:
+    """A plate cut in two at x = 0: labels 1 (x < 0) and 2, and the x of the cut."""
+    solid = t0.plate(WALL_M, 0.12, SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, spacing_m).grid
+    xs = grid.centers_m(0)
+    labels: NDArray[np.int64] = np.where(grid.mask, np.where(xs[:, None, None] < 0.0, 1, 2), 0)
+    first = int(np.count_nonzero(xs < 0.0))
+    cut_x_m = grid.origin_m[0] + first * grid.spacing_m[0]
+    return solid, grid, labels, cut_x_m
+
+
+def test_two_regions_of_a_plate_exclude_their_contact_section() -> None:
+    # 2.5 mm voxels: the cut at x = 0 lies on voxel faces, so both halves are exact.
+    solid, grid, labels, cut_x_m = _split_plate(0.0025)
+    assert cut_x_m == pytest.approx(0.0, abs=1e-12)
+    length, width, thickness = 0.12, SIZE_M, WALL_M
+    # Each half cools through half the plate surface; the cut section is not cooling.
+    half_area = (length / 2) * width * 2 + (length / 2) * thickness * 2 + width * thickness
+    assert 2 * half_area == pytest.approx(solid.area_m2)
+    section_m2 = width * thickness
+
+    attribution = attribute_surface(grid, labels, solid.mesh.triangles_m)
+    for region in (1, 2):
+        result = region_modulus(
+            grid,
+            labels,
+            region,
+            solid.mesh.triangles_m,
+            reference_volume_m3=solid.volume_m3 / 2,
+            attribution=attribution,
+        )
+        assert result.volume_m3 == pytest.approx(solid.volume_m3 / 2)
+        assert result.cooling_area_m2 == pytest.approx(half_area, rel=1e-9)
+        assert result.contact_area_m2 == pytest.approx(section_m2)
+        assert result.modulus_m == pytest.approx((solid.volume_m3 / 2) / half_area)
+        # Cut where the plate is uniform, each half keeps the modulus of the whole plate;
+        # counting the contact section as cooling surface would lower it.
+        assert result.modulus_m == pytest.approx(solid.modulus_m)
+        assert result.modulus_m is not None
+        with_contact = result.volume_m3 / (result.cooling_area_m2 + result.contact_area_m2)
+        assert with_contact < 0.95 * result.modulus_m
+        assert not result.warnings
+    # Same answer without the shared attribution.
+    alone = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
+    assert alone.cooling_area_m2 == pytest.approx(half_area, rel=1e-9)
+
+
+def test_two_regions_split_off_the_voxel_faces_share_the_surface() -> None:
+    # 3.2 mm voxels: the cut lies inside a voxel layer, so the regions are a voxel apart
+    # from the halves; the attribution follows the labels.
+    solid, grid, labels, cut_x_m = _split_plate(0.0032)
+    attribution = attribute_surface(grid, labels, solid.mesh.triangles_m)
+    areas = attribution.area_by_label_m2
+    assert attribution.unattributed_area_m2 == 0.0
+    assert math.fsum(areas.values()) == pytest.approx(solid.area_m2, rel=AREA_RTOL)
+    width, thickness = SIZE_M, WALL_M
+    perimeter = 2 * (width + thickness)
+    first_m2 = (cut_x_m + 0.06) * perimeter + width * thickness
+    # The border is attributed to within half a voxel on each side of the cut.
+    assert abs(areas[1] - first_m2) <= perimeter * max(grid.spacing_m) / 2
+    assert areas[1] + areas[2] == pytest.approx(solid.area_m2)
+
+
+def test_a_region_without_casting_surface_has_no_modulus() -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 20).grid
+    # The core (more than 4 voxels from the surface) is region 2, the shell region 1.
+    core = distance_field_m(grid).values_m > 4.5 * grid.max_spacing_m
+    labels = np.where(core, 2, np.where(grid.mask, 1, 0))
+
+    inner = region_modulus(grid, labels, 2, solid.mesh.triangles_m)
+    assert inner.modulus_m is None
+    assert inner.cooling_area_m2 == 0.0
+    assert inner.contact_area_m2 > 0.0
+    assert [w.quantity for w in inner.warnings] == [MODULUS_SURFACE_QUANTITY]
+
+    shell = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
+    assert shell.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
+    # The contact section is the same from both sides.
+    assert shell.contact_area_m2 == pytest.approx(inner.contact_area_m2)
+    assert not shell.warnings
+
+
+def test_an_empty_region_warns() -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    result = region_modulus(grid, grid.mask.astype(int), 3, solid.mesh.triangles_m)
+    assert result.modulus_m is None
+    assert result.voxel_count == 0
+    assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_QUANTITY]
+
+
+def test_a_volume_beyond_the_fill_check_tolerance_warns() -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    reference = solid.volume_m3 * (1.0 + 2.0 * VOLUME_DEVIATION_RTOL)
+    result = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=reference)
+    assert result.modulus_m == pytest.approx(solid.modulus_m)
+    assert [w.quantity for w in result.warnings] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+    warning = result.warnings[0]
+    assert warning.value == pytest.approx(result.volume_deviation)
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == VOLUME_DEVIATION_RTOL
+    # Within the tolerance: no warning.
+    within = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=solid.volume_m3)
+    assert not within.warnings
+
+
+def test_surface_far_from_every_region_is_unattributed_and_warns() -> None:
+    # Only the half x < 0 is labeled: the surface of the other half has no labeled voxel
+    # within one voxel, so it belongs to no region.
+    solid, grid, labels, _ = _split_plate(0.0025)
+    labels = np.where(labels == 1, 1, 0)
+    result = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
+    assert result.unattributed_area_m2 > 0.4 * solid.area_m2
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in {w.quantity for w in result.warnings}
+
+
+def test_provenance_is_json() -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    result = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=solid.volume_m3)
+    record = json.loads(json.dumps(result.to_provenance()))
+    assert record["modulus_m"] == pytest.approx(SIZE_M / 6)
+    assert record["volume_deviation"] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("labels", "region", "match"),
+    [
+        ("wrong_shape", 1, "shape"),
+        ("outside", 1, "inside the solid"),
+        ("negative", 1, "negative"),
+        ("float", 1, "integers"),
+        ("mask", 0, "positive"),
+    ],
+)
+def test_invalid_input_is_rejected(labels: str, region: int, match: str) -> None:
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    arrays = {
+        "wrong_shape": np.ones((2, 2, 2), dtype=int),
+        "outside": np.ones(grid.shape, dtype=int),
+        "negative": -grid.mask.astype(int),
+        "float": grid.mask.astype(float),
+        "mask": grid.mask,
+    }
+    with pytest.raises(ValueError, match=match):
+        region_modulus(grid, arrays[labels], region, solid.mesh.triangles_m)
+    with pytest.raises(ValueError, match="shape"):
+        casting_modulus(grid, np.zeros((4, 3)))
+    with pytest.raises(ValueError, match="reference volume"):
+        casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=0.0)
+
+
+# -- Option 2 of ADR 0005: the shape factor, for comparison only -----------------------
+
+
+def test_shape_factors_are_the_v_over_a_ratios_of_the_ideal_solids() -> None:
+    radius = 0.01
+    assert shape_factor_modulus_m(radius, "plate") == radius
+    assert shape_factor_modulus_m(radius, "cylinder") == radius / 2
+    assert shape_factor_modulus_m(radius, "sphere") == pytest.approx(radius / 3)
+    assert SHAPE_FACTORS == {"plate": 1, "cylinder": 2, "sphere": 3}
+    # The analytic V/A of the T0 solids approaches r / k as they approach the ideal ones:
+    # a sphere exactly; a plate of thickness 2 r and side L as r / (1 + 4 r / L); a
+    # cylinder of height H as (r / 2) / (1 + r / H).
+    sphere = t0.sphere(radius)
+    assert sphere.modulus_m == pytest.approx(shape_factor_modulus_m(radius, "sphere"))
+    side = 1000 * radius
+    plate = t0.plate(2 * radius, side, side)
+    assert plate.modulus_m == pytest.approx(
+        shape_factor_modulus_m(radius, "plate") / (1 + 4 * radius / side)
+    )
+    height = 1000 * radius
+    cylinder = t0.cylinder(radius, height)
+    assert cylinder.modulus_m == pytest.approx(
+        shape_factor_modulus_m(radius, "cylinder") / (1 + radius / height)
+    )
+
+
+def test_shape_factor_is_only_a_comparison_for_a_finite_plate() -> None:
+    # The T0 plate is finite: r / 1 overestimates its V/A, which the reported modulus
+    # (option 1) matches; this is why option 2 is a comparison only.
+    solid = t0.plate(WALL_M, SIZE_M, SIZE_M)
+    grid = generate_voxel_grid(solid.mesh).grid
+    result = casting_modulus(grid, solid.mesh.triangles_m)
+    assert result.modulus_m == pytest.approx(_exact_modulus_m(solid), rel=1e-9)
+    assert result.modulus_m is not None
+    assert solid.inscribed_radius_m is not None
+    comparison = shape_factor_modulus_m(solid.inscribed_radius_m, "plate")
+    assert comparison > 1.3 * result.modulus_m
+
+
+def test_shape_factor_rejects_invalid_input() -> None:
+    with pytest.raises(ValueError, match="inscribed radius"):
+        shape_factor_modulus_m(-1.0, "plate")
+    with pytest.raises(ValueError, match="unknown shape"):
+        shape_factor_modulus_m(1.0, "cube")  # type: ignore[arg-type]
