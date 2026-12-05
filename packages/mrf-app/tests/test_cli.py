@@ -9,6 +9,8 @@ import stat
 import subprocess
 import sys
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
 
@@ -482,6 +484,7 @@ def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path) -> None:
     damaged.write_bytes(b"not a zip")
     broken = _mrf("run", damaged)
     assert broken.returncode == 1
+    assert broken.stdout == ""
     assert len(broken.stderr.splitlines()) == 1
     assert broken.stderr.startswith("error:")
 
@@ -491,6 +494,46 @@ def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path) -> None:
     open_surface = _mrf("run", project)
     assert open_surface.returncode == 1
     assert open_surface.stderr.splitlines()[-1].startswith("error:")
+    assert load_project(project).project.analyses == []
+
+
+@contextmanager
+def _unwritable(project: Path) -> Iterator[None]:
+    """Make saving over ``project`` fail: read-only file on Windows, read-only folder on POSIX.
+
+    Windows honours the read-only attribute of a file when it is replaced; POSIX replaces a
+    read-only file in a writable folder, so there the folder is made read-only instead.
+    """
+    guarded = project if os.name == "nt" else project.parent
+    original = stat.S_IMODE(guarded.stat().st_mode)
+    os.chmod(guarded, stat.S_IREAD if os.name == "nt" else stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        yield
+    finally:
+        os.chmod(guarded, original)
+
+
+@pytest.mark.skipif(
+    os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root ignores folder permissions",
+)
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_unwritable_project_is_one_error_line_and_leaves_the_project_unchanged(
+    tmp_path: Path, command: str
+) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    before = project.read_bytes()
+
+    with _unwritable(project):
+        result = _mrf(command, project, "--no-field")
+
+    assert result.returncode == 1
+    errors = [line for line in result.stderr.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1
+    assert len(result.stderr.splitlines()) == 1
+    assert project.read_bytes() == before
     assert load_project(project).project.analyses == []
 
 

@@ -175,7 +175,7 @@ def _parser() -> argparse.ArgumentParser:
             "Run the pipeline of the project: every step available today (the "
             "distance-field analysis, the one 'mrf analyze' runs), store the results in the "
             "project and print a short summary. Exit code 0: every step finished (warnings "
-            "allowed); 1: an error."
+            "allowed); 1: an error; 2: invalid command line."
         ),
     )
     _add_analysis_options(run)
