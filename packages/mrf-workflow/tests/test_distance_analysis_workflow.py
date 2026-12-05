@@ -13,14 +13,21 @@ from mrfoundry.analysis.distance_analysis import (
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
 )
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD,
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import CURRENT_SCHEMA_VERSION, AnalysisRecord, Project, load_project
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
     STAGE_MODEL_IMPORT,
+    STAGE_MODULUS,
     STAGE_RESULTS_FILE,
     analyze_casting_model,
     create_project_from_import,
@@ -79,6 +86,9 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
     assert all(h < PLATE_THICKNESS_M / 4 for h in record.spacing_m)
     assert record.thinnest_wall_source == "estimated"
     assert record.thinnest_wall_m == pytest.approx(PLATE_THICKNESS_M, rel=0.35)
+    # Stored with its stated uncertainty, as the analysis carries it.
+    assert record.thinnest_wall_uncertainty_m is not None
+    assert record.thinnest_wall_uncertainty_m == run.analysis.thinnest_wall_uncertainty_m
     assert record.voxels_across_thinnest_wall is not None
     assert record.voxels_across_thinnest_wall >= record.min_voxels_across_wall
     assert record.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, rel=0.35)
@@ -86,6 +96,7 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
         STAGE_DISTANCE_FIELD,
+        STAGE_MODULUS,
         STAGE_RESULTS_FILE,
     }
     assert all(seconds >= 0.0 for seconds in record.timings_s.values())
@@ -94,6 +105,49 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
     assert loaded.provenance.steps[-1].name == ANALYSIS_STEP_NAME
     assert loaded.provenance.steps[-1].outputs == [record.results_file]
     assert "mrf-analysis" in loaded.provenance.tool_versions
+    parameters = loaded.provenance.steps[-1].parameters
+    assert parameters["modulus_method"] == MODULUS_METHOD
+    assert parameters["modulus_method_version"] == MODULUS_METHOD_VERSION
+
+
+def test_the_modulus_of_the_whole_casting_is_stored(tmp_path: Path) -> None:
+    # The plate's faces lie on voxel faces of the automatic grid, so its voxel volume is
+    # exact; the cooling area is the area of the surface mesh. M = V/A of the actual slab.
+    project_path = _plate_project(tmp_path)
+    run = run_distance_analysis(project_path, registry=STL_ONLY, now=NOW)
+
+    modulus = load_project(project_path).project.analyses[0].modulus
+    assert modulus is not None
+    assert modulus == run.record.modulus
+    assert modulus.method == MODULUS_METHOD
+    assert modulus.version == MODULUS_METHOD_VERSION
+    assert modulus.region == "whole_casting"
+    mesh = run.import_result.mesh
+    assert modulus.cooling_area_m2 == pytest.approx(mesh.area_m2, rel=1e-9)
+    assert modulus.volume_m3 == pytest.approx(run.analysis.grid.volume_m3)
+    assert modulus.reference_volume_m3 == pytest.approx(mesh.volume_m3)
+    assert modulus.modulus_m == pytest.approx(PLATE.volume_m3 / PLATE.area_m2, rel=1e-6)
+    assert modulus.contact_area_m2 == 0.0
+    assert modulus.unattributed_area_m2 == 0.0
+
+
+def test_an_unreliable_modulus_is_stored_with_a_warning(tmp_path: Path) -> None:
+    # A 20 mm sphere on 8 mm voxels (reduced to 6.7 mm by the alignment): the voxel volume
+    # is 35 % above the sphere's, beyond the fill-check tolerance, so the modulus is stored
+    # with a warning (rule 11), not silently.
+    project_path = _plate_project(tmp_path, t0.sphere(0.01), "sphere")
+    run = run_distance_analysis(project_path, 0.008, store_field=False, registry=STL_ONLY)
+
+    modulus_warnings = [
+        w for w in run.record.warnings if w.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    ]
+    assert len(modulus_warnings) == 1
+    modulus = run.record.modulus
+    assert modulus is not None
+    assert modulus.reference_volume_m3 is not None
+    deviation = modulus.volume_m3 / modulus.reference_volume_m3 - 1.0
+    assert modulus_warnings[0].value == pytest.approx(deviation)
+    assert modulus_warnings[0].valid_max == VOLUME_DEVIATION_RTOL
 
 
 def test_results_file_holds_the_distance_field_in_meters(tmp_path: Path) -> None:
@@ -195,6 +249,7 @@ def test_stages_are_reported_in_order(tmp_path: Path) -> None:
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
         STAGE_DISTANCE_FIELD,
+        STAGE_MODULUS,
         STAGE_RESULTS_FILE,
     ]
 
@@ -207,7 +262,7 @@ def test_analysis_without_a_project_gives_the_stored_values(tmp_path: Path) -> N
 
     result = analyze_casting_model(mesh, report_stage=stages.append)
 
-    assert stages == [STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD]
+    assert stages == [STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD, STAGE_MODULUS]
     analysis = result.analysis
     assert analysis.generated is not None
     assert record.grid == analysis.generated.to_provenance()
@@ -216,7 +271,8 @@ def test_analysis_without_a_project_gives_the_stored_values(tmp_path: Path) -> N
     assert record.max_distance_m == analysis.max_distance_m
     assert record.voxels_across_thinnest_wall == analysis.voxels_across_thinnest_wall
     assert list(result.warnings) == record.warnings
-    assert set(result.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD}
+    assert set(result.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD, STAGE_MODULUS}
+    assert result.modulus_record == record.modulus
     assert result.total_time_s >= 0.0
 
 
@@ -234,6 +290,7 @@ def test_stored_field_is_read_back_without_recomputing(tmp_path: Path) -> None:
 
     np.testing.assert_array_equal(field.values_m, run.analysis.field.values_m)
     assert field.values_m.dtype == np.float64
+    assert field.computed_dtype == run.analysis.field.computed_dtype == np.float32
     assert field.grid.shape == run.analysis.grid.shape
     assert field.grid.origin_m == run.analysis.grid.origin_m
     assert field.grid.spacing_m == run.analysis.grid.spacing_m
