@@ -1,0 +1,16 @@
+[project]
+name = "mrf-project"
+version = "0.0.0"
+description = "Project model and the .mrcast project file format."
+requires-python = ">=3.13"
+dependencies = [
+    "pydantic>=2.10",
+    "mrf-core",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mrfoundry"]

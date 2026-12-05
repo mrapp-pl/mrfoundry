@@ -1,0 +1,400 @@
+"""End-to-end tests of the ``mrf`` command line, run in a subprocess.
+
+STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
+"""
+
+import json
+import subprocess
+import sys
+import zipfile
+from importlib import metadata
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.app.wall_text import format_with_uncertainty_mm
+from mrfoundry.cad import make_box_with_cylinder, write_step
+from mrfoundry.project import load_project
+
+BLOCK_M = np.array([0.12, 0.08, 0.04])
+CLI_TIMEOUT_S = 120
+
+
+def _mrf(*args: str | Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "mrfoundry.app.cli", *map(str, args)],
+        capture_output=True,
+        text=True,
+        timeout=CLI_TIMEOUT_S,
+        check=False,
+    )
+
+
+def _block_stl(path: Path, scale_to_unit: float, *, drop_face: bool = False) -> Path:
+    block = trimesh.creation.box(extents=BLOCK_M)
+    faces = block.faces[:-1] if drop_face else block.faces
+    vertices = (np.asarray(block.vertices) + BLOCK_M / 2) * scale_to_unit
+    trimesh.Trimesh(vertices, faces, process=False).export(path, file_type="stl")
+    return path
+
+
+def _size_line(stdout: str) -> list[float]:
+    line = next(line for line in stdout.splitlines() if line.startswith("size: "))
+    return [float(value) for value in line.removeprefix("size: ").removesuffix(" m").split(" x ")]
+
+
+def test_cli_builds_the_registry_of_the_composition_root() -> None:
+    from mrfoundry.app.cli import build_registry
+    from mrfoundry.cad import StepReader
+    from mrfoundry.geometry.model_readers import StlReader
+
+    registry = build_registry()
+    assert registry.suffixes == frozenset({".stl", ".step", ".stp"})
+    assert isinstance(registry.reader_for("a.stl"), StlReader)
+    assert isinstance(registry.reader_for("a.STP"), StepReader)
+    # ADR 0008: no reader is discovered through package entry points.
+    assert not metadata.entry_points(group="mrfoundry.geometry.readers")
+
+
+def test_console_script_is_declared() -> None:
+    scripts = metadata.entry_points(group="console_scripts")
+    assert any(ep.name == "mrf" and ep.value == "mrfoundry.app.cli:main" for ep in scripts)
+
+
+@pytest.mark.parametrize(("unit", "scale_to_unit"), [("mm", 1000.0), ("cm", 100.0), ("m", 1.0)])
+def test_import_stl_with_unit_then_info(tmp_path: Path, unit: str, scale_to_unit: float) -> None:
+    model = _block_stl(tmp_path / "block.stl", scale_to_unit)
+    project = tmp_path / "block.mrcast"
+
+    created = _mrf("import", model, "--unit", unit, "-o", project)
+
+    assert created.returncode == 0, created.stderr
+    assert created.stderr == ""
+    assert _size_line(created.stdout) == pytest.approx(list(BLOCK_M), rel=1e-6)
+    loaded = load_project(project)
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.original_units == unit
+
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    assert f"original unit: {unit}" in info.stdout
+    assert "watertight: yes" in info.stdout
+    assert _size_line(info.stdout) == pytest.approx(list(BLOCK_M), rel=1e-6)
+
+
+def test_import_stl_defaults_to_mm_with_a_note(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    result = _mrf("import", model, "-o", tmp_path / "block.mrcast")
+    assert result.returncode == 0, result.stderr
+    assert "assuming 'mm'" in result.stderr
+    assert "source unit: mm" in result.stdout
+
+
+def test_import_warns_on_implausible_size_and_open_surface(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "open.stl", 1000.0, drop_face=True)
+    result = _mrf("import", model, "--unit", "m", "-o", tmp_path / "open.mrcast")
+    assert result.returncode == 0, result.stderr
+    assert "warning: the model's bounding-box diagonal" in result.stderr
+    assert "warning: the surface is not watertight" in result.stderr
+    assert "watertight: no" in result.stdout
+
+
+def test_import_step_reads_the_unit_from_the_file(tmp_path: Path) -> None:
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    project = tmp_path / "casting.mrcast"
+
+    created = _mrf("import", model, "-o", project, "--name", "Casting 1")
+
+    assert created.returncode == 0, created.stderr
+    assert "source unit: mm" in created.stdout
+    assert "watertight: yes" in created.stdout
+    assert load_project(project).project.name == "Casting 1"
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    assert "reader: step" in info.stdout
+    assert _size_line(info.stdout) == pytest.approx(_size_line(created.stdout), rel=1e-12)
+
+
+def test_import_errors_exit_with_status_1(tmp_path: Path) -> None:
+    missing = _mrf("import", tmp_path / "missing.stl", "-o", tmp_path / "x.mrcast")
+    assert missing.returncode == 1
+    assert missing.stderr.startswith("error: casting model file not found")
+
+    unsupported = tmp_path / "model.obj"
+    unsupported.write_text("v 0 0 0\n", encoding="ascii")
+    result = _mrf("import", unsupported, "-o", tmp_path / "x.mrcast")
+    assert result.returncode == 1
+    assert "no reader for '.obj'" in result.stderr
+
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    existing = tmp_path / "exists.mrcast"
+    existing.write_bytes(b"")
+    refused = _mrf("import", model, "-o", existing)
+    assert refused.returncode == 1
+    assert "already exists" in refused.stderr
+
+
+def test_bad_unit_is_a_usage_error(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    result = _mrf("import", model, "--unit", "ft", "-o", tmp_path / "x.mrcast")
+    assert result.returncode == 2
+    assert "invalid choice" in result.stderr
+
+
+def test_info_on_a_damaged_project_fails_cleanly(tmp_path: Path) -> None:
+    damaged = tmp_path / "damaged.mrcast"
+    damaged.write_bytes(b"not a zip")
+    result = _mrf("info", damaged)
+    assert result.returncode == 1
+    assert result.stderr.startswith("error:")
+
+
+def _line(stdout: str, prefix: str) -> str:
+    return next(line for line in stdout.splitlines() if line.startswith(prefix))
+
+
+def _analyze_then_info(project: Path) -> tuple[str, str]:
+    analyzed = _mrf("analyze", project)
+    assert analyzed.returncode == 0, analyzed.stderr
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    return analyzed.stdout, info.stdout
+
+
+def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    summary, info = _analyze_then_info(project)
+
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v4"
+    assert _line(summary, "grid: ").endswith(" voxels")
+    assert _line(summary, "spacing: ").endswith(" mm")
+    assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
+    assert _line(summary, "warnings: ") == "warnings: 0"
+    assert _line(summary, "results file: ") == "results file: results/distance_field_001.npz"
+    assert "distance_field" in _line(summary, "timings: ")
+    max_distance_mm = float(_line(summary, "max distance: ").split()[2])
+    # Largest inscribed sphere of the 40 mm thick block: radius 20 mm, within one voxel.
+    spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
+    assert abs(max_distance_mm - 20.0) <= spacing_mm
+    assert "analyses: 1" in info
+    assert "  results file: results/distance_field_001.npz" in info
+    # The block's faces lie on voxel faces, so V is exact: 120 x 80 x 40 mm gives
+    # V = 384 cm3, A = 352 cm2 and M = V/A = 10.91 mm (the whole casting, ADR 0005).
+    modulus_line = "modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)"
+    assert _line(summary, "modulus: ") == modulus_line
+    assert f"  {modulus_line}" in info
+    comparison = _line(summary, "shape-factor comparison")
+    assert "(not the modulus)" in comparison
+    record = load_project(project).project.analyses[0]
+    r_mm = record.max_distance_m * 1000.0
+    assert f"r/1 = {r_mm:.4g} mm (plate)" in comparison
+    assert f"r/3 = {r_mm / 3:.4g} mm (sphere)" in comparison
+    assert record.modulus is not None
+    assert record.modulus.modulus_m == pytest.approx(0.384e-3 / 0.0352)
+    assert record.input_model.path == "input/block.stl"
+    assert record.results_file == "results/distance_field_001.npz"
+
+
+def test_info_on_an_analysis_stored_before_the_modulus(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+    assert _mrf("analyze", project, "--no-field").returncode == 0
+    older = tmp_path / "older.mrcast"
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(older, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                for entry in document["analyses"]:
+                    del entry["modulus"]
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    shown = _mrf("info", older)
+
+    assert shown.returncode == 0, shown.stderr
+    assert "  modulus: not computed (analysis stored before the modulus was added)" in shown.stdout
+
+
+def test_import_analyze_info_on_step(tmp_path: Path) -> None:
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    project = tmp_path / "casting.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    summary, info = _analyze_then_info(project)
+
+    assert "analysis: mrfoundry.analysis.distance_field v4" in summary
+    assert "analyses: 1" in info
+    loaded = load_project(project)
+    record = loaded.project.analyses[0]
+    assert record.input_model.path == "input/casting.step"
+    assert record.input_model.source_unit == "mm"
+    assert record.results_file in loaded.files
+    # The thinnest wall is the cylinder (40 mm), estimated after the grid refinement settled.
+    wall = _line(summary, "thinnest wall: ")
+    assert ", settled after " in wall
+    # An estimate is printed with its stated uncertainty, two voxels of the grid.
+    wall_mm = float(wall.split()[2])
+    assert record.thinnest_wall_m is not None
+    uncertainty_m = record.thinnest_wall_uncertainty_m
+    assert uncertainty_m is not None
+    assert uncertainty_m == pytest.approx(2.0 * max(record.spacing_m))
+    value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty_m)
+    assert wall.startswith(f"thinnest wall: {value} mm \u00b1 {plus_minus} mm (estimated, ")
+    spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
+    assert abs(wall_mm - 40.0) <= 2.0 * spacing_mm
+    assert _line(summary, "warnings: ") == "warnings: 0"
+
+
+def test_analyze_with_a_given_thinnest_wall(tmp_path: Path) -> None:
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    project = tmp_path / "casting.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--thinnest-wall-mm", "40", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert _line(analyzed.stdout, "thinnest wall: ").startswith("thinnest wall: 40 mm (given, ")
+    record = load_project(project).project.analyses[0]
+    assert record.thinnest_wall_source == "given"
+    assert record.thinnest_wall_m == pytest.approx(0.04, rel=1e-12)
+    assert max(record.spacing_m) <= 0.01
+    assert _mrf("analyze", project, "--thinnest-wall-mm", "0").returncode == 2
+
+
+def test_analyze_hints_at_explicit_input_when_the_estimate_is_unreliable(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "thinnest-wall estimate are unreliable" in analyzed.stderr
+    assert "hint: give the thinnest wall with --thinnest-wall-mm" in analyzed.stderr
+
+
+def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Path) -> None:
+    # A 2 mm fin on the block falls between the voxel centers of a 10 mm grid (issue #21).
+    from mrfoundry.geometry import t0
+
+    fin = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), tuple(BLOCK_M)), ((0.0611, 0.0, 0.04), (0.0631, 0.08, 0.08))]
+    )
+    model = tmp_path / "fin.stl"
+    trimesh.Trimesh(np.asarray(fin.vertices) * 1000.0, fin.faces, process=False).export(
+        model, file_type="stl"
+    )
+    project = tmp_path / "fin.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "10", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
+    assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
+    assert "--thinnest-wall-mm" in analyzed.stderr
+    record = load_project(project).project.analyses[0]
+    assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
+
+
+def _open_housing_stl(path: Path) -> Path:
+    """Open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm boss (issue #21)."""
+    from mrfoundry.geometry import t0
+
+    w, d, h, t = 0.3, 0.2, 0.15, 0.006
+    housing = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (w, d, t)),
+            ((0.0, 0.0, 0.0), (t, d, h)),
+            ((w - t, 0.0, 0.0), (w, d, h)),
+            ((0.0, 0.0, 0.0), (w, t, h)),
+            ((0.0, d - t, 0.0), (w, d, h)),
+            ((0.1, 0.05, t), (0.2, 0.15, t + 0.1)),
+        ]
+    )
+    trimesh.Trimesh(np.asarray(housing.vertices) * 1000.0, housing.faces, process=False).export(
+        path, file_type="stl"
+    )
+    return path
+
+
+def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Path) -> None:
+    # Wave-5 finding F3: on 15 mm voxels the 6 mm walls vanish; the estimate saw only the
+    # boss and printed "90 mm ... 6 voxels across" as if valid.
+    project = tmp_path / "housing.mrcast"
+    model = _open_housing_stl(tmp_path / "housing.stl")
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    not_determined = "thinnest wall: not determined (part of the solid is not resolved)"
+    assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
+    assert "voxels across" not in analyzed.stdout
+    # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
+    # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
+    # far below the model's and much of the casting surface has no voxel near it.
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 4"
+    assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
+    assert "warning: the modulus is unreliable" in analyzed.stderr
+    assert "warning: the modulus may be too large" in analyzed.stderr
+    assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    assert f"  {not_determined}" in info.stdout.splitlines()
+    record = load_project(project).project.analyses[0]
+    assert record.thinnest_wall_source == "estimated"
+    assert record.thinnest_wall_m is None
+    assert record.voxels_across_thinnest_wall is None
+
+
+def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "results file: none" in analyzed.stdout
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 1"
+    assert "warning: only" in analyzed.stderr
+    second = _mrf("analyze", project, "--spacing-mm", "8")
+    assert second.returncode == 0, second.stderr
+    info = _mrf("info", project)
+    assert "analyses: 2" in info.stdout
+    analyses = load_project(project).project.analyses
+    assert [a.results_file for a in analyses] == [None, "results/distance_field_001.npz"]
+
+
+def test_analyze_errors(tmp_path: Path) -> None:
+    missing = _mrf("analyze", tmp_path / "missing.mrcast")
+    assert missing.returncode == 1
+    assert missing.stderr.startswith("error: project file not found")
+
+    damaged = tmp_path / "damaged.mrcast"
+    damaged.write_bytes(b"not a zip")
+    assert _mrf("analyze", damaged).returncode == 1
+
+    model = _block_stl(tmp_path / "open.stl", 1000.0, drop_face=True)
+    project = tmp_path / "open.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+    open_surface = _mrf("analyze", project)
+    assert open_surface.returncode == 1
+    assert open_surface.stderr.splitlines()[-1].startswith("error:")
+    assert load_project(project).project.analyses == []
+
+    for bad in ("0", "-1", "nan", "abc"):
+        result = _mrf("analyze", project, "--spacing-mm", bad)
+        assert result.returncode == 2, bad
+        assert "--spacing-mm" in result.stderr

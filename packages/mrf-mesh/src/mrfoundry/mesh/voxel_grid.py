@@ -1,0 +1,195 @@
+"""The voxel grid: an immutable computational mesh of cubic-lattice cells."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import math
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Any
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from mrfoundry.mesh.alignment import Alignment, GridLayout
+
+__all__ = ["GENERATOR_NAME", "GENERATOR_VERSION", "VoxelGrid", "package_version"]
+
+GENERATOR_NAME = "mrfoundry.mesh.voxel_center_material_count"
+"""Name of the voxel fill method recorded in the provenance."""
+
+GENERATOR_VERSION = "6"
+"""Version of the voxel fill and layout method. Bump it whenever the same input and
+parameters would give a different grid, so that stored provenance stays meaningful."""
+
+
+_NO_ALIGNMENT = Alignment()
+
+
+def package_version() -> str:
+    """Installed version of the ``mrf-mesh`` distribution, or ``"unknown"``."""
+    try:
+        return importlib.metadata.version("mrf-mesh")
+    except importlib.metadata.PackageNotFoundError:  # pragma: no cover - source checkout
+        return "unknown"
+
+
+def _triple(values: ArrayLike, name: str) -> tuple[float, float, float]:
+    array = np.broadcast_to(np.asarray(values, dtype=np.float64), (3,))
+    if not np.all(np.isfinite(array)):
+        raise ValueError(f"{name} must be finite, got {values!r}")
+    x, y, z = (float(v) for v in array)
+    return x, y, z
+
+
+@dataclass(frozen=True, eq=False)
+class VoxelGrid:
+    """An immutable boolean voxel grid in SI units.
+
+    The center of voxel ``(i, j, k)`` is ``origin_m + (np.array([i, j, k]) + 0.5) * spacing_m``.
+    Build grids with :func:`mrfoundry.mesh.generate_voxel_grid`; construct one directly
+    only for tests or for data that already carries its grid parameters.
+
+    Attributes:
+        mask: Read-only array of shape ``(nx, ny, nz)``, ``True`` inside the solid.
+        origin_m: Minimum corner of voxel ``(0, 0, 0)``.
+        spacing_m: Voxel edge lengths along x, y and z.
+        alignment: The placement the grid satisfies.
+        padding_voxels: Empty voxel layers on each side of the grid.
+        generator: Name of the method that filled the mask.
+        generator_version: Version of that method.
+    """
+
+    mask: NDArray[np.bool_]
+    origin_m: tuple[float, float, float]
+    spacing_m: tuple[float, float, float]
+    alignment: Alignment = _NO_ALIGNMENT
+    padding_voxels: int = 0
+    generator: str = "manual"
+    generator_version: str = GENERATOR_VERSION
+
+    def __post_init__(self) -> None:
+        mask = np.array(self.mask, dtype=bool, copy=True)
+        if mask.ndim != 3:
+            raise ValueError(f"mask must be 3-D, got {mask.ndim} dimensions")
+        if mask.size == 0:
+            raise ValueError("mask must not be empty")
+        mask.flags.writeable = False
+        spacing = _triple(self.spacing_m, "spacing_m")
+        if any(s <= 0.0 for s in spacing):
+            raise ValueError(f"spacing_m must be positive, got {self.spacing_m!r}")
+        if self.padding_voxels < 0:
+            raise ValueError("padding_voxels must not be negative")
+        object.__setattr__(self, "mask", mask)
+        object.__setattr__(self, "origin_m", _triple(self.origin_m, "origin_m"))
+        object.__setattr__(self, "spacing_m", spacing)
+
+    @classmethod
+    def from_layout(
+        cls, layout: GridLayout, mask: ArrayLike, *, generator: str = GENERATOR_NAME
+    ) -> VoxelGrid:
+        """Build a grid from a layout and a mask of the layout's shape."""
+        array = np.asarray(mask, dtype=bool)
+        if array.shape != layout.shape:
+            raise ValueError(f"mask shape {array.shape} does not match layout {layout.shape}")
+        return cls(
+            mask=array,
+            origin_m=layout.origin_m,
+            spacing_m=layout.spacing_m,
+            alignment=layout.alignment,
+            padding_voxels=layout.padding_voxels,
+            generator=generator,
+        )
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        """Number of cells along x, y and z."""
+        nx, ny, nz = self.mask.shape
+        return int(nx), int(ny), int(nz)
+
+    @property
+    def cell_count(self) -> int:
+        """Total number of cells."""
+        return math.prod(self.shape)
+
+    @property
+    def inside_count(self) -> int:
+        """Number of cells inside the solid."""
+        return int(np.count_nonzero(self.mask))
+
+    @property
+    def voxel_volume_m3(self) -> float:
+        """Volume of one voxel."""
+        return math.prod(self.spacing_m)
+
+    @property
+    def volume_m3(self) -> float:
+        """Volume of all voxels inside the solid."""
+        return self.inside_count * self.voxel_volume_m3
+
+    @property
+    def max_spacing_m(self) -> float:
+        """Largest voxel edge (the worst case for resolution checks)."""
+        return max(self.spacing_m)
+
+    def centers_m(self, axis: int) -> NDArray[np.float64]:
+        """Coordinates of the voxel centers along one axis (0 = x, 1 = y, 2 = z)."""
+        n = self.shape[axis]
+        start = self.origin_m[axis]
+        step = self.spacing_m[axis]
+        return np.asarray(start + (np.arange(n) + 0.5) * step, dtype=np.float64)
+
+    @cached_property
+    def mask_sha256(self) -> str:
+        """SHA-256 of the mask shape and content, for reproducibility checks."""
+        digest = hashlib.sha256()
+        digest.update(repr(self.shape).encode())
+        digest.update(np.packbits(self.mask, axis=None).tobytes())
+        return digest.hexdigest()
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable grid parameters for the project provenance.
+
+        Floats are stored with full precision (``repr`` round trip), so the same input and
+        parameters give an identical dictionary.
+        """
+        return {
+            "kind": "voxel_grid",
+            "generator": {
+                "name": self.generator,
+                "version": self.generator_version,
+                "package": "mrf-mesh",
+                "package_version": package_version(),
+            },
+            "origin_m": list(self.origin_m),
+            "spacing_m": list(self.spacing_m),
+            "shape": list(self.shape),
+            "padding_voxels": self.padding_voxels,
+            "alignment": self.alignment.to_provenance(),
+            "inside_cells": self.inside_count,
+            "mask_sha256": self.mask_sha256,
+        }
+
+    def same_layout(self, other: VoxelGrid) -> bool:
+        """Whether both grids have the same origin, spacing, shape and alignment."""
+        return (
+            self.origin_m == other.origin_m
+            and self.spacing_m == other.spacing_m
+            and self.shape == other.shape
+            and self.alignment == other.alignment
+            and self.padding_voxels == other.padding_voxels
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, VoxelGrid):
+            return NotImplemented
+        return (
+            self.same_layout(other)
+            and self.generator == other.generator
+            and self.generator_version == other.generator_version
+            and bool(np.array_equal(self.mask, other.mask))
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.origin_m, self.spacing_m, self.shape, self.mask_sha256))

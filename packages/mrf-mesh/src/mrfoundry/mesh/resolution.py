@@ -1,0 +1,517 @@
+"""Grid resolution: voxels across a wall and an estimate of the thinnest wall.
+
+The M0 acceptance criteria ask for at least 4 (4-8) voxels across the thinnest relevant
+wall. Fewer voxels make the distance field and the modulus unreliable, so this is reported
+as a :class:`~mrfoundry.core.validity.RuleWarning` (rule 11), never silently.
+
+Thinnest-wall estimate. On a voxel grid with spacing ``h`` the Euclidean distance field
+``D`` (distance from an inside voxel center to the nearest outside voxel center) has its
+local maxima on the medial surface of the solid, its *ridge*. Across a flat wall parallel
+to a grid plane, with ``n`` voxel centers inside the wall and voxel edge ``h`` across it,
+``D`` is a tent sampled at the voxel centers: it rises by ``h`` per voxel from each side.
+The largest value alone depends on the parity of ``n``: ``2 D_max = n h`` for even ``n``
+(two voxels share the maximum) but ``(n + 1) h`` for odd ``n`` (one voxel holds it), so a
+correction by a fixed fraction of ``h`` is off by half a voxel for one of the two parities.
+The estimate therefore adds the value ``D_1`` of the neighbor across the ridge:
+``t_hat = D + D_1``, which is ``n h`` for both parities (the two sides of the tent meet
+between the two samples, or at one of them). The axis across the ridge is the one on which
+``D`` falls fastest from the ridge point (the steepest drop to the lower of its two face
+neighbors per voxel edge), and ``D_1`` is the higher of the two neighbors on that axis.
+When the wall faces lie on voxel faces (face-aligned grids: with the default alignment the
+bounding-box faces, and every face at a whole number of voxels from them) ``n = t / h``
+and the estimate is exact; otherwise ``n`` is ``t / h`` rounded up or down, so
+``t_hat - h < t < t_hat + h``, and the error averages out over the grid placement. On
+walls oblique to the grid axes and on curved walls the sampled field deviates from the
+tent; :mod:`mrfoundry.mesh.generate` gives the measured accuracy. The thinnest wall is the
+smallest ``t_hat`` over the ridge points (see below).
+
+Stated uncertainty. Every estimate is reported with an uncertainty of
+:data:`WALL_ESTIMATE_UNCERTAINTY_VOXELS` voxels (``u = 2 h``, see
+:attr:`WallEstimate.uncertainty_m`), the bound that covers every kind of wall:
+
+* on a flat wall parallel to a grid plane the error is below one voxel (above);
+* on a wall that is oblique or curved, the outside voxel centers lie between 0 and about
+  ``h / 2`` beyond the surface instead of exactly ``h / 2`` as on a face-aligned wall, so
+  ``D`` loses up to ``h / 2`` on each side and the estimate is up to one voxel too small;
+* on a curved wall the voxel centers also miss the ridge, by up to ``sqrt(3) / 2 h``, which
+  takes up to about another voxel off ``D + D_1`` on a strongly curved ridge.
+
+The bound is two voxels, symmetric although the estimate tends to be too small. The
+largest errors measured on explicit grids of 4 to 12 voxels across a T0 wall (rotated
+plates and junctions, cylinder and sphere; checked by the tests of ``mrf-mesh``) are about
+1.1 voxels on the rotated walls and 1.6 voxels on the sphere. A hidden ridge (below) is
+outside this bound: it is reported by a warning instead. A ridge point more than ``h / 2``
+above the smallest ridge value ``D_max`` cannot give it, since ``D_1 >= D - h`` (``D``
+changes by at most one voxel edge between neighbors), so only the ridge points up to
+``D_max + h / 2`` are searched.
+
+Ridge points. A plain local maximum in the 3 x 3 x 3 neighborhood is not enough: where a
+surface is oblique to the grid axes, or at a sharp edge, the voxelized surface is a
+staircase, and voxels on its steps can be local maxima with ``D`` of about one voxel even
+inside a thick wall. Taking the smallest of those would report a wall of one or two voxels
+whatever the spacing, and an automatic spacing built on it would refine without end. A
+local maximum with value ``D`` therefore counts only when no voxel within ``D + m h`` (a box
+window; ``m`` = :data:`RIDGE_WINDOW_MARGIN_VOXELS`) has a value above ``D + e h``
+(``e`` = :data:`RIDGE_TOLERANCE_VOXELS`, the sampling noise of ``D`` along an oblique
+ridge). A staircase point is about ``m`` voxels from deeper voxels whose ``D`` is larger by
+about ``m`` voxels times the cosine of the surface slope; a true ridge point has no larger
+values nearby except where the wall meets a thicker section, within about ``D + m h`` of
+the junction. Both parameters were chosen from randomly rotated T0 plates and junctions.
+
+Hidden ridges. The ridge test also rejects the ridge of a short section that ends in a
+thicker one when the window reaches into the thicker section: for a cylindrical boss of
+radius ``R`` and height ``2 R`` on a thicker block, the end of its axis lies ``R`` from the
+block, and the distance field rises by about ``(m h)^2 / (2 R)`` within the window, more
+than ``e h`` unless ``h`` is below about ``2 e R / m^2`` (4.4 mm for ``R`` = 20 mm). Such a
+section is invisible on a coarse grid and appears on a finer one, so the estimate depends on
+the spacing. The estimate therefore also reports the smallest rejected local maximum that
+lies more than ``e h`` below the accepted ridge value and at least
+:data:`HIDDEN_RIDGE_MIN_VOXELS` voxels deep (deeper than the staircase points): a *hidden
+ridge*, whose thickness is estimated as ``D + D_1`` too. The grid generator refines the grid
+while a hidden ridge is resolved by too few voxels (see :mod:`mrfoundry.mesh.generate`,
+which also gives the measured accuracy of the estimate on the grids it returns).
+
+Limitations: only ridges count as walls, so the thin tip of a tapered fin or a fillet is
+not reported, nor is a wall shorter than about ``D + m h`` that ends in a thicker section
+(it is reported as a hidden ridge instead); walls thinner than about one voxel may not be
+seen at all.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Literal
+
+import edt
+import numpy as np
+from numpy.typing import NDArray
+from scipy import ndimage
+
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh.voxel_grid import VoxelGrid
+
+__all__ = [
+    "DISTANCE_FIELD_RTOL",
+    "EXPLICIT_INPUT_ADVICE",
+    "HIDDEN_RIDGE_MIN_VOXELS",
+    "HIDDEN_SECTION_QUANTITY",
+    "MIN_VOXELS_ACROSS_WALL",
+    "RIDGE_TOLERANCE_VOXELS",
+    "RIDGE_WINDOW_MARGIN_VOXELS",
+    "VOXELS_ACROSS_WALL_QUANTITY",
+    "WALL_ESTIMATE_UNCERTAINTY_VOXELS",
+    "WallEstimate",
+    "estimate_thinnest_wall",
+    "hidden_section_warnings",
+    "voxels_across_wall",
+    "voxels_across_wall_range",
+    "wall_resolution_check",
+]
+
+MIN_VOXELS_ACROSS_WALL = 4.0
+"""Lower end of the 4-8 voxels across the thinnest relevant wall required by the M0
+acceptance criteria (ADR 0007). A numerical resolution criterion, not a physical
+constant."""
+
+VOXELS_ACROSS_WALL_QUANTITY = "voxels_across_thinnest_wall"
+"""Quantity name used in resolution warnings."""
+
+RIDGE_WINDOW_MARGIN_VOXELS = 3.0
+"""Window reach beyond ``D``, in voxels, of the ridge test (see the module docstring). A
+numerical parameter, not a physical constant."""
+
+_HALF_WIDTH_RTOL = 1e-9
+"""Relative tolerance when converting a window reach to whole voxels."""
+
+_SLOPE_RTOL = 1e-9
+"""Relative tolerance below which two axes count as equally steep (the first one wins)."""
+
+_ESTIMATE_BAND_VOXELS = 0.5
+"""Ridge points up to this many voxels above the smallest ridge value are searched for the
+smallest estimate ``D + D_1``. Not a tuning parameter: since ``D_1 >= D - h``, a deeper
+point gives at least ``2 D - h``, more than the at most ``2 D_max`` of the shallowest one."""
+
+DISTANCE_FIELD_RTOL = 1e-6
+"""Relative precision of the distance field, which the ``edt`` package computes in single
+precision (about 6e-8). An estimated voxel count this close below the required one passes,
+so that a wall of exactly ``N`` voxels is not reported as too thin by rounding."""
+
+RIDGE_TOLERANCE_VOXELS = 1.0
+"""Sampling tolerance, in voxels, of the ridge test (see the module docstring). A
+numerical parameter, not a physical constant."""
+
+HIDDEN_RIDGE_MIN_VOXELS = 1.5
+"""Smallest depth ``D``, in voxels, of a rejected local maximum that counts as a hidden
+ridge (see the module docstring). Staircase points lie about one voxel deep; none of the
+rotated T0 plates and junctions has a rejected local maximum this deep below its ridge
+value. A numerical parameter, not a physical constant."""
+
+
+WALL_ESTIMATE_UNCERTAINTY_VOXELS = 2.0
+"""Stated uncertainty of a thinnest-wall estimate, in voxels of the grid it is taken on
+(the largest voxel edge): the bound derived in the module docstring, which covers flat,
+oblique and curved walls. A numerical accuracy bound, not a physical constant."""
+
+
+def voxels_across_wall_range(min_voxels: float = MIN_VOXELS_ACROSS_WALL) -> ValidityRange:
+    """Validity range of the number of voxels across a wall: ``[min_voxels, inf)``."""
+    return ValidityRange(min=min_voxels, max=math.inf, unit="1")
+
+
+def _positive(value: float, name: str) -> float:
+    if not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{name} must be positive and finite, got {value!r}")
+    return float(value)
+
+
+def voxels_across_wall(
+    thickness_m: float,
+    spacing_m: float | tuple[float, float, float],
+    *,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+) -> Result[float]:
+    """Number of voxels across a wall of the given thickness.
+
+    For anisotropic voxels the largest edge is used (the worst case).
+
+    Args:
+        thickness_m: Thickness of the wall.
+        spacing_m: Voxel edge length, one value or one per axis.
+        min_voxels: Required minimum number of voxels across the wall.
+
+    Returns:
+        ``thickness_m`` divided by the largest voxel edge (unit ``"1"``), with an
+        out-of-range warning when it is below ``min_voxels``.
+    """
+    _positive(thickness_m, "thickness_m")
+    _positive(min_voxels, "min_voxels")
+    edges = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
+    if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
+        raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
+    largest = float(edges.max())
+    count = thickness_m / largest
+    if count >= min_voxels:
+        return Result[float](value=count, unit="1")
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=VOXELS_ACROSS_WALL_QUANTITY,
+        value=count,
+        valid_range=voxels_across_wall_range(min_voxels),
+        message=(
+            f"only {count:.2f} voxels across a {thickness_m:.6g} m wall "
+            f"(voxel {largest:.6g} m); at least {min_voxels:g} are needed "
+            "for a reliable distance field"
+        ),
+    )
+    return Result[float](value=count, unit="1", warnings=(warning,))
+
+
+@dataclass(frozen=True)
+class WallEstimate:
+    """Thinnest-wall estimate from one voxel grid (see the module docstring).
+
+    Attributes:
+        max_distance_m: Smallest ridge value ``D_max`` of the distance field.
+        spacing_m: Largest voxel edge ``h`` of the grid the estimate comes from.
+        thickness_m: Central estimate of the thinnest wall: the smallest ``D + D_1`` over
+            the ridge points (``D_1`` is the value of the neighbor across the ridge).
+        hidden_max_distance_m: Value ``D`` of the shallowest hidden ridge (a local maximum
+            thinner than the ridge that the ridge test rejected, see the module docstring),
+            or ``None`` when there is none.
+        hidden_thickness_m: Central thickness estimate ``D + D_1`` of the hidden ridge, or
+            ``None`` when there is none.
+    """
+
+    max_distance_m: float
+    spacing_m: float
+    thickness_m: float
+    hidden_max_distance_m: float | None = None
+    hidden_thickness_m: float | None = None
+
+    @property
+    def lower_bound_m(self) -> float:
+        """Lower bound ``thickness_m - h`` for flat walls parallel to a grid plane."""
+        return self.thickness_m - self.spacing_m
+
+    @property
+    def upper_bound_m(self) -> float:
+        """Upper bound ``thickness_m + h`` for flat walls parallel to a grid plane."""
+        return self.thickness_m + self.spacing_m
+
+    @property
+    def uncertainty_m(self) -> float:
+        """Stated uncertainty ``WALL_ESTIMATE_UNCERTAINTY_VOXELS * h`` (module docstring)."""
+        return WALL_ESTIMATE_UNCERTAINTY_VOXELS * self.spacing_m
+
+    @property
+    def voxels_across(self) -> float:
+        """Central estimate in voxels: ``thickness_m / h``."""
+        return self.thickness_m / self.spacing_m
+
+    @property
+    def hidden_voxels_deep(self) -> float | None:
+        """Depth ``D / h`` of the hidden ridge in voxels, if any."""
+        if self.hidden_max_distance_m is None:
+            return None
+        return self.hidden_max_distance_m / self.spacing_m
+
+
+def _distance_field(grid: VoxelGrid, parallel: int = 1) -> NDArray[np.float64]:
+    # The edt package needs a writable buffer; the grid mask is read-only.
+    field = edt.edt(
+        np.array(grid.mask, order="C", copy=True),
+        anisotropy=grid.spacing_m,
+        black_border=True,
+        parallel=parallel,
+    )
+    return np.asarray(field, dtype=np.float64)
+
+
+def _window_half_widths(
+    values_m: NDArray[np.float64], spacing_m: tuple[float, float, float], margin_m: float
+) -> NDArray[np.int64]:
+    """Half-widths in voxels, per axis, of a window that reaches ``value + margin``."""
+    reach = values_m[:, np.newaxis] + margin_m
+    voxels: NDArray[np.float64] = reach / np.asarray(spacing_m)[np.newaxis, :]
+    # A reach of k voxels up to floating-point noise needs k voxels, not k + 1.
+    half: NDArray[np.int64] = np.ceil(voxels - _HALF_WIDTH_RTOL * voxels).astype(np.int64)
+    return half
+
+
+def _across_ridge_values(
+    padded: NDArray[np.float64], points: NDArray[np.int64], spacing_m: tuple[float, float, float]
+) -> NDArray[np.float64]:
+    """Value ``D_1`` of the neighbor across the ridge at each point (see the module docstring).
+
+    Along each grid axis the point has two face neighbors. The axis across the ridge is the
+    one on which the distance field falls fastest, measured by the drop to the lower of the
+    two neighbors per voxel edge; ``D_1`` is the higher of the two neighbors on that axis.
+
+    Args:
+        padded: The distance field with one layer of zeros around it.
+        points: Indices of the points in the unpadded field, one row per point.
+        spacing_m: Voxel edge per axis.
+    """
+    centers = points + 1
+    values = padded[centers[:, 0], centers[:, 1], centers[:, 2]]
+    best_slope = np.full(len(points), -np.inf)
+    across = np.zeros(len(points))
+    for axis in range(3):
+        step = np.zeros(3, dtype=np.int64)
+        step[axis] = 1
+        plus = centers + step
+        minus = centers - step
+        up = padded[plus[:, 0], plus[:, 1], plus[:, 2]]
+        down = padded[minus[:, 0], minus[:, 1], minus[:, 2]]
+        slope = (values - np.minimum(up, down)) / spacing_m[axis]
+        steeper = slope > best_slope * (1.0 + _SLOPE_RTOL)
+        best_slope = np.where(steeper, slope, best_slope)
+        across = np.where(steeper, np.maximum(up, down), across)
+    result: NDArray[np.float64] = across
+    return result
+
+
+@dataclass(frozen=True)
+class _Ridges:
+    """Outcome of the ridge test (see the module docstring)."""
+
+    ridge_m: float
+    thickness_m: float
+    hidden_m: float | None
+    hidden_thickness_m: float | None
+
+
+def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
+    """Smallest ridge value and thinnest-wall estimate (see the module docstring).
+
+    Candidates are the local maxima in the 3 x 3 x 3 neighborhood. A candidate with value
+    ``D`` is a ridge point when no voxel within ``D + RIDGE_WINDOW_MARGIN_VOXELS h`` (a
+    box window) exceeds ``D + RIDGE_TOLERANCE_VOXELS h``. Candidates are tested in
+    increasing order of ``D``; windows are evaluated per group of equal window size and
+    only over the sub-box that holds the group. The thickness estimate ``D + D_1`` is taken
+    at every ridge point whose value is at most ``h / 2`` above the smallest ridge value
+    (a deeper point cannot give a smaller estimate, since ``D_1 >= D - h``).
+
+    Returns:
+        The smallest ridge value, the thinnest-wall estimate, and the value and thickness
+        estimate of the shallowest hidden ridge (``None`` when there is none).
+    """
+    candidates = grid.mask & (ndimage.maximum_filter(field, size=3, mode="constant") <= field)
+    index = np.nonzero(candidates)
+    values = field[index]
+    order = np.argsort(values, kind="stable")
+    points = np.stack(index, axis=1)[order]
+    values = values[order]
+    h = grid.max_spacing_m
+    half = _window_half_widths(values, grid.spacing_m, RIDGE_WINDOW_MARGIN_VOXELS * h)
+    tolerance = RIDGE_TOLERANCE_VOXELS * h
+    hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h
+    hidden: int | None = None
+    ridge: float | None = None
+    ridge_points: list[NDArray[np.int64]] = []
+    shape = np.asarray(field.shape)
+    # Group boundaries: the half-widths are non-decreasing along the sorted candidates.
+    change = np.flatnonzero(np.any(np.diff(half, axis=0) != 0, axis=1)) + 1
+    for start, stop in zip(
+        np.concatenate(([0], change)), np.concatenate((change, [len(values)])), strict=True
+    ):
+        group_values = values[start:stop]
+        if ridge is not None and group_values[0] > ridge + _ESTIMATE_BAND_VOXELS * h:
+            break
+        k = half[start]
+        group = points[start:stop]
+        low = np.maximum(group.min(axis=0) - k, 0)
+        high = np.minimum(group.max(axis=0) + k + 1, shape)
+        box = tuple(slice(int(a), int(b)) for a, b in zip(low, high, strict=True))
+        window_max = ndimage.maximum_filter(
+            field[box], size=tuple(int(2 * v + 1) for v in k), mode="constant"
+        )
+        local = group - low
+        peak = window_max[local[:, 0], local[:, 1], local[:, 2]]
+        on_ridge = group_values + tolerance >= peak
+        if ridge is None:
+            rejected = np.flatnonzero(~on_ridge & (group_values >= hidden_floor))
+            if hidden is None and rejected.size:
+                # Values are sorted, so the first rejected one is the smallest.
+                hidden = int(start + rejected[0])
+            if on_ridge.any():
+                ridge = float(group_values[on_ridge].min())
+        if ridge is not None:
+            ridge_points.append(
+                group[on_ridge & (group_values <= ridge + _ESTIMATE_BAND_VOXELS * h)]
+            )
+    # The global maximum of the field always passes, so a ridge point exists.
+    assert ridge is not None
+    padded = np.pad(field, 1)
+    at_ridge = np.concatenate(ridge_points)
+    thickness = float(
+        (field[tuple(at_ridge.T)] + _across_ridge_values(padded, at_ridge, grid.spacing_m)).min()
+    )
+    hidden_m: float | None = None
+    hidden_thickness: float | None = None
+    # Only a rejected maximum clearly below the ridge hides a thinner section.
+    if hidden is not None and values[hidden] + tolerance < ridge:
+        hidden_m = float(values[hidden])
+        point = points[hidden : hidden + 1]
+        hidden_thickness = hidden_m + float(_across_ridge_values(padded, point, grid.spacing_m)[0])
+    return _Ridges(ridge, thickness, hidden_m, hidden_thickness)
+
+
+def estimate_thinnest_wall(
+    grid: VoxelGrid, *, distance_m: NDArray[np.float64] | None = None, parallel: int = 1
+) -> WallEstimate | None:
+    """Estimate the thinnest wall of the solid in a voxel grid.
+
+    Args:
+        grid: The voxel grid.
+        distance_m: The Euclidean distance field of ``grid`` (distance from each inside
+            voxel center to the nearest outside voxel center, grid border outside), when the
+            caller has already computed it; ``None`` computes it here.
+        parallel: Number of threads of the distance transform computed here.
+
+    Returns:
+        The estimate, or ``None`` when the grid has no voxel inside the solid.
+
+    Raises:
+        ValueError: If ``distance_m`` does not have the shape of the grid.
+    """
+    if distance_m is not None and np.shape(distance_m) != grid.shape:
+        raise ValueError(
+            f"distance field shape {np.shape(distance_m)} does not match grid shape {grid.shape}"
+        )
+    if not grid.mask.any():
+        return None
+    field = (
+        _distance_field(grid, parallel)
+        if distance_m is None
+        else np.asarray(distance_m, np.float64)
+    )
+    ridges = _ridges(field, grid)
+    return WallEstimate(
+        max_distance_m=ridges.ridge_m,
+        spacing_m=grid.max_spacing_m,
+        thickness_m=ridges.thickness_m,
+        hidden_max_distance_m=ridges.hidden_m,
+        hidden_thickness_m=ridges.hidden_thickness_m,
+    )
+
+
+HIDDEN_SECTION_QUANTITY = "hidden_section_thickness_m"
+"""Quantity of the warning about a thinner section that the estimate does not count."""
+
+EXPLICIT_INPUT_ADVICE = "give the thinnest wall thickness or the voxel spacing explicitly"
+"""Advice appended to the warnings about an unreliable thinnest-wall estimate."""
+
+
+def wall_resolution_check(
+    thickness_m: float,
+    spacing_m: float | tuple[float, float, float],
+    source: Literal["given", "estimated"],
+    *,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+) -> Result[float]:
+    """Voxels across the thinnest wall and the warning when there are too few (rule 11).
+
+    This is the one check used by the grid generator and by the analysis of a bare grid.
+
+    Args:
+        thickness_m: The thinnest wall, given or estimated. An estimate can be zero or
+            negative on strongly anisotropic voxels; it then counts as zero voxels.
+        spacing_m: Voxel edge length, one value or one per axis (the largest is used).
+        source: ``"given"`` for a thickness given by the user, ``"estimated"`` for the
+            estimate of :func:`estimate_thinnest_wall`.
+        min_voxels: Required minimum number of voxels across the wall.
+
+    Returns:
+        The number of voxels (unit ``"1"``) with a warning when it is below
+        ``min_voxels``. For an estimate, the warning also says that the estimate itself is
+        unreliable, since it relies on the same too coarse grid.
+    """
+    if source == "given":
+        return voxels_across_wall(thickness_m, spacing_m, min_voxels=min_voxels)
+    _positive(min_voxels, "min_voxels")
+    edges = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
+    if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
+        raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
+    largest = float(edges.max())
+    count = max(thickness_m, 0.0) / largest
+    if count >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
+        return Result[float](value=count, unit="1")
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=VOXELS_ACROSS_WALL_QUANTITY,
+        value=count,
+        valid_range=voxels_across_wall_range(min_voxels),
+        message=(
+            f"only about {count:.2f} voxels across the thinnest wall (estimated "
+            f"{thickness_m:.6g} m, voxel {largest:.6g} m); at least {min_voxels:g} are "
+            "needed, so the distance field and the thinnest-wall estimate are unreliable; "
+            f"{EXPLICIT_INPUT_ADVICE}"
+        ),
+    )
+    return Result[float](value=count, unit="1", warnings=(warning,))
+
+
+def hidden_section_warnings(estimate: WallEstimate) -> list[RuleWarning]:
+    """Warning about a hidden ridge that the estimate does not count as a wall (rule 11).
+
+    The estimate takes the ridges only, so a thinner section that ends in a thicker one
+    within the ridge-test window is left out (see the module docstring); this says so.
+    """
+    hidden = estimate.hidden_thickness_m
+    if hidden is None:
+        return []
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=HIDDEN_SECTION_QUANTITY,
+            value=hidden,
+            valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
+            message=(
+                f"a section of about {hidden:.6g} m next to a thicker one is not counted as "
+                f"a wall, so the thinnest-wall estimate ({estimate.thickness_m:.6g} m) may be "
+                f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
+            ),
+        )
+    ]

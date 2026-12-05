@@ -1,0 +1,166 @@
+"""Tests for tessellation and the STEP reader of the surface mesh registry.
+
+All STEP files are generated in ``tmp_path``; no CAD files are committed.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.Interface import Interface_Static
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+from OCP.TopoDS import TopoDS_Shape
+
+from mrfoundry.cad import (
+    StepReader,
+    make_box_with_cylinder,
+    read_step_with_unit,
+    register_step_reader,
+    tessellate,
+    volume_m3,
+    write_step,
+)
+from mrfoundry.geometry.model_readers import (
+    ModelImportError,
+    ReaderRegistry,
+    StlReader,
+    SurfaceMeshReader,
+)
+from mrfoundry.geometry.surface_mesh import ImportWarningCode
+from mrfoundry.project import load_project
+from mrfoundry.workflow import (
+    create_project_from_import,
+    import_casting_model,
+    import_casting_model_from_project,
+)
+
+BOX_M = (0.12, 0.08, 0.04)
+# OCCT writes coordinates with limited precision and pads bounding boxes slightly.
+SIZE_RTOL = 1e-6
+
+# OCCT names of the units for ``write.step.unit`` and the matching mrFOUNDRY unit.
+OCCT_UNITS = {"mm": "MM", "cm": "CM", "m": "M", "in": "INCH"}
+
+
+def _box() -> TopoDS_Shape:
+    return BRepPrimAPI_MakeBox(*BOX_M).Shape()
+
+
+def _write_step_in(shape: TopoDS_Shape, path: Path, occt_unit: str) -> Path:
+    """Write ``shape`` (in meters) to a STEP file declaring ``occt_unit``."""
+    saved = Interface_Static.CVal_s("write.step.unit")
+    try:
+        Interface_Static.SetCVal_s("write.step.unit", occt_unit)
+        writer = STEPControl_Writer()
+        writer.Model().SetLocalLengthUnit(1000.0)  # the shape is in meters
+        writer.Transfer(shape, STEPControl_AsIs)
+        writer.Write(str(path))
+    finally:
+        Interface_Static.SetCVal_s("write.step.unit", saved)
+    return path
+
+
+def test_tessellate_box_returns_its_corners_in_meters() -> None:
+    triangles = tessellate(_box(), 1e-4, 0.5)
+    assert triangles.faces.shape == (12, 3)
+    np.testing.assert_allclose(triangles.vertices_m.min(axis=0), 0.0, atol=1e-12)
+    np.testing.assert_allclose(triangles.vertices_m.max(axis=0), BOX_M, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("linear_m", "angular_rad"), [(0.0, 0.5), (1e-4, -1.0), (float("nan"), 0.5)]
+)
+def test_tessellate_rejects_bad_deflections(linear_m: float, angular_rad: float) -> None:
+    with pytest.raises(ValueError, match="positive and finite"):
+        tessellate(_box(), linear_m, angular_rad)
+
+
+@pytest.mark.parametrize("unit", list(OCCT_UNITS))
+def test_read_step_with_unit_reports_the_declared_unit(tmp_path: Path, unit: str) -> None:
+    path = _write_step_in(_box(), tmp_path / f"box_{unit}.step", OCCT_UNITS[unit])
+    _, declared = read_step_with_unit(path)
+    assert declared.name == unit
+    assert declared.declared
+    assert declared.consistent
+
+
+@pytest.mark.parametrize("unit", list(OCCT_UNITS))
+def test_step_reader_imports_correct_si_size(tmp_path: Path, unit: str) -> None:
+    path = _write_step_in(_box(), tmp_path / f"box_{unit}.stp", OCCT_UNITS[unit])
+
+    result = StepReader().read(path, None)
+
+    assert result.reader == "step"
+    assert result.source_unit == unit
+    assert result.warnings == ()
+    np.testing.assert_allclose(result.mesh.extent_m, BOX_M, rtol=SIZE_RTOL)
+    assert result.mesh.is_watertight
+    assert result.mesh.volume_m3 == pytest.approx(float(np.prod(BOX_M)), rel=SIZE_RTOL)
+
+
+def test_curved_solid_tessellates_watertight_and_close_to_exact_volume(tmp_path: Path) -> None:
+    shape = make_box_with_cylinder()
+    path = tmp_path / "casting.step"
+    write_step(shape, path)
+
+    result = StepReader().read(path, "mm")
+
+    assert result.source_unit == "mm"
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    # Chords cut off a little of each curved face; 0.1 % deflection keeps it small.
+    assert result.mesh.volume_m3 == pytest.approx(volume_m3(shape), rel=1e-2)
+    assert result.parameters["linear_deflection_m"] == pytest.approx(
+        1e-3 * result.mesh.diagonal_m, rel=1e-3
+    )
+
+
+def test_requested_unit_differing_from_the_file_is_ignored_with_warning(tmp_path: Path) -> None:
+    path = _write_step_in(_box(), tmp_path / "box.step", "MM")
+    result = StepReader().read(path, "in")
+    assert result.source_unit == "mm"
+    assert {warning.code for warning in result.warnings} == {ImportWarningCode.UNIT_IGNORED}
+    np.testing.assert_allclose(result.mesh.extent_m, BOX_M, rtol=SIZE_RTOL)
+
+
+def test_registry_with_step_reader(tmp_path: Path) -> None:
+    registry = ReaderRegistry([StlReader()])
+    register_step_reader(registry)
+    assert {".stl", ".step", ".stp"} <= registry.suffixes
+    assert isinstance(registry.reader_for("PART.STEP"), StepReader)
+    assert isinstance(StepReader(), SurfaceMeshReader)
+    with pytest.raises(ValueError, match="already have a reader"):
+        register_step_reader(registry)
+
+
+def test_step_reader_is_not_published_as_an_entry_point() -> None:
+    from importlib import metadata
+
+    # ADR 0008: readers are registered by the composition root, never discovered.
+    assert not metadata.entry_points(group="mrfoundry.geometry.readers")
+
+
+def test_garbage_step_is_rejected(tmp_path: Path) -> None:
+    path = tmp_path / "broken.step"
+    path.write_text("not a step file\n", encoding="ascii")
+    with pytest.raises(ModelImportError):
+        StepReader().read(path, None)
+
+
+def test_workflow_imports_step_and_stores_it_in_a_project(tmp_path: Path) -> None:
+    model = _write_step_in(_box(), tmp_path / "box.step", "CM")
+    registry = ReaderRegistry([StlReader(), StepReader()])
+
+    result = import_casting_model(model, registry=registry)
+    create_project_from_import(result, tmp_path / "box.mrcast")
+    loaded = load_project(tmp_path / "box.mrcast")
+    again = import_casting_model_from_project(loaded, registry)
+
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.original_units == "cm"
+    assert loaded.project.casting_model.scale_to_m == pytest.approx(0.01)
+    np.testing.assert_allclose(again.mesh.extent_m, BOX_M, rtol=SIZE_RTOL)
+    np.testing.assert_array_equal(again.mesh.vertices_m, result.mesh.vertices_m)
+    assert result.mesh.source_unit == "cm"
+    assert result.mesh.provenance == result.provenance

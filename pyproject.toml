@@ -1,0 +1,242 @@
+[project]
+name = "mrfoundry-workspace"
+version = "0.0.0"
+description = "uv workspace root for mrFOUNDRY Cast Design."
+requires-python = ">=3.13"
+dependencies = [
+    "mrf-core",
+    "mrf-project",
+    "mrf-geometry",
+    "mrf-mesh",
+    "mrf-analysis",
+    "mrf-rules",
+    "mrf-cad",
+    "mrf-workflow",
+    "mrf-report",
+    "mrf-assistant",
+    "mrf-app",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "hypothesis>=6.120",
+    "import-linter>=2.1",
+]
+# Windows installer build (see installer/README.md); not installed by a plain `uv sync`.
+installer = [
+    "pyinstaller>=6.11",
+]
+
+# ---------------------------------------------------------------------------
+# uv workspace
+# ---------------------------------------------------------------------------
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+# C++ placeholders without a Python package yet.
+exclude = ["packages/mrf-native", "packages/mrf-solid"]
+
+[tool.uv.sources]
+mrf-core = { workspace = true }
+mrf-project = { workspace = true }
+mrf-geometry = { workspace = true }
+mrf-mesh = { workspace = true }
+mrf-analysis = { workspace = true }
+mrf-rules = { workspace = true }
+mrf-cad = { workspace = true }
+mrf-workflow = { workspace = true }
+mrf-report = { workspace = true }
+mrf-assistant = { workspace = true }
+mrf-app = { workspace = true }
+
+# ---------------------------------------------------------------------------
+# ruff
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["packages/*/src", "packages/*/tests", "tools"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "W",   # pycodestyle warnings
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "SIM", # flake8-simplify
+    "PT",  # flake8-pytest-style
+    "RUF", # ruff-specific rules
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mrfoundry"]
+
+# ---------------------------------------------------------------------------
+# mypy
+# ---------------------------------------------------------------------------
+
+[tool.mypy]
+python_version = "3.13"
+files = ["packages/*/src", "packages/*/tests", "tools", "conftest.py"]
+mypy_path = [
+    "packages/mrf-core/src",
+    "packages/mrf-project/src",
+    "packages/mrf-geometry/src",
+    "packages/mrf-mesh/src",
+    "packages/mrf-analysis/src",
+    "packages/mrf-rules/src",
+    "packages/mrf-cad/src",
+    "packages/mrf-workflow/src",
+    "packages/mrf-report/src",
+    "packages/mrf-assistant/src",
+    "packages/mrf-app/src",
+    "packages/mrf-core/tests",
+    "packages/mrf-project/tests",
+    "packages/mrf-geometry/tests",
+    "packages/mrf-mesh/tests",
+    "packages/mrf-analysis/tests",
+    "packages/mrf-rules/tests",
+    "packages/mrf-cad/tests",
+    "packages/mrf-workflow/tests",
+    "packages/mrf-report/tests",
+    "packages/mrf-assistant/tests",
+    "packages/mrf-app/tests",
+]
+namespace_packages = true
+explicit_package_bases = true
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+strict_equality = true
+check_untyped_defs = true
+disallow_incomplete_defs = true
+
+# Third-party packages without type information.
+[[tool.mypy.overrides]]
+module = ["edt", "scipy", "scipy.*"]
+ignore_missing_imports = true
+
+# --strict level for the core types and the rules engine.
+[[tool.mypy.overrides]]
+module = ["mrfoundry.core.*", "mrfoundry.rules.*"]
+strict = true
+
+# OCP (OpenCASCADE bindings, used only by mrfoundry.cad) ships no type stubs.
+[[tool.mypy.overrides]]
+module = ["OCP.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["packages", "tools"]
+# importlib mode: tests of different packages do not collide on module names.
+addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
+markers = [
+    "slow: long-running test, excluded from the default check with -m 'not slow'",
+    "gui: needs a usable Qt platform; skipped automatically when none is available",
+    "acceptance: M0 acceptance suite (tools/tests/test_m0_acceptance.py); run with -m acceptance",
+]
+xfail_strict = true
+
+# ---------------------------------------------------------------------------
+# import-linter (dependency direction, see AGENTS.md and the repository layout)
+# ---------------------------------------------------------------------------
+
+[tool.importlinter]
+root_packages = [
+    "mrfoundry.core",
+    "mrfoundry.project",
+    "mrfoundry.geometry",
+    "mrfoundry.mesh",
+    "mrfoundry.analysis",
+    "mrfoundry.rules",
+    "mrfoundry.cad",
+    "mrfoundry.workflow",
+    "mrfoundry.report",
+    "mrfoundry.assistant",
+    "mrfoundry.app",
+]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layers: core -> project -> geometry -> mesh -> analysis/rules -> workflow -> cad/report/assistant -> app"
+type = "layers"
+layers = [
+    "mrfoundry.app",
+    "mrfoundry.cad : mrfoundry.report : mrfoundry.assistant",
+    "mrfoundry.workflow",
+    "mrfoundry.analysis | mrfoundry.rules",
+    "mrfoundry.mesh",
+    "mrfoundry.geometry",
+    "mrfoundry.project",
+    "mrfoundry.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "mrfoundry.rules imports only mrfoundry.core (no NumPy, SciPy or OCP)"
+type = "forbidden"
+source_modules = ["mrfoundry.rules"]
+forbidden_modules = [
+    "mrfoundry.project",
+    "mrfoundry.geometry",
+    "mrfoundry.mesh",
+    "mrfoundry.analysis",
+    "mrfoundry.cad",
+    "mrfoundry.workflow",
+    "mrfoundry.report",
+    "mrfoundry.assistant",
+    "mrfoundry.app",
+    "numpy",
+    "scipy",
+    "OCP",
+]
+
+[[tool.importlinter.contracts]]
+name = "mrfoundry.core imports no other mrfoundry package (no NumPy, SciPy or OCP)"
+type = "forbidden"
+source_modules = ["mrfoundry.core"]
+forbidden_modules = [
+    "mrfoundry.project",
+    "mrfoundry.geometry",
+    "mrfoundry.mesh",
+    "mrfoundry.analysis",
+    "mrfoundry.rules",
+    "mrfoundry.cad",
+    "mrfoundry.workflow",
+    "mrfoundry.report",
+    "mrfoundry.assistant",
+    "mrfoundry.app",
+    "numpy",
+    "scipy",
+    "OCP",
+]
+
+[[tool.importlinter.contracts]]
+name = "Only mrfoundry.cad imports OCP"
+type = "forbidden"
+source_modules = [
+    "mrfoundry.core",
+    "mrfoundry.project",
+    "mrfoundry.geometry",
+    "mrfoundry.mesh",
+    "mrfoundry.analysis",
+    "mrfoundry.rules",
+    "mrfoundry.workflow",
+    "mrfoundry.report",
+    "mrfoundry.assistant",
+    "mrfoundry.app",
+]
+forbidden_modules = ["OCP"]

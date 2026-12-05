@@ -1,0 +1,99 @@
+"""Schema migrations for ``.mrcast`` project files.
+
+A migration upgrades the raw JSON documents of a project by exactly one schema
+version. Migrations are registered in a :class:`MigrationRegistry`, keyed by the
+version they start from, and :meth:`MigrationRegistry.migrate` chains them until
+the documents reach the target version.
+
+Version 1 is the first released schema. Version 2 adds the ``analyses`` list to
+``project.json`` (:func:`migrate_v1_to_v2`). Add a migration here whenever
+``CURRENT_SCHEMA_VERSION`` is raised.
+"""
+
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import Any
+
+from mrfoundry.project.errors import UnsupportedSchemaVersionError
+
+JsonObject = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RawDocuments:
+    """Parsed but not yet validated JSON documents of a project archive."""
+
+    project: JsonObject
+    provenance: JsonObject
+
+
+Migration = Callable[[RawDocuments], RawDocuments]
+"""Function that upgrades documents from version ``n`` to version ``n + 1``."""
+
+
+class MigrationRegistry:
+    """Migration functions keyed by the schema version they start from."""
+
+    def __init__(self) -> None:
+        self._migrations: dict[int, Migration] = {}
+
+    def register(self, from_version: int) -> Callable[[Migration], Migration]:
+        """Return a decorator that registers a migration from ``from_version``.
+
+        Raises:
+            ValueError: ``from_version`` is negative or already has a migration.
+        """
+        if from_version < 0:
+            msg = f"schema versions are non-negative, got {from_version}"
+            raise ValueError(msg)
+        if from_version in self._migrations:
+            msg = f"a migration from schema version {from_version} is already registered"
+            raise ValueError(msg)
+
+        def decorator(migration: Migration) -> Migration:
+            self._migrations[from_version] = migration
+            return migration
+
+        return decorator
+
+    def migrate(self, documents: RawDocuments, from_version: int, to_version: int) -> RawDocuments:
+        """Upgrade ``documents`` from ``from_version`` to ``to_version``.
+
+        The input is not modified. After each step the project ``schema_version``
+        is set to the new version, so a migration does not have to do it.
+
+        Raises:
+            UnsupportedSchemaVersionError: A step in the chain has no migration,
+                or ``from_version`` is newer than ``to_version``.
+        """
+        if from_version > to_version:
+            msg = f"cannot migrate down from schema version {from_version} to {to_version}"
+            raise UnsupportedSchemaVersionError(msg)
+        current = RawDocuments(deepcopy(documents.project), deepcopy(documents.provenance))
+        for version in range(from_version, to_version):
+            migration = self._migrations.get(version)
+            if migration is None:
+                msg = (
+                    f"no migration from project schema version {version} to {version + 1}; "
+                    f"this project file cannot be opened"
+                )
+                raise UnsupportedSchemaVersionError(msg)
+            current = migration(current)
+            current.project["schema_version"] = version + 1
+        return current
+
+
+DEFAULT_MIGRATIONS = MigrationRegistry()
+"""Migrations applied by :func:`mrfoundry.project.load_project` by default."""
+
+
+@DEFAULT_MIGRATIONS.register(1)
+def migrate_v1_to_v2(documents: RawDocuments) -> RawDocuments:
+    """Schema 1 -> 2: add the empty ``analyses`` list to ``project.json``.
+
+    A version-1 project has no stored analyses, so nothing else changes.
+    """
+    project = dict(documents.project)
+    project.setdefault("analyses", [])
+    return RawDocuments(project=project, provenance=documents.provenance)

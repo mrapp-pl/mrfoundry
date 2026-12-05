@@ -1,0 +1,15 @@
+[project]
+name = "mrf-report"
+version = "0.0.0"
+description = "Report generation."
+requires-python = ">=3.13"
+dependencies = [
+    "mrf-core",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mrfoundry"]

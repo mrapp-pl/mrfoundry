@@ -1,0 +1,19 @@
+[project]
+name = "mrf-mesh"
+version = "0.0.0"
+description = "Computational mesh generation: voxel grids with controlled spacing and alignment."
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.2",
+    "scipy>=1.14",
+    "edt>=3.0",
+    "mrf-core",
+    "mrf-geometry",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mrfoundry"]

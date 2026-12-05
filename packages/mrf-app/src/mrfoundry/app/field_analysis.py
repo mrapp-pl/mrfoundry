@@ -1,0 +1,201 @@
+"""Display helpers of the distance-field preview.
+
+The analysis itself is not here: the window runs ``mrfoundry.workflow`` in a background
+thread (:mod:`mrfoundry.app.analysis_worker`), the same functions as the ``mrf analyze``
+command, so both show the same numbers. This module only
+
+* converts between a :class:`~mrfoundry.geometry.SurfaceMesh` (meters) and the PyVista mesh
+  the 3D view draws,
+* collects what the window shows of one analysis in a :class:`ShownAnalysis`, built from
+  the workflow's result object (a stored :class:`~mrfoundry.project.AnalysisRecord`, or a
+  :class:`~mrfoundry.workflow.CastingModelAnalysis` without a project), and
+* builds the PyVista slice that the window shows, converting meters to millimeters for
+  display (rule 1: unit conversions happen only in the app and on import/export).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import datetime
+
+import numpy as np
+import pyvista as pv
+from numpy.typing import NDArray
+
+from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.core.units import m_to_mm
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.project import AnalysisRecord, AnalysisWarning, ModulusRecord
+from mrfoundry.workflow import CastingModelAnalysis
+
+__all__ = [
+    "AXIS_NAMES",
+    "DISTANCE_MM_ARRAY",
+    "ShownAnalysis",
+    "distance_slice",
+    "polydata_from_surface_mesh",
+    "slice_position_m",
+    "surface_mesh_from_polydata",
+]
+
+AXIS_NAMES: tuple[str, str, str] = ("X", "Y", "Z")
+"""Axis labels (not translated: they are coordinate names)."""
+
+DISTANCE_MM_ARRAY = "distance_mm"
+"""Name of the cell array of a slice, distance to the surface in millimeters."""
+
+_MM_PER_M = m_to_mm(1.0)
+
+
+@dataclass(frozen=True, eq=False)
+class ShownAnalysis:
+    """What the window shows of one distance-field analysis.
+
+    Every number is taken unchanged from the workflow's result object: the stored
+    :class:`~mrfoundry.project.AnalysisRecord` when a project is open (the record that
+    ``mrf analyze`` prints), or the :class:`~mrfoundry.workflow.CastingModelAnalysis` of a
+    model without a project.
+
+    Attributes:
+        field: The distance field with its grid, in meters.
+        spacing_m: Voxel edge lengths along x, y and z.
+        max_distance_m: Largest value of the distance field.
+        thinnest_wall_m: The thinnest wall of the analysis, or ``None``.
+        thinnest_wall_source: ``"given"``, ``"estimated"`` or ``None``.
+        thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall, or
+            ``None`` (a given wall, or an analysis stored before it was recorded).
+        voxels_across_thinnest_wall: Thinnest wall over the largest voxel edge.
+        min_voxels_across_wall: Required voxels across the thinnest wall.
+        warnings: Warnings of the import (stored analyses only) and of the analysis.
+        elapsed_s: Sum of the recorded stage times.
+        record: The stored entry, or ``None`` for an analysis without a project.
+        modulus: The solidification modulus of the whole casting, or ``None`` for an
+            analysis stored before it was computed.
+    """
+
+    field: DistanceField
+    spacing_m: tuple[float, float, float]
+    max_distance_m: float
+    thinnest_wall_m: float | None
+    thinnest_wall_source: str | None
+    voxels_across_thinnest_wall: float | None
+    min_voxels_across_wall: float
+    warnings: tuple[AnalysisWarning, ...]
+    elapsed_s: float
+    record: AnalysisRecord | None = None
+    thinnest_wall_uncertainty_m: float | None = None
+    modulus: ModulusRecord | None = None
+
+    @classmethod
+    def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:
+        """Show a stored analysis with its distance field (computed now or read back)."""
+        return cls(
+            field=field,
+            spacing_m=record.spacing_m,
+            max_distance_m=record.max_distance_m,
+            thinnest_wall_m=record.thinnest_wall_m,
+            thinnest_wall_source=record.thinnest_wall_source,
+            voxels_across_thinnest_wall=record.voxels_across_thinnest_wall,
+            min_voxels_across_wall=record.min_voxels_across_wall,
+            warnings=tuple(record.warnings),
+            elapsed_s=math.fsum(record.timings_s.values()),
+            record=record,
+            thinnest_wall_uncertainty_m=record.thinnest_wall_uncertainty_m,
+            modulus=record.modulus,
+        )
+
+    @classmethod
+    def from_model_analysis(cls, result: CastingModelAnalysis) -> ShownAnalysis:
+        """Show an analysis of a model without a project (nothing is stored)."""
+        analysis = result.analysis
+        return cls(
+            field=analysis.field,
+            spacing_m=analysis.grid.spacing_m,
+            max_distance_m=analysis.max_distance_m,
+            thinnest_wall_m=analysis.thinnest_wall_m,
+            thinnest_wall_source=analysis.thinnest_wall_source,
+            voxels_across_thinnest_wall=analysis.voxels_across_thinnest_wall,
+            min_voxels_across_wall=analysis.min_voxels_across_wall,
+            warnings=result.warnings,
+            elapsed_s=result.total_time_s,
+            thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,
+            modulus=result.modulus_record,
+        )
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        """Number of voxels along x, y and z."""
+        return self.field.grid.shape
+
+    @property
+    def inside_count(self) -> int:
+        """Number of voxels inside the solid."""
+        return self.field.grid.inside_count
+
+    @property
+    def max_spacing_m(self) -> float:
+        """Largest voxel edge."""
+        return max(self.spacing_m)
+
+    @property
+    def created_at(self) -> datetime | None:
+        """When the stored analysis ran (UTC), or ``None`` without a project."""
+        return self.record.created_at if self.record is not None else None
+
+
+def surface_mesh_from_polydata(mesh: pv.DataSet) -> SurfaceMesh:
+    """Return the triangulated boundary of a PyVista mesh built in code (the demo solid).
+
+    Casting model files never come through here: they are imported by
+    ``mrfoundry.workflow.import_casting_model`` (ADR 0008). Coincident points are merged so
+    that a closed surface is watertight, as the voxel grid generator requires. Coordinates
+    are taken as they are (meters).
+    """
+    surface = (
+        mesh if isinstance(mesh, pv.PolyData) else mesh.extract_surface(algorithm="dataset_surface")
+    )
+    surface = surface.triangulate().clean()
+    faces = np.asarray(surface.faces).reshape(-1, 4)[:, 1:]
+    return SurfaceMesh.from_arrays(np.asarray(surface.points, dtype=np.float64), faces)
+
+
+def polydata_from_surface_mesh(mesh: SurfaceMesh) -> pv.PolyData:
+    """Return a PyVista mesh of ``mesh`` for the 3D view, in meters."""
+    faces = np.hstack([np.full((len(mesh.faces), 1), 3, dtype=np.int64), mesh.faces]).ravel()
+    return pv.PolyData(np.array(mesh.vertices_m), faces)
+
+
+def slice_position_m(field: DistanceField, axis: int, index: int) -> float:
+    """Coordinate (meters) of the voxel-center plane ``index`` along ``axis``."""
+    return float(field.grid.centers_m(axis)[index])
+
+
+def distance_slice(field: DistanceField, axis: int, index: int) -> pv.ImageData:
+    """Return one voxel layer of the field as a flat image in meters.
+
+    The image lies in the plane of the voxel centers of layer ``index`` along ``axis``;
+    each of its cells is one voxel of that layer. The cell array :data:`DISTANCE_MM_ARRAY`
+    holds the distance in millimeters inside the solid and NaN outside, so the outside
+    can be drawn transparent.
+
+    Raises:
+        IndexError: ``axis`` or ``index`` is outside the grid.
+    """
+    grid = field.grid
+    if axis not in (0, 1, 2):
+        raise IndexError(f"axis must be 0, 1 or 2, got {axis}")
+    if not 0 <= index < grid.shape[axis]:
+        raise IndexError(f"slice index {index} outside 0..{grid.shape[axis] - 1}")
+    values_m = np.take(field.values_m, index, axis=axis)
+    inside = np.take(grid.mask, index, axis=axis)
+    values_mm: NDArray[np.float64] = np.where(inside, values_m * _MM_PER_M, np.nan)
+
+    dimensions = [n + 1 for n in grid.shape]
+    dimensions[axis] = 1
+    origin = list(grid.origin_m)
+    origin[axis] = slice_position_m(field, axis, index)
+    image = pv.ImageData(dimensions=dimensions, spacing=grid.spacing_m, origin=origin)
+    # VTK orders cells with x fastest: Fortran order of the remaining two axes.
+    image.cell_data[DISTANCE_MM_ARRAY] = values_mm.ravel(order="F")
+    return image

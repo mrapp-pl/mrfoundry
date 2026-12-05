@@ -1,0 +1,50 @@
+"""Computational mesh generation (ADR 0007).
+
+``mrfoundry.mesh`` generates every computational mesh used by the analyses: voxel grids now,
+solver meshes later. "Mesh" here always means the computational mesh; a triangulated
+surface is a *surface mesh* and belongs to ``mrfoundry.geometry``.
+"""
+
+from mrfoundry.mesh.alignment import (
+    Alignment,
+    GridLayout,
+    PlanePlacement,
+    ReferencePlane,
+    layout_voxel_grid,
+)
+from mrfoundry.mesh.generate import (
+    DEFAULT_ALIGNMENT,
+    MAX_CELLS,
+    EstimatePass,
+    GeneratedVoxelGrid,
+    generate_voxel_grid,
+)
+from mrfoundry.mesh.resolution import (
+    MIN_VOXELS_ACROSS_WALL,
+    WallEstimate,
+    estimate_thinnest_wall,
+    voxels_across_wall,
+)
+from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, GENERATOR_VERSION, VoxelGrid
+from mrfoundry.mesh.voxelize import voxelize
+
+__all__ = [
+    "DEFAULT_ALIGNMENT",
+    "GENERATOR_NAME",
+    "GENERATOR_VERSION",
+    "MAX_CELLS",
+    "MIN_VOXELS_ACROSS_WALL",
+    "Alignment",
+    "EstimatePass",
+    "GeneratedVoxelGrid",
+    "GridLayout",
+    "PlanePlacement",
+    "ReferencePlane",
+    "VoxelGrid",
+    "WallEstimate",
+    "estimate_thinnest_wall",
+    "generate_voxel_grid",
+    "layout_voxel_grid",
+    "voxelize",
+    "voxels_across_wall",
+]

@@ -1,0 +1,505 @@
+"""Distance-field analysis of the casting model stored in a ``.mrcast`` project.
+
+:func:`run_distance_analysis` is the one workflow entry point used by the ``mrf analyze``
+command and by the desktop app when a project is open. It chains the layers:
+
+1. the casting model stored in the project is imported again through the unified import
+   path (:func:`~mrfoundry.workflow.import_casting_model_from_project`, ADR 0008);
+2. :func:`analyze_casting_model` analyzes the surface mesh: ``mrfoundry.mesh`` generates
+   the voxel grid (ADR 0007), with automatic spacing unless ``spacing_m`` is given, and
+   decides the thinnest wall: ``thinnest_wall_m`` as given, or the estimate on the
+   generated grid with its stated uncertainty (refined until it settles, with a warning
+   when it does not; not determined when the grid does not resolve the whole solid);
+3. ``mrfoundry.analysis`` computes the distance field and carries the thinnest wall and the
+   resolution check (warnings, rule 11);
+4. ``mrfoundry.analysis.modulus`` computes the solidification modulus ``M = V/A`` of the
+   whole casting as one region (ADR 0005, option 1; feeding zones come with M1): the
+   voxel volume over the area of the surface mesh, with a warning when the voxel volume
+   deviates from the volume enclosed by the surface mesh beyond the fill-check tolerance;
+5. optionally the distance field is written as a compressed ``.npz`` file under
+   ``results/``;
+6. an :class:`~mrfoundry.project.AnalysisRecord` with the full provenance (the modulus in
+   its ``modulus`` entry, a :class:`~mrfoundry.project.ModulusRecord`) is appended to
+   the project, a provenance step is recorded, and the project is saved in place.
+
+:func:`analyze_casting_model` on its own is the same analysis without a project: the
+desktop app calls it for a model opened without a project, and nothing is stored. Both
+functions report their stages to an optional ``report_stage`` callable (the ``STAGE_*``
+keys), so a caller can show progress. :func:`load_distance_field` reads a stored distance
+field back for display, without recomputing it.
+
+Everything is stored in SI units. The results file is a standard NumPy ``.npz`` archive
+with the arrays ``distance_m`` (float32, the precision the distance transform computes
+in), ``origin_m`` and ``spacing_m``; its entries carry a fixed timestamp, so the same
+input gives the same bytes.
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import os
+import time
+import zipfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+from numpy.typing import NDArray
+
+from mrfoundry.analysis.distance_analysis import (
+    ANALYSIS_NAME,
+    ANALYSIS_VERSION,
+    STAGE_DISTANCE_FIELD,
+    STAGE_GRID_GENERATION,
+    DistanceAnalysis,
+    analyze_distance_field,
+)
+from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD,
+    MODULUS_METHOD_VERSION,
+    RegionModulus,
+    casting_modulus,
+)
+from mrfoundry.core.validity import RuleWarning
+from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
+from mrfoundry.mesh import GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
+    LoadedProject,
+    ModulusRecord,
+    Project,
+    Provenance,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
+from mrfoundry.project.paths import RESULTS_DIR
+from mrfoundry.workflow.model_import import (
+    ImportResult,
+    import_casting_model_from_project,
+    tool_versions,
+)
+
+__all__ = [
+    "ANALYSIS_STEP_NAME",
+    "DISTANCE_FIELD_ARRAYS",
+    "STAGE_DISTANCE_FIELD",
+    "STAGE_GRID_GENERATION",
+    "STAGE_MODEL_IMPORT",
+    "STAGE_MODULUS",
+    "STAGE_RESULTS_FILE",
+    "CastingModelAnalysis",
+    "DistanceAnalysisRun",
+    "StageReporter",
+    "analyze_casting_model",
+    "load_distance_field",
+    "modulus_record",
+    "read_distance_field",
+    "run_distance_analysis",
+]
+
+ANALYSIS_STEP_NAME = "analysis"
+"""Name of the provenance step recorded by :func:`run_distance_analysis`."""
+
+STAGE_MODEL_IMPORT = "model_import"
+"""Timing key of the import of the stored casting model."""
+
+STAGE_MODULUS = "modulus"
+"""Timing key of the solidification modulus of the whole casting."""
+
+STAGE_RESULTS_FILE = "results_file"
+"""Timing key of writing the results file (the stage also saves the project)."""
+
+StageReporter = Callable[[str], None]
+"""Called with a stage key (``STAGE_*``) before the stage starts."""
+
+DISTANCE_FIELD_ARRAYS = ("distance_m", "origin_m", "spacing_m")
+"""Arrays stored in a distance-field results file."""
+
+_RESULTS_FILE_STEM = "distance_field"
+_FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+# Distributions whose versions are recorded in the provenance of an analysis.
+_TRACKED_DISTRIBUTIONS = ("mrf-mesh", "mrf-analysis", "edt", "numpy", "scipy")
+
+
+@dataclass(frozen=True, eq=False)
+class CastingModelAnalysis:
+    """A distance-field analysis of a casting model's surface mesh, not stored anywhere.
+
+    Attributes:
+        analysis: The analysis result, including the distance field in memory.
+        timings_s: Wall-clock time of each stage in seconds (grid generation, distance
+            field and modulus), keyed by stage name.
+        warnings: Warnings of the grid generation, of the analysis and of the modulus, in
+            the form a project stores them (rule 11).
+        modulus: The solidification modulus of the whole casting (ADR 0005, option 1).
+    """
+
+    analysis: DistanceAnalysis
+    timings_s: Mapping[str, float]
+    warnings: tuple[AnalysisWarning, ...]
+    modulus: RegionModulus
+
+    @property
+    def modulus_record(self) -> ModulusRecord:
+        """The modulus in the form a project stores it."""
+        return modulus_record(self.modulus)
+
+    @property
+    def total_time_s(self) -> float:
+        """Sum of all recorded stage times."""
+        return math.fsum(self.timings_s.values())
+
+
+def analyze_casting_model(
+    mesh: SurfaceMesh,
+    spacing_m: float | None = None,
+    *,
+    thinnest_wall_m: float | None = None,
+    parallel: int = 1,
+    report_stage: StageReporter | None = None,
+) -> CastingModelAnalysis:
+    """Generate the voxel grid of a surface mesh and analyze its distance field.
+
+    This is the analysis that :func:`run_distance_analysis` stores in a project; called on
+    its own, nothing is stored.
+
+    Args:
+        mesh: Watertight surface mesh in meters.
+        spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
+        thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
+            instead of the estimate.
+        parallel: Number of threads of the grid generation and the distance transforms.
+        report_stage: Called with :data:`STAGE_GRID_GENERATION`,
+            :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
+
+    Raises:
+        ValueError: ``spacing_m`` or ``thinnest_wall_m`` is not positive and finite, or the
+            mesh cannot be voxelized (for example, it is open).
+    """
+    _check_positive("spacing_m", spacing_m)
+    _check_positive("thinnest_wall_m", thinnest_wall_m)
+    if report_stage is not None:
+        report_stage(STAGE_GRID_GENERATION)
+    start = time.perf_counter()
+    generated = generate_voxel_grid(
+        mesh, spacing_m, thinnest_wall_m=thinnest_wall_m, parallel=parallel
+    )
+    grid_s = time.perf_counter() - start
+    if report_stage is not None:
+        report_stage(STAGE_DISTANCE_FIELD)
+    analysis = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+    if report_stage is not None:
+        report_stage(STAGE_MODULUS)
+    start = time.perf_counter()
+    modulus = casting_modulus(
+        generated.grid,
+        mesh.triangles_m,
+        reference_volume_m3=_reference_volume_m3(generated, mesh),
+    )
+    timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
+    return CastingModelAnalysis(
+        analysis=analysis,
+        timings_s=timings,
+        warnings=tuple(_rule_warning(w) for w in (*analysis.warnings, *modulus.warnings)),
+        modulus=modulus,
+    )
+
+
+def _reference_volume_m3(generated: GeneratedVoxelGrid, mesh: SurfaceMesh) -> float | None:
+    """The volume enclosed by the surface mesh, as the grid's fill check counts it."""
+    if generated.fill_check is not None:
+        return generated.fill_check.mesh_volume_m3
+    volume = mesh.volume_m3
+    return volume if math.isfinite(volume) and volume > 0.0 else None
+
+
+def modulus_record(modulus: RegionModulus) -> ModulusRecord:
+    """The modulus of the whole casting in the form a project stores it."""
+    return ModulusRecord(
+        method=MODULUS_METHOD,
+        version=MODULUS_METHOD_VERSION,
+        region="whole_casting",
+        modulus_m=modulus.modulus_m,
+        volume_m3=modulus.volume_m3,
+        cooling_area_m2=modulus.cooling_area_m2,
+        contact_area_m2=modulus.contact_area_m2,
+        unattributed_area_m2=modulus.unattributed_area_m2,
+        reference_volume_m3=modulus.reference_volume_m3,
+    )
+
+
+@dataclass(frozen=True, eq=False)
+class DistanceAnalysisRun:
+    """A distance-field analysis run on a project and stored in it.
+
+    Attributes:
+        project_path: The ``.mrcast`` file that was analyzed and saved.
+        project: The saved project, with :attr:`record` as its last analysis.
+        record: The stored provenance entry.
+        analysis: The analysis result, including the distance field in memory.
+        import_result: The import of the stored casting model.
+    """
+
+    project_path: Path
+    project: Project
+    record: AnalysisRecord
+    analysis: DistanceAnalysis
+    import_result: ImportResult
+
+    @property
+    def warnings(self) -> tuple[AnalysisWarning, ...]:
+        """Warnings of the import and the analysis, as stored (rule 11)."""
+        return tuple(self.record.warnings)
+
+
+def run_distance_analysis(
+    project: str | os.PathLike[str],
+    spacing_m: float | None = None,
+    store_field: bool = True,
+    *,
+    registry: ReaderRegistry,
+    thinnest_wall_m: float | None = None,
+    now: datetime | None = None,
+    parallel: int = 1,
+    report_stage: StageReporter | None = None,
+) -> DistanceAnalysisRun:
+    """Analyze the casting model of a project and store the provenance in the project.
+
+    Args:
+        project: The ``.mrcast`` file; it is updated in place.
+        spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
+        store_field: Write the distance field to ``results/`` and reference it.
+        registry: Readers for the stored model, as for
+            :func:`~mrfoundry.workflow.import_casting_model`.
+        thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
+            instead of the estimate (for the spacing, when it is chosen, and for the check).
+        now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
+        parallel: Number of threads of the distance transforms.
+        report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
+            then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
+            (writing the results and saving the project).
+
+    Returns:
+        The analysis and its stored record.
+
+    Raises:
+        ValueError: The project has no casting model, ``spacing_m`` or ``thinnest_wall_m``
+            is not positive and finite, or the model cannot be voxelized (for example, it
+            is open).
+        mrfoundry.project.ProjectFileError: The project file cannot be read.
+        mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be read.
+    """
+    _check_positive("spacing_m", spacing_m)
+    _check_positive("thinnest_wall_m", thinnest_wall_m)
+    path = Path(project)
+    created_at = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
+    loaded = load_project(path)
+    reference = loaded.project.casting_model
+    if reference is None:
+        raise ValueError(f"project {loaded.project.name!r} has no casting model to analyze")
+
+    if report_stage is not None:
+        report_stage(STAGE_MODEL_IMPORT)
+    start = time.perf_counter()
+    imported = import_casting_model_from_project(loaded, registry, now=created_at)
+    import_s = time.perf_counter() - start
+
+    result = analyze_casting_model(
+        imported.mesh,
+        spacing_m,
+        thinnest_wall_m=thinnest_wall_m,
+        parallel=parallel,
+        report_stage=report_stage,
+    )
+    analysis = result.analysis
+    generated = analysis.generated
+    if generated is None:  # pragma: no cover - analyze_casting_model passes a generated grid
+        raise RuntimeError("the analysis carries no generated grid")
+
+    timings = {STAGE_MODEL_IMPORT: import_s, **result.timings_s}
+    files = dict(loaded.files)
+    results_file: str | None = None
+    if report_stage is not None:
+        report_stage(STAGE_RESULTS_FILE)
+    if store_field:
+        start = time.perf_counter()
+        results_file = next_results_file(files)
+        files[results_file] = _distance_field_npz(analysis)
+        timings[STAGE_RESULTS_FILE] = time.perf_counter() - start
+
+    record = AnalysisRecord(
+        name=ANALYSIS_NAME,
+        version=ANALYSIS_VERSION,
+        created_at=created_at,
+        input_model=AnalysisInputRef(
+            path=reference.path,
+            sha256=imported.sha256,
+            source_unit=imported.source_unit,
+            scale_to_m=imported.scale_to_m,
+        ),
+        grid=generated.to_provenance(),
+        spacing_m=analysis.grid.spacing_m,
+        max_distance_m=analysis.max_distance_m,
+        thinnest_wall_m=analysis.thinnest_wall_m,
+        thinnest_wall_source=_wall_source(analysis.thinnest_wall_source),
+        thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,
+        voxels_across_thinnest_wall=analysis.voxels_across_thinnest_wall,
+        min_voxels_across_wall=analysis.min_voxels_across_wall,
+        timings_s=timings,
+        warnings=[*(_import_warning(w) for w in imported.warnings), *result.warnings],
+        results_file=results_file,
+        modulus=result.modulus_record,
+    )
+    updated = loaded.project.model_copy(
+        update={"analyses": [*loaded.project.analyses, record], "modified_at": created_at}
+    )
+    step = ProvenanceStep(
+        name=ANALYSIS_STEP_NAME,
+        timestamp=created_at,
+        parameters={
+            "analysis": ANALYSIS_NAME,
+            "analysis_version": ANALYSIS_VERSION,
+            "modulus_method": MODULUS_METHOD,
+            "modulus_method_version": MODULUS_METHOD_VERSION,
+            "input_model": reference.path,
+            "requested_spacing_m": spacing_m,
+            "given_thinnest_wall_m": thinnest_wall_m,
+            "store_field": store_field,
+        },
+        outputs=[results_file] if results_file is not None else [],
+    )
+    provenance = _with_step(loaded.provenance, step)
+    save_project(updated, path, files, provenance=provenance)
+    return DistanceAnalysisRun(
+        project_path=path,
+        project=updated,
+        record=record,
+        analysis=analysis,
+        import_result=imported,
+    )
+
+
+def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[str, NDArray[Any]]:
+    """Read the arrays of the results file of ``record`` (see :data:`DISTANCE_FIELD_ARRAYS`).
+
+    Raises:
+        ValueError: ``record`` has no results file.
+    """
+    if record.results_file is None:
+        raise ValueError("this analysis stored no results file")
+    with np.load(io.BytesIO(loaded.files[record.results_file]), allow_pickle=False) as data:
+        return {name: data[name] for name in data.files}
+
+
+def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> DistanceField:
+    """Read the stored distance field of ``record`` for display, without recomputing it.
+
+    The results file holds the distance, the origin and the spacing, not the material mask.
+    The mask is rebuilt from the distance: the field is exactly 0 outside the solid and at
+    least the smallest voxel edge inside it (see :mod:`mrfoundry.analysis.edt_field`), so
+    the voxels with a positive distance are the voxels inside the solid. The distance is
+    returned as float64, converted from the stored float32 without loss.
+
+    Raises:
+        ValueError: ``record`` has no results file, or the stored arrays are incomplete or
+            do not match the grid shape recorded in ``record``.
+        KeyError: The results file is not in the project.
+    """
+    arrays = read_distance_field(loaded, record)
+    missing = [name for name in DISTANCE_FIELD_ARRAYS if name not in arrays]
+    if missing:
+        raise ValueError(f"results file {record.results_file} lacks {', '.join(missing)}")
+    stored = np.asarray(arrays["distance_m"])
+    values = np.array(stored, dtype=np.float64)
+    shape = record.grid.get("shape")
+    if values.ndim != 3 or (isinstance(shape, list) and list(values.shape) != shape):
+        raise ValueError(
+            f"results file {record.results_file} holds a field of shape {values.shape}, "
+            f"but the analysis recorded {shape}"
+        )
+    ox, oy, oz = (float(v) for v in arrays["origin_m"])
+    sx, sy, sz = (float(v) for v in arrays["spacing_m"])
+    grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))
+    values.flags.writeable = False
+    # The stored type is the precision the values carry (float32 from the transform).
+    return DistanceField(grid=grid, values_m=values, computed_dtype=stored.dtype)
+
+
+def _check_positive(name: str, value: float | None) -> None:
+    if value is not None and not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{name} must be positive and finite, got {value!r}")
+
+
+def next_results_file(files: Mapping[str, bytes]) -> str:
+    """Return the first free archive path ``results/distance_field_NNN.npz`` in ``files``."""
+    index = 1
+    while (name := f"{RESULTS_DIR}{_RESULTS_FILE_STEM}_{index:03d}.npz") in files:
+        index += 1
+    return name
+
+
+def _distance_field_npz(analysis: DistanceAnalysis) -> bytes:
+    """A compressed ``.npz`` of the distance field, byte-for-byte reproducible."""
+    grid = analysis.grid
+    arrays: dict[str, NDArray[Any]] = {
+        # The distance transform computes in float32, so float32 storage is lossless.
+        "distance_m": analysis.field.values_m.astype(np.float32),
+        "origin_m": np.asarray(grid.origin_m, dtype=np.float64),
+        "spacing_m": np.asarray(grid.spacing_m, dtype=np.float64),
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, array in arrays.items():
+            info = zipfile.ZipInfo(f"{name}.npy", date_time=_FIXED_ZIP_DATE_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            with archive.open(info, "w", force_zip64=True) as handle:
+                np.lib.format.write_array(handle, np.ascontiguousarray(array), allow_pickle=False)
+    return buffer.getvalue()
+
+
+def _wall_source(source: str | None) -> Literal["given", "estimated"] | None:
+    if source == "given":
+        return "given"
+    if source == "estimated":
+        return "estimated"
+    if source is None:
+        return None
+    raise ValueError(f"unknown thinnest-wall source {source!r}")
+
+
+def _finite_or_none(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None
+
+
+def _rule_warning(warning: RuleWarning) -> AnalysisWarning:
+    valid = warning.valid_range
+    return AnalysisWarning(
+        code=warning.code.value,
+        message=warning.message,
+        quantity=warning.quantity,
+        value=_finite_or_none(warning.value),
+        valid_min=_finite_or_none(valid.min) if valid is not None else None,
+        valid_max=_finite_or_none(valid.max) if valid is not None else None,
+        unit=valid.unit if valid is not None else None,
+    )
+
+
+def _import_warning(warning: ImportWarning) -> AnalysisWarning:
+    return AnalysisWarning(code=warning.code.value, message=warning.message, quantity="import")
+
+
+def _with_step(provenance: Provenance, step: ProvenanceStep) -> Provenance:
+    versions = {**provenance.tool_versions, **tool_versions(_TRACKED_DISTRIBUTIONS)}
+    return provenance.model_copy(
+        update={"tool_versions": versions, "steps": [*provenance.steps, step]}
+    )

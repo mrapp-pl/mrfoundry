@@ -1,0 +1,157 @@
+"""Tests of the distance-field analysis: resolution check, timings and provenance."""
+
+import json
+
+import numpy as np
+import pytest
+
+from mrfoundry.analysis.distance_analysis import (
+    ANALYSIS_NAME,
+    STAGE_DISTANCE_FIELD,
+    STAGE_GRID_GENERATION,
+    STAGE_THINNEST_WALL,
+    analyze_distance_field,
+)
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+
+PLATE_THICKNESS_M = 0.02
+PLATE = t0.plate(PLATE_THICKNESS_M, 0.12, 0.1)
+
+
+def _wall_warnings(warnings: tuple[RuleWarning, ...]) -> list[RuleWarning]:
+    return [w for w in warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+
+
+def test_fine_grid_resolves_the_plate_without_warnings() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 8)
+    analysis = analyze_distance_field(generated)
+
+    assert not analysis.has_warnings
+    assert analysis.wall_estimate is not None
+    assert analysis.thinnest_wall_source == "estimated"
+    assert analysis.thinnest_wall_m is not None
+    h = analysis.grid.max_spacing_m
+    assert abs(analysis.thinnest_wall_m - PLATE_THICKNESS_M) <= 1.5 * h
+    count = analysis.voxels_across_thinnest_wall
+    assert count is not None
+    assert count == pytest.approx(analysis.thinnest_wall_m / h)
+    assert count >= MIN_VOXELS_ACROSS_WALL
+    # The field is the same as the one computed directly.
+    np.testing.assert_array_equal(
+        analysis.field.values_m, distance_field_m(generated.grid).values_m
+    )
+    assert analysis.max_distance_m == analysis.field.max_m
+
+
+def test_coarse_grid_warns_about_the_thinnest_wall() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 2.5)
+    analysis = analyze_distance_field(generated)
+
+    warnings = _wall_warnings(analysis.warnings)
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert analysis.voxels_across_thinnest_wall is not None
+    assert analysis.voxels_across_thinnest_wall < MIN_VOXELS_ACROSS_WALL
+    assert warning.value == pytest.approx(analysis.voxels_across_thinnest_wall)
+    # The generator's own wall warning is replaced, not duplicated.
+    assert any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in generated.warnings)
+
+
+def test_bare_grid_is_checked_with_the_default_minimum() -> None:
+    grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 2.5).grid
+    analysis = analyze_distance_field(grid)
+    assert analysis.generated is None
+    assert analysis.min_voxels_across_wall == MIN_VOXELS_ACROSS_WALL
+    assert len(_wall_warnings(analysis.warnings)) == 1
+    # A lower requirement removes the warning.
+    relaxed = analyze_distance_field(grid, min_voxels_across_wall=1.0)
+    assert not _wall_warnings(relaxed.warnings)
+
+
+def test_given_wall_thickness_takes_precedence_over_the_estimate() -> None:
+    generated = generate_voxel_grid(
+        PLATE.mesh, PLATE_THICKNESS_M / 5, thinnest_wall_m=PLATE_THICKNESS_M / 2
+    )
+    analysis = analyze_distance_field(generated)
+    assert analysis.thinnest_wall_source == "given"
+    assert analysis.thinnest_wall_m == PLATE_THICKNESS_M / 2
+    # A given thickness is used as given: there is no second, estimated value.
+    assert analysis.wall_estimate is None
+    assert len(_wall_warnings(analysis.warnings)) == 1
+
+
+def test_empty_grid_warns_and_has_no_estimate() -> None:
+    grid = VoxelGrid(
+        mask=np.zeros((4, 4, 4), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(0.01, 0.01, 0.01)
+    )
+    analysis = analyze_distance_field(grid)
+    assert analysis.wall_estimate is None
+    assert analysis.thinnest_wall_m is None
+    assert analysis.voxels_across_thinnest_wall is None
+    assert [w.quantity for w in analysis.warnings] == ["inside_cells"]
+
+
+def test_timings_are_recorded_per_stage() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 6)
+    analysis = analyze_distance_field(generated, grid_generation_s=0.25)
+    # The generator estimated the thinnest wall, within the grid generation time.
+    assert set(analysis.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD}
+    bare = analyze_distance_field(generated.grid)
+    assert set(bare.timings_s) == {STAGE_DISTANCE_FIELD, STAGE_THINNEST_WALL}
+    assert analysis.timings_s[STAGE_GRID_GENERATION] == 0.25
+    assert all(t >= 0.0 for t in analysis.timings_s.values())
+    assert analysis.total_time_s == pytest.approx(sum(analysis.timings_s.values()))
+    with pytest.raises(TypeError):
+        analysis.timings_s[STAGE_GRID_GENERATION] = 1.0  # type: ignore[index]
+    without = analyze_distance_field(generated)
+    assert STAGE_GRID_GENERATION not in without.timings_s
+
+
+def test_provenance_carries_the_grid_and_the_analysis() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 2.5)
+    analysis = analyze_distance_field(generated, grid_generation_s=0.1)
+    record = analysis.to_provenance()
+    json.dumps(record)
+    assert record["grid"] == generated.to_provenance()
+    assert record["analysis"]["name"] == ANALYSIS_NAME
+    assert record["analysis"]["max_distance_m"] == analysis.max_distance_m
+    assert record["analysis"]["voxels_across_thinnest_wall"] == (
+        analysis.voxels_across_thinnest_wall
+    )
+    assert record["analysis"]["warnings"][0]["quantity"] == VOXELS_ACROSS_WALL_QUANTITY
+    bare = analyze_distance_field(generated.grid).to_provenance()
+    assert bare["grid"] == generated.grid.to_provenance()
+
+
+def test_rejects_invalid_input() -> None:
+    grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 4).grid
+    with pytest.raises(TypeError):
+        analyze_distance_field(np.ones((3, 3, 3), dtype=bool))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="min_voxels_across_wall"):
+        analyze_distance_field(grid, min_voxels_across_wall=0.0)
+    with pytest.raises(ValueError, match="grid_generation_s"):
+        analyze_distance_field(grid, grid_generation_s=-1.0)
+    with pytest.raises(ValueError, match="parallel"):
+        analyze_distance_field(grid, parallel=0)
+
+
+def test_the_thinnest_wall_uncertainty_is_carried_and_recorded() -> None:
+    generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 8)
+    analysis = analyze_distance_field(generated)
+    assert analysis.thinnest_wall_uncertainty_m is not None
+    assert analysis.thinnest_wall_uncertainty_m == generated.thinnest_wall_uncertainty_m
+    record = analysis.to_provenance()["analysis"]
+    assert record["thinnest_wall_uncertainty_m"] == analysis.thinnest_wall_uncertainty_m
+    # A bare grid is estimated here, with the same stated uncertainty.
+    bare = analyze_distance_field(generated.grid)
+    assert bare.wall_estimate is not None
+    assert bare.thinnest_wall_uncertainty_m == bare.wall_estimate.uncertainty_m
+    assert bare.thinnest_wall_uncertainty_m == analysis.thinnest_wall_uncertainty_m
+    # A given wall has none.
+    given = analyze_distance_field(generate_voxel_grid(PLATE.mesh, thinnest_wall_m=0.02))
+    assert given.thinnest_wall_uncertainty_m is None

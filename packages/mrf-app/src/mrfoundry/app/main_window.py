@@ -1,0 +1,932 @@
+"""Main window: menu, tool bar, 3D view, project, model and field panels and status bar.
+
+The window works with ``.mrcast`` projects: File > New project from model imports a
+casting model (STL, STEP) through ``mrfoundry.workflow`` and creates a project from it,
+File > Open project opens one, and File > Save writes it. File > Open model shows a model
+without a project; its analysis results are then not saved.
+
+Casting models are read through ``mrfoundry.workflow`` with the reader registry of
+:mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
+background thread (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
+behind ``mrf analyze``, which stores the entry and the results file in the project, so the
+window and the command show the same numbers; without a project the same analysis without
+persistence. The project panel lists the stored analyses; selecting one shows its stored
+distance field without recomputing it.
+"""
+
+from functools import partial
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Final
+
+import pyvista as pv
+from PySide6.QtCore import QEvent, QSettings, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QInputDialog,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QToolBar,
+    QWidget,
+)
+from pyvistaqt import QtInteractor
+
+from mrfoundry.app.analysis_worker import (
+    AnalysisJob,
+    AnalysisWorker,
+    ProjectAnalysis,
+    analyze_model,
+    analyze_project,
+)
+from mrfoundry.app.field_analysis import (
+    DISTANCE_MM_ARRAY,
+    ShownAnalysis,
+    distance_slice,
+    polydata_from_surface_mesh,
+    surface_mesh_from_polydata,
+)
+from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
+from mrfoundry.app.languages import (
+    LANGUAGE_NAMES,
+    SUPPORTED_LANGUAGES,
+    LanguageSwitcher,
+    save_language,
+)
+from mrfoundry.app.model_panel import ModelPanel
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+from mrfoundry.app.project_panel import DATE_TIME_FORMAT, ProjectPanel
+from mrfoundry.core.units import m_to_mm
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.project import LoadedProject, ProjectFileError, load_project
+from mrfoundry.project import save_project as write_project
+from mrfoundry.workflow import (
+    STAGE_DISTANCE_FIELD,
+    STAGE_GRID_GENERATION,
+    STAGE_MODEL_IMPORT,
+    STAGE_MODULUS,
+    STAGE_RESULTS_FILE,
+    CastingModelAnalysis,
+    ImportResult,
+    create_project_from_import,
+    import_casting_model,
+    import_casting_model_from_project,
+    load_distance_field,
+    merge_stored_analyses,
+)
+
+APP_NAME = "mrFOUNDRY Cast Design"
+"""Product name; not translated."""
+
+STL_UNITS: tuple[str, ...] = ("mm", "cm", "m")
+"""Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
+STL files carry no unit, so the user states it when opening one; the first, millimeters,
+is preselected."""
+
+PROJECT_SUFFIX: Final = ".mrcast"
+"""File name suffix of a project."""
+
+# Demo solid shown at startup (pure display geometry, in meters).
+_DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
+_DEMO_CYLINDER_RADIUS_M = 0.02
+_DEMO_CYLINDER_HEIGHT_M = 0.05
+_DEMO_CYLINDER_RESOLUTION = 64
+_DEMO_COLOR = "lightsteelblue"
+_DEFAULT_WINDOW_SIZE_PX = (1280, 800)
+
+# Distance-field display.
+_MM_PER_M = m_to_mm(1.0)
+_MODEL_OPACITY_WITH_FIELD = 0.25
+_FIELD_COLORMAP: Final = "viridis"
+_LEGEND_LABEL_COUNT = 5
+_LEGEND_LABEL_FORMAT = "%.1f"
+# Horizontal legend along the bottom of the 3D view, in fractions of the view size.
+_LEGEND_POSITION = (0.25, 0.04)
+_LEGEND_SIZE = (0.5, 0.07)
+_PROGRESS_BAR_WIDTH_PX = 160
+
+
+def app_version() -> str:
+    """Return the installed version of the ``mrf-app`` distribution."""
+    try:
+        return version("mrf-app")
+    except PackageNotFoundError:
+        return "0.0.0"
+
+
+def demo_solid() -> pv.PolyData:
+    """Return a demo solid: a box with a cylinder standing on its top face."""
+    box_x_m, box_y_m, box_z_m = _DEMO_BOX_SIZE_M
+    box = pv.Box(bounds=(-box_x_m / 2, box_x_m / 2, -box_y_m / 2, box_y_m / 2, 0.0, box_z_m))
+    cylinder = pv.Cylinder(
+        center=(0.0, 0.0, box_z_m + _DEMO_CYLINDER_HEIGHT_M / 2),
+        direction=(0.0, 0.0, 1.0),
+        radius=_DEMO_CYLINDER_RADIUS_M,
+        height=_DEMO_CYLINDER_HEIGHT_M,
+        resolution=_DEMO_CYLINDER_RESOLUTION,
+    )
+    merged: pv.PolyData = box.triangulate().merge(cylinder.triangulate())
+    return merged
+
+
+class MainWindow(QMainWindow):
+    """The application's main window.
+
+    Every user-visible string is set in :meth:`retranslate_ui`, which runs again whenever
+    the language changes.
+
+    With ``view_3d=False`` (no usable OpenGL, see :mod:`mrfoundry.app.opengl`) the window
+    shows a message in place of the 3D view, and :attr:`plotter` is ``None``.
+    """
+
+    analysis_finished = Signal(bool)
+    """A distance-field analysis ended; the argument tells whether it succeeded."""
+
+    def __init__(
+        self,
+        switcher: LanguageSwitcher,
+        settings: QSettings,
+        parent: QWidget | None = None,
+        *,
+        view_3d: bool = True,
+    ) -> None:
+        super().__init__(parent)
+        self._switcher = switcher
+        self._settings = settings
+        self._import_result: ImportResult | None = None
+        self._surface_mesh: SurfaceMesh | None = None
+        self._reader_registry: ReaderRegistry | None = None
+        self._model_actor: pv.Actor | None = None
+        self._slice_actor: pv.Actor | None = None
+        self._shown: ShownAnalysis | None = None
+        self._shown_is_stored = False
+        self._worker: AnalysisWorker | None = None
+        self._analysis_succeeded = False
+        self._analysis_failed = False
+        self._analysis_stage: str | None = None
+        self._project_path: Path | None = None
+        self._loaded_project: LoadedProject | None = None
+
+        self.project_panel = ProjectPanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.project_panel)
+        self.project_panel.hide()
+        self.project_panel.analysis_selected.connect(self.show_stored_analysis)
+        self.model_panel = ModelPanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.model_panel)
+        self.model_panel.hide()
+        self.field_panel = FieldPanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.field_panel)
+        self.field_panel.hide()
+        self.field_panel.slice_changed.connect(self._on_slice_changed)
+        self.field_panel.import_warning_text = self.model_panel.message_for_code
+
+        self.progress_bar = QProgressBar(self)
+        self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
+        self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
+        self.progress_bar.hide()
+        self.statusBar().addPermanentWidget(self.progress_bar)
+
+        self.plotter: QtInteractor | None = None
+        self.view_unavailable_label: QLabel | None = None
+        if view_3d:
+            self.plotter = QtInteractor(self)
+            self.setCentralWidget(self.plotter)
+            self.plotter.renderer.add_axes()
+        else:
+            self.view_unavailable_label = QLabel(self)
+            self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.view_unavailable_label.setWordWrap(True)
+            self.setCentralWidget(self.view_unavailable_label)
+            # Without a 3D view there is no slice to choose: the panel shows numbers only.
+            self.field_panel.set_slice_controls_visible(False)
+        self.show_surface(surface_mesh_from_polydata(demo_solid()))
+
+        menu_bar = self.menuBar()
+        self.file_menu = menu_bar.addMenu("")
+        self.new_project_action = QAction(self)
+        self.new_project_action.setShortcut(QKeySequence.StandardKey.New)
+        self.new_project_action.triggered.connect(self.new_project_dialog)
+        self.file_menu.addAction(self.new_project_action)
+        self.open_project_action = QAction(self)
+        self.open_project_action.setShortcut(QKeySequence.StandardKey.Open)
+        self.open_project_action.triggered.connect(self.open_project_dialog)
+        self.file_menu.addAction(self.open_project_action)
+        self.save_project_action = QAction(self)
+        self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
+        self.save_project_action.triggered.connect(self.save_current_project)
+        self.file_menu.addAction(self.save_project_action)
+        self.file_menu.addSeparator()
+        self.open_model_action = QAction(self)
+        self.open_model_action.triggered.connect(self.open_model_dialog)
+        self.file_menu.addAction(self.open_model_action)
+        self.file_menu.addSeparator()
+        self.quit_action = QAction(self)
+        self.quit_action.triggered.connect(self.close)
+        self.file_menu.addAction(self.quit_action)
+
+        self.analysis_menu = menu_bar.addMenu("")
+        self.analyze_action = QAction(self)
+        self.analyze_action.triggered.connect(self.start_analysis)
+        self.analysis_menu.addAction(self.analyze_action)
+        self.tool_bar = QToolBar(self)
+        self.tool_bar.setObjectName("mainToolBar")
+        self.tool_bar.setMovable(False)
+        self.tool_bar.addAction(self.analyze_action)
+        self.addToolBar(self.tool_bar)
+
+        self.language_menu = menu_bar.addMenu("")
+        self._language_group = QActionGroup(self)
+        self._language_group.setExclusive(True)
+        self.language_actions: dict[str, QAction] = {}
+        for language in SUPPORTED_LANGUAGES:
+            action = QAction(LANGUAGE_NAMES[language], self)
+            action.setCheckable(True)
+            action.setData(language)
+            action.triggered.connect(lambda _checked=False, lang=language: self.set_language(lang))
+            self._language_group.addAction(action)
+            self.language_menu.addAction(action)
+            self.language_actions[language] = action
+        self.language_actions[switcher.language].setChecked(True)
+
+        self.help_menu = menu_bar.addMenu("")
+        self.about_action = QAction(self)
+        self.about_action.triggered.connect(self.show_about)
+        self.help_menu.addAction(self.about_action)
+
+        self.resize(*_DEFAULT_WINDOW_SIZE_PX)
+        self._update_actions()
+        self.retranslate_ui()
+
+    # -- language ----------------------------------------------------------------------
+
+    def set_language(self, language: str) -> None:
+        """Switch the UI language at runtime and remember the choice."""
+        self._switcher.set_language(language)
+        save_language(self._settings, language)
+        self.language_actions[language].setChecked(True)
+        # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
+        self.retranslate_ui()
+        self.model_panel.retranslate_ui()
+        self.field_panel.retranslate_ui()
+        self.project_panel.retranslate_ui()
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.window_title())
+        self.file_menu.setTitle(self.tr("&File"))
+        self.new_project_action.setText(self.tr("&New project from model..."))
+        self.new_project_action.setStatusTip(
+            self.tr("Create a project from a casting model in STL or STEP format")
+        )
+        self.open_project_action.setText(self.tr("Open &project..."))
+        self.open_project_action.setStatusTip(self.tr("Open a project (.mrcast)"))
+        self.save_project_action.setText(self.tr("&Save"))
+        self.save_project_action.setStatusTip(self.tr("Save the open project"))
+        self.open_model_action.setText(self.tr("Open &model..."))
+        self.open_model_action.setStatusTip(
+            self.tr(
+                "Open a casting model in STL or STEP format without a project; "
+                "analysis results are not saved"
+            )
+        )
+        self.quit_action.setText(self.tr("&Quit"))
+        self.analysis_menu.setTitle(self.tr("A&nalysis"))
+        self.analyze_action.setText(self.tr("&Analyze"))
+        self.analyze_action.setStatusTip(
+            self.tr("Generate a voxel grid of the casting model and compute its distance field")
+        )
+        self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        self.language_menu.setTitle(self.tr("&Language"))
+        self.help_menu.setTitle(self.tr("&Help"))
+        self.about_action.setText(self.tr("&About"))
+        if self.view_unavailable_label is not None:
+            self.view_unavailable_label.setText(self.view_unavailable_text())
+        self.statusBar().showMessage(self.status_text())
+        if self._shown is not None:
+            # The legend title is drawn in the 3D scene; redraw it in the new language.
+            self._show_slice()
+
+    def window_title(self) -> str:
+        """Return the window title: the project file name and the product name."""
+        if self._project_path is None:
+            return APP_NAME
+        return f"{self._project_path.name} - {APP_NAME}"
+
+    def stage_text(self, stage: str) -> str:
+        """Return the status bar message of an analysis stage (a workflow ``STAGE_*`` key)."""
+        texts = {
+            STAGE_MODEL_IMPORT: self.tr("Analyzing: reading the casting model of the project..."),
+            STAGE_GRID_GENERATION: self.tr("Analyzing: generating the voxel grid..."),
+            STAGE_DISTANCE_FIELD: self.tr("Analyzing: computing the distance field..."),
+            STAGE_MODULUS: self.tr("Analyzing: computing the solidification modulus..."),
+            STAGE_RESULTS_FILE: self.tr("Analyzing: saving the results in the project..."),
+        }
+        return texts.get(stage, self.tr("Analyzing..."))
+
+    def status_text(self) -> str:
+        """Return the status bar message for the current state."""
+        if self._analysis_stage is not None:
+            return self.stage_text(self._analysis_stage)
+        parts: list[str] = []
+        shown = self._shown
+        result = self._import_result
+        if self._analysis_failed:
+            parts.append(self.tr("The analysis failed."))
+        if shown is not None:
+            spacing, count = format_spacing_mm(shown.spacing_m), len(shown.warnings)
+            created_at = shown.created_at
+            if self._shown_is_stored and created_at is not None:
+                parts.append(
+                    self.tr(
+                        "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
+                    ).format(
+                        date=created_at.astimezone().strftime(DATE_TIME_FORMAT),
+                        spacing=spacing,
+                        count=count,
+                    )
+                )
+            else:
+                parts.append(
+                    self.tr(
+                        "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
+                    ).format(spacing=spacing, count=count)
+                )
+            if self.plotter is None:
+                parts.append(self.tr("The 3D view is not available, so no slice is shown."))
+        elif self._loaded_project is not None:
+            parts.append(self.tr("Project: {name}.").format(name=self._loaded_project.project.name))
+        elif result is not None:
+            parts.append(self.tr("Casting model: {name}.").format(name=result.source_path.name))
+        else:
+            parts.append(self.tr("Ready. Showing a demo solid."))
+            return " ".join(parts)
+        if shown is None and result is not None and result.warnings:
+            parts.append(
+                self.tr("Import warnings: {count}, see the Casting model panel.").format(
+                    count=len(result.warnings)
+                )
+            )
+        if self._loaded_project is None:
+            parts.append(self.tr("Without a project, analysis results are not saved."))
+        return " ".join(parts)
+
+    def legend_title(self) -> str:
+        """Return the title of the color legend; its unit is millimeters."""
+        return self.tr("Distance to the surface [mm]")
+
+    def view_unavailable_text(self) -> str:
+        """Return the message shown in place of the 3D view when OpenGL is not usable."""
+        return self.tr(
+            "The 3D view is not available: this computer does not support OpenGL {version}. "
+            "Install or update the graphics card driver."
+        ).format(version=REQUIRED_OPENGL_VERSION)
+
+    # -- dialogs -----------------------------------------------------------------------
+
+    def about_title(self) -> str:
+        """Return the title of the About dialog."""
+        return self.tr("About {app}").format(app=APP_NAME)
+
+    def about_text(self) -> str:
+        """Return the text of the About dialog."""
+        return self.tr(
+            "{app}, version {version}.\n\n"
+            "Design of risers and gating systems for castings, "
+            "with a source for every number."
+        ).format(app=APP_NAME, version=app_version())
+
+    def show_about(self) -> None:
+        """Show the About dialog."""
+        QMessageBox.about(self, self.about_title(), self.about_text())
+
+    def open_model_dialog(self) -> None:
+        """Ask for a casting model file (and the unit of an STL file), then import it."""
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self, self.tr("Open model"), "", ";;".join(self.model_file_filters())
+        )
+        if not path:
+            return
+        model = Path(path)
+        try:
+            reader = self.reader_registry.reader_for(model)
+        except ModelImportError as error:
+            self._show_import_error(model, error)
+            return
+        unit = None
+        if not reader.declares_units:
+            unit = self.ask_stl_unit(model.name)
+            if unit is None:
+                return
+        self.load_model(model, unit)
+
+    def project_file_filters(self) -> list[str]:
+        """Return the file dialog filters of project files."""
+        return [self.tr("mrFOUNDRY projects (*.mrcast)")]
+
+    def new_project_dialog(self) -> None:
+        """Ask for a casting model (and the unit of an STL file) and the project file.
+
+        Then import the model and create the project (:meth:`create_project`).
+        """
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self, self.tr("New project from model"), "", ";;".join(self.model_file_filters())
+        )
+        if not path:
+            return
+        model = Path(path)
+        try:
+            reader = self.reader_registry.reader_for(model)
+        except ModelImportError as error:
+            self._show_import_error(model, error)
+            return
+        unit = None
+        if not reader.declares_units:
+            unit = self.ask_stl_unit(model.name)
+            if unit is None:
+                return
+        target, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Save the new project"),
+            str(model.with_suffix(PROJECT_SUFFIX)),
+            ";;".join(self.project_file_filters()),
+        )
+        if not target:
+            return
+        self.create_project(model, unit, Path(target))
+
+    def open_project_dialog(self) -> None:
+        """Ask for a project file and open it (:meth:`open_project`)."""
+        path, _selected_filter = QFileDialog.getOpenFileName(
+            self, self.tr("Open project"), "", ";;".join(self.project_file_filters())
+        )
+        if path:
+            self.open_project(Path(path))
+
+    def model_file_filters(self) -> list[str]:
+        """Return the file dialog filters: all casting models first, then each format."""
+        return [
+            self.tr("Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)"),
+            self.tr("STL files (*.stl *.STL)"),
+            self.tr("STEP files (*.step *.STEP *.stp *.STP)"),
+        ]
+
+    def stl_unit_names(self) -> list[str]:
+        """Return the names of the units in :data:`STL_UNITS`, in the same order."""
+        return [self.tr("millimeters (mm)"), self.tr("centimeters (cm)"), self.tr("meters (m)")]
+
+    def ask_stl_unit(self, name: str) -> str | None:
+        """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
+        names = self.stl_unit_names()
+        choice, accepted = QInputDialog.getItem(
+            self,
+            self.tr("STL unit"),
+            self.tr("Length unit of the coordinates in {name}:").format(name=name),
+            names,
+            0,
+            False,
+        )
+        if not accepted or choice not in names:
+            return None
+        return STL_UNITS[names.index(choice)]
+
+    # -- model import ------------------------------------------------------------------
+
+    @property
+    def reader_registry(self) -> ReaderRegistry:
+        """The readers of the model import (STL and STEP), built on first use."""
+        if self._reader_registry is None:
+            self._reader_registry = build_reader_registry()
+        return self._reader_registry
+
+    @property
+    def import_result(self) -> ImportResult | None:
+        """The last imported casting model, or ``None`` while the demo solid is shown."""
+        return self._import_result
+
+    @property
+    def surface_mesh(self) -> SurfaceMesh | None:
+        """The surface mesh that :meth:`start_analysis` analyzes."""
+        return self._surface_mesh
+
+    @property
+    def project_path(self) -> Path | None:
+        """The ``.mrcast`` file of the open project, or ``None`` without a project."""
+        return self._project_path
+
+    @property
+    def loaded_project(self) -> LoadedProject | None:
+        """The open project as last read or saved, or ``None`` without a project."""
+        return self._loaded_project
+
+    def load_model(self, path: Path, source_unit: str | None = None) -> bool:
+        """Import the casting model at ``path`` and show it without a project.
+
+        The file goes through ``mrfoundry.workflow.import_casting_model``, the same import as
+        the ``mrf`` CLI: STL needs ``source_unit``, STEP declares its own unit. Import
+        warnings are listed in the Casting model panel and counted in the status bar. An
+        open project is closed; analysis results of the model are not saved, as the status
+        bar says.
+
+        When the file cannot be imported, a warning dialog tells the user, the view keeps
+        its current content and ``False`` is returned. Nothing is loaded while an analysis
+        is running.
+        """
+        if self.is_analysis_running:
+            return False
+        try:
+            result = import_casting_model(path, source_unit, registry=self.reader_registry)
+        except (OSError, ModelImportError) as error:
+            self._show_import_error(path, error)
+            return False
+        self._set_project(None, None)
+        self._show_import(result)
+        return True
+
+    def create_project(self, model: Path, source_unit: str | None, project: Path) -> bool:
+        """Import the casting model ``model`` and create the project ``project`` from it.
+
+        The model is imported as by :meth:`load_model` and stored in a new ``.mrcast`` file
+        by ``mrfoundry.workflow.create_project_from_import`` (an existing file is replaced:
+        the save dialog asked first). The suffix ``.mrcast`` is added when missing. The new
+        project is then open.
+
+        Returns ``False`` (after a warning dialog) when the model cannot be imported or the
+        project cannot be written, and while an analysis is running.
+        """
+        if self.is_analysis_running:
+            return False
+        if project.suffix.lower() != PROJECT_SUFFIX:
+            project = project.with_name(project.name + PROJECT_SUFFIX)
+        try:
+            result = import_casting_model(model, source_unit, registry=self.reader_registry)
+        except (OSError, ModelImportError) as error:
+            self._show_import_error(model, error)
+            return False
+        try:
+            create_project_from_import(result, project, overwrite=True)
+            loaded = load_project(project)
+        except (OSError, ValueError, ProjectFileError) as error:
+            self._show_project_error(project, error)
+            return False
+        self._set_project(project, loaded)
+        self._show_import(result)
+        return True
+
+    def open_project(self, path: Path) -> bool:
+        """Open the project ``path``: show its casting model and list its analyses.
+
+        The stored model is imported again through
+        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does.
+        Returns ``False`` (after a warning dialog) when the project cannot be opened, and
+        while an analysis is running.
+        """
+        if self.is_analysis_running:
+            return False
+        try:
+            loaded = load_project(path)
+            result = import_casting_model_from_project(loaded, self.reader_registry)
+        except (OSError, ValueError, ProjectFileError, ModelImportError) as error:
+            self._show_project_error(path, error)
+            return False
+        self._set_project(path, loaded)
+        self._show_import(result)
+        return True
+
+    def save_current_project(self) -> bool:
+        """Write the open project to its file; return whether it was saved.
+
+        Analyses are stored when they finish, so the file is normally up to date already.
+        Another program (for example ``mrf analyze``) may have added analyses to the file
+        since the window read it, so saving reads the file again and merges with
+        ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
+        and one the window holds but the file lacks is added back. When the file is gone
+        (for example moved away), the state the window holds is written. The project panel
+        then lists the saved analyses. Returns ``False`` (after a warning dialog) when the
+        file cannot be read, holds another casting model, or cannot be written, and without
+        a project or while an analysis runs.
+        """
+        loaded, path = self._loaded_project, self._project_path
+        if loaded is None or path is None or self.is_analysis_running:
+            return False
+        try:
+            if path.exists():
+                loaded = merge_stored_analyses(load_project(path), loaded)
+            write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
+        except (OSError, ValueError, ProjectFileError) as error:
+            self._show_project_error(path, error, saving=True)
+            return False
+        self._refresh_project(loaded)
+        self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
+        return True
+
+    def _refresh_project(self, loaded: LoadedProject) -> None:
+        """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
+        self._loaded_project = loaded
+        self.project_panel.set_project(loaded.project, self._project_path)
+        record = self._shown.record if self._shown is not None else None
+        analyses = loaded.project.analyses
+        index = analyses.index(record) if record is not None and record in analyses else None
+        self.project_panel.select(index, notify=False)
+
+    def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
+        self._project_path = path
+        self._loaded_project = loaded
+        self.project_panel.set_project(loaded.project if loaded is not None else None, path)
+        self.project_panel.setVisible(loaded is not None)
+        self.setWindowTitle(self.window_title())
+        self._update_actions()
+
+    def _show_import(self, result: ImportResult) -> None:
+        self.show_surface(result.mesh)
+        self._import_result = result
+        self.model_panel.set_result(result)
+        self.model_panel.show()
+        self._update_actions()
+        self.statusBar().showMessage(self.status_text())
+
+    def _show_project_error(self, path: Path, error: Exception, *, saving: bool = False) -> None:
+        if saving:
+            title = self.tr("Cannot save project")
+            text = self.tr("The project {name} could not be saved:\n{reason}")
+        else:
+            title = self.tr("Cannot open project")
+            text = self.tr("The project {name} could not be opened:\n{reason}")
+        QMessageBox.warning(self, title, text.format(name=path.name, reason=error))
+
+    def _show_import_error(self, path: Path, error: Exception) -> None:
+        QMessageBox.warning(
+            self,
+            self.tr("Cannot open model"),
+            self.tr("The file {name} could not be opened as a casting model:\n{reason}").format(
+                name=path.name, reason=error
+            ),
+        )
+
+    # -- 3D view -----------------------------------------------------------------------
+
+    def show_surface(self, surface: SurfaceMesh) -> None:
+        """Make ``surface`` (in meters) the analyzed model and show it in the 3D view.
+
+        A distance field of the previous model is discarded. Without a 3D view the model
+        is still kept, so it can be analyzed; only the drawing is skipped.
+        """
+        self._clear_field()
+        self._surface_mesh = surface
+        self._model_actor = None
+        if self.plotter is None:
+            return
+        self.plotter.clear_actors()
+        self._model_actor = self.plotter.add_mesh(
+            polydata_from_surface_mesh(surface),
+            color=_DEMO_COLOR,
+            show_edges=False,
+            smooth_shading=True,
+            split_sharp_edges=True,
+        )
+        self.plotter.renderer.reset_camera()
+
+    # -- distance-field analysis -------------------------------------------------------
+
+    @property
+    def is_analysis_running(self) -> bool:
+        """Whether a background analysis is in progress."""
+        return self._worker is not None
+
+    @property
+    def shown_analysis(self) -> ShownAnalysis | None:
+        """The analysis whose distance field is shown, or ``None``."""
+        return self._shown
+
+    @property
+    def slice_actor(self) -> pv.Actor | None:
+        """The actor of the shown distance-field slice, if any."""
+        return self._slice_actor
+
+    def start_analysis(self) -> bool:
+        """Start the distance-field analysis of the shown model in a background thread.
+
+        With a project open, ``mrfoundry.workflow.run_distance_analysis`` (as ``mrf
+        analyze``) analyzes the project's casting model and stores the entry and the
+        distance field in the project. Without a project,
+        ``mrfoundry.workflow.analyze_casting_model`` analyzes the shown surface mesh and
+        nothing is stored. Both use automatic spacing; :attr:`analysis_finished` is
+        emitted at the end. Returns ``False`` when an analysis is already running.
+        """
+        if self.is_analysis_running or self._surface_mesh is None:
+            return False
+        job: AnalysisJob
+        if self._project_path is not None:
+            job = partial(analyze_project, self._project_path, self.reader_registry)
+            first_stage = STAGE_MODEL_IMPORT
+        else:
+            job = partial(analyze_model, self._surface_mesh)
+            first_stage = STAGE_GRID_GENERATION
+        worker = AnalysisWorker(job)
+        worker.stage_changed.connect(self._on_analysis_stage)
+        worker.succeeded.connect(self._on_analysis_succeeded)
+        worker.failed.connect(self._on_analysis_failed)
+        worker.finished.connect(self._on_worker_finished)
+        self._worker = worker
+        self._analysis_succeeded = False
+        self._analysis_failed = False
+        self._analysis_stage = first_stage
+        self._update_actions()
+        self.progress_bar.show()
+        self.statusBar().showMessage(self.status_text())
+        worker.start()
+        return True
+
+    def _on_analysis_stage(self, stage: str) -> None:
+        if self._worker is None:
+            return
+        self._analysis_stage = stage
+        self.statusBar().showMessage(self.status_text())
+
+    def _on_analysis_succeeded(self, result: object) -> None:
+        self._analysis_stage = None
+        self._analysis_succeeded = True
+        if isinstance(result, ProjectAnalysis):
+            shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
+            self._show_analysis(shown, stored=False)
+            self._refresh_project(result.loaded)
+        elif isinstance(result, CastingModelAnalysis):
+            self._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+
+    def show_stored_analysis(self, index: int) -> bool:
+        """Show the stored analysis ``index`` of the open project, read from its results file.
+
+        Nothing is recomputed: the numbers come from the stored entry and the field from
+        ``mrfoundry.workflow.load_distance_field``. Returns ``False`` (after a dialog) when
+        the entry has no readable distance field, and while an analysis is running.
+        """
+        loaded = self._loaded_project
+        if loaded is None or self.is_analysis_running:
+            return False
+        if not 0 <= index < len(loaded.project.analyses):
+            return False
+        record = loaded.project.analyses[index]
+        if record.results_file is None:
+            QMessageBox.information(
+                self,
+                self.tr("No distance field"),
+                self.tr("This analysis was stored without its distance field."),
+            )
+            return False
+        try:
+            field = load_distance_field(loaded, record)
+        except (OSError, ValueError, KeyError) as error:
+            QMessageBox.warning(
+                self,
+                self.tr("Cannot show analysis"),
+                self.tr("The stored distance field could not be read:\n{reason}").format(
+                    reason=error
+                ),
+            )
+            return False
+        self._show_analysis(ShownAnalysis.from_record(record, field), stored=True)
+        self.project_panel.select(index, notify=False)
+        return True
+
+    def _show_analysis(self, shown: ShownAnalysis, *, stored: bool) -> None:
+        self._analysis_failed = False
+        self._shown = shown
+        self._shown_is_stored = stored
+        newly_shown = self.field_panel.isHidden()
+        self.field_panel.set_result(shown)
+        self.field_panel.show()
+        if newly_shown:
+            self._fit_field_panel_height()
+        self._show_slice()
+        self.statusBar().showMessage(self.status_text())
+
+    def _fit_field_panel_height(self) -> None:
+        """Give the field panel the height of its wrapped lines; the model panel gives way.
+
+        Both panels are resized together: the dock layout keeps their sum and splits it as
+        asked (a scroll bar still reaches what does not fit in a low window).
+        """
+        field_height = self.field_panel.sizeHint().height()
+        if self.model_panel.isHidden() or self.dockWidgetArea(
+            self.model_panel
+        ) != self.dockWidgetArea(self.field_panel):
+            self.resizeDocks([self.field_panel], [field_height], Qt.Orientation.Vertical)
+            return
+        total = self.model_panel.height() + self.field_panel.height()
+        self.resizeDocks(
+            [self.model_panel, self.field_panel],
+            [max(total - field_height, 0), field_height],
+            Qt.Orientation.Vertical,
+        )
+
+    def _on_analysis_failed(self, reason: str) -> None:
+        self._analysis_stage = None
+        self._analysis_failed = True
+        self.statusBar().showMessage(self.status_text())
+        QMessageBox.warning(
+            self,
+            self.tr("Analysis failed"),
+            self.tr("The distance field could not be computed:\n{reason}").format(reason=reason),
+        )
+
+    def _on_worker_finished(self) -> None:
+        worker = self._worker
+        self._worker = None
+        self._analysis_stage = None
+        self._update_actions()
+        self.progress_bar.hide()
+        self.statusBar().showMessage(self.status_text())
+        if worker is not None:
+            worker.deleteLater()
+        self.analysis_finished.emit(self._analysis_succeeded)
+
+    def _update_actions(self) -> None:
+        """Enable the actions that fit the state: nothing that changes it during an analysis."""
+        idle = not self.is_analysis_running
+        self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
+        for action in (self.new_project_action, self.open_project_action, self.open_model_action):
+            action.setEnabled(idle)
+        self.save_project_action.setEnabled(idle and self._loaded_project is not None)
+        self.project_panel.analyses_list.setEnabled(idle)
+
+    def _on_slice_changed(self, _axis: int, _index: int) -> None:
+        self._show_slice()
+
+    def _clear_field(self) -> None:
+        self._analysis_failed = False
+        self._shown = None
+        self._shown_is_stored = False
+        self.project_panel.select(None, notify=False)
+        self._remove_slice()
+        self.field_panel.set_result(None)
+        self.field_panel.hide()
+
+    def _remove_slice(self) -> None:
+        if self.plotter is None:
+            return
+        if self._slice_actor is not None:
+            self.plotter.remove_actor(self._slice_actor, render=False)
+            self._slice_actor = None
+        for title in list(self.plotter.scalar_bars.keys()):
+            self.plotter.remove_scalar_bar(title, render=False)
+
+    def _show_slice(self) -> None:
+        """Draw the slice chosen in the field panel, with a color legend in millimeters."""
+        result = self._shown
+        if result is None or self.plotter is None:
+            return
+        self._remove_slice()
+        image = distance_slice(result.field, self.field_panel.axis, self.field_panel.index)
+        max_mm = result.max_distance_m * _MM_PER_M
+        self._slice_actor = self.plotter.add_mesh(
+            image,
+            scalars=DISTANCE_MM_ARRAY,
+            cmap=_FIELD_COLORMAP,
+            clim=(0.0, max_mm) if max_mm > 0.0 else None,
+            nan_opacity=0.0,
+            lighting=False,
+            render=False,
+            reset_camera=False,
+            scalar_bar_args={
+                "title": self.legend_title(),
+                "n_labels": _LEGEND_LABEL_COUNT,
+                "fmt": _LEGEND_LABEL_FORMAT,
+                "vertical": False,
+                "position_x": _LEGEND_POSITION[0],
+                "position_y": _LEGEND_POSITION[1],
+                "width": _LEGEND_SIZE[0],
+                "height": _LEGEND_SIZE[1],
+            },
+        )
+        if self._model_actor is not None:
+            self._model_actor.prop.opacity = _MODEL_OPACITY_WITH_FIELD
+        self.plotter.render()
+
+    def shown_legend_title(self) -> str | None:
+        """Return the title drawn on the color legend, or ``None`` without a legend."""
+        if self.plotter is None:
+            return None
+        bars = list(self.plotter.scalar_bars.values())
+        return str(bars[0].GetTitle()) if bars else None
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        worker = self._worker
+        if worker is not None:
+            # The distance transform cannot be interrupted: let it finish first, and drop
+            # its result, which would arrive after the 3D view is closed.
+            for signal in (worker.stage_changed, worker.succeeded, worker.failed):
+                signal.disconnect()
+            worker.finished.disconnect()
+            worker.wait()
+            self._worker = None
+        if self.plotter is not None:
+            self.plotter.close()
+        super().closeEvent(event)

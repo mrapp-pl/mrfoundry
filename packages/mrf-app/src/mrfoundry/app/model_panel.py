@@ -1,0 +1,147 @@
+"""Side panel of the imported casting model: file, length unit, size and import warnings.
+
+The model comes from ``mrfoundry.workflow.import_casting_model`` (ADR 0008). Lengths are
+shown in millimeters; they come in meters and are converted here, for display only (rule 1).
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
+
+from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.geometry import ImportWarning, ImportWarningCode
+from mrfoundry.workflow import ImportResult
+
+__all__ = ["ModelPanel"]
+
+_PANEL_MIN_WIDTH_PX = 260
+
+
+class ModelPanel(QDockWidget):
+    """Dock widget that describes the imported casting model and lists its import warnings.
+
+    Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("modelPanel")
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self._result: ImportResult | None = None
+
+        body = QWidget(self)
+        body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
+        layout = QVBoxLayout(body)
+        self.info_label = QLabel(body)
+        self.info_label.setWordWrap(True)
+        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.info_label)
+        self.warnings_label = QLabel(body)
+        self.warnings_label.setWordWrap(True)
+        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.warnings_label)
+        layout.addStretch(1)
+        self.scroll_area = set_scrollable_body(self, body)
+        self.retranslate_ui()
+
+    def set_result(self, result: ImportResult | None) -> None:
+        """Describe ``result`` (or nothing) and list its import warnings."""
+        self._result = result
+        self.retranslate_ui()
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Casting model"))
+        self.info_label.setText(self.info_text())
+        self.warnings_label.setText(self.warnings_text())
+        # The technical (English) details of every warning, for a support request.
+        details = (
+            "\n".join(warning.message for warning in self._result.warnings)
+            if self._result is not None
+            else ""
+        )
+        self.warnings_label.setToolTip(details)
+        fit_width_to_body(self.scroll_area)
+
+    def info_text(self) -> str:
+        """Return the file, its length unit and the model size, one item per line."""
+        result = self._result
+        if result is None:
+            return self.tr("No casting model imported. Use File > Open model.")
+        mesh = result.mesh
+        extent_m = mesh.extent_m
+        lines = [
+            self.tr("File: {name}").format(name=result.source_path.name),
+            self.tr("Format: {reader}").format(reader=result.reader.upper()),
+            self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
+            self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
+                x=format_mm(float(extent_m[0])),
+                y=format_mm(float(extent_m[1])),
+                z=format_mm(float(extent_m[2])),
+            ),
+            self.tr("Triangles: {count}").format(count=len(mesh.faces)),
+            self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
+        ]
+        return "\n".join(lines)
+
+    def warnings_text(self) -> str:
+        """Return the import warnings, or a note that there are none."""
+        if self._result is None:
+            return ""
+        if not self._result.warnings:
+            return self.tr("No import warnings.")
+        lines = [self.tr("Import warnings:")]
+        lines += [f"• {self.warning_message(warning)}" for warning in self._result.warnings]
+        return "\n".join(lines)
+
+    def warning_message(self, warning: ImportWarning) -> str:
+        """Return a translated message for an import warning."""
+        return self.message_for_code(warning.code.value) or warning.message
+
+    def message_for_code(self, code: str) -> str | None:
+        """Return the translated message of an import warning code, or ``None`` if unknown.
+
+        Also used for the import warnings stored with an analysis, which keep the code.
+        """
+        try:
+            known = ImportWarningCode(code)
+        except ValueError:
+            return None
+        messages = {
+            ImportWarningCode.IMPLAUSIBLE_SIZE: self.tr(
+                "The model size is implausible for a casting; check the length unit."
+            ),
+            ImportWarningCode.NOT_WATERTIGHT: self.tr(
+                "The surface is not watertight, so it does not enclose a volume; repair the "
+                "model in CAD before the analysis."
+            ),
+            ImportWarningCode.INCONSISTENT_WINDING: self.tr(
+                "Neighboring triangles have opposite orientation; the volume is unreliable."
+            ),
+            ImportWarningCode.INVERTED: self.tr(
+                "The surface is closed but its normals point inwards."
+            ),
+            ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
+                "Separate bodies of the model overlap; the analysis uses their union, but the "
+                "volume of the surface counts the overlap more than once. Merge the bodies in "
+                "CAD if they form one casting."
+            ),
+            ImportWarningCode.UNIT_IGNORED: self.tr(
+                "The file declares its own length unit; the chosen unit was ignored."
+            ),
+            ImportWarningCode.UNIT_UNKNOWN: self.tr(
+                "The file declares no length unit or inconsistent units; an assumption was made."
+            ),
+        }
+        return messages.get(known)

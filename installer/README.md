@@ -1,0 +1,85 @@
+# Windows installer
+
+The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle wrapped in an
+**Inno Setup** installer. CI builds both on every pull request
+([`.github/workflows/build-windows.yml`](../.github/workflows/build-windows.yml)).
+
+| File | Purpose |
+| --- | --- |
+| `mrfoundry.spec` | PyInstaller spec: onedir bundle `dist/mrfoundry/` with `mrfoundry.exe` (GUI, no console) |
+| `mrfoundry_app.py` | Entry script of the bundle (same as the `mrf-app` command) |
+| `mrfoundry.iss` | Inno Setup 6 script: `dist/installer/mrfoundry-cast-design-<version>-setup.exe` |
+
+## Build
+
+From the repository root, on Windows (PowerShell):
+
+```powershell
+uv sync --all-packages --locked --group installer
+uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
+```
+
+Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install innosetup`.
+`ISCC.exe` also takes `/DSourceDir=<onedir>` and `/DOutputDir=<dir>` (paths relative to
+`installer/`).
+
+The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`), which is a
+quick way to check the spec without Windows; run the bundle's smoke test there under
+`xvfb-run -a`.
+
+## What the bundle contains
+
+- The app and its dependencies found by PyInstaller's import analysis, with the hooks of
+  `pyinstaller-hooks-contrib` for PySide6, VTK and pyvista.
+- `mrfoundry/app/i18n/*.qm`: the app's compiled UI translations. They are committed, and CI
+  checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
+  (`tools/check_translations.py`), so the bundle never needs a translation build step.
+  Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
+- The `mrf-app` package metadata (the About dialog shows its version).
+- OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
+  The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
+  `mrfoundry.app.model_readers` loads that package by name, so the spec lists it in
+  `hiddenimports`, and the smoke test fails when the STEP reader is missing from the bundle.
+  The OCP wheel has one extension module and the OpenCASCADE libraries in
+  `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
+  name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
+- SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
+
+Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
+stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
+VTK-m (Viskores) accelerated filters (about 90 MB).
+
+## Smoke test
+
+`mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
+of the 3D view, builds the STL and STEP readers (this checks that OCP is in the bundle),
+switches the UI to Polish (this checks that the `.qm` files are in the bundle), then runs the
+M0 path without rendering: it generates the voxel grid of the demo solid and its distance
+field (`mrfoundry.mesh`, `mrfoundry.analysis`) and logs the grid shape, the largest distance
+and the time; and it writes a small STEP solid with `mrfoundry.cad` to a temporary directory
+and reads it back, directly and through the app's model import path
+(`mrfoundry.workflow.import_casting_model`; this checks that OCP works in the bundle). It
+writes a timestamped log and exits with 0 on success or 1 on failure. The CI job also
+requires the analysis and the STEP round trip lines in the log of every bundled run. A
+watchdog ends a run that hangs (for example in a graphics driver) after 120 s. The GUI
+executable has no console, so the log goes to the file.
+
+The 3D view is a `QOpenGLWidget` in which VTK renders; it needs desktop OpenGL 3.2 with the
+core profile, and the app checks for it with a Qt context of that format before creating the
+view (`mrfoundry.app.opengl`). Without it (a PC or CI runner without a GPU driver offers only the
+Windows built-in OpenGL 1.1) the app starts without the 3D view and says why in its place; the
+smoke test then logs `3D view SKIPPED` with the reason and still passes. The same happens on
+request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
+graphics driver).
+
+CI runs the smoke test on the bundle four ways: with the runner's own OpenGL (no GPU
+driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has it), with
+Mesa's llvmpipe software OpenGL (`opengl32.dll` from
+[mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
+step only; it is not shipped), and after a silent install of the setup `.exe`.
+
+## Measurements
+
+Sizes and start-up times from CI: [docs/measurements/sprint0-installer.md](../docs/measurements/sprint0-installer.md).

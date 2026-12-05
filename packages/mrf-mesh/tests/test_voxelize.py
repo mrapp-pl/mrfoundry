@@ -1,0 +1,199 @@
+"""Tests of the voxel fill (voxel-center sampling) on generated grid layouts."""
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import (
+    Alignment,
+    ReferencePlane,
+    generate_voxel_grid,
+    layout_voxel_grid,
+    voxelize,
+)
+from mrfoundry.mesh.alignment import AXES
+from mrfoundry.mesh.voxel_grid import VoxelGrid
+
+PLACEMENTS_PER_AXIS = 3
+"""Grid offsets per axis averaged in the convergence tests (3 x 3 x 3 placements)."""
+
+NONE = Alignment.none()
+
+
+def _grid(
+    mesh: SurfaceMesh,
+    spacing_m: float | tuple[float, float, float],
+    alignment: Alignment = NONE,
+) -> VoxelGrid:
+    layout = layout_voxel_grid(mesh.bounds_m, spacing_m, alignment)
+    return voxelize(mesh, layout)
+
+
+def _anchored(mesh: SurfaceMesh, spacing_m: float, anchor_m: np.ndarray) -> VoxelGrid:
+    """Grid with voxel faces through ``anchor_m`` on every axis."""
+    planes = tuple(
+        ReferencePlane(f"anchor_{axis}", axis, float(anchor_m[i])) for i, axis in enumerate(AXES)
+    )
+    return _grid(mesh, spacing_m, Alignment.reference_planes(*planes))
+
+
+def test_aligned_cube_is_voxelized_exactly() -> None:
+    solid = t0.cube(0.1)
+    grid = _grid(solid.mesh, 0.01)
+    assert grid.shape == (12, 12, 12)  # 10 voxels plus one padding layer per side
+    assert grid.volume_m3 == pytest.approx(solid.volume_m3, rel=1e-9)
+    np.testing.assert_allclose(grid.origin_m, [-0.06, -0.06, -0.06])
+    np.testing.assert_allclose(grid.spacing_m, [0.01, 0.01, 0.01])
+    np.testing.assert_allclose(grid.centers_m(0)[[0, -1]], [-0.055, 0.055])
+
+
+def test_padding_layers_are_empty() -> None:
+    mesh = t0.sphere(0.05).mesh
+    layout = layout_voxel_grid(mesh.bounds_m, 0.007, NONE, padding_voxels=2)
+    mask = voxelize(mesh, layout).mask
+    for axis in range(3):
+        assert not np.take(mask, [0, 1, -2, -1], axis=axis).any()
+    assert mask.any()
+
+
+def test_anisotropic_voxels() -> None:
+    solid = t0.plate(0.02, 0.2, 0.1)
+    grid = _grid(solid.mesh, (0.01, 0.005, 0.002))
+    assert grid.shape == (22, 22, 12)
+    assert grid.volume_m3 == pytest.approx(solid.volume_m3, rel=1e-9)
+
+
+def test_cube_shifted_off_the_grid_keeps_its_voxel_count() -> None:
+    anchor = np.array([0.0013, -0.0021, 0.0004])
+    grid = _anchored(t0.cube(0.1).mesh, 0.01, anchor)
+    steps = (np.array(grid.origin_m) - anchor) / np.array(grid.spacing_m)
+    np.testing.assert_allclose(steps, np.round(steps), atol=1e-9)
+    # A cube of 10 voxels shifted off the grid still gets 10 voxel centers per axis.
+    assert grid.volume_m3 == pytest.approx(1e-3, rel=1e-9)
+
+
+def test_voxelize_rejects_open_mesh() -> None:
+    box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
+    open_mesh = SurfaceMesh.from_arrays(box.vertices, box.faces[:-1])
+    layout = layout_voxel_grid(open_mesh.bounds_m, 0.1, NONE)
+    with pytest.raises(ValueError, match="watertight"):
+        voxelize(open_mesh, layout)
+    with pytest.raises(ValueError, match="watertight"):
+        generate_voxel_grid(open_mesh, 0.1)
+
+
+# Rounding-noise perturbation of a face, in meters (issue #24): far below anything a voxel
+# grid resolves, so it must not change the mask.
+FACE_NOISE_M = 1e-13
+MM = 1e-3
+
+
+def _stepped_block(step_top_shift_m: float = 0.0) -> SurfaceMesh:
+    """Integer-mm part of issue #24: block, step to z = 61 mm, pad to z = 70 mm.
+
+    With 2 mm voxels and the default (bounding-box) alignment the voxel centers lie on odd
+    millimeters, so the top face of the step (z = 61 mm) lies on a voxel-center plane.
+    """
+    boxes_mm = np.array(
+        [
+            ((0, 0, 0), (100, 80, 50)),
+            ((20, 20, 50), (80, 60, 61)),
+            ((40, 30, 61), (60, 50, 70)),
+        ],
+        dtype=np.float64,
+    )
+    boxes_m: list[t0.Box] = [
+        ((lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2])) for lo, hi in (boxes_mm * MM).tolist()
+    ]
+    mesh = t0.boxes_union_mesh(boxes_m)
+    vertices = mesh.vertices.copy()
+    vertices[np.isclose(vertices[:, 2], 61 * MM), 2] += step_top_shift_m
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+def test_face_on_a_voxel_center_plane_gives_a_whole_layer() -> None:
+    grid = generate_voxel_grid(_stepped_block(), 2 * MM).grid
+    z = grid.centers_m(2)
+    (layer,) = np.flatnonzero(np.isclose(z, 61 * MM, rtol=0.0, atol=1e-9))
+    x, y = grid.centers_m(0), grid.centers_m(1)
+    over_step = ((x > 20 * MM) & (x < 80 * MM))[:, None] & ((y > 20 * MM) & (y < 60 * MM))
+    over_pad = ((x > 40 * MM) & (x < 60 * MM))[:, None] & ((y > 30 * MM) & (y < 50 * MM))
+    cells = grid.mask[:, :, layer]
+    # Half-open rule: a center on the top face of the step is outside, a center on the
+    # bottom face of the pad (the same plane, inside the pad) is inside.
+    assert over_step.sum() == 600
+    assert not cells[over_step & ~over_pad].any()
+    assert cells[over_pad].all()
+    # Centers at z = 1..49 mm (block), 51..59 mm (step) and 61..69 mm (pad), 2 mm apart:
+    # 25 x 50 x 40 + 5 x 30 x 20 + 5 x 10 x 10.
+    assert int(grid.mask.sum()) == 50_000 + 3_000 + 500
+
+
+def test_rounding_noise_on_a_face_does_not_change_the_mask() -> None:
+    grids = [
+        generate_voxel_grid(_stepped_block(shift), 2 * MM).grid
+        for shift in (0.0, FACE_NOISE_M, -FACE_NOISE_M)
+    ]
+    assert len({int(g.mask.sum()) for g in grids}) == 1
+    assert len({g.mask_sha256 for g in grids}) == 1
+
+
+def test_box_with_faces_on_voxel_center_planes_keeps_its_voxel_count() -> None:
+    # Voxel faces at 0.005 m + k * 0.01 m put every cube face on a voxel-center plane.
+    grid = _anchored(t0.cube(0.1).mesh, 0.01, np.full(3, 0.005))
+    for axis in range(3):
+        centers = grid.centers_m(axis)
+        lower = int(np.flatnonzero(np.isclose(centers, -0.05, rtol=0.0, atol=1e-9))[0])
+        upper = int(np.flatnonzero(np.isclose(centers, 0.05, rtol=0.0, atol=1e-9))[0])
+        # The same half-open rule on every axis: the lower face is in, the upper one out.
+        assert np.take(grid.mask, lower, axis=axis).sum() == 100
+        assert not np.take(grid.mask, upper, axis=axis).any()
+    assert int(grid.mask.sum()) == 1000
+
+
+def _rms_volume_error(solid: t0.T0Solid, voxel_m: float) -> float:
+    """RMS relative volume error over a regular lattice of grid offsets within one voxel."""
+    offsets = (np.arange(PLACEMENTS_PER_AXIS) + 0.5) / PLACEMENTS_PER_AXIS * voxel_m
+    anchors = np.stack(np.meshgrid(offsets, offsets, offsets), axis=-1).reshape(-1, 3)
+    errors = [
+        (_anchored(solid.mesh, voxel_m, anchor).volume_m3 - solid.volume_m3) / solid.volume_m3
+        for anchor in anchors
+    ]
+    return float(np.sqrt(np.mean(np.square(errors))))
+
+
+CONVERGENCE_CASES = [
+    (t0.cube(0.1), 0.1 / 7.3),
+    (t0.plate(0.02, 0.2, 0.15), 0.02 / 4.3),
+    (t0.cylinder(0.05, 0.2), 0.1 / 9.3),
+    (t0.sphere(0.05, subdivisions=5), 0.1 / 9.3),
+    (t0.l_junction(0.02, 0.1, 0.08), 0.02 / 4.3),
+    (t0.t_junction(0.02, 0.12, 0.08, 0.1), 0.02 / 4.3),
+    (t0.x_junction(0.02, 0.12, 0.1), 0.02 / 4.3),
+]
+
+
+@pytest.mark.parametrize(
+    ("solid", "voxel_m"), CONVERGENCE_CASES, ids=[c[0].name for c in CONVERGENCE_CASES]
+)
+def test_volume_error_decreases_when_halving_the_voxel(solid: t0.T0Solid, voxel_m: float) -> None:
+    """Voxel volume converges to the analytic volume (h vs h/2).
+
+    A single grid placement can be lucky or unlucky, so the error is the RMS over
+    evenly spread placements of the grid relative to the solid.
+    """
+    coarse = _rms_volume_error(solid, voxel_m)
+    fine = _rms_volume_error(solid, voxel_m / 2)
+    assert fine < coarse
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("solid", "voxel_m"),
+    [c for c in CONVERGENCE_CASES if c[0].name != "sphere"],
+    ids=[c[0].name for c in CONVERGENCE_CASES if c[0].name != "sphere"],
+)
+def test_volume_error_keeps_decreasing_at_h_over_4(solid: t0.T0Solid, voxel_m: float) -> None:
+    errors = [_rms_volume_error(solid, voxel_m / f) for f in (1, 2, 4)]
+    assert errors[2] < errors[1] < errors[0]

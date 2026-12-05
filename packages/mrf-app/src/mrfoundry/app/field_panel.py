@@ -1,0 +1,377 @@
+"""Side panel of the distance-field preview: slice controls, grid parameters and warnings.
+
+Lengths are shown in millimeters; the values come in meters from the workflow's result
+object (see :class:`~mrfoundry.app.field_analysis.ShownAnalysis`) and are converted here,
+for display only (rule 1).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDockWidget,
+    QFormLayout,
+    QLabel,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.analysis.modulus import (
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
+from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
+from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.wall_text import (
+    format_length_mm,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning
+
+__all__ = [
+    "DEFAULT_SLICE_AXIS",
+    "FieldPanel",
+    "format_mm",
+    "format_spacing_mm",
+    "format_spacing_range_mm",
+]
+
+DEFAULT_SLICE_AXIS = 1
+"""Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
+
+_PANEL_MIN_WIDTH_PX = 260
+# Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
+_SPACING_QUANTITY = "spacing_m"
+_INSIDE_CELLS_QUANTITY = "inside_cells"
+# Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
+_IMPORT_QUANTITY = "import"
+_TIMES = " \u00d7 "
+_EN_DASH = "\u2013"
+
+
+def format_mm(length_m: float) -> str:
+    """Format a length given in meters as a number of millimeters (without the unit)."""
+    return format_length_mm(length_m)
+
+
+def format_spacing_mm(spacing_m: Sequence[float]) -> str:
+    """Format the voxel spacing along x, y and z in millimeters (without the unit).
+
+    One number when the three edges show the same, otherwise all three, joined by
+    multiplication signs.
+    """
+    texts = [format_mm(edge_m) for edge_m in spacing_m]
+    if len(set(texts)) == 1:
+        return texts[0]
+    return _TIMES.join(texts)
+
+
+def format_spacing_range_mm(spacing_m: Sequence[float]) -> str:
+    """Format the voxel spacing as its range in millimeters (without the unit).
+
+    One number when the three edges show the same, otherwise the smallest and the largest
+    joined by an en dash, for a narrow table column; :func:`format_spacing_mm` gives all
+    three.
+    """
+    smallest, largest = format_mm(min(spacing_m)), format_mm(max(spacing_m))
+    if smallest == largest:
+        return smallest
+    return f"{smallest}{_EN_DASH}{largest}"
+
+
+class FieldPanel(QDockWidget):
+    """Dock widget with the slice axis, the slice slider and the grid information.
+
+    Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    slice_changed = Signal(int, int)
+    """The user chose another slice: (axis 0..2, voxel layer index)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("fieldPanel")
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self._result: ShownAnalysis | None = None
+        self.import_warning_text: Callable[[str], str | None] | None = None
+        """Translates the code of an import warning (set by the window), or ``None``."""
+
+        body = QWidget(self)
+        body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
+        layout = QVBoxLayout(body)
+        form = QFormLayout()
+        self.axis_label = QLabel(body)
+        self.axis_combo = QComboBox(body)
+        self.axis_combo.addItems(list(AXIS_NAMES))
+        self.axis_combo.setCurrentIndex(DEFAULT_SLICE_AXIS)
+        self.axis_label.setBuddy(self.axis_combo)
+        form.addRow(self.axis_label, self.axis_combo)
+        layout.addLayout(form)
+
+        self.slider = QSlider(Qt.Orientation.Horizontal, body)
+        self.slider.setRange(0, 0)
+        self.slider.setTracking(True)
+        layout.addWidget(self.slider)
+        self.position_label = QLabel(body)
+        layout.addWidget(self.position_label)
+
+        self.info_label = QLabel(body)
+        self.info_label.setWordWrap(True)
+        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.info_label)
+
+        self.warnings_label = QLabel(body)
+        self.warnings_label.setWordWrap(True)
+        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.warnings_label)
+        layout.addStretch(1)
+        self.scroll_area = set_scrollable_body(self, body)
+
+        self.axis_combo.currentIndexChanged.connect(self._on_axis_changed)
+        self.slider.valueChanged.connect(self._on_slider_changed)
+        self.retranslate_ui()
+
+    # -- state -------------------------------------------------------------------------
+
+    @property
+    def axis(self) -> int:
+        """The slice axis (0 = x, 1 = y, 2 = z)."""
+        return self.axis_combo.currentIndex()
+
+    @property
+    def index(self) -> int:
+        """The voxel layer shown along :attr:`axis`."""
+        return self.slider.value()
+
+    @property
+    def result(self) -> ShownAnalysis | None:
+        """The shown analysis, or ``None``."""
+        return self._result
+
+    def set_result(self, result: ShownAnalysis | None) -> None:
+        """Show the controls for ``result`` (or clear them), starting at the middle layer."""
+        self._result = result
+        self._reset_slider()
+        self.retranslate_ui()
+
+    def set_slice_controls_visible(self, visible: bool) -> None:
+        """Show or hide the slice axis and position controls (hidden without a 3D view)."""
+        for widget in (self.axis_label, self.axis_combo, self.slider, self.position_label):
+            widget.setVisible(visible)
+
+    def _reset_slider(self) -> None:
+        count = self._result.field.grid.shape[self.axis] if self._result is not None else 1
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, count - 1)
+        self.slider.setValue(count // 2)
+        self.slider.blockSignals(False)
+
+    def _on_axis_changed(self, _index: int) -> None:
+        self._reset_slider()
+        self._update_position()
+        self.slice_changed.emit(self.axis, self.index)
+
+    def _on_slider_changed(self, _value: int) -> None:
+        self._update_position()
+        self.slice_changed.emit(self.axis, self.index)
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Distance field"))
+        self.axis_label.setText(self.tr("Slice &axis:"))
+        self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
+        self._update_position()
+        self.info_label.setText(self.info_text())
+        self.warnings_label.setText(self.warnings_text())
+        fit_width_to_body(self.scroll_area)
+
+    def _update_position(self) -> None:
+        self.position_label.setText(self.position_text())
+
+    def position_text(self) -> str:
+        """Return the text that describes the current slice."""
+        if self._result is None:
+            return ""
+        field = self._result.field
+        return self.tr("Layer {index} of {count}, {axis} = {position} mm").format(
+            index=self.index + 1,
+            count=field.grid.shape[self.axis],
+            axis=AXIS_NAMES[self.axis],
+            position=format_mm(slice_position_m(field, self.axis, self.index)),
+        )
+
+    def info_text(self) -> str:
+        """Return the grid parameters and the field summary, one item per line."""
+        if self._result is None:
+            return self.tr("No distance field yet. Use Analyze to compute it.")
+        analysis = self._result
+        spacing_m, shape = analysis.spacing_m, analysis.shape
+        lines = [
+            self.tr("Voxel spacing: {x} × {y} × {z} mm").format(  # noqa: RUF001
+                x=format_mm(spacing_m[0]),
+                y=format_mm(spacing_m[1]),
+                z=format_mm(spacing_m[2]),
+            ),
+            self.tr("Voxel grid: {nx} × {ny} × {nz} cells").format(  # noqa: RUF001
+                nx=shape[0], ny=shape[1], nz=shape[2]
+            ),
+            self.tr("Voxels inside the solid: {count}").format(count=analysis.inside_count),
+        ]
+        undetermined = wall_not_determined(
+            analysis.thinnest_wall_m, analysis.thinnest_wall_source, analysis.warnings
+        )
+        if undetermined:
+            lines.append(
+                self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
+            )
+        elif analysis.thinnest_wall_m is not None:
+            lines.append(self.wall_text(analysis))
+        if analysis.voxels_across_thinnest_wall is not None and not undetermined:
+            lines.append(
+                self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
+                    count=f"{analysis.voxels_across_thinnest_wall:.1f}",
+                    minimum=f"{analysis.min_voxels_across_wall:g}",
+                )
+            )
+        lines.append(
+            self.tr("Maximum distance: {distance} mm").format(
+                distance=format_mm(analysis.max_distance_m)
+            )
+        )
+        lines.append(self.modulus_text(analysis))
+        lines.append(self.comparison_text(analysis))
+        lines.append(self.tr("Computed in {seconds} s").format(seconds=f"{analysis.elapsed_s:.2f}"))
+        if analysis.record is None:
+            lines.append(self.tr("Not saved: no project is open."))
+        else:
+            lines.append(self.tr("Stored in the project."))
+        return "\n".join(lines)
+
+    def modulus_text(self, analysis: ShownAnalysis) -> str:
+        """Return the solidification-modulus line: M = V/A of the whole casting."""
+        if analysis.modulus is None:
+            return self.tr("Solidification modulus: not computed (stored before it was added)")
+        texts = modulus_texts(analysis.modulus)
+        if texts.modulus_mm is None:
+            return self.tr(
+                "Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)"
+            ).format(volume=texts.volume_cm3, area=texts.area_cm2)
+        return self.tr(
+            "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
+        ).format(modulus=texts.modulus_mm, volume=texts.volume_cm3, area=texts.area_cm2)
+
+    def comparison_text(self, analysis: ShownAnalysis) -> str:
+        """Return the shape-factor comparison r/k (ADR 0005, option 2), not the modulus."""
+        values = {shape: value for shape, _k, value in comparison_mm(analysis.max_distance_m)}
+        return self.tr(
+            "For comparison only, r/k with r = maximum distance: plate {plate} mm, "
+            "cylinder {cylinder} mm, sphere {sphere} mm"
+        ).format(plate=values["plate"], cylinder=values["cylinder"], sphere=values["sphere"])
+
+    def wall_text(self, analysis: ShownAnalysis) -> str:
+        """Return the thinnest-wall line: given, or estimated with its uncertainty."""
+        assert analysis.thinnest_wall_m is not None
+        if analysis.thinnest_wall_source == "given":
+            return self.tr("Thinnest wall (given): {thickness} mm").format(
+                thickness=format_mm(analysis.thinnest_wall_m)
+            )
+        uncertainty = analysis.thinnest_wall_uncertainty_m
+        if uncertainty is None or uncertainty <= 0.0:
+            # Stored before the uncertainty was recorded: the value alone, as then.
+            return self.tr("Thinnest wall (estimate): {thickness} mm").format(
+                thickness=format_mm(analysis.thinnest_wall_m)
+            )
+        value, plus_minus = format_with_uncertainty_mm(analysis.thinnest_wall_m, uncertainty)
+        return self.tr("Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm").format(
+            thickness=value, uncertainty=plus_minus
+        )
+
+    def warnings_text(self) -> str:
+        """Return the analysis warnings, or a note that there are none."""
+        if self._result is None:
+            return ""
+        warnings = self._result.warnings
+        if not warnings:
+            return self.tr("No warnings.")
+        lines = [self.tr("Warnings:")]
+        lines += [f"• {self.warning_message(warning)}" for warning in warnings]
+        return "\n".join(lines)
+
+    def warning_message(self, warning: AnalysisWarning) -> str:
+        """Return a translated message for a known warning, or its English message."""
+        if warning.quantity == _IMPORT_QUANTITY and self.import_warning_text is not None:
+            return self.import_warning_text(warning.code) or warning.message
+        if warning.quantity == VOXELS_ACROSS_WALL_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "Only {count} voxels across the thinnest wall (at least {minimum} are "
+                "needed); the distance field may be inaccurate."
+            ).format(
+                count=f"{warning.value:.2f}",
+                minimum=f"{minimum:g}" if minimum is not None else "?",
+            )
+        if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
+            return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
+                spacing=format_mm(warning.value)
+            )
+        if warning.quantity == _INSIDE_CELLS_QUANTITY:
+            return self.tr("No voxel center lies inside the solid; the spacing is too coarse.")
+        if warning.quantity == WALL_ESTIMATE_QUANTITY:
+            return self.tr(
+                "The thinnest-wall estimate is unreliable: it did not settle when the voxel "
+                "grid was refined. Give the thinnest wall thickness or the voxel spacing "
+                "explicitly."
+            )
+        if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
+                "from the volume of the model by {deviation} %, so walls thinner than a voxel "
+                "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+        if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
+                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=f"{100.0 * warning.value:.1f}")
+        if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A section of about {thickness} mm next to a thicker one is not counted as a "
+                "wall, so the thinnest-wall estimate may be too large. If that section "
+                "matters, give the thinnest wall thickness explicitly."
+            ).format(thickness=format_mm(warning.value))
+        if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus is unreliable: the voxel volume differs from the "
+                "volume of the model by {deviation} %. Give a finer voxel spacing."
+            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+        if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus may be too large: {share} % of the casting surface "
+                "has no voxel of the casting nearby, so its cooling area is not counted. Give "
+                "a finer voxel spacing."
+            ).format(share=f"{100.0 * warning.value:.1f}")
+        if warning.quantity == MODULUS_SURFACE_QUANTITY:
+            return self.tr(
+                "The solidification modulus is undefined: the region touches no casting surface."
+            )
+        return warning.message

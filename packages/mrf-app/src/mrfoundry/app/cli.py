@@ -1,0 +1,360 @@
+"""Command-line interface ``mrf``.
+
+Commands::
+
+    mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
+    mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+    mrf info <project.mrcast>
+
+The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
+``mrfoundry.workflow.import_casting_model`` with the reader registry built by
+:mod:`mrfoundry.app.model_readers` (STL, and STEP from ``mrf-cad``; ADR 0008). This module
+does not import Qt, so it runs without a display.
+
+``mrf analyze`` runs :func:`mrfoundry.workflow.run_distance_analysis`, which stores the
+analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
+desktop app calls the same function when a project is open. The thinnest wall it prints is
+the one value decided by the grid generator (``--thinnest-wall-mm`` as given, or the
+estimate refined until it settles, with its stated uncertainty, or "not determined" when
+the grid does not resolve the whole solid); the desktop app shows the same value from the
+same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
+exit code.
+
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+
+The model size and volume are printed in SI units (meters), the units the project stores.
+Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
+unit a foundry engineer reads them in; the project stores them in meters. The
+solidification modulus of the whole casting (ADR 0005) is printed in millimeters with its
+volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared with the
+desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final, TextIO
+
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
+from mrfoundry.app.wall_text import (
+    PLUS_MINUS,
+    UNRESOLVED_SOLID_QUANTITIES,
+    format_length_mm,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
+from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
+from mrfoundry.workflow import (
+    ImportResult,
+    create_project_from_import,
+    import_casting_model,
+    import_casting_model_from_project,
+    run_distance_analysis,
+)
+
+__all__ = ["DEFAULT_MESH_UNIT", "build_registry", "main"]
+
+DEFAULT_MESH_UNIT: Final = "mm"
+"""Length unit assumed for files without units (STL) when ``--unit`` is not given."""
+
+_ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
+    {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
+)
+"""Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
+
+EXIT_OK: Final = 0
+EXIT_ERROR: Final = 1
+EXIT_USAGE: Final = 2
+
+
+def build_registry() -> ReaderRegistry:
+    """Return the reader registry of the CLI: STL, and STEP from mrf-cad."""
+    return build_reader_registry()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the CLI and return its exit code."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "import":
+            return _import(args, sys.stdout, sys.stderr)
+        if args.command == "analyze":
+            return _analyze(args, sys.stdout, sys.stderr)
+        return _info(args, sys.stdout, sys.stderr)
+    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mrf", description="mrFOUNDRY Cast Design")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    importer = commands.add_parser(
+        "import",
+        help="import a casting model (STL or STEP) into a new .mrcast project",
+        description=(
+            "Import a casting model into a new .mrcast project. STEP files declare their "
+            f"length unit; STL files do not, so --unit is assumed '{DEFAULT_MESH_UNIT}' "
+            "when not given."
+        ),
+    )
+    importer.add_argument("model", help="the STL or STEP file")
+    importer.add_argument(
+        "--unit",
+        choices=LENGTH_UNITS,
+        help=f"length unit of an STL file (default: {DEFAULT_MESH_UNIT})",
+    )
+    importer.add_argument(
+        "-o", "--output", required=True, help="the .mrcast project file to create"
+    )
+    importer.add_argument("--name", help="project name (default: the model file name)")
+    importer.add_argument(
+        "--force", action="store_true", help="overwrite the project file if it exists"
+    )
+
+    analyze = commands.add_parser(
+        "analyze",
+        help="run the distance-field analysis and store it in the project",
+        description=(
+            "Generate the voxel grid of the project's casting model, compute the distance "
+            "field and the thinnest-wall check, and store the analysis provenance (and the "
+            "distance field) in the project."
+        ),
+    )
+    analyze.add_argument("project", help="the .mrcast project file (updated in place)")
+    analyze.add_argument(
+        "--spacing-mm",
+        type=_positive_length,
+        metavar="X",
+        help="voxel edge length in mm (default: chosen from the thinnest wall)",
+    )
+    analyze.add_argument(
+        "--thinnest-wall-mm",
+        type=_positive_length,
+        metavar="T",
+        help=(
+            "thickness of the thinnest relevant wall in mm, used as given instead of the "
+            "estimate (for the spacing, unless --spacing-mm is given, and for the check)"
+        ),
+    )
+    analyze.add_argument(
+        "--no-field",
+        action="store_true",
+        help="store only the provenance, not the distance field",
+    )
+
+    info = commands.add_parser("info", help="show the content of a .mrcast project")
+    info.add_argument("project", help="the .mrcast project file")
+    return parser
+
+
+def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    model, output = Path(args.model), Path(args.output)
+    if not model.is_file():
+        raise FileNotFoundError(f"casting model file not found: {model}")
+    if output.exists() and not args.force:
+        raise FileExistsError(f"project file already exists: {output} (use --force)")
+    registry = build_registry()
+    unit: str | None = args.unit
+    if unit is None and not registry.reader_for(model).declares_units:
+        unit = DEFAULT_MESH_UNIT
+        print(
+            f"note: {model.name} carries no length unit; assuming '{unit}' (use --unit)",
+            file=err,
+        )
+    result = import_casting_model(model, unit, registry=registry)
+    _print_warnings(result, err)
+    project = create_project_from_import(result, output, name=args.name, overwrite=args.force)
+    print(f"created {output}", file=out)
+    print(f"project: {project.name}", file=out)
+    _print_model(result, out)
+    return EXIT_OK
+
+
+def _positive_length(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not (math.isfinite(value) and value > 0.0):
+        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    return value
+
+
+def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    project = Path(args.project)
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    spacing_mm: float | None = args.spacing_mm
+    wall_mm: float | None = args.thinnest_wall_mm
+    run = run_distance_analysis(
+        project,
+        None if spacing_mm is None else mm_to_m(spacing_mm),
+        store_field=not args.no_field,
+        registry=build_registry(),
+        thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
+        parallel=os.cpu_count() or 1,
+    )
+    record = run.record
+    print(f"analyzed {project}", file=out)
+    _print_analysis(record, out, "")
+    timings = ", ".join(f"{stage} {seconds:.3f} s" for stage, seconds in record.timings_s.items())
+    print(f"timings: {timings}", file=out)
+    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    for warning in record.warnings:
+        print(f"warning: {warning.message}", file=err)
+    quantities = {w.quantity for w in record.warnings}
+    if quantities & UNRESOLVED_SOLID_QUANTITIES:
+        print(
+            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
+            file=err,
+        )
+    elif record.thinnest_wall_source == "estimated" and quantities & _ESTIMATE_WARNING_QUANTITIES:
+        print(
+            "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+            "--spacing-mm",
+            file=err,
+        )
+    return EXIT_OK
+
+
+def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    print(f"{indent}created: {record.created_at.isoformat()}", file=out)
+    print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
+    spacing = " x ".join(f"{m_to_mm(h):.6g}" for h in record.spacing_m)
+    print(f"{indent}spacing: {spacing} mm", file=out)
+    if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
+        print(
+            f"{indent}thinnest wall: not determined (part of the solid is not resolved)",
+            file=out,
+        )
+    elif record.thinnest_wall_m is None:
+        print(f"{indent}thinnest wall: not found", file=out)
+    else:
+        voxels = record.voxels_across_thinnest_wall
+        across = "" if voxels is None else f", {voxels:.3g} voxels across"
+        print(
+            f"{indent}thinnest wall: {_wall_text(record)} "
+            f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
+            f"at least {record.min_voxels_across_wall:g} needed)",
+            file=out,
+        )
+    print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
+    print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    comparison = ", ".join(
+        f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
+    )
+    print(
+        f"{indent}shape-factor comparison, r = max distance (not the modulus): {comparison}",
+        file=out,
+    )
+    print(f"{indent}warnings: {len(record.warnings)}", file=out)
+    print(f"{indent}results file: {record.results_file or 'none'}", file=out)
+
+
+def _modulus_text(record: AnalysisRecord) -> str:
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    if record.modulus is None:
+        return "not computed (analysis stored before the modulus was added)"
+    texts = modulus_texts(record.modulus)
+    parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
+    if texts.modulus_mm is None:
+        return f"undefined {parts}"
+    return f"{texts.modulus_mm} mm {parts}"
+
+
+def _wall_text(record: AnalysisRecord) -> str:
+    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` for a given or older record."""
+    assert record.thinnest_wall_m is not None
+    uncertainty = record.thinnest_wall_uncertainty_m
+    if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:
+        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+        return f"{value} mm {PLUS_MINUS} {plus_minus} mm"
+    return f"{format_length_mm(record.thinnest_wall_m)} mm"
+
+
+def _settled_text(record: AnalysisRecord) -> str:
+    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate."""
+    generation = record.grid.get("generation")
+    if not isinstance(generation, dict):
+        return ""
+    stable, passes = generation.get("estimate_stable"), generation.get("estimate_passes")
+    count = len(passes) if isinstance(passes, list) else 0
+    if stable is True:
+        return f", settled after {count} grid passes"
+    if stable is False:
+        return f", NOT settled after {count} grid passes"
+    return ""
+
+
+def _grid_shape(record: AnalysisRecord) -> str:
+    shape = record.grid.get("shape")
+    if isinstance(shape, list) and all(isinstance(n, int) for n in shape):
+        return " x ".join(str(n) for n in shape)
+    return "unknown"
+
+
+def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    loaded = load_project(args.project)
+    project = loaded.project
+    print(f"project: {project.name}", file=out)
+    print(f"schema version: {project.schema_version}", file=out)
+    print(f"units: {project.units}", file=out)
+    print(f"created: {project.created_at.isoformat()}", file=out)
+    print(f"modified: {project.modified_at.isoformat()}", file=out)
+    reference = project.casting_model
+    if reference is None:
+        print("casting model: none", file=out)
+    else:
+        print(f"casting model: {reference.path}", file=out)
+        print(f"original unit: {reference.original_units}", file=out)
+        print(f"scale to m: {reference.scale_to_m:.12g}", file=out)
+        result = import_casting_model_from_project(loaded, build_registry())
+        _print_warnings(result, err)
+        _print_model(result, out)
+    for step in loaded.provenance.steps:
+        print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
+    print(f"analyses: {len(project.analyses)}", file=out)
+    for number, record in enumerate(project.analyses, start=1):
+        print(f"analysis {number}:", file=out)
+        _print_analysis(record, out, "  ")
+    return EXIT_OK
+
+
+def _print_model(result: ImportResult, out: TextIO) -> None:
+    mesh = result.mesh
+    extent_m = mesh.extent_m
+    print(f"reader: {result.reader}", file=out)
+    print(f"source unit: {result.source_unit}", file=out)
+    print(
+        f"size: {extent_m[0]:.6g} x {extent_m[1]:.6g} x {extent_m[2]:.6g} m",
+        file=out,
+    )
+    print(f"triangles: {len(mesh.faces)}", file=out)
+    watertight = mesh.is_watertight
+    print(f"watertight: {'yes' if watertight else 'no'}", file=out)
+    if watertight:
+        print(f"volume: {mesh.volume_m3:.6g} m3", file=out)
+
+
+def _print_warnings(result: ImportResult, err: TextIO) -> None:
+    for warning in result.warnings:
+        print(f"warning: {warning.message}", file=err)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

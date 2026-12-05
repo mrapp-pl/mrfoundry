@@ -1,0 +1,165 @@
+"""Tests for mrfoundry.core.units: boundary conversions and SI unit strings."""
+
+import math
+from collections.abc import Callable
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from mrfoundry.core import units
+
+finite = st.floats(min_value=-1e12, max_value=1e12, allow_nan=False, allow_infinity=False)
+non_negative = st.floats(min_value=0.0, max_value=1e6, allow_nan=False, allow_infinity=False)
+
+ROUND_TRIPS: list[tuple[Callable[[float], float], Callable[[float], float]]] = [
+    (units.mm_to_m, units.m_to_mm),
+    (units.cm_to_m, units.m_to_cm),
+    (units.mm2_to_m2, units.m2_to_mm2),
+    (units.cm2_to_m2, units.m2_to_cm2),
+    (units.mm3_to_m3, units.m3_to_mm3),
+    (units.cm3_to_m3, units.m3_to_cm3),
+    (units.g_per_cm3_to_kg_per_m3, units.kg_per_m3_to_g_per_cm3),
+    (units.min_to_s, units.s_to_min),
+    (units.h_to_s, units.s_to_h),
+    (units.temperature_difference_degc_to_k, units.temperature_difference_k_to_degc),
+]
+
+
+@pytest.mark.parametrize(("to_si", "from_si"), ROUND_TRIPS)
+@given(value=finite)
+def test_round_trip(
+    to_si: Callable[[float], float], from_si: Callable[[float], float], value: float
+) -> None:
+    assert math.isclose(from_si(to_si(value)), value, rel_tol=1e-12, abs_tol=1e-300)
+    assert math.isclose(to_si(from_si(value)), value, rel_tol=1e-12, abs_tol=1e-300)
+
+
+@given(temperature_k=non_negative)
+def test_temperature_round_trip(temperature_k: float) -> None:
+    assert math.isclose(
+        units.degc_to_k(units.k_to_degc(temperature_k)), temperature_k, abs_tol=1e-9
+    )
+
+
+@pytest.mark.parametrize(
+    ("function", "value", "expected"),
+    [
+        (units.mm_to_m, 1000.0, 1.0),
+        (units.m_to_mm, 0.025, 25.0),
+        (units.cm_to_m, 250.0, 2.5),
+        (units.m_to_cm, 0.5, 50.0),
+        (units.mm2_to_m2, 1e6, 1.0),
+        (units.m2_to_mm2, 1.0, 1e6),
+        (units.cm2_to_m2, 1e4, 1.0),
+        (units.m2_to_cm2, 1.0, 1e4),
+        (units.mm3_to_m3, 1e9, 1.0),
+        (units.m3_to_mm3, 1e-9, 1.0),
+        (units.cm3_to_m3, 1e6, 1.0),
+        (units.m3_to_cm3, 1e-3, 1000.0),
+        (units.g_per_cm3_to_kg_per_m3, 1.0, 1000.0),
+        (units.kg_per_m3_to_g_per_cm3, 2500.0, 2.5),
+        (units.degc_to_k, 0.0, 273.15),
+        (units.degc_to_k, -273.15, 0.0),
+        (units.k_to_degc, 373.15, 100.0),
+        (units.temperature_difference_degc_to_k, 50.0, 50.0),
+        (units.min_to_s, 2.0, 120.0),
+        (units.s_to_min, 90.0, 1.5),
+        (units.h_to_s, 1.0, 3600.0),
+        (units.s_to_h, 7200.0, 2.0),
+    ],
+)
+def test_known_values(function: Callable[[float], float], value: float, expected: float) -> None:
+    assert math.isclose(function(value), expected, rel_tol=1e-12, abs_tol=1e-12)
+
+
+def test_below_absolute_zero_is_rejected() -> None:
+    with pytest.raises(ValueError, match="absolute zero"):
+        units.degc_to_k(-300.0)
+    with pytest.raises(ValueError, match="absolute zero"):
+        units.k_to_degc(-1.0)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "1",
+        "m",
+        "kg",
+        "K",
+        "s",
+        "m2",
+        "m^2",
+        "m^-1",
+        "m-1",
+        "kg/m3",
+        "m/s2",
+        "W/(m*K)",
+        "J/(kg*K)",
+        "N·m",
+        "kg*m2",
+        "1/K",
+        "1/s",
+        "Pa",
+        "ohm",
+    ],
+)
+def test_si_units_accepted(unit: str) -> None:
+    assert units.is_si_unit(unit)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "",
+        "mm",
+        "cm",
+        "g",
+        "g/cm3",
+        "degC",
+        "°C",
+        "min",
+        "h",
+        "kg/m^3 ",
+        "kg / m3",
+        "W/m/K",
+        "W/(m)",
+        "W/(m*K",
+        "m0",
+        "m^",
+        "2",
+        "1*m",
+        "/m",
+        "m/",
+    ],
+)
+def test_non_si_units_rejected(unit: str) -> None:
+    assert not units.is_si_unit(unit)
+
+
+# ---------------------------------------------------------------------------
+# Length units of imported files
+# ---------------------------------------------------------------------------
+
+
+def test_inch_is_exactly_25_4_mm() -> None:
+    assert units.in_to_m(1.0) == pytest.approx(units.mm_to_m(25.4), rel=1e-15)
+    assert units.m_to_in(units.in_to_m(3.0)) == pytest.approx(3.0, rel=1e-15)
+
+
+@pytest.mark.parametrize(
+    ("unit", "scale_to_m"),
+    [("mm", 1e-3), ("cm", 1e-2), ("m", 1.0), ("in", 0.0254)],
+)
+def test_length_unit_scale_to_m(unit: str, scale_to_m: float) -> None:
+    assert units.length_unit_scale_to_m(unit) == pytest.approx(scale_to_m, rel=1e-15)
+
+
+def test_length_units_cover_the_scale_table() -> None:
+    assert set(units.LENGTH_UNITS) == set(units.LENGTH_UNIT_SCALES_TO_M)
+
+
+@pytest.mark.parametrize("unit", ["MM", "ft", "", "meter"])
+def test_unknown_length_unit_is_rejected(unit: str) -> None:
+    with pytest.raises(ValueError, match="unknown length unit"):
+        units.length_unit_scale_to_m(unit)

@@ -1,0 +1,152 @@
+"""Tests for the constants checker (mrfoundry.core.constants_check, tools/check_constants.py).
+
+All TOML and BibTeX files are fixtures written to ``tmp_path``; their values and keys are
+made up for the tests.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.core.constants_check import check_constants, main
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+GOOD = """
+[[constants]]
+id = "fixture_length_m"
+value = 0.5
+unit = "m"
+description = "Test fixture, not a real constant."
+confidence = "high"
+source = { bibtex_key = "Fixture2000", page = "12" }
+valid_range = { min = 0.0, max = 1.0, unit = "m" }
+"""
+
+UNKNOWN_KEY = GOOD.replace("fixture_length_m", "fixture_other_m").replace(
+    "Fixture2000", "Unknown1999"
+)
+TODO = GOOD.replace("fixture_length_m", "fixture_todo_m").replace(
+    'source = { bibtex_key = "Fixture2000", page = "12" }', 'source = "TODO(source)"'
+)
+NO_PAGE = GOOD.replace(', page = "12"', "")
+NON_SI = GOOD.replace('unit = "m"', 'unit = "mm"')
+
+BIB = "% fixture bibliography\n@book{Fixture2000,\n  title = {Fixture},\n}\n"
+
+
+def make_repo(root: Path, files: dict[str, str]) -> tuple[Path, Path]:
+    constants_dir = root / "data" / "constants"
+    constants_dir.mkdir(parents=True)
+    for name, text in files.items():
+        (constants_dir / name).write_text(text, encoding="utf-8")
+    bib = root / "docs" / "theory" / "refs.bib"
+    bib.parent.mkdir(parents=True)
+    bib.write_text(BIB, encoding="utf-8")
+    return constants_dir, bib
+
+
+def test_good_sample_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    make_repo(tmp_path, {"a.toml": GOOD})
+    assert main([], root=tmp_path) == 0
+    assert "OK: 1 constant(s) in 1 file(s)" in capsys.readouterr().out
+
+
+def test_empty_directory_passes(tmp_path: Path) -> None:
+    make_repo(tmp_path, {})
+    assert main([], root=tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (UNKNOWN_KEY, "'Unknown1999' is not in"),
+        (TODO, "source is TODO(source)"),
+        (NO_PAGE, "page"),
+        (NON_SI, "not an SI unit"),
+        ("not toml [", "invalid TOML"),
+    ],
+)
+def test_bad_sample_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str, message: str
+) -> None:
+    make_repo(tmp_path, {"a.toml": GOOD, "b.toml": text})
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    assert message in err
+    assert "FAILED" in err
+
+
+def test_all_problems_are_reported(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(
+        tmp_path, {"a.toml": GOOD, "b.toml": UNKNOWN_KEY, "c.toml": NO_PAGE, "d.toml": TODO}
+    )
+    report = check_constants(constants_dir, bib)
+    assert not report.ok
+    assert report.file_count == 4
+    assert report.constant_count == 3
+    assert len(report.errors) == 3
+
+
+def test_duplicate_id_across_files_fails(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD, "b.toml": GOOD})
+    report = check_constants(constants_dir, bib)
+    assert any("already defined" in error for error in report.errors)
+
+
+def test_allow_todo_downgrades_to_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_repo(tmp_path, {"a.toml": GOOD, "b.toml": TODO})
+    assert main(["--allow-todo"], root=tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "warning:" in out
+    assert "1 warning(s)" in out
+
+
+def test_missing_constants_dir_fails(tmp_path: Path) -> None:
+    assert main(["--constants-dir", str(tmp_path / "missing")], root=tmp_path) == 1
+
+
+def test_missing_bib_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    make_repo(tmp_path, {"a.toml": GOOD})
+    assert main(["--bib", str(tmp_path / "missing.bib")], root=tmp_path) == 1
+    assert "cannot read BibTeX file" in capsys.readouterr().err
+
+
+def test_bad_arguments_exit_2(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit) as info:
+        main(["--no-such-option"], root=tmp_path)
+    assert info.value.code == 2
+
+
+def test_tool_script_on_repository() -> None:
+    completed = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "tools" / "check_constants.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "check_constants: OK" in completed.stdout
+
+
+def test_tool_script_on_bad_sample(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": UNKNOWN_KEY})
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "tools" / "check_constants.py"),
+            "--constants-dir",
+            str(constants_dir),
+            "--bib",
+            str(bib),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 1
+    assert "Unknown1999" in completed.stderr

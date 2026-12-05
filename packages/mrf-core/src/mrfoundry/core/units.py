@@ -1,0 +1,322 @@
+"""SI unit helpers for import and export boundaries.
+
+Everything inside mrFOUNDRY is SI (rule 1 in AGENTS.md): lengths in meters, masses in
+kilograms, times in seconds, temperatures in kelvins. The functions here exist only for the
+boundaries where non-SI values enter or leave the program: CAD import (often millimeters),
+user input and display in ``mrf-app``, and report export. Do not call them inside rules or
+analysis code.
+
+Every argument and return value name carries its unit suffix, for example
+``mm_to_m(length_mm) -> length_m``. The conversion factors are exact by definition of the
+units (for example 1 mm = 10^-3 m and 0 degC = 273.15 K), so they are not physical constants
+and do not belong in ``data/constants/``.
+"""
+
+import re
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final, Literal, get_args
+
+__all__ = [
+    "CELSIUS_ZERO_K",
+    "LENGTH_UNITS",
+    "LENGTH_UNIT_SCALES_TO_M",
+    "SI_UNIT_SYMBOLS",
+    "LengthUnit",
+    "cm2_to_m2",
+    "cm3_to_m3",
+    "cm_to_m",
+    "degc_to_k",
+    "g_per_cm3_to_kg_per_m3",
+    "h_to_s",
+    "in_to_m",
+    "is_si_unit",
+    "k_to_degc",
+    "kg_per_m3_to_g_per_cm3",
+    "length_unit_scale_to_m",
+    "m2_to_cm2",
+    "m2_to_mm2",
+    "m3_to_cm3",
+    "m3_to_mm3",
+    "m_to_cm",
+    "m_to_in",
+    "m_to_mm",
+    "min_to_s",
+    "mm2_to_m2",
+    "mm3_to_m3",
+    "mm_to_m",
+    "s_to_h",
+    "s_to_min",
+    "temperature_difference_degc_to_k",
+    "temperature_difference_k_to_degc",
+]
+
+# Exact definitional factors (not physical constants).
+_M_PER_MM: Final = 1e-3
+_MM_PER_M: Final = 1e3
+_M_PER_CM: Final = 1e-2
+_CM_PER_M: Final = 1e2
+# The international inch is defined as exactly 25.4 mm.
+_M_PER_IN: Final = 0.0254
+_KG_PER_M3_PER_G_PER_CM3: Final = 1e3
+_S_PER_MIN: Final = 60.0
+_S_PER_H: Final = 3600.0
+
+CELSIUS_ZERO_K: Final = 273.15
+"""Thermodynamic temperature of 0 degC in kelvins, exact by definition of the Celsius scale."""
+
+# ---------------------------------------------------------------------------
+# Length, area, volume
+# ---------------------------------------------------------------------------
+
+
+def mm_to_m(length_mm: float) -> float:
+    """Convert a length from millimeters to meters."""
+    return length_mm * _M_PER_MM
+
+
+def m_to_mm(length_m: float) -> float:
+    """Convert a length from meters to millimeters."""
+    return length_m * _MM_PER_M
+
+
+def cm_to_m(length_cm: float) -> float:
+    """Convert a length from centimeters to meters."""
+    return length_cm * _M_PER_CM
+
+
+def m_to_cm(length_m: float) -> float:
+    """Convert a length from meters to centimeters."""
+    return length_m * _CM_PER_M
+
+
+def in_to_m(length_in: float) -> float:
+    """Convert a length from inches to meters."""
+    return length_in * _M_PER_IN
+
+
+def m_to_in(length_m: float) -> float:
+    """Convert a length from meters to inches."""
+    return length_m / _M_PER_IN
+
+
+def mm2_to_m2(area_mm2: float) -> float:
+    """Convert an area from square millimeters to square meters."""
+    return area_mm2 * _M_PER_MM**2
+
+
+def m2_to_mm2(area_m2: float) -> float:
+    """Convert an area from square meters to square millimeters."""
+    return area_m2 * _MM_PER_M**2
+
+
+def cm2_to_m2(area_cm2: float) -> float:
+    """Convert an area from square centimeters to square meters."""
+    return area_cm2 * _M_PER_CM**2
+
+
+def m2_to_cm2(area_m2: float) -> float:
+    """Convert an area from square meters to square centimeters."""
+    return area_m2 * _CM_PER_M**2
+
+
+def mm3_to_m3(volume_mm3: float) -> float:
+    """Convert a volume from cubic millimeters to cubic meters."""
+    return volume_mm3 * _M_PER_MM**3
+
+
+def m3_to_mm3(volume_m3: float) -> float:
+    """Convert a volume from cubic meters to cubic millimeters."""
+    return volume_m3 * _MM_PER_M**3
+
+
+def cm3_to_m3(volume_cm3: float) -> float:
+    """Convert a volume from cubic centimeters to cubic meters."""
+    return volume_cm3 * _M_PER_CM**3
+
+
+def m3_to_cm3(volume_m3: float) -> float:
+    """Convert a volume from cubic meters to cubic centimeters."""
+    return volume_m3 * _CM_PER_M**3
+
+
+# ---------------------------------------------------------------------------
+# Density
+# ---------------------------------------------------------------------------
+
+
+def g_per_cm3_to_kg_per_m3(density_g_per_cm3: float) -> float:
+    """Convert a density from g/cm3 (equal to kg/dm3) to kg/m3."""
+    return density_g_per_cm3 * _KG_PER_M3_PER_G_PER_CM3
+
+
+def kg_per_m3_to_g_per_cm3(density_kg_per_m3: float) -> float:
+    """Convert a density from kg/m3 to g/cm3 (equal to kg/dm3)."""
+    return density_kg_per_m3 / _KG_PER_M3_PER_G_PER_CM3
+
+
+# ---------------------------------------------------------------------------
+# Temperature
+# ---------------------------------------------------------------------------
+
+
+def degc_to_k(temperature_degc: float) -> float:
+    """Convert an absolute temperature from degrees Celsius to kelvins.
+
+    Raises:
+        ValueError: if the result is below absolute zero.
+    """
+    temperature_k = temperature_degc + CELSIUS_ZERO_K
+    if temperature_k < 0.0:
+        raise ValueError(f"temperature {temperature_degc} degC is below absolute zero")
+    return temperature_k
+
+
+def k_to_degc(temperature_k: float) -> float:
+    """Convert an absolute temperature from kelvins to degrees Celsius.
+
+    Raises:
+        ValueError: if ``temperature_k`` is negative.
+    """
+    if temperature_k < 0.0:
+        raise ValueError(f"temperature {temperature_k} K is below absolute zero")
+    return temperature_k - CELSIUS_ZERO_K
+
+
+def temperature_difference_degc_to_k(difference_degc: float) -> float:
+    """Convert a temperature difference (e.g. superheat) from degC to K. The size is equal."""
+    return difference_degc
+
+
+def temperature_difference_k_to_degc(difference_k: float) -> float:
+    """Convert a temperature difference from K to degC. The size is equal."""
+    return difference_k
+
+
+# ---------------------------------------------------------------------------
+# Time
+# ---------------------------------------------------------------------------
+
+
+def min_to_s(time_min: float) -> float:
+    """Convert a time from minutes to seconds."""
+    return time_min * _S_PER_MIN
+
+
+def s_to_min(time_s: float) -> float:
+    """Convert a time from seconds to minutes."""
+    return time_s / _S_PER_MIN
+
+
+def h_to_s(time_h: float) -> float:
+    """Convert a time from hours to seconds."""
+    return time_h * _S_PER_H
+
+
+def s_to_h(time_s: float) -> float:
+    """Convert a time from seconds to hours."""
+    return time_s / _S_PER_H
+
+
+# ---------------------------------------------------------------------------
+# Length units of imported files
+# ---------------------------------------------------------------------------
+
+LengthUnit = Literal["mm", "cm", "m", "in"]
+"""Length units a casting model file can be drawn in (STL files do not declare one)."""
+
+LENGTH_UNITS: Final[tuple[LengthUnit, ...]] = get_args(LengthUnit)
+"""All values of :data:`LengthUnit`, in the order mm, cm, m, in."""
+
+LENGTH_UNIT_SCALES_TO_M: Final[Mapping[LengthUnit, float]] = MappingProxyType(
+    {"mm": _M_PER_MM, "cm": _M_PER_CM, "m": 1.0, "in": _M_PER_IN}
+)
+"""Length of one unit in meters (exact by definition), by :data:`LengthUnit`."""
+
+
+def length_unit_scale_to_m(unit: str) -> float:
+    """Return the length of one ``unit`` in meters, e.g. ``0.001`` for ``"mm"``.
+
+    Raises:
+        ValueError: ``unit`` is not one of :data:`LENGTH_UNITS`.
+    """
+    for known in LENGTH_UNITS:
+        if unit == known:
+            return LENGTH_UNIT_SCALES_TO_M[known]
+    raise ValueError(f"unknown length unit {unit!r}; use one of {', '.join(LENGTH_UNITS)}")
+
+
+# ---------------------------------------------------------------------------
+# SI unit strings
+# ---------------------------------------------------------------------------
+
+SI_UNIT_SYMBOLS: Final = frozenset(
+    {
+        # base units
+        "m",
+        "kg",
+        "s",
+        "A",
+        "K",
+        "mol",
+        "cd",
+        # coherent derived units with special names
+        "rad",
+        "sr",
+        "Hz",
+        "N",
+        "Pa",
+        "J",
+        "W",
+        "C",
+        "V",
+        "F",
+        "ohm",
+        "S",
+        "Wb",
+        "T",
+        "H",
+        "lm",
+        "lx",
+        "Bq",
+        "Gy",
+        "Sv",
+        "kat",
+    }
+)
+"""Unit symbols accepted in SI unit strings. Prefixed (mm, g) and non-SI (degC, min) are not."""
+
+_TERM_RE: Final = re.compile(r"(?P<symbol>[A-Za-z]+)(?:\^?(?P<exponent>-?[1-9][0-9]*))?")
+_PRODUCT_SEPARATORS_RE: Final = re.compile(r"[*·]")
+
+
+def _is_si_product(text: str) -> bool:
+    terms = _PRODUCT_SEPARATORS_RE.split(text)
+    for term in terms:
+        match = _TERM_RE.fullmatch(term)
+        if match is None or match.group("symbol") not in SI_UNIT_SYMBOLS:
+            return False
+    return True
+
+
+def is_si_unit(unit: str) -> bool:
+    """Return whether ``unit`` is a coherent SI unit string.
+
+    Accepted forms: ``"1"`` (dimensionless), a product of SI symbols with optional integer
+    exponents (``"m"``, ``"m2"``, ``"m^-1"``, ``"kg*m2"``, ``"N·m"``), optionally divided by
+    one term or by a parenthesized product (``"kg/m3"``, ``"m/s2"``, ``"W/(m*K)"``,
+    ``"1/K"``).
+    Prefixed units (``"mm"``, ``"g"``) and non-SI units (``"degC"``, ``"min"``) are rejected.
+    Whitespace is not allowed.
+    """
+    if unit == "1":
+        return True
+    numerator, slash, denominator = unit.partition("/")
+    if not (numerator == "1" and slash) and not _is_si_product(numerator):
+        return False
+    if not slash:
+        return True
+    if denominator.startswith("(") and denominator.endswith(")"):
+        inner = denominator[1:-1]
+        return bool(_PRODUCT_SEPARATORS_RE.search(inner)) and _is_si_product(inner)
+    return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)

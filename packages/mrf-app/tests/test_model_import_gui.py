@@ -1,0 +1,161 @@
+"""The desktop app opens STL and STEP files through the workflow import (ADR 0008).
+
+The model files are generated in ``tmp_path``; no CAD files are committed. The window is
+built without the 3D view (as with ``MRF_APP_DISABLE_3D_VIEW=1``), so the tests need no
+OpenGL; the import path is the same with the view.
+"""
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+BOX_M = (0.1, 0.08, 0.05)
+CYLINDER_D_M = 0.04
+CYLINDER_H_M = 0.04
+
+
+@pytest.fixture
+def window(tmp_path: Path) -> Iterator["MainWindow"]:
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main import create_main_window
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    main_window = create_main_window(app, settings, language="en", view_3d=False)
+    yield main_window
+    main_window.close()
+
+
+def _step_file(path: Path) -> Path:
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    write_step(make_box_with_cylinder(BOX_M, CYLINDER_D_M, CYLINDER_H_M), path)
+    return path
+
+
+def _stl_file(path: Path) -> Path:
+    import trimesh
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.export(path, file_type="stl")
+    return path
+
+
+def _open_through_the_dialog(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, path: Path, unit_choice: int = 0
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
+    names = window.stl_unit_names()
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: (names[unit_choice], True))
+    window.open_model_dialog()
+
+
+def test_step_file_opens_through_the_workflow_import(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.workflow import IMPORT_STEP_NAME
+
+    path = _step_file(tmp_path / "housing.step")
+    assert window.model_panel.isHidden()
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    result = window.import_result
+    assert result is not None
+    assert result.reader == "step"
+    assert result.source_unit == "mm"  # declared in the file, not asked
+    assert result.provenance.name == IMPORT_STEP_NAME
+    mesh = window.surface_mesh
+    assert mesh is result.mesh
+    assert mesh.source_unit == "mm"
+    assert mesh.provenance == result.provenance
+    total_height_m = BOX_M[2] + CYLINDER_H_M
+    assert mesh.extent_m == pytest.approx([BOX_M[0], BOX_M[1], total_height_m], rel=1e-6)
+    assert window.statusBar().currentMessage() == (
+        "Casting model: housing.step. Without a project, analysis results are not saved."
+    )
+    assert "Format: STEP" in window.model_panel.info_text()
+
+
+def test_stl_file_opens_in_the_chosen_unit(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = _stl_file(tmp_path / "block.stl")
+    _open_through_the_dialog(window, monkeypatch, path, unit_choice=0)  # millimeters
+
+    result = window.import_result
+    assert result is not None
+    assert result.reader == "stl"
+    assert result.source_unit == "mm"
+    assert result.warnings == ()
+    assert window.surface_mesh is not None
+    assert window.surface_mesh.extent_m == pytest.approx(BOX_M, rel=1e-6)
+
+
+def _overlapping_boxes_stl_file(path: Path) -> Path:
+    """Two 100 mm boxes overlapping by 50 mm, exported as separate bodies (issue #23)."""
+    import trimesh
+
+    first = trimesh.creation.box(bounds=[[0, 0, 0], [100, 100, 100]])
+    second = trimesh.creation.box(bounds=[[50, 0, 0], [150, 100, 100]])
+    bodies = trimesh.util.concatenate([first, second])
+    assert isinstance(bodies, trimesh.Trimesh)
+    bodies.export(path, file_type="stl")
+    return path
+
+
+def test_overlapping_bodies_are_reported_in_both_languages(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+    from mrfoundry.geometry import ImportWarningCode
+
+    path = _overlapping_boxes_stl_file(tmp_path / "bodies.stl")
+    _open_through_the_dialog(window, monkeypatch, path, unit_choice=0)  # millimeters
+    result = window.import_result
+    assert result is not None
+    assert [warning.code for warning in result.warnings] == [ImportWarningCode.OVERLAPPING_SHELLS]
+    source = (
+        "Separate bodies of the model overlap; the analysis uses their union, but the "
+        "volume of the surface counts the overlap more than once. Merge the bodies in "
+        "CAD if they form one casting."
+    )
+    assert source in window.model_panel.warnings_text()
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    polish = translator.translate("ModelPanel", source)
+    assert polish
+    assert polish != source
+    try:
+        window.set_language("pl")
+        assert polish in window.model_panel.warnings_text()
+    finally:
+        window.set_language("en")
+
+
+def test_imported_step_model_is_analyzed(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from mrfoundry.workflow import analyze_casting_model
+
+    _open_through_the_dialog(window, monkeypatch, _step_file(tmp_path / "part.stp"))
+    mesh = window.surface_mesh
+    assert mesh is not None
+    # What Analyze runs in its worker thread, on the surface mesh the window keeps.
+    result = analyze_casting_model(mesh).analysis
+    assert result.grid.inside_count > 0
+    assert result.max_distance_m > 0.0

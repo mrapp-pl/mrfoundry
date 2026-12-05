@@ -1,0 +1,375 @@
+"""Tests for saving and loading ``.mrcast`` project files."""
+
+import json
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
+    ArchiveTooLargeError,
+    CastingModelRef,
+    CorruptedProjectError,
+    Project,
+    ProjectFileError,
+    Provenance,
+    ProvenanceStep,
+    UnsafeArchiveError,
+    load_project,
+    save_project,
+)
+
+CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
+MODIFIED_AT = datetime(2027, 1, 16, 14, 0, tzinfo=UTC)
+STL_BYTES = b"solid cube\nendsolid cube\n"
+STEP_BYTES = b"ISO-10303-21;\nEND-ISO-10303-21;\n"
+
+
+@pytest.fixture
+def project() -> Project:
+    return Project(
+        name="Bracket T0",
+        casting_model=CastingModelRef(
+            path="input/bracket.stl", original_units="mm", scale_to_m=1.0e-3
+        ),
+        alloy_id="placeholder-alloy",
+        created_at=CREATED_AT,
+        modified_at=MODIFIED_AT,
+    )
+
+
+@pytest.fixture
+def provenance() -> Provenance:
+    return Provenance(
+        tool_versions={"mrfoundry": "0.0.0", "python": "3.13"},
+        steps=[
+            ProvenanceStep(
+                name="import",
+                timestamp=CREATED_AT,
+                parameters={"original_units": "mm", "scale_to_m": 1.0e-3},
+                outputs=["input/bracket.stl"],
+            )
+        ],
+    )
+
+
+@pytest.fixture
+def files() -> dict[str, bytes]:
+    return {"input/bracket.stl": STL_BYTES, "cad/riser_1.step": STEP_BYTES}
+
+
+def _write_zip(path: Path, entries: dict[str, bytes], *, stored: bool = False) -> Path:
+    """Write a raw ZIP archive with exactly ``entries``, bypassing all checks."""
+    compression = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in entries.items():
+            info = zipfile.ZipInfo(name)
+            info.compress_type = compression
+            archive.writestr(info, content)
+    return path
+
+
+def _project_json(**overrides: Any) -> bytes:
+    data: dict[str, Any] = {
+        "schema_version": 1,
+        "name": "Raw project",
+        "units": "SI",
+        "casting_model": None,
+        "alloy_id": None,
+        "created_at": CREATED_AT.isoformat(),
+        "modified_at": MODIFIED_AT.isoformat(),
+    }
+    data.update(overrides)
+    return json.dumps(data).encode("utf-8")
+
+
+def _valid_entries(**extra: bytes) -> dict[str, bytes]:
+    return {"project.json": _project_json(), "provenance.json": b"{}", **extra}
+
+
+# --- round trip -------------------------------------------------------------------------
+
+
+def test_round_trip_preserves_everything(
+    tmp_path: Path, project: Project, provenance: Provenance, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files, provenance=provenance)
+
+    loaded = load_project(path)
+
+    assert loaded.project == project
+    assert loaded.provenance == provenance
+    assert dict(loaded.files) == files
+
+
+def test_saved_archive_has_the_documented_layout(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        project_data = json.loads(archive.read("project.json"))
+
+    assert names == ["project.json", "provenance.json", "cad/riser_1.step", "input/bracket.stl"]
+    assert project_data["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert project_data["analyses"] == []
+    assert project_data["units"] == "SI"
+    assert project_data["casting_model"]["scale_to_m"] == pytest.approx(1.0e-3)
+
+
+def test_round_trip_without_casting_model_or_files(tmp_path: Path) -> None:
+    project = Project(name="Empty", created_at=CREATED_AT, modified_at=MODIFIED_AT)
+    path = tmp_path / "empty.mrcast"
+    save_project(project, path, {})
+
+    loaded = load_project(path)
+
+    assert loaded.project == project
+    assert loaded.provenance == Provenance()
+    assert dict(loaded.files) == {}
+
+
+def test_save_is_reproducible(tmp_path: Path, project: Project, files: dict[str, bytes]) -> None:
+    first, second = tmp_path / "a.mrcast", tmp_path / "b.mrcast"
+    save_project(project, first, files)
+    save_project(project, second, dict(reversed(list(files.items()))))
+
+    assert first.read_bytes() == second.read_bytes()
+
+
+def test_save_overwrites_and_leaves_no_temporary_files(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    renamed = project.model_copy(update={"name": "Bracket T0 rev B"})
+    save_project(renamed, path, files)
+
+    assert load_project(path).project.name == "Bracket T0 rev B"
+    assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+def test_timestamps_must_be_timezone_aware() -> None:
+    with pytest.raises(ValueError, match="timezone"):
+        Project(name="Naive", created_at=datetime(2027, 1, 1), modified_at=MODIFIED_AT)
+
+
+# --- save-side validation ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["report.pdf", "input/", "other/file.bin", "project.json"])
+def test_save_rejects_files_outside_data_directories(
+    tmp_path: Path, project: Project, files: dict[str, bytes], name: str
+) -> None:
+    with pytest.raises(ValueError, match="must be a file under"):
+        save_project(project, tmp_path / "p.mrcast", {**files, name: b"x"})
+
+
+@pytest.mark.parametrize(
+    "name", ["/input/a.stl", "input/../../evil.stl", "cad/./a.step", "input\\a.stl", "C:/a.stl"]
+)
+def test_save_rejects_unsafe_file_names(
+    tmp_path: Path, project: Project, files: dict[str, bytes], name: str
+) -> None:
+    with pytest.raises(UnsafeArchiveError):
+        save_project(project, tmp_path / "p.mrcast", {**files, name: b"x"})
+    assert not any(tmp_path.iterdir())
+
+
+def test_save_requires_the_casting_model_file(tmp_path: Path, project: Project) -> None:
+    with pytest.raises(ValueError, match=r"input/bracket\.stl.*missing"):
+        save_project(project, tmp_path / "p.mrcast", {"cad/riser_1.step": STEP_BYTES})
+
+
+def test_save_rejects_an_old_schema_version(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    old = project.model_copy(update={"schema_version": 0})
+    with pytest.raises(ValueError, match=f"schema version {CURRENT_SCHEMA_VERSION}"):
+        save_project(old, tmp_path / "p.mrcast", files)
+
+
+@pytest.mark.parametrize("path", ["cad/part.stl", "input/", "input/../x.stl"])
+def test_casting_model_path_must_be_a_safe_file_under_input(path: str) -> None:
+    with pytest.raises(ValueError, match=r"casting model path|path component"):
+        CastingModelRef(path=path, original_units="mm", scale_to_m=1.0e-3)
+
+
+def test_casting_model_scale_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="greater than 0"):
+        CastingModelRef(path="input/a.stl", original_units="mm", scale_to_m=0.0)
+
+
+# --- zip slip ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../evil.txt",
+        "input/../../evil.txt",
+        "/etc/passwd",
+        "C:/Windows/evil.dll",
+        "input\\..\\..\\evil.txt",
+        "input//double.stl",
+    ],
+)
+def test_load_rejects_zip_slip_entries(tmp_path: Path, name: str) -> None:
+    path = _write_zip(tmp_path / "evil.mrcast", _valid_entries(**{name: b"payload"}))
+
+    with pytest.raises(UnsafeArchiveError, match="archive entry"):
+        load_project(path)
+
+
+# --- size cap ---------------------------------------------------------------------------
+
+
+def test_load_rejects_archives_over_the_size_limit(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+
+    with pytest.raises(ArchiveTooLargeError, match="over the limit of 100 bytes"):
+        load_project(path, max_uncompressed_bytes=100)
+
+
+def test_load_size_limit_catches_highly_compressible_content(tmp_path: Path) -> None:
+    bomb = b"\0" * 1_000_000
+    path = _write_zip(tmp_path / "bomb.mrcast", _valid_entries(**{"cad/bomb.step": bomb}))
+    assert path.stat().st_size < 10_000
+
+    with pytest.raises(ArchiveTooLargeError):
+        load_project(path, max_uncompressed_bytes=500_000)
+
+
+def test_save_rejects_content_over_the_size_limit(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    with pytest.raises(ArchiveTooLargeError, match="over the limit"):
+        save_project(project, tmp_path / "p.mrcast", files, max_uncompressed_bytes=100)
+    assert not any(tmp_path.iterdir())
+
+
+# --- corrupted files --------------------------------------------------------------------
+
+
+def test_load_missing_file_raises_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_project(tmp_path / "missing.mrcast")
+
+
+def test_load_rejects_a_file_that_is_not_a_zip(tmp_path: Path) -> None:
+    path = tmp_path / "not-a-zip.mrcast"
+    path.write_bytes(b"solid cube\nendsolid cube\n")
+
+    with pytest.raises(CorruptedProjectError, match=r"not a valid \.mrcast project file"):
+        load_project(path)
+
+
+def test_load_rejects_a_truncated_archive(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    path.write_bytes(path.read_bytes()[: path.stat().st_size // 2])
+
+    with pytest.raises(CorruptedProjectError, match=r"not a valid \.mrcast project file"):
+        load_project(path)
+
+
+def test_load_rejects_an_entry_with_a_bad_checksum(tmp_path: Path) -> None:
+    payload = b"MARKER" + b"x" * 64
+    path = _write_zip(
+        tmp_path / "crc.mrcast", _valid_entries(**{"cad/a.step": payload}), stored=True
+    )
+    raw = path.read_bytes()
+    path.write_bytes(raw.replace(b"MARKER", b"MARKEX", 1))
+
+    with pytest.raises(CorruptedProjectError, match=r"cannot read archive entry 'cad/a\.step'"):
+        load_project(path)
+
+
+@pytest.mark.parametrize("missing", ["project.json", "provenance.json"])
+def test_load_reports_a_missing_document(tmp_path: Path, missing: str) -> None:
+    entries = _valid_entries()
+    del entries[missing]
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(CorruptedProjectError, match=f"{missing} is missing"):
+        load_project(path)
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"{not json", "project.json is not valid JSON"),
+        (b"\xff\xfe\x00", "project.json is not valid UTF-8"),
+        (b"[1, 2, 3]", "project.json must contain a JSON object"),
+        (b'{"name": "x"}', "project.json has no schema_version"),
+        (_project_json(schema_version="1"), "must be a non-negative integer, got '1'"),
+        (_project_json(schema_version=True), "must be a non-negative integer, got True"),
+        (_project_json(schema_version=-1), "must be a non-negative integer, got -1"),
+        (_project_json(name=""), "project.json does not match the expected schema"),
+        (_project_json(units="imperial"), "project.json does not match the expected schema"),
+        (_project_json(unknown_field=1), "project.json does not match the expected schema"),
+    ],
+)
+def test_load_reports_a_damaged_project_json(tmp_path: Path, content: bytes, message: str) -> None:
+    path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"project.json": content}))
+
+    with pytest.raises(CorruptedProjectError, match=message):
+        load_project(path)
+
+
+def test_load_reports_a_damaged_provenance_json(tmp_path: Path) -> None:
+    entries = _valid_entries(**{"provenance.json": b'{"steps": "not a list"}'})
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(CorruptedProjectError, match=r"provenance\.json does not match"):
+        load_project(path)
+
+
+def test_load_reports_a_missing_casting_model_file(tmp_path: Path) -> None:
+    casting_model = {"path": "input/a.stl", "original_units": "mm", "scale_to_m": 1.0e-3}
+    entries = _valid_entries(**{"project.json": _project_json(casting_model=casting_model)})
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(CorruptedProjectError, match=r"'input/a\.stl'.*is missing"):
+        load_project(path)
+
+
+def test_load_rejects_unexpected_entries(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"secrets.txt": b"x"}))
+
+    with pytest.raises(CorruptedProjectError, match=r"unexpected archive entry 'secrets\.txt'"):
+        load_project(path)
+
+
+def test_load_rejects_duplicate_entries(tmp_path: Path) -> None:
+    path = tmp_path / "p.mrcast"
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in _valid_entries(**{"cad/a.step": b"1"}).items():
+            archive.writestr(name, content)
+        with pytest.warns(UserWarning, match="Duplicate name"):
+            archive.writestr("cad/a.step", b"2")
+
+    with pytest.raises(CorruptedProjectError, match=r"duplicate archive entry 'cad/a\.step'"):
+        load_project(path)
+
+
+def test_load_ignores_directory_entries(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"input/": b"", "cad/": b""}))
+
+    assert dict(load_project(path).files) == {}
+
+
+def test_every_load_error_is_a_project_file_error() -> None:
+    for error in (CorruptedProjectError, UnsafeArchiveError, ArchiveTooLargeError):
+        assert issubclass(error, ProjectFileError)
