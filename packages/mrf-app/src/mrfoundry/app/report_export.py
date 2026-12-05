@@ -7,19 +7,12 @@ does not import Qt.
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 
+from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.report import render_project_file
 
 __all__ = ["write_project_report"]
-
-
-def _default_file_mode() -> int:
-    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
-    mask = os.umask(0)
-    os.umask(mask)
-    return 0o666 & ~mask
 
 
 def write_project_report(project: Path, output: Path, *, overwrite: bool) -> None:
@@ -41,14 +34,10 @@ def write_project_report(project: Path, output: Path, *, overwrite: bool) -> Non
     if output.exists() and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
     html = render_project_file(project)
-    handle, temporary = tempfile.mkstemp(
-        dir=output.parent, prefix=f".{output.name}.", suffix=".tmp"
-    )
+    handle, temporary = create_temp_file(output.parent, prefix=f".{output.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             file.write(html)
-        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
-            os.chmod(temporary, _default_file_mode())
         os.replace(temporary, output)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
