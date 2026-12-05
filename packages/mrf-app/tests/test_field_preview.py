@@ -135,12 +135,15 @@ def test_analysis_of_the_demo_model_shows_a_slice(
     nx, ny, nz = result.shape
     assert f"Voxel grid: {nx} \u00d7 {ny} \u00d7 {nz} cells" in info
     # The panel shows the one thinnest wall of the analysis, as "mrf analyze" prints it.
-    from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.app.wall_text import format_with_uncertainty_mm
 
     wall_m = result.thinnest_wall_m
     assert wall_m is not None
     assert result.thinnest_wall_source == "estimated"
-    assert f"Thinnest wall (estimate): {format_mm(wall_m)} mm" in info
+    uncertainty_m = result.thinnest_wall_uncertainty_m
+    assert uncertainty_m is not None
+    value, plus_minus = format_with_uncertainty_mm(wall_m, uncertainty_m)
+    assert f"Thinnest wall (estimate): {value} mm \u00b1 {plus_minus} mm" in info
     assert "Not saved: no project is open." in info
 
 
@@ -276,6 +279,7 @@ def test_failed_analysis_shows_a_warning(
     assert window.start_analysis()
     assert wait_until(lambda: bool(finished))
     assert finished == [False]
+    assert window.statusBar().currentMessage().startswith("The analysis failed.")
     assert shown == [
         (
             "Analysis failed",
@@ -310,7 +314,7 @@ def test_analysis_without_3d_view_shows_numbers_only(
 ) -> None:
     from PySide6.QtCore import QSettings
 
-    from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.app.field_panel import format_spacing_mm
     from mrfoundry.app.main import create_main_window
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -335,7 +339,7 @@ def test_analysis_without_3d_view_shows_numbers_only(
         ready_source = "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
         no_view_source = "The 3D view is not available, so no slice is shown."
         values = {
-            "spacing": format_mm(result.max_spacing_m),
+            "spacing": format_spacing_mm(result.spacing_m),
             "count": len(result.warnings),
         }
         expected = [ready_source.format(**values), no_view_source, _NOT_SAVED]
@@ -352,3 +356,37 @@ def test_analysis_without_3d_view_shows_numbers_only(
         window.set_language("en")
         window.close()
         qapp.processEvents()
+
+
+def test_unresolved_solid_warnings_are_translated(
+    window: "MainWindow", ui_translation: UiTranslation
+) -> None:
+    from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    volume = AnalysisWarning(
+        code="out_of_range", message="x", quantity=VOLUME_DEVIATION_QUANTITY, value=-0.571
+    )
+    surface = AnalysisWarning(
+        code="out_of_range", message="x", quantity=UNRESOLVED_SURFACE_QUANTITY, value=0.1734
+    )
+    volume_source = (
+        "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
+        "from the volume of the model by {deviation} %, so walls thinner than a voxel "
+        "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
+    )
+    surface_source = (
+        "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+        "has no voxel inside the solid nearby, so walls thinner than a voxel are "
+        "missing. Give a finer voxel spacing or the thinnest wall thickness."
+    )
+    panel = window.field_panel
+    assert panel.warning_message(volume) == volume_source.format(deviation="-57.1")
+    assert panel.warning_message(surface) == surface_source.format(share="17.3")
+
+    window.language_actions["pl"].trigger()
+    pl_volume = ui_translation("pl", "FieldPanel", volume_source)
+    pl_surface = ui_translation("pl", "FieldPanel", surface_source)
+    assert panel.warning_message(volume) == pl_volume.format(deviation="-57.1")
+    assert panel.warning_message(surface) == pl_surface.format(share="17.3")
+    window.language_actions["en"].trigger()

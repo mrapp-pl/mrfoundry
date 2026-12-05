@@ -1,10 +1,13 @@
 """Tests of the voxel fill (voxel-center sampling) on generated grid layouts."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import trimesh
 
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh import (
     Alignment,
     ReferencePlane,
@@ -12,7 +15,7 @@ from mrfoundry.mesh import (
     layout_voxel_grid,
     voxelize,
 )
-from mrfoundry.mesh.alignment import AXES
+from mrfoundry.mesh.alignment import AXES, MAX_COORDINATE_BAND_VOXELS
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 PLACEMENTS_PER_AXIS = 3
@@ -81,6 +84,180 @@ def test_voxelize_rejects_open_mesh() -> None:
         voxelize(open_mesh, layout)
     with pytest.raises(ValueError, match="watertight"):
         generate_voxel_grid(open_mesh, 0.1)
+
+
+# Rounding-noise perturbation of a face, in meters (issue #24): far below anything a voxel
+# grid resolves, so it must not change the mask.
+FACE_NOISE_M = 1e-13
+MM = 1e-3
+
+
+def _stepped_block(step_top_shift_m: float = 0.0) -> SurfaceMesh:
+    """Integer-mm part of issue #24: block, step to z = 61 mm, pad to z = 70 mm.
+
+    With 2 mm voxels and the default (bounding-box) alignment the voxel centers lie on odd
+    millimeters, so the top face of the step (z = 61 mm) lies on a voxel-center plane.
+    """
+    boxes_mm = np.array(
+        [
+            ((0, 0, 0), (100, 80, 50)),
+            ((20, 20, 50), (80, 60, 61)),
+            ((40, 30, 61), (60, 50, 70)),
+        ],
+        dtype=np.float64,
+    )
+    boxes_m: list[t0.Box] = [
+        ((lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2])) for lo, hi in (boxes_mm * MM).tolist()
+    ]
+    mesh = t0.boxes_union_mesh(boxes_m)
+    vertices = mesh.vertices.copy()
+    vertices[np.isclose(vertices[:, 2], 61 * MM), 2] += step_top_shift_m
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+def test_face_on_a_voxel_center_plane_gives_a_whole_layer() -> None:
+    grid = generate_voxel_grid(_stepped_block(), 2 * MM).grid
+    z = grid.centers_m(2)
+    (layer,) = np.flatnonzero(np.isclose(z, 61 * MM, rtol=0.0, atol=1e-9))
+    x, y = grid.centers_m(0), grid.centers_m(1)
+    over_step = ((x > 20 * MM) & (x < 80 * MM))[:, None] & ((y > 20 * MM) & (y < 60 * MM))
+    over_pad = ((x > 40 * MM) & (x < 60 * MM))[:, None] & ((y > 30 * MM) & (y < 50 * MM))
+    cells = grid.mask[:, :, layer]
+    # Half-open rule: a center on the top face of the step is outside, a center on the
+    # bottom face of the pad (the same plane, inside the pad) is inside.
+    assert over_step.sum() == 600
+    assert not cells[over_step & ~over_pad].any()
+    assert cells[over_pad].all()
+    # Centers at z = 1..49 mm (block), 51..59 mm (step) and 61..69 mm (pad), 2 mm apart:
+    # 25 x 50 x 40 + 5 x 30 x 20 + 5 x 10 x 10.
+    assert int(grid.mask.sum()) == 50_000 + 3_000 + 500
+
+
+def test_rounding_noise_on_a_face_does_not_change_the_mask() -> None:
+    grids = [
+        generate_voxel_grid(_stepped_block(shift), 2 * MM).grid
+        for shift in (0.0, FACE_NOISE_M, -FACE_NOISE_M)
+    ]
+    assert len({int(g.mask.sum()) for g in grids}) == 1
+    assert len({g.mask_sha256 for g in grids}) == 1
+
+
+def test_box_with_faces_on_voxel_center_planes_keeps_its_voxel_count() -> None:
+    # Voxel faces at 0.005 m + k * 0.01 m put every cube face on a voxel-center plane.
+    grid = _anchored(t0.cube(0.1).mesh, 0.01, np.full(3, 0.005))
+    for axis in range(3):
+        centers = grid.centers_m(axis)
+        lower = int(np.flatnonzero(np.isclose(centers, -0.05, rtol=0.0, atol=1e-9))[0])
+        upper = int(np.flatnonzero(np.isclose(centers, 0.05, rtol=0.0, atol=1e-9))[0])
+        # The same half-open rule on every axis: the lower face is in, the upper one out.
+        assert np.take(grid.mask, lower, axis=axis).sum() == 100
+        assert not np.take(grid.mask, upper, axis=axis).any()
+    assert int(grid.mask.sum()) == 1000
+
+
+# Shifts of the step face of issue #48, in meters: up to 1e-7 m (5e-5 voxel at 2 mm), the
+# scale of float32 rounding and of export noise of a 0.1 m model, so the mask must not change.
+SUB_BAND_SHIFTS_M = [1e-10, -1e-10, 1e-9, -1e-9, 1e-8, -1e-8, 1e-7, -1e-7]
+
+
+def _as_float32(mesh: SurfaceMesh) -> SurfaceMesh:
+    """The mesh with its vertex coordinates rounded to float32, as an STL file stores them."""
+    vertices = mesh.vertices_m.astype(np.float32).astype(np.float64)
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+def _via_stl_file(mesh: SurfaceMesh, directory: Path, unit: str) -> SurfaceMesh:
+    """Write the mesh to a binary STL file in ``unit`` and read it back in meters."""
+    scale = {"m": 1.0, "mm": 1e3}[unit]
+    path = directory / f"model_{unit}.stl"
+    trimesh.Trimesh(mesh.vertices_m * scale, mesh.faces, process=False).export(path)
+    return StlReader().read(path, unit).mesh
+
+
+@pytest.mark.parametrize("shift_m", SUB_BAND_SHIFTS_M)
+def test_sub_band_shift_of_a_face_on_a_center_plane_keeps_the_mask(shift_m: float) -> None:
+    """Issue #48: moving the z = 61 mm face by 1e-10 to 1e-7 m flipped its layer."""
+    reference = generate_voxel_grid(_stepped_block(), 2 * MM).grid
+    shifted = generate_voxel_grid(_stepped_block(shift_m), 2 * MM).grid
+    assert int(shifted.mask.sum()) == 53_500
+    assert shifted.mask_sha256 == reference.mask_sha256
+
+
+@pytest.mark.parametrize("shift_m", [0.0, *SUB_BAND_SHIFTS_M])
+def test_float32_vertices_give_the_float64_mask(shift_m: float) -> None:
+    """Issue #48: float32-rounded vertices gave 56 690 inside voxels instead of 53 500."""
+    mesh = _stepped_block(shift_m)
+    exact = generate_voxel_grid(mesh, 2 * MM).grid
+    rounded = generate_voxel_grid(_as_float32(mesh), 2 * MM).grid
+    assert rounded.shape == exact.shape
+    assert int(rounded.mask.sum()) == 53_500
+    assert rounded.mask_sha256 == exact.mask_sha256
+
+
+@pytest.mark.parametrize("unit", ["m", "mm"])
+def test_stl_file_gives_the_float64_mask(unit: str, tmp_path: Path) -> None:
+    mesh = _stepped_block()
+    exact = generate_voxel_grid(mesh, 2 * MM).grid
+    read_back = generate_voxel_grid(_via_stl_file(mesh, tmp_path, unit), 2 * MM).grid
+    assert read_back.mask_sha256 == exact.mask_sha256
+
+
+def test_a_face_moved_by_more_than_the_band_still_moves_the_layer() -> None:
+    # 1e-3 voxel is far above the coordinate band (about 2e-4 voxel here): real geometry.
+    above = generate_voxel_grid(_stepped_block(2e-6), 2 * MM).grid
+    below = generate_voxel_grid(_stepped_block(-2e-6), 2 * MM).grid
+    assert int(above.mask.sum()) == 53_500 + 500
+    assert int(below.mask.sum()) == 53_500
+
+
+T0_REPRODUCIBILITY_CASES = [
+    t0.cube(0.1),
+    t0.plate(0.02, 0.2, 0.15),
+    t0.cylinder(0.05, 0.2),
+    t0.sphere(0.05),
+    t0.l_junction(0.02, 0.1, 0.08),
+    t0.t_junction(0.02, 0.12, 0.08, 0.1),
+    t0.x_junction(0.02, 0.12, 0.1),
+]
+
+
+@pytest.mark.parametrize("voxel_m", [0.005, 0.02 / 4.3, 0.002])
+@pytest.mark.parametrize(
+    "solid", T0_REPRODUCIBILITY_CASES, ids=[s.name for s in T0_REPRODUCIBILITY_CASES]
+)
+def test_t0_solids_give_the_same_mask_from_float32_vertices(
+    solid: t0.T0Solid, voxel_m: float, tmp_path: Path
+) -> None:
+    exact = generate_voxel_grid(solid.mesh, voxel_m).grid
+    rounded = generate_voxel_grid(_as_float32(solid.mesh), voxel_m).grid
+    read_back = generate_voxel_grid(_via_stl_file(solid.mesh, tmp_path, "m"), voxel_m).grid
+    assert rounded.mask_sha256 == exact.mask_sha256
+    assert read_back.mask_sha256 == exact.mask_sha256
+
+
+def test_float32_box_with_faces_on_center_planes_keeps_the_half_open_rule() -> None:
+    """The same rule on x, y and z: float32 rounding moves none of the six faces across."""
+    anchor = np.full(3, 0.005)
+    exact = _anchored(t0.cube(0.1).mesh, 0.01, anchor)
+    rounded = _anchored(_as_float32(t0.cube(0.1).mesh), 0.01, anchor)
+    assert int(rounded.mask.sum()) == 1000
+    assert rounded.mask_sha256 == exact.mask_sha256
+
+
+def test_far_from_the_origin_the_coordinate_band_is_warned_about() -> None:
+    near = generate_voxel_grid(t0.cube(0.02).mesh, 2 * MM)
+    assert not [w for w in near.warnings if w.quantity == "coordinate_band_voxels"]
+    far_mesh = t0.cube(0.02).mesh
+    offset_m = np.array([10.0, 0.0, 0.0])
+    far_mesh = SurfaceMesh.from_arrays(far_mesh.vertices_m + offset_m, far_mesh.faces)
+    far = generate_voxel_grid(far_mesh, 2 * MM)
+    (warning,) = [w for w in far.warnings if w.quantity == "coordinate_band_voxels"]
+    assert warning.value is not None
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == MAX_COORDINATE_BAND_VOXELS
+    assert warning.value > MAX_COORDINATE_BAND_VOXELS
+    # The capped band still leaves the fill accurate: 10 voxels per axis.
+    assert int(far.grid.mask.sum()) == 1000
 
 
 def _rms_volume_error(solid: t0.T0Solid, voxel_m: float) -> float:
