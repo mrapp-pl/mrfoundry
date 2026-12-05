@@ -1,0 +1,230 @@
+# The desktop app
+
+The desktop app, **mrFOUNDRY Cast Design**, opens a casting model (STL or STEP), computes its
+distance field and solidification modulus, shows a slice of the field in 3D, and keeps the
+results in a `.mrcast` project file. It uses the same reading and analysis code as the `mrf`
+command-line tool, so the app and the command show the same numbers for the same project (see
+[cli.md](cli.md)).
+
+This guide describes what the app does today. Every text in quotation marks is taken from the
+app's English interface.
+
+## Starting the app
+
+- **Windows installer:** start `mrfoundry.exe` from the Start menu entry (the installer also offers an optional desktop icon) or the install folder.
+  The installer also registers the `.mrcast` file type, so a double click on a project opens it
+  in the app (the app opens a `.mrcast` path given on its command line). `mrf.exe`, the
+  command-line tool, is installed in the same folder; it is not added to `PATH`. Details:
+  [installer/README.md](../installer/README.md).
+- **From a checkout of the repository:** `uv run mrf-app` (or `uv run python -m mrfoundry.app`),
+  optionally followed by the path of a `.mrcast` file to open.
+
+At start the window shows a demo solid (a box with a cylinder on top) and the status bar says
+"Ready. Showing a demo solid." You can press Analyze on the demo solid to try the analysis; its
+results are not saved.
+
+The 3D view needs desktop OpenGL 3.2. When the computer does not offer it, the app still starts
+and shows "The 3D view is not available: this computer does not support OpenGL ..." in place of
+the view; analysis and the panels work, only the slice is not drawn. Setting the environment
+variable `MRF_APP_DISABLE_3D_VIEW=1` does the same on purpose (a workaround for a broken graphics
+driver).
+
+## The window
+
+- Menus **File**, **Analysis**, **Language** and **Help**, and a tool bar with the **Analyze**
+  button.
+- The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
+  semi-transparent and a slice of the distance field is drawn inside it, with a color legend
+  titled "Distance to the surface [mm]".
+- Three panels (docks; the code allows the left and right edge): **Project**
+  (left), **Casting model** and **Distance field** (right). Each appears when it has something to
+  show.
+- The status bar at the bottom, and a progress bar in its corner while the app works.
+- The window title shows the project file name and the product name when a project is open.
+
+**Help > About** shows the version and, when the app could write one, the path of its log file.
+
+## Language
+
+**Language** offers "English" and "Polski". The switch takes effect at once and is remembered for
+the next start. Without a stored choice the app starts in Polish when the system language is
+Polish and in English otherwise.
+
+The language also sets the decimal separator of the numbers in the app: Polish shows `12,5`
+where English shows `12.5`. Only the separator changes, not the digits or the rounding. The
+`mrf` command always prints a dot.
+
+## File menu
+
+| Entry | What it does |
+| --- | --- |
+| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it (the save dialog asks first). The suffix `.mrcast` is added when missing. |
+| **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
+| **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
+| **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
+| **Export report...** | Writes an HTML report of the open project. Enabled with a project open. See [Report](#report). |
+| **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-is-working)). |
+
+New, Open project and Save use the standard keyboard shortcuts of the platform (the code binds
+them to the standard New, Open and Save keys).
+
+The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
+separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
+(*.html)".
+
+If a file cannot be imported, a warning "Cannot open model" says why and the view keeps its
+content. If a project cannot be opened or saved, "Cannot open project" or "Cannot save project"
+says why.
+
+### STL unit question
+
+An STL file stores coordinates without a unit, so for an STL file the app asks, in a dialog
+titled "STL unit": "Length unit of the coordinates in <file name>:". The choices are
+"millimeters (mm)" (preselected), "centimeters (cm)", "meters (m)" and "inches (in)". Cancel
+stops the opening. A STEP file declares its own unit, so no question is asked.
+
+The unit matters: a wrong one scales the whole model. The **Casting model** panel shows the
+unit and the resulting size, and warns when the size is implausible for a casting (see
+[Warnings](#warnings)).
+
+## Analysis
+
+**Analysis > Analyze** (also the tool bar button) computes the distance field of the model that
+is shown. It is disabled while the app works.
+
+The analysis is the one behind `mrf analyze` and uses automatic voxel spacing and the estimated
+thinnest wall, as `mrf analyze` does without options. The app offers no setting for the spacing
+or the wall thickness. The status bar follows the stages:
+
+- "Analyzing: reading the casting model of the project..." (with a project only),
+- "Analyzing: generating the voxel grid...",
+- "Analyzing: computing the distance field...",
+- "Analyzing: computing the solidification modulus...",
+- "Analyzing: saving the results in the project..." (with a project only).
+
+The analysis runs in the background, so the window stays responsive.
+
+- **With a project open** the result is stored in the project file as soon as it is computed
+  (the panel says "Stored in the project."), and the project panel lists it.
+- **Without a project** (demo solid, or File > Open model) the same analysis runs but nothing is
+  stored: "Not saved: no project is open." The status bar adds "Without a project, analysis
+  results are not saved."
+
+When it ends, the status bar says "Distance field ready. Voxel spacing <spacing> mm, warnings:
+<count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
+New project from model first.
+
+## The panels
+
+### Casting model
+
+Describes the imported file, one item per line:
+
+- "File": the file name, "Format": STL or STEP.
+- "Length unit of the file": the unit used for the import.
+- "Size": the extent of the model in x, y and z, in millimeters.
+- "Triangles": the number of triangles of the surface.
+- "Watertight: yes/no": whether the surface encloses a volume.
+
+Below it the import warnings are listed ("No import warnings." when there are none).
+
+### Distance field
+
+Appears after an analysis. At the top are the **Slice axis** (X, Y or Z) and a slider that moves
+the slice through the voxel grid; the line under it reads, for example, "Layer 7 of 13, Y = 0
+mm". The slice starts at the middle layer.
+
+The numbers below are all lengths in millimeters unless stated otherwise:
+
+- **Voxel spacing**: the edge length of one voxel (x × y × z). The model is cut into a grid of
+  such small cubes for the analysis; the thinnest wall needs enough voxels across it (see below).
+- **Voxel grid**: the number of cells along x, y and z.
+- **Voxels inside the solid**: how many voxels lie inside the casting.
+- **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
+  it, or "(given)" when a thickness was supplied (for example with `mrf analyze`). It reads "not
+  determined (part of the solid is not resolved)" when the grid does not capture the whole
+  solid, because then no reliable figure exists. The uncertainty is rounded to one or two
+  significant digits and the value to the same decimal place.
+- **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
+  required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
+  minimum trigger a warning.
+- **Maximum distance**: the largest distance from a point inside the casting to its surface.
+  The slice is colored by this distance, from 0 at the surface up to this value, as the legend
+  shows.
+- **Solidification modulus**: M = V/A of the whole casting, shown as "<M> mm (V = <V> cm³, A =
+  <A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
+  the surface area of the model, in cm². It is "undefined" when the region touches no casting
+  surface, and "not computed" for analyses stored before the modulus was added.
+- **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
+  percent with its sign, with the tolerance. The modulus carries this error.
+- **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
+  (sphere), in mm. It is a comparison with ideal shapes, not the modulus.
+- **Computed in**: the computing time in seconds.
+- "Stored in the project." or "Not saved: no project is open."
+
+Numbers of the modulus, V and A are shown with four significant digits.
+
+![Distance field of the demo solid](images/desktop-app-analysis.png)
+
+The screenshot shows the demo solid after Analyze, made with `tools/screenshot_app.py --analyze`.
+
+### Project
+
+Appears when a project is open. It shows the project name and file, and the list "Stored
+analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, **Modulus [mm]**
+and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
+appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
+
+Selecting an analysis shows its stored distance field and numbers without recomputing anything;
+the status bar then says "Stored analysis of <date>. ...". If an entry was stored without its
+field, a dialog "No distance field" says so; if the field cannot be read, "Cannot show
+analysis". The list is disabled while the app works.
+
+## Warnings
+
+Warnings are shown, never hidden, in the panels with a bullet each. The count appears in the
+status bar and in the project list.
+
+- **Import warnings** (Casting model panel): the model size is implausible for a casting (check
+  the length unit); the surface is not watertight; neighboring triangles have opposite
+  orientation; the surface is closed but its normals point inwards; separate bodies overlap; the
+  file declares its own unit and the chosen one was ignored; the file declares no unit or
+  inconsistent units, so an assumption was made.
+- **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
+  cell limit forces a coarser voxel spacing; no voxel center lies inside the solid; the
+  thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
+  volume or surface check); a section next to a thicker one is not counted as a wall; the
+  modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
+  give a finer voxel spacing, which is possible with `mrf analyze` (see [cli.md](cli.md)).
+- The import warnings stored with an analysis appear in the Distance field panel too.
+
+## Saving and the .mrcast file
+
+A project is one `.mrcast` file holding the casting model and the stored analyses with their
+distance fields. Analyses are saved when they finish, so the file is normally current already.
+
+**File > Save** reads the file again and merges: every analysis already in the file is kept
+(for example one added meanwhile by `mrf analyze`), and one the window holds but the file lacks
+is added back. If the file is gone, the window's state is written. The status bar then says
+"Project saved: <file>". A warning dialog appears if the file cannot be read, holds another
+casting model, or cannot be written.
+
+## Report
+
+**File > Export report...** asks for an HTML file (suggested name: the project name with
+`.html`) and writes the report of the project **as saved in its file**; the status bar says
+"Report written: <file>". The report file must differ from the project file. The file is
+written to a temporary file and then moved into place, so a failed export leaves an existing
+report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
+(see [cli.md](cli.md)).
+
+## Closing while the app works
+
+Opening, creating, saving and exporting, importing a model and the analysis run in the
+background, one at a time. While one runs, the progress bar is shown and the actions that would
+conflict (New project, Open project, Open model, Analyze, Save, Export report, Quit and the
+analyses list) are disabled. A job cannot be interrupted.
+
+If you close the window with its close button during a job, the app does not close; the status
+bar says "Please wait until the current operation has finished, then close." The exception is
+Save: closing during a save waits for it so the project file is complete.
