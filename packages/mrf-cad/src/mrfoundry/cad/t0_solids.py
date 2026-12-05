@@ -19,9 +19,9 @@ from collections.abc import Sequence
 
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeSphere
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
-from OCP.TopoDS import TopoDS_Shape, TopoDS_Solid
+from OCP.TopoDS import TopoDS_Solid
 
-from mrfoundry.cad.solids import _fuse, _to_solid
+from mrfoundry.cad.solids import fuse_solids
 from mrfoundry.geometry.t0 import Box, T0Solid
 
 __all__ = ["T0_SOLID_NAMES", "make_t0_solid"]
@@ -30,17 +30,17 @@ T0_SOLID_NAMES = ("cube", "plate", "cylinder", "sphere", "l_junction", "t_juncti
 """Names of the T0 solids that :func:`make_t0_solid` builds."""
 
 
-def _box(box: Box) -> TopoDS_Shape:
+def _box(box: Box) -> TopoDS_Solid:
     (x0, y0, z0), (x1, y1, z1) = box
-    return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape()
+    return BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Solid()
 
 
 def _union(boxes: Sequence[Box], what: str) -> TopoDS_Solid:
     first, *rest = boxes
-    shape = _box(first)
+    solid = _box(first)
     for box in rest:
-        shape = _fuse(shape, _box(box), what)
-    return _to_solid(shape)
+        solid = fuse_solids(solid, _box(box), what)
+    return solid
 
 
 def _boxes(solid: T0Solid) -> list[Box]:
@@ -81,10 +81,10 @@ def make_t0_solid(solid: T0Solid) -> TopoDS_Solid:
     if solid.name == "cylinder":
         r, h = p["radius_m"], p["height_m"]
         axis = gp_Ax2(gp_Pnt(0.0, 0.0, -h / 2.0), gp_Dir(0.0, 0.0, 1.0))
-        return _to_solid(BRepPrimAPI_MakeCylinder(axis, r, h).Shape())
+        return BRepPrimAPI_MakeCylinder(axis, r, h).Solid()
     if solid.name == "sphere":
-        return _to_solid(BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Shape())
+        return BRepPrimAPI_MakeSphere(gp_Pnt(0.0, 0.0, 0.0), p["radius_m"]).Solid()
     boxes = _boxes(solid)
     if len(boxes) == 1:
-        return _to_solid(_box(boxes[0]))
+        return _box(boxes[0])
     return _union(boxes, f"T0 {solid.name}")

@@ -1,14 +1,24 @@
 """Tests for STEP import/export and the meter/millimeter conversion at the boundary."""
 
+import os
+import re
+import stat
+import time
 from pathlib import Path
 
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.IFSelect import IFSelect_RetDone
+from OCP.IFSelect import IFSelect_RetDone, IFSelect_RetFail
 from OCP.Interface import Interface_Static
+from OCP.ShapeBuild import ShapeBuild_ReShape
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
+    InvalidShapeError,
+    StepError,
     StepSchema,
     fuse_with_casting,
     is_valid,
@@ -18,14 +28,15 @@ from mrfoundry.cad import (
     volume_m3,
     write_step,
 )
+from mrfoundry.cad.step_io import _normalize_product_index, _renumber_products
 
 # Acceptance tolerance of the STEP round trip: volume within +-0.1 %.
 REL_TOL = 1e-3
 
-# Markers of the FILE_SCHEMA header line written by OCCT for each protocol.
-SCHEMA_MARKERS: dict[str, str] = {
-    "AP214": "AUTOMOTIVE_DESIGN",
-    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING",
+# The FILE_SCHEMA schema identifier written by OCCT for each protocol (observed with OCCT).
+SCHEMA_IDENTIFIERS: dict[str, str] = {
+    "AP214": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }",
 }
 
 
@@ -45,7 +56,8 @@ def test_step_round_trip_keeps_volume(tmp_path: Path, schema: StepSchema) -> Non
     write_step(solid, path, schema)
     shape = read_step(path)
 
-    assert SCHEMA_MARKERS[schema] in _file_schema(path)
+    header = _file_schema(path)
+    assert re.findall(r"'([^']*)'", header) == [SCHEMA_IDENTIFIERS[schema]]
     assert is_valid(shape)
     assert volume_m3(shape) == pytest.approx(volume_m3(solid), rel=REL_TOL)
 
@@ -134,3 +146,155 @@ def test_read_step_rejects_garbage(tmp_path: Path) -> None:
 def test_write_step_rejects_unknown_schema(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsupported STEP schema"):
         write_step(make_box_with_cylinder(), tmp_path / "x.step", "AP203")  # type: ignore[arg-type]
+
+
+def _invalid_solid() -> TopoDS_Shape:
+    """A box whose shell is missing one face, so it is no longer closed."""
+    box = BRepPrimAPI_MakeBox(0.01, 0.02, 0.03).Shape()
+    face = next(iter(_faces(box)))
+    reshape = ShapeBuild_ReShape()
+    reshape.Remove(face)
+    return reshape.Apply(box)
+
+
+def _faces(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    faces = []
+    while explorer.More():
+        faces.append(explorer.Current())
+        explorer.Next()
+    return faces
+
+
+def test_write_step_rejects_invalid_shape_and_creates_no_file(tmp_path: Path) -> None:
+    shape = _invalid_solid()
+    assert not is_valid(shape)
+    path = tmp_path / "invalid.step"
+
+    with pytest.raises(InvalidShapeError, match="invalid shape"):
+        write_step(shape, path)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_step_failure_keeps_existing_target_and_removes_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "keep.step"
+    path.write_text("previous content", encoding="ascii")
+
+    def fail_write(self: STEPControl_Writer, name: str) -> int:
+        Path(name).write_text("partial", encoding="ascii")
+        return int(IFSelect_RetFail)
+
+    monkeypatch.setattr(STEPControl_Writer, "Write", fail_write, raising=False)
+    with pytest.raises(StepError, match="cannot write STEP file"):
+        write_step(make_box_with_cylinder(), path)
+
+    assert path.read_text(encoding="ascii") == "previous content"
+    assert [p.name for p in tmp_path.iterdir()] == ["keep.step"]
+
+
+def test_write_step_replaces_existing_target(tmp_path: Path) -> None:
+    path = tmp_path / "out.step"
+    path.write_text("old", encoding="ascii")
+    write_step(make_box_with_cylinder(), path)
+    assert "ISO-10303-21" in path.read_text(encoding="ascii", errors="replace")
+    assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_write_step_file_mode_follows_the_umask(tmp_path: Path) -> None:
+    path = tmp_path / "out.step"
+    write_step(make_box_with_cylinder(), path)
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
+
+
+def _requested_value(name: str) -> str:
+    return {"write.step.schema": "AP242DIS", "write.step.unit": "MM"}[name]
+
+
+@pytest.mark.parametrize("name", ["write.step.schema", "write.step.unit"])
+@pytest.mark.parametrize("mode", ["refused", "ignored"])
+def test_write_step_fails_when_occt_does_not_take_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, mode: str
+) -> None:
+    real_set = Interface_Static.SetCVal_s
+    before = Interface_Static.CVal_s(name)
+    if mode == "ignored" and before == _requested_value(name):
+        pytest.skip("an ignored setting is indistinguishable when it already holds the value")
+
+    def fake_set(param: str, value: str) -> bool:
+        if param != name:
+            return bool(real_set(param, value))
+        # "ignored" claims success but leaves the old value
+        return mode != "refused"
+
+    monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
+    path = tmp_path / "out.step"
+    with pytest.raises(StepError, match=name):
+        write_step(make_box_with_cylinder(), path, "AP242")
+
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
+    assert Interface_Static.CVal_s(name) == before
+
+
+def _file_name_entity(path: Path) -> str:
+    text = path.read_text(encoding="ascii")
+    start = text.index("FILE_NAME")
+    return " ".join(text[start : text.index(";", start)].split())
+
+
+def test_write_step_twice_is_byte_identical(tmp_path: Path) -> None:
+    shape = make_box_with_cylinder()
+    first, second = tmp_path / "a" / "out.step", tmp_path / "b" / "out.step"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    write_step(shape, first)
+    time.sleep(1.1)  # OCCT's own time stamp has a resolution of one second
+    write_step(shape, second)
+    assert first.read_bytes() == second.read_bytes()
+
+
+@pytest.mark.parametrize("schema", ["AP214", "AP242"])
+def test_write_step_header_has_time_stamp_and_final_file_name(
+    tmp_path: Path, schema: StepSchema
+) -> None:
+    path = tmp_path / "part.step"
+    write_step(make_box_with_cylinder(), path, schema)
+    entity = _file_name_entity(path)
+    assert entity.startswith("FILE_NAME('part.step','1970-01-01T00:00:00',")
+    assert ".tmp" not in entity
+    write_step(make_box_with_cylinder(), path, schema, timestamp="2026-01-02T03:04:05")
+    assert "'2026-01-02T03:04:05'" in _file_name_entity(path)
+
+
+@pytest.mark.parametrize("bad", ["", "2026-01-02", "2026-01-02 03:04:05", "2026-01-02T03:04:05Z"])
+def test_write_step_rejects_malformed_timestamp(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(ValueError, match="timestamp"):
+        write_step(make_box_with_cylinder(), tmp_path / "out.step", timestamp=bad)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_renumber_products_numbers_distinct_counters_in_order_of_appearance() -> None:
+    base = "Open CASCADE STEP translator 8.0"
+
+    def entities(*counters: str) -> str:
+        return "".join(f"PRODUCT('{base} {c}','{base} {c}','');\n" for c in counters)
+
+    text = entities("41", "41.1", "57", "57.2") + "PRODUCT('Other 99','Other 99','');\n"
+    expected = entities("1", "1.1", "2", "2.2") + "PRODUCT('Other 99','Other 99','');\n"
+    assert _renumber_products(text, base) == expected
+
+
+def test_normalize_product_index_keeps_non_ascii_bytes(tmp_path: Path) -> None:
+    base = Interface_Static.CVal_s("write.step.product.name")
+    path = tmp_path / "x.step"
+    original = f"PRODUCT('{base} 5','caf\xe9 \xff','');".encode("latin-1")
+    path.write_bytes(original)
+    _normalize_product_index(path)
+    assert path.read_bytes() == original.replace(f"{base} 5".encode(), f"{base} 1".encode())
