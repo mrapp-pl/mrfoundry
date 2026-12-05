@@ -1,0 +1,193 @@
+# The `.mrcast` project file format
+
+Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md).
+
+## 1. Container
+
+A `.mrcast` file is a ZIP archive (`archive.py`, module docstring). Entries are deflate-compressed (`save_project`). The paths are defined in `paths.py`:
+
+| Entry | Content | Written by `save_project` |
+|---|---|---|
+| `project.json` | The `Project` model (section 3), UTF-8 JSON, indented by 2 spaces, ending with a newline | always |
+| `provenance.json` | The `Provenance` model (section 4); an empty `Provenance()` if the caller passes none | always |
+| `input/...` | The imported casting model file | from the caller's `files` |
+| `cad/...` | "Exported solids" (`archive.py` docstring) | from the caller's `files` |
+| `results/...` | Analysis results, e.g. a distance field; "written by mrf-workflow" (`archive.py` docstring). `mrf-project` itself stores only the bytes | from the caller's `files` |
+
+The code does not say what format the files under `input/`, `cad/` and `results/` have; they are opaque bytes to `mrf-project`. No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
+
+Properties of `save_project` (`archive.py`):
+
+- Entries are written in a fixed order: `project.json`, `provenance.json`, then the data files sorted by path.
+- Every entry has the timestamp 1980-01-01 00:00:00 and permission bits `0o644`, so the output is byte-for-byte reproducible for the same input.
+- **Atomic save:** the archive is written to a temporary file `.<name>.*.tmp` in the target directory and then moved with `os.replace`. An existing project is not left half-written; on any error the temporary file is removed.
+- Data files may be present in `files` without being referenced from `project.json`; the code does not reject them.
+
+## 2. Conventions
+
+- All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
+- Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
+- `AnalysisInputRef`, `AnalysisWarning`, `AnalysisRecord`, `MoldOrientation` and `PartingPlane` also reject `NaN` and infinity, so they round-trip through JSON.
+- Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
+- Paths inside the archive use `/`, are relative, and must not contain empty, `.` or `..` components, backslashes, NUL characters or a drive letter (`paths.validate_member_name`).
+
+## 3. `project.json`: `Project`
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (3) | Version of the project schema. |
+| `name` | str, non-empty | required | Human-readable project name. |
+| `units` | `"SI"` | `"SI"` | Internal unit system. Only `"SI"` is accepted. |
+| `casting_model` | `CastingModelRef` or null | null | The imported casting model, if any. |
+| `alloy_id` | str or null | null | Alloy identifier (placeholder until the alloy catalog, per the field description). |
+| `created_at` | datetime with timezone | required | When the project was created. |
+| `modified_at` | datetime with timezone | required | When the project was last modified. |
+| `analyses` | list of `AnalysisRecord` | `[]` | Analyses run on the project, oldest first. |
+
+The code does not check that `modified_at` is not earlier than `created_at`, nor that the analyses are in fact ordered by `created_at`.
+
+### 3.1 `CastingModelRef`
+
+Reference to the imported casting model stored under `input/`.
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `path` | str | n/a | Archive path of the model file, e.g. `input/part.stl`. Must be a file under `input/`. |
+| `original_units` | str, non-empty | n/a | Length unit the model was drawn in, e.g. `mm`. The code does not restrict the allowed values. |
+| `scale_to_m` | float, > 0 | m per original unit | Factor that converts the original model units to meters. |
+| `mold_orientation` | `MoldOrientation` or null | n/a | Chosen direction of the mold top in model coordinates; null if not set (workflow step 2, "Orientation"). Added in schema 3. |
+| `parting_plane` | `PartingPlane` or null | n/a | Chosen flat parting plane, perpendicular to the mold-top direction; null if not set (workflow step 3, "Parting"). Added in schema 3. |
+
+Validation: `parting_plane` may only be set together with `mold_orientation`, because its offset is measured along the mold-top direction. A model with a plane and no orientation is rejected.
+
+### 3.2 `MoldOrientation`
+
+How the casting model sits in the mold. One field:
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `up` | 3 floats `[x, y, z]` | dimensionless | Unit vector in model coordinates pointing to the mold top (against gravity while pouring). |
+
+Validation: the vector must not be zero and its length must differ from 1 by at most `UNIT_LENGTH_TOLERANCE` (1e-9, a rounding tolerance, not a physical quantity). Any unit vector is accepted, not only axis-aligned ones. The axis-aligned directions are named by `MoldUpAxis` (`"+x"`, `"-x"`, `"+y"`, `"-y"`, `"+z"`, `"-z"`, with unit vectors in `AXIS_DIRECTIONS`); `MoldOrientation.axis` returns the name when `up` equals one of them exactly, otherwise `None`. The axis name is not stored in the file, only `up`.
+
+### 3.3 `PartingPlane`
+
+A flat parting plane (the MVP supports flat planes only). One field:
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `offset_m` | float | m | Signed distance from the model origin to the plane, along the mold-top direction. |
+
+Per the class docstring, the plane holds the points `p` of the casting model for which `dot(up, p) == offset_m`, where `p` is in model coordinates in meters (the original coordinates times `scale_to_m`) and `up` is the unit vector of the model's `MoldOrientation`. The plane's normal is `up`. The code does not check `offset_m` against the extent of the model.
+
+### 3.4 `AnalysisRecord`
+
+Provenance of one analysis run. Records hold plain JSON values only; array results are separate files under `results/` (`models.py` docstring).
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `name` | str, non-empty | n/a | Analysis name, e.g. `mrfoundry.analysis...` (the description is abbreviated in the code). |
+| `version` | str, non-empty | n/a | Version of the analysis. |
+| `created_at` | datetime with timezone | n/a | When the analysis ran. Must be in UTC (offset zero). |
+| `input_model` | `AnalysisInputRef` | n/a | The casting model analyzed. |
+| `grid` | object (str to JSON value) | n/a | Provenance of the voxel grid (`mrfoundry.mesh` `to_provenance()`). Its inner structure is defined outside `mrf-project`. |
+| `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
+| `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
+| `thinnest_wall_m` | float or null | m | Thinnest-wall thickness used for the resolution check. |
+| `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
+| `voxels_across_thinnest_wall` | float or null | voxels | Thinnest wall over the largest voxel edge. |
+| `min_voxels_across_wall` | float, > 0 | voxels | Voxels required across the thinnest wall. |
+| `timings_s` | object (str to float >= 0) | s | Wall-clock time of each stage. Default empty. |
+| `warnings` | list of `AnalysisWarning` | n/a | Warnings of the analysis (AGENTS.md rule 11). Default empty. |
+| `results_file` | str or null | n/a | Archive path of the results file, which must be a file under `results/`. |
+
+The code does not state the relation between the optional wall fields (for example whether `thinnest_wall_source` is always set when `thinnest_wall_m` is); no such check exists.
+
+### 3.5 `AnalysisInputRef`
+
+The casting model an analysis ran on.
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `path` | str | n/a | Archive path of the model file; must be a file under `input/`. |
+| `sha256` | str, 64 lowercase hex digits | n/a | SHA-256 of the model file. |
+| `source_unit` | str, non-empty | n/a | Length unit the model was read in. |
+| `scale_to_m` | float, > 0 | m per source unit | Length of one source unit in meters. |
+
+The code does not verify the hash against the file, nor that `path` is still present in the archive or equals `casting_model.path`.
+
+### 3.6 `AnalysisWarning`
+
+A warning of an analysis, with the values it refers to. An open end of the validity range is stored as null.
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `code` | str, non-empty | n/a | Machine-readable warning code. |
+| `message` | str, non-empty | n/a | Human-readable explanation. |
+| `quantity` | str or null | n/a | Name of the checked quantity. |
+| `value` | float or null | SI, see `unit` | Value of the quantity. |
+| `valid_min` | float or null | SI, see `unit` | Lower end of the valid range. |
+| `valid_max` | float or null | SI, see `unit` | Upper end of the valid range. |
+| `unit` | str or null | n/a | SI unit of the value and the range. |
+
+## 4. `provenance.json`: `Provenance`
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `tool_versions` | object (str to str) | `{}` | Versions of the tools used, by tool name. |
+| `constants_hash` | str or null | null | Hash of the constants registry (placeholder until the registry exists, per the field description). |
+| `steps` | list of `ProvenanceStep` | `[]` | Workflow steps, in the order they ran. |
+
+### 4.1 `ProvenanceStep`
+
+| Field | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | str, non-empty | required | Step name, e.g. `import`. |
+| `timestamp` | datetime with timezone | required | When the step ran. |
+| `parameters` | object (str to str, int, float, bool or null) | `{}` | Scalar parameters the step was called with. |
+| `outputs` | list of str | `[]` | Archive paths the step produced. |
+
+The code does not validate that `outputs` are existing archive paths.
+
+## 5. Schema versions and migrations
+
+`migrations.py` keeps a `MigrationRegistry` keyed by the version a migration starts from. `DEFAULT_MIGRATIONS` is used by `load_project`. Each migration upgrades the raw JSON by exactly one version; `MigrationRegistry.migrate` chains them, works on a deep copy (the input is not modified) and sets `schema_version` after every step.
+
+| Version | What changed | Migration |
+|---|---|---|
+| 1 | First released schema. | none |
+| 2 | Adds the `analyses` list to `project.json`. | `migrate_v1_to_v2`: `setdefault("analyses", [])`. Nothing else changes. |
+| 3 | Adds `mold_orientation` and `parting_plane` to `casting_model`. | `migrate_v2_to_v3`: if `casting_model` is an object, sets both to `null` unless already present; if there is no model, nothing changes. |
+
+`provenance.json` is untouched by both migrations. The code does not say which schema version introduced the `results/` directory, and the exact set of version 1 fields is not recorded beyond what the models and tests imply.
+
+Migration is applied in memory on load. `load_project` does not write the file back; `save_project` accepts only projects whose `schema_version` equals `CURRENT_SCHEMA_VERSION`, so saving after loading writes the current version.
+
+## 6. Reading: how problems are reported
+
+All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archive.py`) reports:
+
+| Situation | Exception |
+|---|---|
+| `path` does not exist | `FileNotFoundError` |
+| Not a ZIP archive, or an entry cannot be read (CRC or decompression error) | `CorruptedProjectError` |
+| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/` | `CorruptedProjectError` |
+| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON, or not a JSON object | `CorruptedProjectError` |
+| `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
+| **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY | `UnsupportedSchemaVersionError` |
+| **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
+| JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
+| `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
+| Entry name that could escape the project (absolute, `..`, backslash, NUL, drive letter) | `UnsafeArchiveError` |
+| Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
+
+The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).
+
+`save_project` raises `ValueError` for a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names; `ArchiveTooLargeError` for content over the limit.
+
+## 7. Unclear or unspecified in the code
+
+- Formats of the files under `input/`, `cad/` and `results/` (opaque to `mrf-project`).
+- Content of `AnalysisRecord.grid` (defined by `mrfoundry.mesh`) and valid values of `name`, `alloy_id`, `original_units`, `source_unit`.
+- What writes to `cad/`: the code only reserves the directory.
+- Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.
