@@ -1,7 +1,9 @@
 """Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
 
-Each stored analysis is one row: when it ran (local time), the voxel spacing and the
-thinnest wall in millimeters, and the number of warnings. The values come in meters from the
+Each stored analysis is one row: when it ran (local time), the voxel spacing (one number,
+or its range with the three edges in the tool tip) and the thinnest wall in millimeters, and
+the number of warnings. The columns are as wide as their headers and contents, and the
+panel as wide as the columns. The values come in meters from the
 stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
 (rule 1). Selecting a row asks the window to show that analysis's stored distance field.
 """
@@ -21,7 +23,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
@@ -53,6 +56,7 @@ def mold_top_label(orientation: MoldOrientation) -> str:
 
 _PANEL_MIN_WIDTH_PX = 370
 _COLUMN_COUNT = 4
+_SPACING_COLUMN = 1
 
 
 class ProjectPanel(QDockWidget):
@@ -89,7 +93,7 @@ class ProjectPanel(QDockWidget):
         self.analyses_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.analyses_label.setBuddy(self.analyses_list)
         layout.addWidget(self.analyses_list, 1)
-        self.setWidget(body)
+        self.scroll_area = set_scrollable_body(self, body)
 
         self.analyses_list.itemSelectionChanged.connect(self._on_selection_changed)
         self.retranslate_ui()
@@ -181,8 +185,24 @@ class ProjectPanel(QDockWidget):
             for column, text in enumerate(self._row(record)):
                 item.setText(column, text)
             item.setToolTip(0, record.created_at.astimezone().strftime(DATE_TIME_FORMAT))
+            item.setToolTip(
+                _SPACING_COLUMN,
+                self.tr("Voxel spacing: {spacing} mm").format(
+                    spacing=format_spacing_mm(record.spacing_m)
+                ),
+            )
+        self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        """Size each column to its header and contents, and the list to all columns."""
+        tree = self.analyses_list
+        header = tree.header()
+        width = 2 * tree.frameWidth() + tree.verticalScrollBar().sizeHint().width()
         for column in range(_COLUMN_COUNT):
-            self.analyses_list.resizeColumnToContents(column)
+            tree.resizeColumnToContents(column)
+            width += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
+        tree.setMinimumWidth(width)
+        fit_width_to_body(self.scroll_area)
 
     def info_text(self) -> str:
         """Return the project name and file, one item per line."""
@@ -221,7 +241,7 @@ class ProjectPanel(QDockWidget):
         )
         return [
             record.created_at.astimezone().strftime(DATE_FORMAT),
-            format_mm(max(record.spacing_m)),
+            format_spacing_range_mm(record.spacing_m),
             wall,
             str(len(record.warnings)),
         ]

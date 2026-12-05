@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import m_to_mm, mm_to_m
 
 __all__ = ["PartingPlanePanel", "mid_height_m"]
@@ -85,7 +86,7 @@ class PartingPlanePanel(QDockWidget):
         self.hint_label.setWordWrap(True)
         layout.addWidget(self.hint_label)
         layout.addStretch(1)
-        self.setWidget(body)
+        self.scroll_area = set_scrollable_body(self, body)
 
         self.enabled_check.toggled.connect(self._on_enabled_toggled)
         self.offset_slider.valueChanged.connect(self._on_slider_moved)
@@ -211,6 +212,7 @@ class PartingPlanePanel(QDockWidget):
             self.tr("Move the plane halfway between the lowest and highest point of the model")
         )
         self.hint_label.setText(self.hint_text())
+        fit_width_to_body(self.scroll_area)
 
     def hint_text(self) -> str:
         """Return what the user has to do next, or what the plane is not checked for."""
