@@ -4,6 +4,8 @@ STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
 import json
+import os
+import stat
 import subprocess
 import sys
 import zipfile
@@ -28,6 +30,11 @@ def _mrf(*args: str | Path) -> subprocess.CompletedProcess[str]:
         [sys.executable, "-m", "mrfoundry.app.cli", *map(str, args)],
         capture_output=True,
         text=True,
+        # The CLI writes UTF-8 when PYTHONIOENCODING says so (as some CI and
+        # agent shells do) and the locale code page otherwise. Pin both sides
+        # so the test does not depend on the ambient environment.
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=CLI_TIMEOUT_S,
         check=False,
     )
@@ -518,6 +525,20 @@ def test_report_writes_a_self_contained_html_file(tmp_path: Path) -> None:
     assert again.returncode == 1
     assert "already exists" in again.stderr
     assert _mrf("report", project, "-o", output, "--force").returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_report_file_mode_follows_the_umask(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    output = tmp_path / "report.html"
+
+    assert _mrf("report", project, "-o", output).returncode == 0
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(output.stat().st_mode) == 0o666 & ~mask
 
 
 def test_report_errors_exit_with_one(tmp_path: Path) -> None:

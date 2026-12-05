@@ -57,6 +57,7 @@ from typing import Final, TextIO
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.report_export import write_project_report
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -69,7 +70,6 @@ from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
-from mrfoundry.report import render_project_file
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     ImportResult,
@@ -435,15 +435,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
-    if not project.is_file():
-        raise FileNotFoundError(f"project file not found: {project}")
-    if output.resolve() == project.resolve() or (
-        output.exists() and os.path.samefile(output, project)
-    ):
-        raise ValueError(f"the report file must differ from the project file: {output}")
-    if output.exists() and not args.force:
-        raise FileExistsError(f"report file already exists: {output} (use --force)")
-    output.write_text(render_project_file(project), encoding="utf-8")
+    write_project_report(project, output, overwrite=args.force)
     print(f"wrote {output}", file=out)
     return EXIT_OK
 
