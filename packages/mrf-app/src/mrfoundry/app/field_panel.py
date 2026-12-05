@@ -26,7 +26,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
     format_length_mm,
@@ -258,6 +258,9 @@ class FieldPanel(QDockWidget):
             )
         )
         lines.append(self.modulus_text(analysis))
+        deviation = self.deviation_text(analysis)
+        if deviation is not None:
+            lines.append(deviation)
         lines.append(self.comparison_text(analysis))
         lines.append(self.tr("Computed in {seconds} s").format(seconds=f"{analysis.elapsed_s:.2f}"))
         if analysis.record is None:
@@ -278,6 +281,21 @@ class FieldPanel(QDockWidget):
         return self.tr(
             "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
         ).format(modulus=texts.modulus_mm, volume=texts.volume_cm3, area=texts.area_cm2)
+
+    def deviation_text(self, analysis: ShownAnalysis) -> str | None:
+        """Return the voxel volume deviation the modulus carries, shown next to it.
+
+        ``None`` when there is no modulus or it has no reference volume.
+        """
+        if analysis.modulus is None:
+            return None
+        deviation = modulus_texts(analysis.modulus).volume_deviation_percent
+        if deviation is None:
+            return None
+        return self.tr(
+            "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
+            "tolerance {limit} %)"
+        ).format(deviation=deviation, limit=DEVIATION_LIMIT_PERCENT)
 
     def comparison_text(self, analysis: ShownAnalysis) -> str:
         """Return the shape-factor comparison r/k (ADR 0005, option 2), not the modulus."""
@@ -360,10 +378,15 @@ class FieldPanel(QDockWidget):
                 "matters, give the thinnest wall thickness explicitly."
             ).format(thickness=format_mm(warning.value))
         if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            limit = warning.valid_max
             return self.tr(
                 "The solidification modulus is unreliable: the voxel volume differs from the "
-                "volume of the model by {deviation} %. Give a finer voxel spacing."
-            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+                "volume of the model by {deviation} % (at most {limit} % allowed), and the "
+                "modulus carries this error. Give a finer voxel spacing."
+            ).format(
+                deviation=f"{100.0 * warning.value:+.1f}",
+                limit=f"{100.0 * limit:g}" if limit is not None else "?",
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
