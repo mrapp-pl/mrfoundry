@@ -5,6 +5,7 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
+    mrf report <project.mrcast> -o <report.html> [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -59,6 +60,7 @@ from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
+from mrfoundry.report import render_project_file
 from mrfoundry.workflow import (
     ImportResult,
     create_project_from_import,
@@ -99,6 +101,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _import(args, sys.stdout, sys.stderr)
         if args.command == "analyze":
             return _analyze(args, sys.stdout, sys.stderr)
+        if args.command == "report":
+            return _report(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -174,6 +178,18 @@ def _parser() -> argparse.ArgumentParser:
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
+
+    report = commands.add_parser(
+        "report",
+        help="write a self-contained HTML report of a .mrcast project",
+        description=(
+            "Write an HTML report of the project and its stored analyses. The report only "
+            "shows values stored in the project; nothing is recomputed."
+        ),
+    )
+    report.add_argument("project", help="the .mrcast project file")
+    report.add_argument("-o", "--output", required=True, help="the HTML file to create")
+    report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
     return parser
 
 
@@ -349,6 +365,21 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     for number, record in enumerate(project.analyses, start=1):
         print(f"analysis {number}:", file=out)
         _print_analysis(record, out, "  ")
+    return EXIT_OK
+
+
+def _report(args: argparse.Namespace, out: TextIO) -> int:
+    project, output = Path(args.project), Path(args.output)
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    if output.resolve() == project.resolve() or (
+        output.exists() and os.path.samefile(output, project)
+    ):
+        raise ValueError(f"the report file must differ from the project file: {output}")
+    if output.exists() and not args.force:
+        raise FileExistsError(f"report file already exists: {output} (use --force)")
+    output.write_text(render_project_file(project), encoding="utf-8")
+    print(f"wrote {output}", file=out)
     return EXIT_OK
 
 
