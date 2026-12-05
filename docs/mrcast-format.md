@@ -95,13 +95,31 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
 | `thinnest_wall_m` | float or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
+| `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall and in analyses stored before it was recorded. |
 | `voxels_across_thinnest_wall` | float or null | voxels | Thinnest wall over the largest voxel edge. |
 | `min_voxels_across_wall` | float, > 0 | voxels | Voxels required across the thinnest wall. |
 | `timings_s` | object (str to float >= 0) | s | Wall-clock time of each stage. Default empty. |
 | `warnings` | list of `AnalysisWarning` | n/a | Warnings of the analysis (AGENTS.md rule 11). Default empty. |
 | `results_file` | str or null | n/a | Archive path of the results file, which must be a file under `results/`. |
+| `modulus` | `ModulusRecord` or null | n/a | Solidification modulus of the whole casting; null in analyses stored before it was computed. |
 
 The code does not state the relation between the optional wall fields (for example whether `thinnest_wall_source` is always set when `thinnest_wall_m` is); no such check exists.
+
+### 3.4.1 `ModulusRecord`
+
+Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0 the region is the whole casting.
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `method` | str, non-empty | n/a | Name of the modulus method. |
+| `version` | str, non-empty | n/a | Version of the modulus method. |
+| `region` | `"whole_casting"` | n/a | The region the modulus is computed for. Default `"whole_casting"`. |
+| `modulus_m` | float, > 0, or null | m | `V/A`; null when the region has no voxel or no cooling surface. |
+| `volume_m3` | float, >= 0 | m^3 | Voxel volume of the region. |
+| `cooling_area_m2` | float, >= 0 | m^2 | Area of the casting surface attributed to the region. |
+| `contact_area_m2` | float, >= 0 | m^2 | Contact area with neighboring regions (not cooling). Default 0. |
+| `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area with no region voxel near it. Default 0. |
+| `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. |
 
 ### 3.5 `AnalysisInputRef`
 

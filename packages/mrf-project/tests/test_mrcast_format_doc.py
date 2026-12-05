@@ -11,6 +11,7 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    ModulusRecord,
     MoldOrientation,
     PartingPlane,
     Project,
@@ -27,6 +28,7 @@ MODELS: list[type[BaseModel]] = [
     AnalysisRecord,
     AnalysisInputRef,
     AnalysisWarning,
+    ModulusRecord,
     Provenance,
     ProvenanceStep,
 ]
