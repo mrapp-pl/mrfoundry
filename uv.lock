@@ -1013,6 +1013,7 @@ dependencies = [
     { name = "mrf-core" },
     { name = "mrf-project" },
     { name = "numpy" },
+    { name = "scipy" },
     { name = "trimesh" },
 ]
 
@@ -1021,6 +1022,7 @@ requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "scipy", specifier = ">=1.14" },
     { name = "trimesh", specifier = ">=4.5" },
 ]
 
