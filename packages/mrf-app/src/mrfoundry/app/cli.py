@@ -21,7 +21,8 @@ the grid does not resolve the whole solid); the desktop app shows the same value
 same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
 exit code.
 
-Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+Exit codes: 0 success (warnings allowed), 1 error (an unexpected one is logged with its traceback),
+2 invalid command line.
 
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
@@ -34,6 +35,7 @@ desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 import os
 import sys
@@ -74,6 +76,8 @@ _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
 )
 """Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
 
+_log = logging.getLogger(__name__)
+
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
@@ -98,6 +102,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:
+        _log.exception("unexpected error in 'mrf %s'", args.command)
+        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
 
