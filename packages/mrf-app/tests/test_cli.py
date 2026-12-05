@@ -3,6 +3,8 @@
 STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import os
+import stat
 import subprocess
 import sys
 from importlib import metadata
@@ -304,6 +306,20 @@ def test_report_writes_a_self_contained_html_file(tmp_path: Path) -> None:
     assert again.returncode == 1
     assert "already exists" in again.stderr
     assert _mrf("report", project, "-o", output, "--force").returncode == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_report_file_mode_follows_the_umask(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    output = tmp_path / "report.html"
+
+    assert _mrf("report", project, "-o", output).returncode == 0
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(output.stat().st_mode) == 0o666 & ~mask
 
 
 def test_report_errors_exit_with_one(tmp_path: Path) -> None:
