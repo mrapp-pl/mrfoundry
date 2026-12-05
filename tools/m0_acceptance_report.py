@@ -107,18 +107,18 @@ PENDING_DECISIONS: dict[tuple[str, str], str] = {
         "outside voxel center exceeds the inscribed radius by more than half a voxel"
     ),
     ("5-default", "cylinder"): (
-        "pending decision (default placement): at h/2 the axis lies on voxel faces, so the "
-        "maximum of the distance field is sampled off-center and its error grows"
+        "issue #91 (pending decision, default placement): at h/2 the axis lies on voxel "
+        "faces, so the maximum of the distance field is sampled off-center and its error grows"
     ),
     ("5-default", "sphere"): (
-        "pending decision (default placement): at h/2 the center lies on a voxel corner, so "
-        "the maximum is sampled off-center and its error grows; the voxel volume error, "
-        "small at h by cancellation, is larger at h/2"
+        "issue #91 (pending decision, default placement): at h/2 the center lies on a voxel "
+        "corner, so the maximum is sampled off-center and its error grows; the voxel volume "
+        "error, small at h by cancellation, is larger at h/2"
     ),
     ("5-default", "x_junction"): (
-        "issue #22 and default placement (pending decision): the inner wall faces are off "
-        "the voxel faces at h and h/2 (same voxel volume error), and the maximum overshoots "
-        "at the reentrant corners (issue #22)"
+        "issue #91 (pending decision, default placement): the inner wall faces are off the "
+        "voxel faces at h and h/2 (same voxel volume error), and the overshoot of the maximum "
+        "at the reentrant corners (criterion 2) adds to it"
     ),
 }
 """Known gaps on the default path, keyed by (criterion, T0 solid): they wait for a decision
