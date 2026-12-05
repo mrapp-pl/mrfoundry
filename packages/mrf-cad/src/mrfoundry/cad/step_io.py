@@ -181,6 +181,13 @@ def _file_length_unit_names(reader: STEPControl_Reader) -> list[str]:
     return sorted({lengths.Value(i).ToCString() for i in range(1, lengths.Length() + 1)})
 
 
+def _default_file_mode() -> int:
+    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP214") -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
@@ -230,6 +237,8 @@ def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP21
     os.close(fd)
     try:
         _write_step_file(shape, Path(temp_name), schema)
+        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
+            os.chmod(temp_name, _default_file_mode())
         os.replace(temp_name, file_path)
     except BaseException:
         with contextlib.suppress(OSError):

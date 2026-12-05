@@ -1,6 +1,8 @@
 """Tests for STEP import/export and the meter/millimeter conversion at the boundary."""
 
+import os
 import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -197,6 +199,16 @@ def test_write_step_replaces_existing_target(tmp_path: Path) -> None:
     write_step(make_box_with_cylinder(), path)
     assert "ISO-10303-21" in path.read_text(encoding="ascii", errors="replace")
     assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_write_step_file_mode_follows_the_umask(tmp_path: Path) -> None:
+    path = tmp_path / "out.step"
+    write_step(make_box_with_cylinder(), path)
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
 
 
 def _requested_value(name: str) -> str:
