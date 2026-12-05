@@ -295,13 +295,16 @@ def msvc_notice() -> PackageNotice:
 def runtime_notices(
     base_prefix: str | None = None, windows: bool | None = None
 ) -> tuple[list[PackageNotice], list[str]]:
-    """Notices for the runtime components bundled with the app; the VC++ one only on Windows."""
+    """Notices for the bundled runtime. On other platforms: CPython only, no problems."""
     found: list[PackageNotice] = []
+    on_windows = (sys.platform == "win32") if windows is None else windows
     notice, problems = cpython_notice(base_prefix)
     if notice is not None:
         found.append(notice)
-    if (sys.platform == "win32") if windows is None else windows:
+    if on_windows:
         found.append(msvc_notice())
+    else:
+        problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
 
 
