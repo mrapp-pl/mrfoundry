@@ -218,7 +218,7 @@ def write_step(
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
     in FILE_NAME is the final name of ``path`` (not the temporary file), and the
-    process-wide product counter OCCT appends to PRODUCT names is normalized to 1.
+    process-wide product counter OCCT appends to PRODUCT names is renumbered from 1.
 
     The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
 
@@ -295,19 +295,36 @@ def _set_header(writer: STEPControl_Writer, timestamp: str, file_name: str) -> N
     header.SetName(TCollection_HAsciiString(file_name))
 
 
+def _renumber_products(text: str, base: str) -> str:
+    """Renumber the leading product counters ``{base} N`` as 1, 2, ... in file order.
+
+    Equal counters stay equal (``N.k`` suffixes of nested products keep their parent's
+    new number), distinct counters stay distinct.
+    """
+    pattern = re.compile(r"(?<=')" + re.escape(base) + r" (\d+)(?=[.'])")
+    numbers: dict[str, int] = {}
+
+    def replace(match: re.Match[str]) -> str:
+        number = numbers.setdefault(match.group(1), len(numbers) + 1)
+        return f"{base} {number}"
+
+    return pattern.sub(replace, text)
+
+
 def _normalize_product_index(file_path: Path) -> None:
-    """Replace the process-wide product counter in PRODUCT names by 1.
+    """Make the product counters in PRODUCT names independent of earlier exports.
 
     OCCT appends a counter (``Open CASCADE STEP translator 8.0 7``) to the product name
     and keeps it in a shared actor for the lifetime of the process
     (``STEPConstruct_ContextTool::NextIndex``); the public API has no way to reset it.
-    Without this step the second export in a process differs from the first. Nested
-    products carry ``N.k``; only the leading counter is replaced.
+    Without this step the second export in a process differs from the first. The leading
+    counters are renumbered 1..n in order of first appearance (see
+    :func:`_renumber_products`). The file is read and written as Latin-1, so every other
+    byte is preserved exactly.
     """
     base = Interface_Static.CVal_s("write.step.product.name")
-    text = file_path.read_text(encoding="ascii")
-    pattern = re.compile(r"(?<=')" + re.escape(base) + r" \d+(?=[.'])")
-    file_path.write_text(pattern.sub(f"{base} 1", text), encoding="ascii", newline="")
+    text = file_path.read_text(encoding="latin-1")
+    file_path.write_text(_renumber_products(text, base), encoding="latin-1", newline="")
 
 
 def _write_step_file(

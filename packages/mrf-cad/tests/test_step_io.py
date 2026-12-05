@@ -28,6 +28,7 @@ from mrfoundry.cad import (
     volume_m3,
     write_step,
 )
+from mrfoundry.cad.step_io import _normalize_product_index, _renumber_products
 
 # Acceptance tolerance of the STEP round trip: volume within +-0.1 %.
 REL_TOL = 1e-3
@@ -277,3 +278,23 @@ def test_write_step_rejects_malformed_timestamp(tmp_path: Path, bad: str) -> Non
     with pytest.raises(ValueError, match="timestamp"):
         write_step(make_box_with_cylinder(), tmp_path / "out.step", timestamp=bad)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_renumber_products_numbers_distinct_counters_in_order_of_appearance() -> None:
+    base = "Open CASCADE STEP translator 8.0"
+
+    def entities(*counters: str) -> str:
+        return "".join(f"PRODUCT('{base} {c}','{base} {c}','');\n" for c in counters)
+
+    text = entities("41", "41.1", "57", "57.2") + "PRODUCT('Other 99','Other 99','');\n"
+    expected = entities("1", "1.1", "2", "2.2") + "PRODUCT('Other 99','Other 99','');\n"
+    assert _renumber_products(text, base) == expected
+
+
+def test_normalize_product_index_keeps_non_ascii_bytes(tmp_path: Path) -> None:
+    base = Interface_Static.CVal_s("write.step.product.name")
+    path = tmp_path / "x.step"
+    original = f"PRODUCT('{base} 5','caf\xe9 \xff','');".encode("latin-1")
+    path.write_bytes(original)
+    _normalize_product_index(path)
+    assert path.read_bytes() == original.replace(f"{base} 5".encode(), f"{base} 1".encode())
