@@ -25,7 +25,8 @@ walls oblique to the grid axes and on curved walls the sampled field deviates fr
 tent; :mod:`mrfoundry.mesh.generate` gives the measured accuracy. The thinnest wall is the
 smallest ``t_hat`` over the ridge points (see below).
 
-Stated uncertainty. Every estimate is reported with an uncertainty of
+Stated uncertainty. An estimate of at least
+:data:`WALL_ESTIMATE_BOUNDED_MIN_VOXELS` voxels across is reported with an uncertainty of
 :data:`WALL_ESTIMATE_UNCERTAINTY_VOXELS` voxels (``u = 2 h``, see
 :attr:`WallEstimate.uncertainty_m`), the bound that covers every kind of wall:
 
@@ -36,14 +37,37 @@ Stated uncertainty. Every estimate is reported with an uncertainty of
 * on a curved wall the voxel centers also miss the ridge, by up to ``sqrt(3) / 2 h``, which
   takes up to about another voxel off ``D + D_1`` on a strongly curved ridge.
 
-The bound is two voxels, symmetric although the estimate tends to be too small. The
-largest errors measured on explicit grids of 4 to 12 voxels across a T0 wall (rotated
-plates and junctions, cylinder and sphere; checked by the tests of ``mrf-mesh``) are about
-1.1 voxels on the rotated walls and 1.6 voxels on the sphere. A hidden ridge (below) is
-outside this bound: it is reported by a warning instead. A ridge point more than ``h / 2``
-above the smallest ridge value ``D_max`` cannot give it, since ``D_1 >= D - h`` (``D``
-changes by at most one voxel edge between neighbors), so only the ridge points up to
-``D_max + h / 2`` are searched.
+The bound is two voxels, symmetric although the estimate tends to be too small. A hidden
+ridge (below) is outside this bound: it is reported by a warning instead. A ridge point
+more than ``h / 2`` above the smallest ridge value ``D_max`` cannot give it, since
+``D_1 >= D - h`` (``D`` changes by at most one voxel edge between neighbors), so only the
+ridge points up to ``D_max + h / 2`` are searched.
+
+An estimate of fewer than :data:`WALL_ESTIMATE_BOUNDED_MIN_VOXELS` voxels has no stated
+uncertainty (``None``): it may come from a step of the voxelized surface instead of a
+wall. A step is a local maximum about one voxel deep, and the ridge test below rejects it
+only when the window around it holds a value more than ``e h`` (one voxel) above it. The
+ridge of a wall of four voxels or fewer across lies at most about two voxels deep, so a
+step on the oblique end face of such a wall passes the test, and ``D + D_1`` of the step
+(at most ``2 D``, about one or two voxels) is taken for the wall. The T junction with a
+20 mm wall rotated by 15 degrees about the x axis, on a grid of exactly 4 voxels across the
+wall, is estimated as 4.9 mm in this way, 3 voxels too small. Conversely, an estimate of at
+least four voxels comes only from ridge points at least two voxels deep, since
+``D + D_1 <= 2 D`` at a local maximum: these lie above every step. An estimate without a
+stated uncertainty also falls below the 4 voxels required across the thinnest wall
+(:data:`MIN_VOXELS_ACROSS_WALL`), so it comes with the warning that the grid is too coarse
+and the estimate unreliable (:func:`wall_resolution_check`), unless the caller lowered that
+requirement.
+
+Measured accuracy. On explicit grids of 3 to 12 voxels across a T0 wall (the plate and the
+L, T and X junctions axis-aligned and rotated by 15, 30 and 45 degrees about x, about y,
+about x then y and about the diagonal of x and y, and in three oblique orientations; the
+cylinder and the sphere), every estimate of at least four voxels lies within 1.2 voxels of
+the wall on the plates and junctions, 1.3 voxels on the cylinder and 1.7 voxels on the
+sphere; the estimates below four voxels reach 3 voxels too small. The tests of
+``mrf-mesh`` check, on a subset of those solids and orientations, that every estimate of at
+least four voxels lies within 1.65 voxels of the wall and that every smaller one has no
+stated uncertainty and comes with the warning.
 
 Ridge points. A plain local maximum in the 3 x 3 x 3 neighborhood is not enough: where a
 surface is oblique to the grid axes, or at a sharp edge, the voxelized surface is a
@@ -100,6 +124,7 @@ __all__ = [
     "RIDGE_TOLERANCE_VOXELS",
     "RIDGE_WINDOW_MARGIN_VOXELS",
     "VOXELS_ACROSS_WALL_QUANTITY",
+    "WALL_ESTIMATE_BOUNDED_MIN_VOXELS",
     "WALL_ESTIMATE_UNCERTAINTY_VOXELS",
     "WallEstimate",
     "estimate_thinnest_wall",
@@ -152,6 +177,12 @@ WALL_ESTIMATE_UNCERTAINTY_VOXELS = 2.0
 """Stated uncertainty of a thinnest-wall estimate, in voxels of the grid it is taken on
 (the largest voxel edge): the bound derived in the module docstring, which covers flat,
 oblique and curved walls. A numerical accuracy bound, not a physical constant."""
+
+WALL_ESTIMATE_BOUNDED_MIN_VOXELS = 4.0
+"""Smallest estimate, in voxels of the grid it is taken on, that has a stated uncertainty:
+twice the depth (two voxels) above which no step of the voxelized surface lies, as derived
+in the module docstring. A smaller estimate may come from such a step and has none. A
+numerical criterion, not a physical constant."""
 
 
 def voxels_across_wall_range(min_voxels: float = MIN_VOXELS_ACROSS_WALL) -> ValidityRange:
@@ -240,8 +271,16 @@ class WallEstimate:
         return self.thickness_m + self.spacing_m
 
     @property
-    def uncertainty_m(self) -> float:
-        """Stated uncertainty ``WALL_ESTIMATE_UNCERTAINTY_VOXELS * h`` (module docstring)."""
+    def uncertainty_m(self) -> float | None:
+        """Stated uncertainty ``WALL_ESTIMATE_UNCERTAINTY_VOXELS * h`` (module docstring).
+
+        ``None`` (not stated) for an estimate of fewer than
+        :data:`WALL_ESTIMATE_BOUNDED_MIN_VOXELS` voxels, which may come from a step of the
+        voxelized surface instead of a wall.
+        """
+        bounded = WALL_ESTIMATE_BOUNDED_MIN_VOXELS * (1.0 - DISTANCE_FIELD_RTOL)
+        if self.voxels_across < bounded:
+            return None
         return WALL_ESTIMATE_UNCERTAINTY_VOXELS * self.spacing_m
 
     @property
