@@ -50,6 +50,14 @@ pass a different ``max_uncompressed_bytes``.
 _READ_CHUNK_BYTES = 1024**2
 _FIXED_ZIP_DATE_TIME = (1980, 1, 1, 0, 0, 0)
 """Entry timestamp written to every entry so that saving is reproducible."""
+_ZIP_CREATE_SYSTEM_UNIX = 3
+"""ZIP "version made by" host system written to every entry.
+
+The stdlib picks it from ``sys.platform`` (0 on Windows, 3 elsewhere), which would make
+the saved bytes differ between operating systems. It is fixed to 3 (Unix) because
+``external_attr`` stores a Unix mode in its high 16 bits, and readers only interpret
+those bits as a mode when the creator system is Unix.
+"""
 
 
 @dataclass(frozen=True)
@@ -121,6 +129,7 @@ def save_project(
         with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
             for name, content in entries.items():
                 info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
+                info.create_system = _ZIP_CREATE_SYSTEM_UNIX
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 archive.writestr(info, content)
@@ -209,9 +218,6 @@ def _read_entries(
         if info.flag_bits & 0x1:
             msg = f"{source}: encrypted archive entry {info.filename!r} is not supported"
             raise CorruptedProjectError(msg)
-        if not _is_known_entry(info.filename):
-            msg = f"{source} is damaged: unexpected archive entry {info.filename!r}"
-            raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
     if declared_bytes > max_uncompressed_bytes:
         msg = (
@@ -219,6 +225,14 @@ def _read_entries(
             f"over the limit of {max_uncompressed_bytes} bytes"
         )
         raise ArchiveTooLargeError(msg)
+    # A newer mrFOUNDRY may add entries this release does not know, so the schema
+    # version is checked before entry names. Unknown entries are only an error
+    # for schema versions this release understands.
+    _raise_if_schema_is_newer(archive, infos, source, max_uncompressed_bytes)
+    for info in infos:
+        if not _is_known_entry(info.filename):
+            msg = f"{source} is damaged: unexpected archive entry {info.filename!r}"
+            raise CorruptedProjectError(msg)
 
     entries: dict[str, bytes] = {}
     budget = max_uncompressed_bytes
@@ -228,6 +242,27 @@ def _read_entries(
         content, budget = _read_entry(archive, info, source, budget, max_uncompressed_bytes)
         entries[info.filename] = content
     return entries
+
+
+def _raise_if_schema_is_newer(
+    archive: zipfile.ZipFile,
+    infos: list[zipfile.ZipInfo],
+    source: Path,
+    max_uncompressed_bytes: int,
+) -> None:
+    """Raise :class:`UnsupportedSchemaVersionError` if ``project.json`` is from a newer release.
+
+    Any other problem with ``project.json`` is left for the normal read to report.
+    """
+    info = next((i for i in infos if i.filename == PROJECT_JSON), None)
+    if info is None:
+        return
+    content, _ = _read_entry(archive, info, source, max_uncompressed_bytes, max_uncompressed_bytes)
+    try:
+        project_raw = _parse_json_object({PROJECT_JSON: content}, PROJECT_JSON, source)
+        _schema_version(project_raw, source)
+    except CorruptedProjectError:
+        return
 
 
 def _read_entry(
