@@ -58,13 +58,22 @@ The known gaps at the time of writing:
 - Criterion 2, L junction: at a reentrant corner the distance from a voxel center to the
   nearest outside voxel center can exceed the inscribed radius by more than half a voxel
   (issue #22, the distance convention for junctions is pending a decision).
-- Criterion 5 on the default path, cylinder, sphere and X junction: with the default
-  bounding-box alignment, halving the spacing moves the center of the inscribed sphere off
-  the voxel centers (cylinder, sphere) and keeps the inner wall faces of the X junction
-  off the voxel faces, so the error of a single grid does not decrease from h to h/2 (see
-  the module docstring of `mrfoundry.analysis.convergence`); on the X junction the
-  overshoot of issue #22 adds to it. With the controlled placement of ADR 0007 the error
-  decreases on every T0 solid.
+- Criterion 5 on the default path, cylinder, sphere and X junction (issue #91, the
+  default grid placement or the scope of the criterion is pending a decision): with the
+  default bounding-box alignment, halving the spacing moves the center of the inscribed
+  sphere off the voxel centers (cylinder, sphere) and keeps the inner wall faces of the X
+  junction off the voxel faces, so the error of a single grid does not decrease from h to
+  h/2 (see the module docstring of `mrfoundry.analysis.convergence`); on the X junction the
+  overshoot at the reentrant corners (criterion 2, issue #22) adds to it. With the
+  controlled placement of ADR 0007 the error decreases on every T0 solid.
+
+Criterion 2 passes on the cylinder and the sphere on the default grid only because of an
+odd voxel count: at the automatic spacing (h = 14.29 mm) the diameter spans 7 voxels, so
+the center of the inscribed sphere is a voxel center, and the maximum is +0.106 voxel
+from the radius. At h/2 with the same alignment the diameter spans 14 voxels, the center
+lies on voxel faces (cylinder axis) or a voxel corner (sphere center), and the maximum is
+-0.60 voxel from the radius, outside ±½ voxel. The criterion is met as stated (on the
+default grid), but the pass depends on that parity; issue #91 tracks it with criterion 5.
 
 ## Updating the suite
 
