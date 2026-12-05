@@ -46,6 +46,20 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
 - SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
+- `licenses/` next to the executable (installed to `{app}\licenses\`): `THIRD-PARTY-NOTICES.txt`
+  and the license files of the bundled Python packages. The spec generates them with
+  `tools/third_party_licenses.py` from the metadata of the installed dependencies of `mrf-app`
+  (name, version, declared license, home page, and the license files inside each
+  package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
+  listed with the note "license file not found in package metadata". When a package ships only `LicenseRef-*` files that its declared license does not name (the Qt wheels ship only `LicenseRef-Qt-Commercial.txt`), the entry says so plainly. CI regenerates the
+  notices, compares them with the bundle and checks the installed copy. To list them without
+  a build: `uv run python tools/third_party_licenses.py build/licenses --check`.
+
+Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
+In the install folder they are separate files (Qt's DLLs and the Python extension modules
+under `_internal\`), not linked into `mrfoundry.exe`, so they can be replaced by files of
+the same name. This is a statement of how the bundle is laid out, not a statement of license
+terms; the project's own license decision is still open (ADR 0002).
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
