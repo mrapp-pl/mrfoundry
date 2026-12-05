@@ -388,11 +388,18 @@ def test_a_tall_boss_is_found_by_the_refinement() -> None:
     assert abs(generated.thinnest_wall_m - BOSS_THICKNESS_M) <= 1.5 * h
 
 
+# Height of a boss lower than its width (BOSS_THICKNESS_M) that the refinement does not
+# separate from the block. A boss exactly as tall as it is wide is found since the layout
+# ignores rounding noise in the spacing (issue #48): its second pass then gets 15 cells
+# over the 90 mm height instead of 16, and the refinement goes another way.
+HIDDEN_BOSS_HEIGHT_M = 0.035
+
+
 def test_a_boss_that_stays_hidden_is_warned_about() -> None:
-    # A boss no taller than its width: the refined grid resolves its ridge but the ridge
+    # A boss lower than its width: the refined grid resolves its ridge but the ridge
     # test still counts it as part of the block. The estimate is the block, with a warning
     # that names the thinner section.
-    generated = generate_voxel_grid(_block_with_square_boss(BOSS_THICKNESS_M))
+    generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
     (warning,) = generated.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
     assert warning.value is not None
