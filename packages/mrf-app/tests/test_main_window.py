@@ -1,11 +1,14 @@
 """The main window builds and switches its language at runtime (needs a Qt platform)."""
 
+import logging
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+from mrfoundry.app.logging_setup import ROOT_LOGGER_NAME, configure_file_logging
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -150,6 +153,23 @@ def test_switching_to_polish_and_back_changes_visible_texts(
     _assert_visible_texts(window, lambda source: source)
     assert window.language_actions["en"].isChecked()
     assert load_language(QSettings(str(settings_path), QSettings.Format.IniFormat)) == "en"
+
+
+def test_about_dialog_shows_the_log_file(
+    window: "MainWindow", translated: Translate, tmp_path: Path
+) -> None:
+    log_file = configure_file_logging(tmp_path)
+    try:
+        window.set_language("en")
+        assert window.about_text().endswith(f"\n\nLog file: {log_file}")
+        window.set_language("pl")
+        expected = translated("pl", "Log file: {path}").format(path=log_file)
+        assert window.about_text().endswith("\n\n" + expected)
+    finally:
+        logger = logging.getLogger(ROOT_LOGGER_NAME)
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
 
 
 def test_about_dialog_text_in_both_languages(window: "MainWindow", translated: Translate) -> None:
