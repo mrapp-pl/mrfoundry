@@ -1,6 +1,8 @@
 """Tests for saving and loading ``.mrcast`` project files."""
 
+import hashlib
 import json
+import sys
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -142,6 +144,23 @@ def test_save_is_reproducible(tmp_path: Path, project: Project, files: dict[str,
     save_project(project, second, dict(reversed(list(files.items()))))
 
     assert first.read_bytes() == second.read_bytes()
+
+
+def test_save_is_identical_on_every_platform(
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # zipfile.ZipInfo picks create_system from sys.platform when it is constructed.
+    digests: dict[str, str] = {}
+    for platform in ("win32", "linux"):
+        monkeypatch.setattr(sys, "platform", platform)
+        target = tmp_path / f"{platform}.mrcast"
+        save_project(project, target, files)
+        digests[platform] = hashlib.sha256(target.read_bytes()).hexdigest()
+
+    assert digests["win32"] == digests["linux"]
 
 
 def test_save_overwrites_and_leaves_no_temporary_files(
