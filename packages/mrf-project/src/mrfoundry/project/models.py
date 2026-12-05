@@ -13,6 +13,11 @@ separate files under ``results/`` by ``mrfoundry.workflow``.
 The casting model may carry a :class:`MoldOrientation`: the direction of the mold top
 chosen by the technologist (workflow step 2, "Orientation"). It is ``None`` until one is
 chosen, and in projects written before schema version 3.
+
+It may also carry a :class:`PartingPlane` (workflow step 3, "Parting"): a flat plane
+perpendicular to the mold-top direction, stored as its offset from the model origin along
+that direction. A parting plane needs a mold orientation, because the offset is measured
+along it.
 """
 
 import math
@@ -28,6 +33,7 @@ from pydantic import (
     Field,
     JsonValue,
     field_validator,
+    model_validator,
 )
 
 from mrfoundry.project.errors import UnsafeArchiveError
@@ -123,6 +129,25 @@ class MoldOrientation(_FiniteFrozenModel):
         return None
 
 
+class PartingPlane(_FiniteFrozenModel):
+    """A flat parting plane perpendicular to the mold-top direction (MVP: flat only).
+
+    The plane holds the points ``p`` of the casting model, in model coordinates in meters
+    (the original coordinates times ``scale_to_m``), for which ``dot(up, p) == offset_m``,
+    where ``up`` is the unit vector of the casting model's :class:`MoldOrientation`. Its
+    normal is therefore ``up``, and ``offset_m`` is its signed distance from the model
+    origin along ``up``. The meaning of the offset depends on ``up``, so a parting plane
+    only exists together with a mold orientation.
+    """
+
+    offset_m: float = Field(
+        description=(
+            "Signed distance in meters from the model origin to the plane, along the "
+            "mold-top direction."
+        )
+    )
+
+
 class CastingModelRef(_FrozenModel):
     """Reference to the imported casting model stored under ``input/``."""
 
@@ -137,11 +162,25 @@ class CastingModelRef(_FrozenModel):
         default=None,
         description="Chosen direction of the mold top in model coordinates; None if not set.",
     )
+    parting_plane: PartingPlane | None = Field(
+        default=None,
+        description=(
+            "Chosen flat parting plane, perpendicular to the mold-top direction; None if "
+            "not set. Requires mold_orientation."
+        ),
+    )
 
     @field_validator("path")
     @classmethod
     def _path_under_input(cls, value: str) -> str:
         return _file_under(value, INPUT_DIR, "casting model")
+
+    @model_validator(mode="after")
+    def _parting_plane_needs_orientation(self) -> "CastingModelRef":
+        if self.parting_plane is not None and self.mold_orientation is None:
+            msg = "a parting plane needs a mold orientation: its offset is measured along it"
+            raise ValueError(msg)
+        return self
 
 
 class AnalysisInputRef(_FiniteFrozenModel):
