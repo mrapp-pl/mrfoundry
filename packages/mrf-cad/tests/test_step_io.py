@@ -3,6 +3,7 @@
 import os
 import re
 import stat
+import time
 from pathlib import Path
 
 import pytest
@@ -239,3 +240,40 @@ def test_write_step_fails_when_occt_does_not_take_the_setting(
     monkeypatch.undo()
     assert list(tmp_path.iterdir()) == []
     assert Interface_Static.CVal_s(name) == before
+
+
+def _file_name_entity(path: Path) -> str:
+    text = path.read_text(encoding="ascii")
+    start = text.index("FILE_NAME")
+    return " ".join(text[start : text.index(";", start)].split())
+
+
+def test_write_step_twice_is_byte_identical(tmp_path: Path) -> None:
+    shape = make_box_with_cylinder()
+    first, second = tmp_path / "a" / "out.step", tmp_path / "b" / "out.step"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    write_step(shape, first)
+    time.sleep(1.1)  # OCCT's own time stamp has a resolution of one second
+    write_step(shape, second)
+    assert first.read_bytes() == second.read_bytes()
+
+
+@pytest.mark.parametrize("schema", ["AP214", "AP242"])
+def test_write_step_header_has_time_stamp_and_final_file_name(
+    tmp_path: Path, schema: StepSchema
+) -> None:
+    path = tmp_path / "part.step"
+    write_step(make_box_with_cylinder(), path, schema)
+    entity = _file_name_entity(path)
+    assert entity.startswith("FILE_NAME('part.step','1970-01-01T00:00:00',")
+    assert ".tmp" not in entity
+    write_step(make_box_with_cylinder(), path, schema, timestamp="2026-01-02T03:04:05")
+    assert "'2026-01-02T03:04:05'" in _file_name_entity(path)
+
+
+@pytest.mark.parametrize("bad", ["", "2026-01-02", "2026-01-02 03:04:05", "2026-01-02T03:04:05Z"])
+def test_write_step_rejects_malformed_timestamp(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(ValueError, match="timestamp"):
+        write_step(make_box_with_cylinder(), tmp_path / "out.step", timestamp=bad)
+    assert list(tmp_path.iterdir()) == []
