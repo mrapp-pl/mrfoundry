@@ -15,9 +15,11 @@ project's own code and are not covered here.
 
 The PyInstaller bundle also contains runtime components that are not Python distributions:
 the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visual C++ runtime
-DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), OpenSSL (``libcrypto-3*.dll``,
-``libssl-3*.dll``) and libffi (``libffi-8.dll``). They get their own entries, see
-``runtime_notices``.
+DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), the Microsoft Universal C Runtime
+(``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3*.dll``, ``libssl-3*.dll``),
+libffi (``libffi-8.dll``) and the libraries linked statically into CPython's binaries that its
+LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma). They get their own entries,
+see ``runtime_notices``.
 
 Usage (from the repository root)::
 
@@ -81,6 +83,7 @@ class PackageNotice:
     home_page: str | None
     license_files: list[LicenseFile] = field(default_factory=list)
     note: str | None = None  # a fixed statement for entries that are not Python distributions
+    declared_text: str | None = None  # the "declared license" line of a note-only entry
 
     @property
     def declared(self) -> str:
@@ -94,7 +97,9 @@ class PackageNotice:
         if not parts and self.license_field:
             parts.append("see the License field text below")
         if not parts and self.note:
-            return "Microsoft Software License Terms; text not included, see the note below"
+            return self.declared_text or (
+                "Microsoft Software License Terms; text not included, see the note below"
+            )
         return "; ".join(parts) if parts else "not declared in package metadata"
 
     @property
@@ -258,6 +263,26 @@ MSVC_NOTE = (
     f"users and subject to the Microsoft Software License Terms ({MSVC_REDISTRIBUTION_DOC}). "
     f"The terms are listed in the Visual Studio License Directory ({MSVC_LICENSE_DIRECTORY}). "
     "Their text is not included in this file."
+)
+
+
+# The Universal C Runtime: ucrtbase.dll and the api-ms-win-crt-*.dll / api-ms-win-core-*.dll
+# forwarders that PyInstaller copies from the build machine's Windows into the bundle (the
+# files carry the company Microsoft Corporation and the product "Microsoft Windows Operating
+# System", file version 10.0.26100.1742 in the checked CI bundle). Microsoft's page "Universal
+# CRT deployment" says the UCRT is a Windows operating system component and that local
+# deployment of the files from the Windows SDK is supported but not recommended:
+# https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment
+# That page states no license terms, so none are described here.
+# TODO(source): the license text that applies to these files must come from Microsoft; a
+# human decides what to ship.
+UCRT_DEPLOYMENT_DOC = "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment"
+UCRT_NOTE = (
+    "The bundle contains the Microsoft Universal C Runtime (ucrtbase.dll and the "
+    "api-ms-win-crt-*.dll and api-ms-win-core-*.dll files in the application folder), "
+    "copied from the Windows of the build machine. Microsoft describes the Universal CRT as a "
+    f"Windows operating system component ({UCRT_DEPLOYMENT_DOC}). The license terms that "
+    "apply to these files are Microsoft's; their text is not included in this file."
 )
 
 
@@ -451,13 +476,15 @@ OPENSSL_LICENSE_TEXT = r"""
    END OF TERMS AND CONDITIONS
 """
 
-# The text is the file LICENSE of the tag v3.5.2 of https://github.com/libffi/libffi
-# (MIT-style license). The bundled libffi-8.dll carries no version resource and no version
-# string, so its exact version is not known.
-# TODO(source): the libffi version of the interpreter build (python-build-standalone); only
-# the copyright years of the text below depend on it.
-LIBFFI_LICENSE_URL = "https://github.com/libffi/libffi/blob/v3.5.2/LICENSE"
-LIBFFI_LICENSE_TEXT = r"""libffi - Copyright (c) 1996-2025  Anthony Green, Red Hat, Inc and others.
+# The text is the file LICENSE of the tag v3.4.4 of https://github.com/libffi/libffi
+# (MIT-style license). libffi-8.dll carries no version resource, but the interpreter that
+# the build uses is a python.org Windows build (the CI log shows
+# C:\hostedtoolcache\windows\Python\3.13.17\x64), and CPython v3.13.17 pins the libffi
+# binary it ships: PCbuild/get_externals.bat, ``libffi-3.4.4``
+# (https://github.com/python/cpython/blob/v3.13.17/PCbuild/get_externals.bat). The same
+# text is in that interpreter's own LICENSE.txt (libffi 1996-2022).
+LIBFFI_LICENSE_URL = "https://github.com/libffi/libffi/blob/v3.4.4/LICENSE"
+LIBFFI_LICENSE_TEXT = r"""libffi - Copyright (c) 1996-2022  Anthony Green, Red Hat, Inc and others.
 See source files for details.
 
 Permission is hereby granted, free of charge, to any person obtaining
@@ -479,7 +506,199 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 """
-LIBFFI_VERSION_UNKNOWN = "8 (libffi-8.dll, exact version not determinable)"
+LIBFFI_VERSION = "3.4.4"
+
+
+# --- Libraries linked statically into the CPython Windows binaries ------------------------
+#
+# The build interpreter is the python.org Windows build of CPython 3.13.17 (the CI log shows
+# ``C:\hostedtoolcache\windows\Python\3.13.17\x64``, and python313.dll, pyexpat.pyd,
+# _decimal.pyd and _lzma.pyd carry the file version 3.13.17). Its LICENSE.txt contains the
+# texts of bzip2, libffi, OpenSSL and Tcl/Tk but NOT of expat, libmpdec, zlib and xz, which are
+# linked into the binaries. The authority for what the python.org build links is the CPython
+# source at the tag v3.13.17:
+#   * PCbuild/get_externals.bat: mpdecimal-4.0.0, xz-5.2.5, zlib-1.3.1, bzip2-1.0.8,
+#     libffi-3.4.4, openssl-3.5.9, sqlite-3.50.4.0, tcl/tk-8.6.15.0
+#     (https://github.com/python/cpython/blob/v3.13.17/PCbuild/get_externals.bat)
+#   * PCbuild/pyexpat.vcxproj and _elementtree.vcxproj compile Modules/expat (XML_STATIC),
+#     _decimal.vcxproj compiles mpdecimal's libmpdec, _lzma.vcxproj links the static library
+#     built by liblzma.vcxproj (ConfigurationType StaticLibrary), pythoncore.vcxproj
+#     (python313.dll) compiles zlib (_Py_HAVE_ZLIB).
+# The bundle has no _sqlite3.pyd and no _tkinter.pyd, so SQLite and Tcl/Tk are not shipped.
+# The versions are read from the interpreter where it reports them (pyexpat, zlib, decimal);
+# liblzma reports none, so its version is the CPython pin above.
+# TODO(source): not covered here are CPython-internal components whose texts are in CPython's
+# Doc/license.rst at v3.13.17: mimalloc (MIT), strtod/dtoa (David Gay), SipHash24 and the
+# Unicode Character Database (Unicode License V3, unicodedata.pyd).
+
+EXPAT_LICENSE_URL = "https://github.com/libexpat/libexpat/blob/R_2_8_5/expat/COPYING"
+# Text of expat/COPYING of the tag R_2_8_5 of libexpat/libexpat; it is byte-identical to
+# Modules/expat/COPYING of CPython v3.13.17, whose Modules/expat/expat.h defines 2.8.5.
+EXPAT_LICENSE_TEXT = r"""
+Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
+Copyright (c) 2001-2025 Expat maintainers
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+EXPAT_VERSION_UNKNOWN = "unknown (TODO(source) - pyexpat.EXPAT_VERSION is missing)"
+
+MPDECIMAL_LICENSE_URL = "https://www.bytereef.org/mpdecimal/"
+# Text of COPYRIGHT.txt of the tag mpdecimal-4.0.0 of
+# https://github.com/python/cpython-source-deps (the copy of the mpdecimal release that
+# CPython builds). The upstream project, https://www.bytereef.org/mpdecimal/, publishes
+# release tarballs and has no git repository, so there is no upstream tag to cite.
+MPDECIMAL_LICENSE_TEXT = r"""Copyright (c) 2008-2024 Stefan Krah. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGE.
+"""
+MPDECIMAL_VERSION_UNKNOWN = "unknown (TODO(source) - decimal.__libmpdec_version__ is missing)"
+
+ZLIB_LICENSE_URL = "https://github.com/madler/zlib/blob/v1.3.1/zlib.h"
+# The zlib license is the comment at the top of zlib.h (the file LICENSE of the upstream
+# repository carries the same terms with the years 1995-2022). Text: zlib.h of the tag v1.3.1
+# of madler/zlib, identical to zlib.h of the tag zlib-1.3.1 of python/cpython-source-deps.
+ZLIB_LICENSE_TEXT = r"""zlib.h -- interface of the 'zlib' general purpose compression library
+  version 1.3.1, January 22nd, 2024
+
+  Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+  Jean-loup Gailly        Mark Adler
+  jloup@gzip.org          madler@alumni.caltech.edu
+
+
+  The data format used by the zlib library is described by RFCs (Request for
+  Comments) 1950 to 1952 in the files http://tools.ietf.org/html/rfc1950
+  (zlib format), rfc1951 (deflate format) and rfc1952 (gzip format).
+"""
+ZLIB_VERSION_UNKNOWN = "unknown (TODO(source) - zlib.ZLIB_VERSION is missing)"
+
+XZ_LICENSE_URL = "https://github.com/tukaani-project/xz/blob/v5.2.5/COPYING"
+# Text of COPYING of the tag v5.2.5 of tukaani-project/xz, identical to COPYING of the tag
+# xz-5.2.5 of python/cpython-source-deps. It states that liblzma is in the public domain
+# (only the library is linked; the command line tools and scripts are not shipped).
+XZ_LICENSE_TEXT = r"""
+XZ Utils Licensing
+==================
+
+    Different licenses apply to different files in this package. Here
+    is a rough summary of which licenses apply to which parts of this
+    package (but check the individual files to be sure!):
+
+      - liblzma is in the public domain.
+
+      - xz, xzdec, and lzmadec command line tools are in the public
+        domain unless GNU getopt_long had to be compiled and linked
+        in from the lib directory. The getopt_long code is under
+        GNU LGPLv2.1+.
+
+      - The scripts to grep, diff, and view compressed files have been
+        adapted from gzip. These scripts and their documentation are
+        under GNU GPLv2+.
+
+      - All the documentation in the doc directory and most of the
+        XZ Utils specific documentation files in other directories
+        are in the public domain.
+
+      - Translated messages are in the public domain.
+
+      - The build system contains public domain files, and files that
+        are under GNU GPLv2+ or GNU GPLv3+. None of these files end up
+        in the binaries being built.
+
+      - Test files and test code in the tests directory, and debugging
+        utilities in the debug directory are in the public domain.
+
+      - The extra directory may contain public domain files, and files
+        that are under various free software licenses.
+
+    You can do whatever you want with the files that have been put into
+    the public domain. If you find public domain legally problematic,
+    take the previous sentence as a license grant. If you still find
+    the lack of copyright legally problematic, you have too many
+    lawyers.
+
+    As usual, this software is provided "as is", without any warranty.
+
+    If you copy significant amounts of public domain code from XZ Utils
+    into your project, acknowledging this somewhere in your software is
+    polite (especially if it is proprietary, non-free software), but
+    naturally it is not legally required. Here is an example of a good
+    notice to put into "about box" or into documentation:
+
+        This software includes code from XZ Utils <https://tukaani.org/xz/>.
+
+    The following license texts are included in the following files:
+      - COPYING.LGPLv2.1: GNU Lesser General Public License version 2.1
+      - COPYING.GPLv2: GNU General Public License version 2
+      - COPYING.GPLv3: GNU General Public License version 3
+
+    Note that the toolchain (compiler, linker etc.) may add some code
+    pieces that are copyrighted. Thus, it is possible that e.g. liblzma
+    binary wouldn't actually be in the public domain in its entirety
+    even though it contains no copyrighted code from the XZ Utils source
+    package.
+
+    If you have questions, don't hesitate to ask the author(s) for more
+    information.
+
+"""
+# liblzma exposes no version at run time. 5.2.5 is the pin of CPython 3.13.17 (PCbuild/
+# python.props lzmaDir and get_externals.bat, xz-5.2.5).
+XZ_PINNED_VERSION = "5.2.5"
+XZ_PINNED_FOR_PYTHON = "3.13.17"
 
 
 def cpython_notice(base_prefix: str | None = None) -> tuple[PackageNotice | None, list[str]]:
@@ -511,6 +730,20 @@ def msvc_notice() -> PackageNotice:
         classifiers=[],
         home_page=MSVC_REDISTRIBUTION_DOC,
         note=MSVC_NOTE,
+    )
+
+
+def ucrt_notice() -> PackageNotice:
+    """The notice for the Microsoft Universal CRT DLLs (no license text, see ``UCRT_NOTE``)."""
+    return PackageNotice(
+        name="Microsoft Universal C Runtime",
+        version="10.x (ucrtbase, api-ms-win DLLs)",
+        license_expression=None,
+        license_field=None,
+        classifiers=[],
+        home_page=UCRT_DEPLOYMENT_DOC,
+        note=UCRT_NOTE,
+        declared_text="Microsoft Windows component; terms not included, see the note below",
     )
 
 
@@ -547,12 +780,124 @@ def libffi_notice() -> PackageNotice:
     """The notice for the bundled libffi (libffi-8.dll)."""
     return PackageNotice(
         name="libffi",
-        version=LIBFFI_VERSION_UNKNOWN,
+        version=LIBFFI_VERSION,
         license_expression="MIT",
         license_field=None,
         classifiers=[],
         home_page="https://github.com/libffi/libffi",
         license_files=[LicenseFile("LICENSE", LIBFFI_LICENSE_TEXT.encode("utf-8"))],
+    )
+
+
+def _reported_version(raw: str | None, pattern: str, fallback: str) -> str:
+    """The version captured by ``pattern`` in what a module reports, or ``fallback``."""
+    match = re.search(pattern, raw) if raw else None
+    return match.group(1) if match else fallback
+
+
+def expat_version(version_string: str | None = None) -> str:
+    """The expat version of ``pyexpat.EXPAT_VERSION`` (``expat_2.8.5``), or a TODO text."""
+    if version_string is None:
+        try:
+            import pyexpat
+        except ImportError:
+            return EXPAT_VERSION_UNKNOWN
+        version_string = getattr(pyexpat, "EXPAT_VERSION", None)
+    return _reported_version(version_string, r"expat_(\d+\.\d+\.\d+)", EXPAT_VERSION_UNKNOWN)
+
+
+def mpdecimal_version(version_string: str | None = None) -> str:
+    """The libmpdec version of ``decimal.__libmpdec_version__``, or a TODO text."""
+    if version_string is None:
+        try:
+            import decimal
+        except ImportError:
+            return MPDECIMAL_VERSION_UNKNOWN
+        version_string = getattr(decimal, "__libmpdec_version__", None)
+    return _reported_version(version_string, r"^(\d+\.\d+\.\d+)", MPDECIMAL_VERSION_UNKNOWN)
+
+
+def zlib_version(version_string: str | None = None) -> str:
+    """The zlib version of ``zlib.ZLIB_VERSION`` (the version the interpreter was built with)."""
+    if version_string is None:
+        try:
+            import zlib
+        except ImportError:
+            return ZLIB_VERSION_UNKNOWN
+        version_string = getattr(zlib, "ZLIB_VERSION", None)
+    return _reported_version(version_string, r"^(\d+\.\d+(?:\.\d+)*)", ZLIB_VERSION_UNKNOWN)
+
+
+def xz_version(python_version: str | None = None) -> str:
+    """The liblzma version: the CPython pin, with a TODO when the interpreter differs from it."""
+    running = platform.python_version() if python_version is None else python_version
+    if running == XZ_PINNED_FOR_PYTHON:
+        return f"{XZ_PINNED_VERSION} (as pinned by CPython {XZ_PINNED_FOR_PYTHON})"
+    return (
+        f"{XZ_PINNED_VERSION} (pin of CPython {XZ_PINNED_FOR_PYTHON}; TODO(source) - "
+        f"the pin of CPython {running} was not checked)"
+    )
+
+
+def _static_library_notice(
+    name: str, version: str, expression: str, home_page: str, file_name: str, text: str
+) -> PackageNotice:
+    return PackageNotice(
+        name=name,
+        version=version,
+        license_expression=expression,
+        license_field=None,
+        classifiers=[],
+        home_page=home_page,
+        license_files=[LicenseFile(file_name, text.encode("utf-8"))],
+    )
+
+
+def expat_notice(version_string: str | None = None) -> PackageNotice:
+    """The notice for expat, linked into pyexpat.pyd and _elementtree.pyd."""
+    return _static_library_notice(
+        "expat",
+        expat_version(version_string),
+        "MIT",
+        "https://libexpat.github.io/",
+        "COPYING",
+        EXPAT_LICENSE_TEXT,
+    )
+
+
+def mpdecimal_notice(version_string: str | None = None) -> PackageNotice:
+    """The notice for mpdecimal (libmpdec), linked into _decimal.pyd."""
+    return _static_library_notice(
+        "mpdecimal",
+        mpdecimal_version(version_string),
+        "BSD-2-Clause",
+        MPDECIMAL_LICENSE_URL,
+        "COPYRIGHT.txt",
+        MPDECIMAL_LICENSE_TEXT,
+    )
+
+
+def zlib_notice(version_string: str | None = None) -> PackageNotice:
+    """The notice for zlib, linked into python313.dll."""
+    return _static_library_notice(
+        "zlib",
+        zlib_version(version_string),
+        "Zlib",
+        "https://zlib.net/",
+        "zlib-license.txt",
+        ZLIB_LICENSE_TEXT,
+    )
+
+
+def xz_notice(python_version: str | None = None) -> PackageNotice:
+    """The notice for xz (liblzma), linked into _lzma.pyd."""
+    return _static_library_notice(
+        "xz (liblzma)",
+        xz_version(python_version),
+        "LicenseRef-public-domain",
+        "https://tukaani.org/xz/",
+        "COPYING",
+        XZ_LICENSE_TEXT,
     )
 
 
@@ -566,7 +911,8 @@ def runtime_notices(
     if notice is not None:
         found.append(notice)
     if on_windows:
-        found += [msvc_notice(), openssl_notice(), libffi_notice()]
+        found += [msvc_notice(), ucrt_notice(), openssl_notice(), libffi_notice()]
+        found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -601,7 +947,8 @@ def render_notices(notices: list[PackageNotice]) -> str:
         f"{NO_LICENSE_FILE_NOTE}. It also lists the runtime components bundled with the",
         "application that are not Python packages: CPython (license text from the",
         "interpreter's own LICENSE file) and, on Windows, the Microsoft Visual C++ runtime,",
-        "OpenSSL and libffi.",
+        "the Microsoft Universal C Runtime, OpenSSL, libffi and the libraries linked into",
+        "CPython (expat, mpdecimal, zlib, xz).",
         "",
         f"Copies of the license files are also in the {PACKAGES_DIRNAME}/ folder next to this",
         "file. The application's own packages (mrf-*) are not covered by this file.",
