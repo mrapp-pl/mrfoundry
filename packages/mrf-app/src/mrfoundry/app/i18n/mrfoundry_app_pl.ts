@@ -381,6 +381,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>metry (m)</translation>
     </message>
     <message>
+        <source>inches (in)</source>
+        <translation>cale (in)</translation>
+    </message>
+    <message>
         <source>STL unit</source>
         <translation>Jednostka STL</translation>
     </message>

@@ -112,6 +112,33 @@ def test_stl_file_opens_in_the_chosen_unit(
     assert window.surface_mesh.extent_m == pytest.approx(BOX_M, rel=1e-6)
 
 
+def test_stl_in_inches_matches_the_same_part_in_millimeters(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    from mrfoundry.core.units import LENGTH_UNITS
+
+    millimeters = _stl_file(tmp_path / "block_mm.stl")
+    _open_through_the_dialog(window, monkeypatch, millimeters, unit_choice=0)
+    reference = window.surface_mesh
+    assert reference is not None
+    reference_vertices = reference.vertices_m.copy()
+
+    inches = tmp_path / "block_in.stl"
+    block = trimesh.creation.box(extents=[1e3 * size_m / 25.4 for size_m in BOX_M])
+    block.export(inches, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, inches, unit_choice=LENGTH_UNITS.index("in"))
+    result = window.import_result
+    assert result is not None
+    assert result.source_unit == "in"
+    mesh = window.surface_mesh
+    assert mesh is not None
+    assert mesh is not reference
+    assert mesh.extent_m == pytest.approx(BOX_M, rel=1e-5)
+    assert mesh.vertices_m == pytest.approx(reference_vertices, abs=1e-6)
+
+
 def _overlapping_boxes_stl_file(path: Path) -> Path:
     """Two 100 mm boxes overlapping by 50 mm, exported as separate bodies (issue #23)."""
     import trimesh

@@ -66,7 +66,7 @@ from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, ProjectPanel
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject
@@ -84,10 +84,11 @@ from mrfoundry.workflow import (
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
-STL_UNITS: tuple[str, ...] = ("mm", "cm", "m")
+STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 """Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
-STL files carry no unit, so the user states it when opening one; the first, millimeters,
-is preselected."""
+The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
+carry no unit, so the user states it when opening one; the first, millimeters, is
+preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
@@ -551,7 +552,17 @@ class MainWindow(QMainWindow):
 
     def stl_unit_names(self) -> list[str]:
         """Return the names of the units in :data:`STL_UNITS`, in the same order."""
-        return [self.tr("millimeters (mm)"), self.tr("centimeters (cm)"), self.tr("meters (m)")]
+        labels = self.stl_unit_labels()
+        return [labels[unit] for unit in STL_UNITS]
+
+    def stl_unit_labels(self) -> dict[str, str]:
+        """Return the translated label of every unit, keyed by its symbol."""
+        return {
+            "mm": self.tr("millimeters (mm)"),
+            "cm": self.tr("centimeters (cm)"),
+            "m": self.tr("meters (m)"),
+            "in": self.tr("inches (in)"),
+        }
 
     def ask_stl_unit(self, name: str) -> str | None:
         """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
