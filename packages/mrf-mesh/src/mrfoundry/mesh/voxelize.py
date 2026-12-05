@@ -17,17 +17,40 @@ triangles are not consistently oriented the roles are unknown and the parity rul
 (a center is inside when an odd number of crossings lie below it); it removes the overlap
 of overlapping bodies, and the import reports the inconsistent orientation.
 
-Ties are broken by sampling every voxel center a tiny, fixed fraction of a voxel off its
-nominal position, in the +x, +y and +z directions (see ``_SAMPLE_SHIFT_FRACTION``). In x
-and y this keeps the rays off mesh edges and vertices (which would count a crossing twice
-or not at all). In z it decides a center that lies on a face plane, or within rounding
-noise of one, always the same way: a face crossing at the height of a center counts as
-below it. Together this is one half-open rule on all three axes: a center on a lower
-(-x, -y, -z) face of the solid is inside, a center on an upper face is outside. So a face
-on a voxel-center plane gives a whole layer, set or clear, never a layer decided by
-rounding noise, and a box whose faces lie on voxel-center planes keeps its exact voxel
-count. The shift is far above floating-point noise of the coordinates and far below any
-geometric feature the grid resolves.
+Ties are broken by sampling every voxel center a small, fixed distance off its nominal
+position, in the +x, +y and +z directions. In x and y this keeps the rays off mesh edges and
+vertices (which would count a crossing twice or not at all). In z it decides a center that
+lies on a face plane, or near one, always the same way: a face crossing at the height of a
+center counts as below it. Together this is one half-open ``[min, max)`` rule on all three
+axes: a center on a lower (-x, -y, -z) face of the solid is inside, a center on an upper
+face is outside. So a face on a voxel-center plane gives a whole layer, set or clear, never
+a layer decided by rounding, and a box whose faces lie on voxel-center planes keeps its
+exact voxel count.
+
+**Float64 and float32 input give the same mask.** The same model may come with float64
+coordinates (a STEP import, a T0 solid) or rounded to float32 (an STL file). Rounding moves
+each coordinate by up to half a float32 ulp, which can carry a face that lies on a voxel
+center plane to either side of it. The shift is therefore not a fixed fraction of a voxel
+but the *coordinate band* of :mod:`mrfoundry.mesh.alignment`: ``COORDINATE_BAND_ULPS`` (32)
+float32 ulps of the largest absolute vertex coordinate, times an irrational factor between
+1 and 2 per axis (``_SAMPLE_SHIFT_FACTORS``), capped at ``MAX_COORDINATE_BAND_VOXELS``.
+Every crossing (and, in x and y, every mesh edge) within that band of a voxel center plane
+is then treated by the ``[min, max)`` rule as if it lay on the plane. The band is far wider
+than the float32 rounding of the vertices plus the change of the grid layout it causes
+(together at most 1.5 ulps), and the layout uses the same band to count cells, so the
+float64 and the float32 version of a model get the same grid shape and the same mask
+(``mask_sha256``). For a model of 0.1 m with 2 mm voxels the band is about 4e-7 m, 2e-4
+voxel.
+
+**Remaining limits.** The band only absorbs rounding. A face genuinely moved by more than
+the band still changes the mask when it crosses a voxel center, as it should. The edge of
+the band (a crossing about one band width above a center plane) is again a place where
+rounding decides; designed geometry does not sit there, but a face that does, or a sloped
+or curved face that a ray happens to cross within float32 rounding of a center (a
+probability of the order of the band divided by the voxel per boundary cell), can still
+differ between float64 and float32 input. A model whose coordinates exceed about 2600
+voxels (band capped at ``MAX_COORDINATE_BAND_VOXELS``) is not covered;
+:func:`mrfoundry.mesh.generate_voxel_grid` warns about it.
 
 The grid layout (origin, spacing, cell counts, alignment) comes from
 :func:`mrfoundry.mesh.alignment.layout_voxel_grid`; most callers use
@@ -44,22 +67,17 @@ from numpy.typing import NDArray
 
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.alignment import GridLayout
+from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid
 
 __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
 
-# Shift of the sampled voxel centers in x, y and z as a fraction of the voxel size (a
-# numerical tie-breaking tolerance, not a physical constant). In x and y it moves the
-# parity rays; in z it decides centers on (or within rounding noise of) a face plane.
-# Irrational ratios keep the shifted samples off mesh edges, vertices and faces that lie on
-# grid planes; 1e-7 voxel is far above the rounding noise of the coordinates (~1e-12 voxel
-# for meter coordinates of typical parts) and far below anything the grid resolves.
-_SAMPLE_SHIFT_FRACTION = (
-    1e-7 * (math.sqrt(2.0) - 1.0),
-    1e-7 * (math.sqrt(3.0) - 1.0),
-    1e-7 * (math.sqrt(5.0) - 2.0),
-)
+# Shift of the sampled voxel centers in x, y and z in units of the coordinate band (see
+# the module docstring; numerical tie-breaking factors, not physical constants). In x and
+# y it moves the parity rays; in z it decides centers on (or within the band of) a face
+# plane. Irrational ratios keep the shifted samples off mesh edges, vertices and faces
+# that lie on grid planes; every factor is at least 1, so the shift exceeds the band.
+_SAMPLE_SHIFT_FACTORS = (math.sqrt(2.0), math.sqrt(3.0), math.sqrt(5.0) - 1.0)
 # Upper bound on (triangle, column) candidate pairs processed at once.
 _PAIR_CHUNK = 4_000_000
 
@@ -144,7 +162,9 @@ def fill_material(
     weights = None if face_weights is None else np.asarray(face_weights, dtype=np.float64)
     if weights is not None and weights.shape != (len(triangles),):
         raise ValueError("face_weights must have one weight per triangle")
-    crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), weights)
+    band = coordinate_band_voxels(max_abs_coordinate_m(triangles), spacing)
+    shift = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing
+    crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), shift, weights)
     counts = np.cumsum(crossings, axis=2)[:, :, :nz]
     mask = counts > 0 if weights is not None else (counts & 1).astype(bool)
     grid = VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
@@ -157,6 +177,7 @@ def _z_crossing_counts(
     first_center: NDArray[np.float64],
     spacing: NDArray[np.float64],
     shape: tuple[int, int, int],
+    shift: NDArray[np.float64],
     face_weights: NDArray[np.float64] | None = None,
 ) -> NDArray[np.int64]:
     """Count z-ray crossings per column, binned by the first voxel center above each one.
@@ -165,10 +186,9 @@ def _z_crossing_counts(
     number of crossings below each voxel center. With ``face_weights``, a crossing adds
     the weight of its triangle where the triangle faces -z (the ray passes against its
     normal) and subtracts it where the triangle faces +z; the cumulative sum is then the
-    material count.
+    material count. ``shift`` is the shift of the sampled centers in meters.
     """
     nx, ny, nz = shape
-    shift = np.array(_SAMPLE_SHIFT_FRACTION) * spacing
     # Shifting the triangles by -shift is the same as shifting the sampled centers (the
     # rays in x and y, the heights along each ray in z) by +shift.
     x = (triangles[:, :, 0] - shift[0] - first_center[0]) / spacing[0]
@@ -235,7 +255,7 @@ def _crossings_chunk(
     area = area2[t]
     z_hit = (wa[inside] * z[t, 0] + wb[inside] * z[t, 1] + wc[inside] * z[t, 2]) / area
     # Index of the first (shifted) voxel center strictly above the crossing. With the z
-    # shift, a crossing at the nominal height of a center is below that center.
+    # shift, a crossing at (or within the band of) a center height is below that center.
     k0 = np.clip(np.floor(z_hit).astype(np.int64) + 1, 0, nz)
     flat = (ci * ny + cj) * (nz + 1) + k0
     size = nx * ny * (nz + 1)

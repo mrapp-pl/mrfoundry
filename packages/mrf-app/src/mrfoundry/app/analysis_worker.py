@@ -10,6 +10,7 @@ through queued connections.
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,6 +37,8 @@ __all__ = [
     "analyze_model",
     "analyze_project",
 ]
+
+_log = logging.getLogger(__name__)
 
 AnalysisJob = Callable[[StageReporter], object]
 """A job of :class:`AnalysisWorker`: takes the stage reporter, returns the result."""
@@ -121,5 +124,12 @@ class AnalysisWorker(QThread):
             ProjectFileError,
         ) as error:
             self.failed.emit(str(error) or type(error).__name__)
+            return
+        except Exception as error:
+            # Anything else must not escape QThread.run: the window would never learn that
+            # the analysis ended, and a windowed build would show no traceback.
+            _log.exception("analysis job failed unexpectedly")
+            detail = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+            self.failed.emit(detail)
             return
         self.succeeded.emit(result)

@@ -13,10 +13,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QSettings
+from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths
 from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.languages import LanguageSwitcher, load_language
+from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
 from mrfoundry.app.main_window import APP_NAME, MainWindow, app_version
 from mrfoundry.app.opengl import probe_opengl
 from mrfoundry.app.smoke_test import run_smoke_test
@@ -32,6 +33,29 @@ def configure_application() -> None:
     QCoreApplication.setOrganizationName(ORGANIZATION_NAME)
     QCoreApplication.setApplicationName(APP_NAME)
     QCoreApplication.setApplicationVersion(app_version())
+
+
+def default_log_folder() -> Path:
+    """Return the per-user folder of the log file (call :func:`configure_application` first)."""
+    location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+    return Path(location)
+
+
+def setup_logging(folder: Path) -> Path | None:
+    """Log to a file in ``folder`` and log uncaught exceptions; return the log file path.
+
+    A folder that cannot be written (read-only profile, no space) must not stop the app from
+    starting: the app then runs without file logging and ``None`` is returned. The
+    exception hooks are installed either way.
+    """
+    log_file: Path | None
+    try:
+        log_file = configure_file_logging(folder)
+    except OSError as error:
+        log_file = None
+        print(f"warning: file logging is off, cannot write to {folder}: {error}", file=sys.stderr)
+    install_excepthooks()
+    return log_file
 
 
 def create_main_window(
@@ -79,6 +103,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.smoke_test:
         return run_smoke_test(qt_argv, args.smoke_test_log)
     configure_application()
+    setup_logging(default_log_folder())
     app = QApplication(qt_argv)
     status = probe_opengl()
     if not status.available:

@@ -32,7 +32,7 @@ jobs:
     env:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Qt runtime libraries
         run: |
@@ -45,7 +45,7 @@ jobs:
           echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -70,7 +70,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
+      # Runs even when an earlier step (the M0 report, the slow tests) failed, so a failure
+      # there does not hide the convergence report; it is skipped only on cancellation.
       - name: Convergence report of the T0 solids
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           {
@@ -84,7 +87,7 @@ jobs:
 
       - name: Upload the convergence provenance
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: convergence-t0
           path: ${{ runner.temp }}/convergence-t0.json
