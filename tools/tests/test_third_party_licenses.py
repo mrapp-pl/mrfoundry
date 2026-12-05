@@ -259,7 +259,8 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
 def test_openssl_version_comes_from_the_interpreter_string(tool: ModuleType) -> None:
     assert tool.openssl_version("OpenSSL 3.5.9 29 Sep 2026") == "3.5.9"
     assert tool.openssl_version("OpenSSL 3.0.13 30 Jan 2024") == "3.0.13"
-    assert tool.openssl_version("LibreSSL 3.8.2") == "3.x"  # not the Apache-2.0 OpenSSL text
+    with pytest.raises(ValueError, match=r"3\.x only"):
+        tool.openssl_version("LibreSSL 3.8.2")  # not the Apache-2.0 OpenSSL text
     assert tool.openssl_version() != ""
 
 
@@ -739,18 +740,35 @@ def test_distribution_not_on_a_file_system_has_no_license_files(tool: ModuleType
         ("OpenSSL 3.4.1+quic 11 Feb 2025", "3.4.1"),
         ("OpenSSL 3.5.9", "3.5.9"),
         ("OpenSSL 3.12.100 x", "3.12.100"),
-        ("OpenSSL 3.5 29 Sep 2026", "3.x"),  # no patch component
-        ("OpenSSL 1.1.1w  11 Sep 2023", "3.x"),  # not the 3.x series the license text covers
-        ("OpenSSL 4.0.0 1 Jan 2027", "3.x"),
-        ("openssl 3.5.9", "3.x"),  # the match is case sensitive
-        (" OpenSSL 3.5.9", "3.x"),  # and anchored at the start
-        ("", "3.x"),
+        ("OpenSSL 3.5 29 Sep 2026", "3.5"),  # no patch component
     ],
 )
 def test_openssl_version_unusual_strings(
     tool: ModuleType, version_string: str, expected: str
 ) -> None:
     assert tool.openssl_version(version_string) == expected
+
+
+@pytest.mark.parametrize(
+    "version_string",
+    [
+        "OpenSSL 1.1.1w  11 Sep 2023",
+        "OpenSSL 4.0.0 1 Jan 2027",
+        "OpenSSL 2.0.0",
+        "LibreSSL 3.8.2",
+        "openssl 3.5.9",  # the match is case sensitive
+        " OpenSSL 3.5.9",  # and anchored at the start
+        "OpenSSL 3",
+        "",
+    ],
+)
+def test_openssl_version_fails_loudly_outside_the_covered_series(
+    tool: ModuleType, version_string: str
+) -> None:
+    with pytest.raises(ValueError, match=r"OpenSSL 3\.x only"):
+        tool.openssl_version(version_string)
+    with pytest.raises(ValueError, match=r"OpenSSL 3\.x only"):
+        tool.openssl_notice(version_string)
 
 
 def test_openssl_version_without_the_ssl_module(
