@@ -506,7 +506,11 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
     window = create_main_window(qapp, settings, language="pl", view_3d=False)
     try:
         window.show()
-        assert (window.width(), window.height()) == (1280, 800)
+        # The default size, 1280x800 px, where the screen is large enough (the Windows CI
+        # runners have a smaller one, and the window is then fitted to it).
+        screen = window.screen().availableGeometry()
+        if screen.width() >= 1280 and screen.height() >= 800:
+            assert (window.width(), window.height()) == (1280, 800)
         _new_project(window, step_file, tmp_path)
         _analyze(window, wait_until)
         for _ in range(5):
