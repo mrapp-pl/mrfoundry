@@ -1,5 +1,8 @@
 """Tests for STEP import/export and the meter/millimeter conversion at the boundary."""
 
+import os
+import re
+import stat
 from pathlib import Path
 
 import pytest
@@ -28,10 +31,10 @@ from mrfoundry.cad import (
 # Acceptance tolerance of the STEP round trip: volume within +-0.1 %.
 REL_TOL = 1e-3
 
-# Markers of the FILE_SCHEMA header line written by OCCT for each protocol.
-SCHEMA_MARKERS: dict[str, str] = {
-    "AP214": "AUTOMOTIVE_DESIGN",
-    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING",
+# The FILE_SCHEMA schema identifier written by OCCT for each protocol (observed with OCCT).
+SCHEMA_IDENTIFIERS: dict[str, str] = {
+    "AP214": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }",
 }
 
 
@@ -51,7 +54,8 @@ def test_step_round_trip_keeps_volume(tmp_path: Path, schema: StepSchema) -> Non
     write_step(solid, path, schema)
     shape = read_step(path)
 
-    assert SCHEMA_MARKERS[schema] in _file_schema(path)
+    header = _file_schema(path)
+    assert re.findall(r"'([^']*)'", header) == [SCHEMA_IDENTIFIERS[schema]]
     assert is_valid(shape)
     assert volume_m3(shape) == pytest.approx(volume_m3(solid), rel=REL_TOL)
 
@@ -195,3 +199,43 @@ def test_write_step_replaces_existing_target(tmp_path: Path) -> None:
     write_step(make_box_with_cylinder(), path)
     assert "ISO-10303-21" in path.read_text(encoding="ascii", errors="replace")
     assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_write_step_file_mode_follows_the_umask(tmp_path: Path) -> None:
+    path = tmp_path / "out.step"
+    write_step(make_box_with_cylinder(), path)
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
+
+
+def _requested_value(name: str) -> str:
+    return {"write.step.schema": "AP242DIS", "write.step.unit": "MM"}[name]
+
+
+@pytest.mark.parametrize("name", ["write.step.schema", "write.step.unit"])
+@pytest.mark.parametrize("mode", ["refused", "ignored"])
+def test_write_step_fails_when_occt_does_not_take_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, mode: str
+) -> None:
+    real_set = Interface_Static.SetCVal_s
+    before = Interface_Static.CVal_s(name)
+    if mode == "ignored" and before == _requested_value(name):
+        pytest.skip("an ignored setting is indistinguishable when it already holds the value")
+
+    def fake_set(param: str, value: str) -> bool:
+        if param != name:
+            return bool(real_set(param, value))
+        # "ignored" claims success but leaves the old value
+        return mode != "refused"
+
+    monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
+    path = tmp_path / "out.step"
+    with pytest.raises(StepError, match=name):
+        write_step(make_box_with_cylinder(), path, "AP242")
+
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
+    assert Interface_Static.CVal_s(name) == before

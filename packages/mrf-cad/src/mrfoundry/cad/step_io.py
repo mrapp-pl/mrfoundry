@@ -44,7 +44,10 @@ __all__ = [
 StepSchema = Literal["AP214", "AP242"]
 """STEP application protocols supported by :func:`write_step`."""
 
-# Values of the OCCT ``write.step.schema`` parameter for each supported protocol.
+# Values of the OCCT ``write.step.schema`` parameter for each supported protocol. AP242 is
+# written as ``AP242DIS``, the Draft International Standard version of AP242 (OCCT user
+# guide, "Setting the translation parameters", ``write.step.schema``). The FILE_SCHEMA
+# header of the file does not contain the token ``AP242DIS``; see :func:`write_step`.
 _OCCT_SCHEMA: dict[str, str] = {
     "AP214": "AP214IS",
     "AP242": "AP242DIS",
@@ -178,13 +181,31 @@ def _file_length_unit_names(reader: STEPControl_Reader) -> list[str]:
     return sorted({lengths.Value(i).ToCString() for i in range(1, lengths.Length() + 1)})
 
 
+def _default_file_mode() -> int:
+    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP214") -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
     Args:
         shape: the shape to export, in meters.
         path: the output file; its parent directory must exist.
-        schema: ``"AP214"`` or ``"AP242"``.
+        schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
+            ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
+            Standard version of AP242 (OCCT user guide, "Setting the translation
+            parameters"). The header does not contain the token ``AP242DIS``.
+
+    The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
+
+        FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }'));
+
+    and for AP214::
+
+        FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 
     The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
     written to a temporary file in the target directory and moved into place with
@@ -216,11 +237,29 @@ def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP21
     os.close(fd)
     try:
         _write_step_file(shape, Path(temp_name), schema)
+        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
+            os.chmod(temp_name, _default_file_mode())
         os.replace(temp_name, file_path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def _set_writer_parameter(name: str, value: str) -> None:
+    """Set an OCCT writer parameter and check that OCCT accepted it.
+
+    ``SetCVal_s`` returns ``False`` for a value it rejects and leaves the old one in place;
+    the value is also read back, so an OCP version that ignores it silently cannot produce
+    a file in the wrong schema or unit.
+    """
+    accepted = Interface_Static.SetCVal_s(name, value)
+    actual = Interface_Static.CVal_s(name)
+    if not accepted or actual != value:
+        raise StepError(
+            f"OCCT did not accept {name}={value!r} (SetCVal_s returned {accepted}, "
+            f"current value {actual!r}); nothing was written"
+        )
 
 
 def _write_step_file(shape: TopoDS_Shape, file_path: Path, schema: StepSchema) -> None:
@@ -230,8 +269,8 @@ def _write_step_file(shape: TopoDS_Shape, file_path: Path, schema: StepSchema) -
             name: Interface_Static.CVal_s(name) for name in ("write.step.schema", "write.step.unit")
         }
         try:
-            Interface_Static.SetCVal_s("write.step.schema", _OCCT_SCHEMA[schema])
-            Interface_Static.SetCVal_s("write.step.unit", _FILE_LENGTH_UNIT)
+            _set_writer_parameter("write.step.schema", _OCCT_SCHEMA[schema])
+            _set_writer_parameter("write.step.unit", _FILE_LENGTH_UNIT)
             # The shape is in meters; the writer converts it to the file unit.
             writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
             if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
