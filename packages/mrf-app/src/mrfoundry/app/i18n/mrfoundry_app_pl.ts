@@ -2,6 +2,29 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AnalysisResolutionDialog</name>
+    <message>
+        <source>Invalid length: {reason}</source>
+        <translation>Nieprawidłowa długość: {reason}</translation>
+    </message>
+    <message>
+        <source>Analysis resolution</source>
+        <translation>Rozdzielczość analizy</translation>
+    </message>
+    <message>
+        <source>&amp;Automatic: voxel spacing chosen from the estimated thinnest wall</source>
+        <translation>&amp;Automatycznie: rozmiar woksela dobrany z szacowanej najcieńszej ścianki</translation>
+    </message>
+    <message>
+        <source>Given &amp;thinnest wall thickness (mm):</source>
+        <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
+    </message>
+    <message>
+        <source>Explicit &amp;voxel spacing (mm):</source>
+        <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>

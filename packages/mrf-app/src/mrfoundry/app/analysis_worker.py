@@ -17,6 +17,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
+from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
@@ -58,22 +59,39 @@ def _threads() -> int:
 
 
 def analyze_project(
-    project: Path, registry: ReaderRegistry, report_stage: StageReporter
+    project: Path,
+    registry: ReaderRegistry,
+    resolution: AnalysisResolution,
+    report_stage: StageReporter,
 ) -> ProjectAnalysis:
     """Run and store the analysis of a project's casting model, then read the project back.
 
-    The analysis uses automatic spacing and the estimated thinnest wall, as ``mrf analyze``
-    without options does, and stores the distance field.
+    ``resolution`` carries ``--spacing-mm`` and ``--thinnest-wall-mm`` of ``mrf analyze``;
+    :data:`~mrfoundry.app.analysis_resolution.AUTOMATIC` is the call without options. The
+    distance field is stored.
     """
     run = run_distance_analysis(
-        project, registry=registry, parallel=_threads(), report_stage=report_stage
+        project,
+        resolution.spacing_m,
+        registry=registry,
+        thinnest_wall_m=resolution.thinnest_wall_m,
+        parallel=_threads(),
+        report_stage=report_stage,
     )
     return ProjectAnalysis(run=run, loaded=load_project(project))
 
 
-def analyze_model(mesh: SurfaceMesh, report_stage: StageReporter) -> CastingModelAnalysis:
+def analyze_model(
+    mesh: SurfaceMesh, resolution: AnalysisResolution, report_stage: StageReporter
+) -> CastingModelAnalysis:
     """Analyze a surface mesh without a project; nothing is stored."""
-    return analyze_casting_model(mesh, parallel=_threads(), report_stage=report_stage)
+    return analyze_casting_model(
+        mesh,
+        resolution.spacing_m,
+        thinnest_wall_m=resolution.thinnest_wall_m,
+        parallel=_threads(),
+        report_stage=report_stage,
+    )
 
 
 class AnalysisWorker(QThread):

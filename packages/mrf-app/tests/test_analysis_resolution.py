@@ -1,0 +1,238 @@
+"""The technologist chooses the analysis resolution before the analysis (workflow step 5).
+
+The choices are those of ``mrf analyze``: automatic (default), a given thinnest wall in mm
+(``--thinnest-wall-mm``) or an explicit voxel spacing in mm (``--spacing-mm``); a length
+must be positive and finite. The values reach the same workflow call as the CLI's.
+"""
+
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+WaitUntil = Callable[[Callable[[], bool]], bool]
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+# The values of tests/test_cli.py for the same model.
+_WALL_MM = 40.0
+_SPACING_MM = 8.0
+_MM_PER_M = 1000.0
+
+
+@pytest.fixture
+def qapp() -> "QApplication":
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture
+def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    main_window = create_main_window(qapp, settings, language="en")
+    # As in test_field_preview.py: the Windows CI runners cannot create the VTK OpenGL context.
+    if sys.platform != "win32":
+        main_window.show()
+    qapp.processEvents()
+    yield main_window
+    main_window.set_language("en")
+    main_window.close()
+    qapp.processEvents()
+
+
+@pytest.fixture
+def wait_until(qapp: "QApplication") -> WaitUntil:
+    def wait(condition: Callable[[], bool]) -> bool:
+        deadline = time.monotonic() + _WAIT_TIMEOUT_S
+        while not condition():
+            if time.monotonic() > deadline:
+                return False
+            qapp.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
+        return True
+
+    return wait
+
+
+@pytest.fixture
+def project_window(window: "MainWindow", tmp_path: Path) -> "MainWindow":
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    step = tmp_path / "housing.step"
+    write_step(make_box_with_cylinder(), step)
+    assert window.create_project(step, None, tmp_path / "housing.mrcast")
+    return window
+
+
+def _analyze(window: "MainWindow", wait_until: WaitUntil, resolution: object | None = None) -> None:
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    started = window.start_analysis() if resolution is None else window.start_analysis(resolution)  # type: ignore[arg-type]
+    assert started
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [True]
+
+
+def _record_calls(monkeypatch: pytest.MonkeyPatch, name: str) -> list[dict[str, Any]]:
+    """Wrap ``mrfoundry.app.analysis_worker.<name>``; return the list of its calls."""
+    from mrfoundry.app import analysis_worker
+
+    real = getattr(analysis_worker, name)
+    calls: list[dict[str, Any]] = []
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        calls.append({"args": args, "kwargs": kwargs})
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(analysis_worker, name, recording)
+    return calls
+
+
+def test_default_is_automatic(
+    window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AUTOMATIC, AnalysisResolutionDialog
+
+    assert AUTOMATIC.spacing_m is None
+    assert AUTOMATIC.thinnest_wall_m is None
+    dialog = AnalysisResolutionDialog()
+    assert dialog.automatic_radio.isChecked()
+    dialog.accept()
+    assert dialog.resolution == AUTOMATIC
+
+    calls = _record_calls(monkeypatch, "analyze_casting_model")
+    _analyze(window, wait_until)
+
+    assert len(calls) == 1
+    assert calls[0]["args"][1] is None
+    assert calls[0]["kwargs"]["thinnest_wall_m"] is None
+
+
+def test_chosen_values_reach_the_model_analysis(
+    window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    calls = _record_calls(monkeypatch, "analyze_casting_model")
+    _analyze(window, wait_until, AnalysisResolution(thinnest_wall_mm=_WALL_MM))
+    _analyze(window, wait_until, AnalysisResolution(spacing_mm=_SPACING_MM))
+
+    assert calls[0]["args"][1] is None
+    assert calls[0]["kwargs"]["thinnest_wall_m"] == pytest.approx(_WALL_MM / _MM_PER_M)
+    assert calls[1]["args"][1] == pytest.approx(_SPACING_MM / _MM_PER_M)
+    assert calls[1]["kwargs"]["thinnest_wall_m"] is None
+
+
+def test_chosen_values_reach_the_project_analysis_and_the_record(
+    project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    calls = _record_calls(monkeypatch, "run_distance_analysis")
+    _analyze(project_window, wait_until, AnalysisResolution(thinnest_wall_mm=_WALL_MM))
+    _analyze(project_window, wait_until, AnalysisResolution(spacing_mm=_SPACING_MM))
+
+    assert calls[0]["args"][1] is None
+    assert calls[0]["kwargs"]["thinnest_wall_m"] == pytest.approx(_WALL_MM / _MM_PER_M)
+    assert calls[1]["args"][1] == pytest.approx(_SPACING_MM / _MM_PER_M)
+    analyses = project_window.project_panel.analyses_list.topLevelItemCount()
+    assert analyses == 2
+    shown = project_window.shown_analysis
+    assert shown is not None
+    assert shown.record is not None
+    assert max(shown.record.spacing_m) == pytest.approx(_SPACING_MM / _MM_PER_M)
+    assert f"{_SPACING_MM:g}" in project_window.statusBar().currentMessage()
+
+
+def test_analyze_action_asks_and_cancel_starts_nothing(
+    window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    asked: list[bool] = []
+    answers: list[AnalysisResolution | None] = [None, AnalysisResolution(spacing_mm=_SPACING_MM)]
+
+    def ask() -> AnalysisResolution | None:
+        asked.append(True)
+        return answers.pop(0)
+
+    monkeypatch.setattr(window, "_ask_analysis_resolution", ask)
+    calls = _record_calls(monkeypatch, "analyze_casting_model")
+
+    window.analyze_action.trigger()
+    assert asked == [True]
+    assert not window.is_analysis_running
+    assert calls == []
+
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    window.analyze_action.trigger()
+    assert wait_until(lambda: bool(finished))
+    assert finished == [True]
+    assert calls[0]["args"][1] == pytest.approx(_SPACING_MM / _MM_PER_M)
+
+
+def test_dialog_returns_the_chosen_value(qapp: "QApplication") -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    dialog.wall_radio.setChecked(True)
+    assert dialog.wall_edit.isEnabled()
+    assert not dialog.spacing_edit.isEnabled()
+    dialog.wall_edit.setText("2,5")  # a decimal comma
+    dialog.accept()
+    assert dialog.resolution == AnalysisResolution(thinnest_wall_mm=2.5)
+
+    dialog = AnalysisResolutionDialog()
+    dialog.spacing_radio.setChecked(True)
+    dialog.spacing_edit.setText(" 1.25 ")
+    dialog.accept()
+    assert dialog.resolution == AnalysisResolution(spacing_mm=1.25)
+
+
+@pytest.mark.parametrize("bad", ["", "0", "-1", "nan", "inf", "abc"])
+@pytest.mark.parametrize("which", ["wall", "spacing"])
+def test_invalid_input_is_rejected(qapp: "QApplication", which: str, bad: str) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from mrfoundry.app.analysis_resolution import AUTOMATIC, AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    if which == "wall":
+        dialog.wall_radio.setChecked(True)
+        dialog.wall_edit.setText(bad)
+    else:
+        dialog.spacing_radio.setChecked(True)
+        dialog.spacing_edit.setText(bad)
+    dialog.accept()
+
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    assert dialog.resolution == AUTOMATIC
+    assert not dialog.error_label.isHidden() or sys.platform == "win32"
+    assert dialog.error_label.text().startswith("Invalid length")
+
+
+def test_parse_length_uses_the_cli_check() -> None:
+    from mrfoundry.app.analysis_resolution import parse_length_mm
+
+    assert parse_length_mm("0.5") == 0.5
+    for bad in ("0", "-2", "nan", "x"):
+        with pytest.raises(ValueError, match=r"positive|number"):
+            parse_length_mm(bad)
