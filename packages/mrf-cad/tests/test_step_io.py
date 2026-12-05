@@ -1,14 +1,21 @@
 """Tests for STEP import/export and the meter/millimeter conversion at the boundary."""
 
+import re
 from pathlib import Path
 
 import pytest
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.IFSelect import IFSelect_RetDone
+from OCP.IFSelect import IFSelect_RetDone, IFSelect_RetFail
 from OCP.Interface import Interface_Static
+from OCP.ShapeBuild import ShapeBuild_ReShape
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
+from OCP.TopAbs import TopAbs_FACE
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
+    InvalidShapeError,
+    StepError,
     StepSchema,
     fuse_with_casting,
     is_valid,
@@ -22,10 +29,10 @@ from mrfoundry.cad import (
 # Acceptance tolerance of the STEP round trip: volume within +-0.1 %.
 REL_TOL = 1e-3
 
-# Markers of the FILE_SCHEMA header line written by OCCT for each protocol.
-SCHEMA_MARKERS: dict[str, str] = {
-    "AP214": "AUTOMOTIVE_DESIGN",
-    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING",
+# The FILE_SCHEMA schema identifier written by OCCT for each protocol (observed with OCCT).
+SCHEMA_IDENTIFIERS: dict[str, str] = {
+    "AP214": "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+    "AP242": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF {1 0 10303 442 1 1 4 }",
 }
 
 
@@ -45,7 +52,8 @@ def test_step_round_trip_keeps_volume(tmp_path: Path, schema: StepSchema) -> Non
     write_step(solid, path, schema)
     shape = read_step(path)
 
-    assert SCHEMA_MARKERS[schema] in _file_schema(path)
+    header = _file_schema(path)
+    assert re.findall(r"'([^']*)'", header) == [SCHEMA_IDENTIFIERS[schema]]
     assert is_valid(shape)
     assert volume_m3(shape) == pytest.approx(volume_m3(solid), rel=REL_TOL)
 
@@ -134,3 +142,88 @@ def test_read_step_rejects_garbage(tmp_path: Path) -> None:
 def test_write_step_rejects_unknown_schema(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unsupported STEP schema"):
         write_step(make_box_with_cylinder(), tmp_path / "x.step", "AP203")  # type: ignore[arg-type]
+
+
+def _invalid_solid() -> TopoDS_Shape:
+    """A box whose shell is missing one face, so it is no longer closed."""
+    box = BRepPrimAPI_MakeBox(0.01, 0.02, 0.03).Shape()
+    face = next(iter(_faces(box)))
+    reshape = ShapeBuild_ReShape()
+    reshape.Remove(face)
+    return reshape.Apply(box)
+
+
+def _faces(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    faces = []
+    while explorer.More():
+        faces.append(explorer.Current())
+        explorer.Next()
+    return faces
+
+
+def test_write_step_rejects_invalid_shape_and_creates_no_file(tmp_path: Path) -> None:
+    shape = _invalid_solid()
+    assert not is_valid(shape)
+    path = tmp_path / "invalid.step"
+
+    with pytest.raises(InvalidShapeError, match="invalid shape"):
+        write_step(shape, path)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_step_failure_keeps_existing_target_and_removes_temp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "keep.step"
+    path.write_text("previous content", encoding="ascii")
+
+    def fail_write(self: STEPControl_Writer, name: str) -> int:
+        Path(name).write_text("partial", encoding="ascii")
+        return int(IFSelect_RetFail)
+
+    monkeypatch.setattr(STEPControl_Writer, "Write", fail_write, raising=False)
+    with pytest.raises(StepError, match="cannot write STEP file"):
+        write_step(make_box_with_cylinder(), path)
+
+    assert path.read_text(encoding="ascii") == "previous content"
+    assert [p.name for p in tmp_path.iterdir()] == ["keep.step"]
+
+
+def test_write_step_replaces_existing_target(tmp_path: Path) -> None:
+    path = tmp_path / "out.step"
+    path.write_text("old", encoding="ascii")
+    write_step(make_box_with_cylinder(), path)
+    assert "ISO-10303-21" in path.read_text(encoding="ascii", errors="replace")
+    assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+def _requested_value(name: str) -> str:
+    return {"write.step.schema": "AP242DIS", "write.step.unit": "MM"}[name]
+
+
+@pytest.mark.parametrize("name", ["write.step.schema", "write.step.unit"])
+@pytest.mark.parametrize("mode", ["refused", "ignored"])
+def test_write_step_fails_when_occt_does_not_take_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, mode: str
+) -> None:
+    real_set = Interface_Static.SetCVal_s
+    before = Interface_Static.CVal_s(name)
+    if mode == "ignored" and before == _requested_value(name):
+        pytest.skip("an ignored setting is indistinguishable when it already holds the value")
+
+    def fake_set(param: str, value: str) -> bool:
+        if param != name:
+            return bool(real_set(param, value))
+        # "ignored" claims success but leaves the old value
+        return mode != "refused"
+
+    monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
+    path = tmp_path / "out.step"
+    with pytest.raises(StepError, match=name):
+        write_step(make_box_with_cylinder(), path, "AP242")
+
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
+    assert Interface_Static.CVal_s(name) == before

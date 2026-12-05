@@ -15,19 +15,26 @@ does not import Qt, so it runs without a display.
 analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
 desktop app calls the same function when a project is open. The thinnest wall it prints is
 the one value decided by the grid generator (``--thinnest-wall-mm`` as given, or the
-estimate refined until it settles); the desktop app shows the same value from the same
-stored record. Warnings do not change the exit code.
+estimate refined until it settles, with its stated uncertainty, or "not determined" when
+the grid does not resolve the whole solid); the desktop app shows the same value from the
+same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
+exit code.
 
-Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+Exit codes: 0 success (warnings allowed), 1 error (an unexpected one is logged with its traceback),
+2 invalid command line.
 
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
-unit a foundry engineer reads them in; the project stores them in meters.
+unit a foundry engineer reads them in; the project stores them in meters. The
+solidification modulus of the whole casting (ADR 0005) is printed in millimeters with its
+volume in cm3 and cooling area in cm2 (:mod:`mrfoundry.app.modulus_text`, shared with the
+desktop app), followed by the shape-factor values ``r/k`` as a comparison only.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import math
 import os
 import sys
@@ -36,6 +43,14 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
+from mrfoundry.app.wall_text import (
+    PLUS_MINUS,
+    UNRESOLVED_SOLID_QUANTITIES,
+    format_length_mm,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
@@ -59,6 +74,8 @@ _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
 )
 """Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
 
+_log = logging.getLogger(__name__)
+
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
@@ -81,6 +98,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except Exception as exc:
+        _log.exception("unexpected error in 'mrf %s'", args.command)
+        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
 
@@ -202,9 +223,14 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
-    if record.thinnest_wall_source == "estimated" and any(
-        w.quantity in _ESTIMATE_WARNING_QUANTITIES for w in record.warnings
-    ):
+    quantities = {w.quantity for w in record.warnings}
+    if quantities & UNRESOLVED_SOLID_QUANTITIES:
+        print(
+            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
+            file=err,
+        )
+    elif record.thinnest_wall_source == "estimated" and quantities & _ESTIMATE_WARNING_QUANTITIES:
         print(
             "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
             "--spacing-mm",
@@ -219,20 +245,54 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
     spacing = " x ".join(f"{m_to_mm(h):.6g}" for h in record.spacing_m)
     print(f"{indent}spacing: {spacing} mm", file=out)
-    if record.thinnest_wall_m is None:
+    if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
+        print(
+            f"{indent}thinnest wall: not determined (part of the solid is not resolved)",
+            file=out,
+        )
+    elif record.thinnest_wall_m is None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
         across = "" if voxels is None else f", {voxels:.3g} voxels across"
         print(
-            f"{indent}thinnest wall: {m_to_mm(record.thinnest_wall_m):.4g} mm "
+            f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
             f"at least {record.min_voxels_across_wall:g} needed)",
             file=out,
         )
     print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
+    print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    comparison = ", ".join(
+        f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
+    )
+    print(
+        f"{indent}shape-factor comparison, r = max distance (not the modulus): {comparison}",
+        file=out,
+    )
     print(f"{indent}warnings: {len(record.warnings)}", file=out)
     print(f"{indent}results file: {record.results_file or 'none'}", file=out)
+
+
+def _modulus_text(record: AnalysisRecord) -> str:
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    if record.modulus is None:
+        return "not computed (analysis stored before the modulus was added)"
+    texts = modulus_texts(record.modulus)
+    parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
+    if texts.modulus_mm is None:
+        return f"undefined {parts}"
+    return f"{texts.modulus_mm} mm {parts}"
+
+
+def _wall_text(record: AnalysisRecord) -> str:
+    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` for a given or older record."""
+    assert record.thinnest_wall_m is not None
+    uncertainty = record.thinnest_wall_uncertainty_m
+    if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:
+        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+        return f"{value} mm {PLUS_MINUS} {plus_minus} mm"
+    return f"{format_length_mm(record.thinnest_wall_m)} mm"
 
 
 def _settled_text(record: AnalysisRecord) -> str:
