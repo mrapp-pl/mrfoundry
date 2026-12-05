@@ -58,7 +58,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; (PyInstaller bundle, tools/third_party_licenses.py) and fully replaced by [Files] below,
 ; while the install folder itself may hold files of the user. licenses\packages\ must match
 ; licenses\THIRD-PARTY-NOTICES.txt of the installed version, so it cannot be merged.
-; https://jrsoftware.org/ishelp/index.php?topic=installdeletesection
+; https://jrsoftware.org/inno-setup/documentation/?topic=installdeletesection
 Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\licenses"
 
