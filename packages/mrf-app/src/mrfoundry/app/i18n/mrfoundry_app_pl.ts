@@ -48,6 +48,10 @@
         <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
+        <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
+        <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
+    </message>
+    <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
     </message>
@@ -62,6 +66,30 @@
     <message>
         <source>Stored in the project.</source>
         <translation>Zapisano w projekcie.</translation>
+    </message>
+    <message>
+        <source>Solidification modulus: not computed (stored before it was added)</source>
+        <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
+    </message>
+    <message>
+        <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
+        <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
+    </message>
+    <message>
+        <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)</source>
+        <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
+    </message>
+    <message>
+        <source>Voxel volume vs model volume: {deviation} % (the modulus carries this error; tolerance {limit} %)</source>
+        <translation>Objętość wokseli względem objętości modelu: {deviation} % (moduł ma ten sam błąd; tolerancja {limit} %)</translation>
+    </message>
+    <message>
+        <source>For comparison only, r/k with r = maximum distance: plate {plate} mm, cylinder {cylinder} mm, sphere {sphere} mm</source>
+        <translation>Tylko dla porównania, r/k, gdzie r = największa odległość: płyta {plate} mm, walec {cylinder} mm, kula {sphere} mm</translation>
+    </message>
+    <message>
+        <source>Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm</source>
+        <translation>Najcieńsza ścianka (szacunek): {thickness} mm ± {uncertainty} mm</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -88,8 +116,28 @@
         <translation>Szacunek najcieńszej ścianki jest niepewny: nie ustalił się przy zagęszczaniu siatki wokselowej. Podaj jawnie grubość najcieńszej ścianki albo rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Part of the solid is not resolved by the voxel grid: the voxel volume differs from the volume of the model by {deviation} %, so walls thinner than a voxel may be missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: objętość wokseli różni się od objętości modelu o {deviation} %, więc może brakować ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby, so walls thinner than a voxel are missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} % (at most {limit} % allowed), and the modulus carries this error. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is undefined: the region touches no casting surface.</source>
+        <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
     </message>
 </context>
 <context>
@@ -225,12 +273,20 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
     <message>
+        <source>Analyzing: computing the solidification modulus...</source>
+        <translation>Analiza: obliczanie modułu krzepnięcia...</translation>
+    </message>
+    <message>
         <source>Analyzing: saving the results in the project...</source>
         <translation>Analiza: zapisywanie wyników w projekcie...</translation>
     </message>
     <message>
         <source>Analyzing...</source>
         <translation>Analiza...</translation>
+    </message>
+    <message>
+        <source>The analysis failed.</source>
+        <translation>Analiza nie powiodła się.</translation>
     </message>
     <message>
         <source>Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}.</source>
@@ -255,6 +311,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Without a project, analysis results are not saved.</source>
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
+    </message>
+    <message>
+        <source>Log file: {path}</source>
+        <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
@@ -412,6 +472,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
     </message>
     <message>
+        <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+    </message>
+    <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
         <translation>Plik deklaruje własną jednostkę długości; wybrana jednostka została pominięta.</translation>
     </message>
@@ -447,12 +511,22 @@ wall [mm]</source>
 ścianka [mm]</translation>
     </message>
     <message>
+        <source>Modulus
+[mm]</source>
+        <translation>Moduł
+[mm]</translation>
+    </message>
+    <message>
         <source>Warnings</source>
         <translation>Ostrzeżenia</translation>
     </message>
     <message>
         <source>Select an analysis to show its stored distance field</source>
         <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+    </message>
+    <message>
+        <source>Voxel spacing: {spacing} mm</source>
+        <translation>Rozmiar woksela: {spacing} mm</translation>
     </message>
     <message>
         <source>No project is open.</source>
@@ -471,8 +545,24 @@ wall [mm]</source>
         <translation>Brak analiz. Użyj polecenia Analizuj, aby ją wykonać.</translation>
     </message>
     <message>
+        <source>not determined</source>
+        <translation>nie wyznaczono</translation>
+    </message>
+    <message>
         <source>not found</source>
         <translation>nie znaleziono</translation>
+    </message>
+    <message>
+        <source>undefined</source>
+        <translation>nieokreślony</translation>
+    </message>
+    <message>
+        <source>Not computed: this analysis was stored before the modulus was added</source>
+        <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
+    </message>
+    <message>
+        <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
+        <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
     </message>
 </context>
 </TS>

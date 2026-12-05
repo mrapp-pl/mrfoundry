@@ -1,0 +1,110 @@
+"""Thinnest-wall figures as the ``mrf`` command and the desktop app show them.
+
+This module does not import Qt, so the command-line interface can use it; the desktop app
+uses the same functions, so both show the same digits. The words around the numbers are
+translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
+
+* An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 5.8`` mm.
+  The uncertainty is rounded to two significant digits when its first three digits are 100
+  to 354, and to one significant digit otherwise (355 to 999 rounds up to the next power of
+  ten with two digits), and the value to the same decimal place: a common convention
+  (the rounding rule of the Particle Data Group's Review of Particle Physics), so an
+  uncertainty of millimeters never comes with two decimals. An estimate of fewer than four
+  voxels has no stated uncertainty (it may come from a step of the voxelized surface) and
+  shows the value alone, next to the warning that the grid is too coarse and the estimate
+  unreliable; so do analyses stored before the uncertainty was recorded.
+* A **given** thinnest wall is shown as given, without an uncertainty.
+* A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
+  fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
+  that vanished from the grid, so no figure is shown. This also covers analyses stored
+  before the generator left such an estimate out.
+
+Values come in meters and are converted to millimeters here, for display only (rule 1).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Final
+
+from mrfoundry.core.units import m_to_mm
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.project import AnalysisWarning
+
+__all__ = [
+    "PLUS_MINUS",
+    "UNRESOLVED_SOLID_QUANTITIES",
+    "format_length_mm",
+    "format_with_uncertainty_mm",
+    "wall_not_determined",
+]
+
+PLUS_MINUS: Final = "±"
+"""The plus-minus sign between a value and its uncertainty."""
+
+UNRESOLVED_SOLID_QUANTITIES: Final = frozenset(
+    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY}
+)
+"""Warning quantities saying that part of the solid is not on the voxel grid."""
+
+_SIGNIFICANT_DIGITS: Final = 4
+"""Significant digits of a length shown without an uncertainty."""
+
+# The rounding convention of the module docstring: the first three significant digits of
+# the uncertainty decide whether it keeps two significant digits or one.
+_TWO_DIGITS_BELOW: Final = 355
+_ROUND_UP_FROM: Final = 950
+
+
+def format_length_mm(length_m: float) -> str:
+    """Format a length given in meters as millimeters (without the unit), 4 digits."""
+    return f"{m_to_mm(length_m):.{_SIGNIFICANT_DIGITS}g}"
+
+
+def _decimals(uncertainty_mm: float) -> int:
+    """Decimal places of the rounded uncertainty (may be negative: tens, hundreds)."""
+    exponent = math.floor(math.log10(uncertainty_mm))
+    leading = int(uncertainty_mm / 10.0 ** (exponent - 2) + 1e-9)
+    if leading >= _ROUND_UP_FROM:
+        # 950 to 999 become 1000: two significant digits of the next power of ten.
+        return -exponent
+    if leading < _TWO_DIGITS_BELOW:
+        return 1 - exponent
+    return -exponent
+
+
+def _rounded(value: float, decimals: int) -> str:
+    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds)."""
+    step = Decimal(1).scaleb(-decimals)
+    rounded = Decimal(repr(value)).quantize(step, rounding=ROUND_HALF_UP)
+    return f"{rounded:f}" if decimals > 0 else str(int(rounded))
+
+
+def format_with_uncertainty_mm(value_m: float, uncertainty_m: float) -> tuple[str, str]:
+    """Return the value and its uncertainty as millimeter texts (module docstring).
+
+    Raises:
+        ValueError: ``uncertainty_m`` is not positive and finite.
+    """
+    if not (math.isfinite(uncertainty_m) and uncertainty_m > 0.0):
+        raise ValueError(f"uncertainty must be positive and finite, got {uncertainty_m!r}")
+    value_mm, uncertainty_mm = m_to_mm(value_m), m_to_mm(uncertainty_m)
+    decimals = _decimals(uncertainty_mm)
+    return _rounded(value_mm, decimals), _rounded(uncertainty_mm, decimals)
+
+
+def wall_not_determined(
+    thinnest_wall_m: float | None,
+    thinnest_wall_source: str | None,
+    warnings: Iterable[AnalysisWarning],
+) -> bool:
+    """Whether the thinnest wall is not determined: part of the solid is not resolved.
+
+    Applies to estimated walls only (also to an estimate stored with a value before the
+    generator left such estimates out); a given wall is shown as given.
+    """
+    if thinnest_wall_source != "estimated":
+        return False
+    return any(w.quantity in UNRESOLVED_SOLID_QUANTITIES for w in warnings)

@@ -1,2 +1,9 @@
-# Every PR requires approval from the other partner (authors do not approve their own PRs).
-* @Miskida @marzecmaciej
+# Numeric paths: both partners are requested as reviewers, and changes here
+# reach main only after a human partner approves them (PLAN.md, "GitHub flow").
+# Everything else needs green CI and an agent review in a fresh session;
+# humans look at it in the weekly review.
+/packages/mrf-rules/ @Miskida @marzecmaciej
+/packages/mrf-analysis/ @Miskida @marzecmaciej
+/data/ @Miskida @marzecmaciej
+/tests/golden/ @Miskida @marzecmaciej
+/.github/CODEOWNERS @Miskida @marzecmaciej

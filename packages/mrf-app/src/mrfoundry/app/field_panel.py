@@ -7,7 +7,7 @@ for display only (rule 1).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (
@@ -20,29 +20,73 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.modulus import (
+    MODULUS_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.wall_text import (
+    format_length_mm,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
 
-__all__ = ["DEFAULT_SLICE_AXIS", "FieldPanel", "format_mm"]
+__all__ = [
+    "DEFAULT_SLICE_AXIS",
+    "FieldPanel",
+    "format_mm",
+    "format_spacing_mm",
+    "format_spacing_range_mm",
+]
 
 DEFAULT_SLICE_AXIS = 1
 """Axis of the first slice shown after an analysis: Y, a vertical section through the middle."""
 
-_SIGNIFICANT_DIGITS = 4
 _PANEL_MIN_WIDTH_PX = 260
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
+_TIMES = " \u00d7 "
+_EN_DASH = "\u2013"
 
 
 def format_mm(length_m: float) -> str:
     """Format a length given in meters as a number of millimeters (without the unit)."""
-    return f"{m_to_mm(length_m):.{_SIGNIFICANT_DIGITS}g}"
+    return format_length_mm(length_m)
+
+
+def format_spacing_mm(spacing_m: Sequence[float]) -> str:
+    """Format the voxel spacing along x, y and z in millimeters (without the unit).
+
+    One number when the three edges show the same, otherwise all three, joined by
+    multiplication signs.
+    """
+    texts = [format_mm(edge_m) for edge_m in spacing_m]
+    if len(set(texts)) == 1:
+        return texts[0]
+    return _TIMES.join(texts)
+
+
+def format_spacing_range_mm(spacing_m: Sequence[float]) -> str:
+    """Format the voxel spacing as its range in millimeters (without the unit).
+
+    One number when the three edges show the same, otherwise the smallest and the largest
+    joined by an en dash, for a narrow table column; :func:`format_spacing_mm` gives all
+    three.
+    """
+    smallest, largest = format_mm(min(spacing_m)), format_mm(max(spacing_m))
+    if smallest == largest:
+        return smallest
+    return f"{smallest}{_EN_DASH}{largest}"
 
 
 class FieldPanel(QDockWidget):
@@ -93,7 +137,7 @@ class FieldPanel(QDockWidget):
         self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
-        self.setWidget(body)
+        self.scroll_area = set_scrollable_body(self, body)
 
         self.axis_combo.currentIndexChanged.connect(self._on_axis_changed)
         self.slider.valueChanged.connect(self._on_slider_changed)
@@ -158,6 +202,7 @@ class FieldPanel(QDockWidget):
         self._update_position()
         self.info_label.setText(self.info_text())
         self.warnings_label.setText(self.warnings_text())
+        fit_width_to_body(self.scroll_area)
 
     def _update_position(self) -> None:
         self.position_label.setText(self.position_text())
@@ -191,14 +236,16 @@ class FieldPanel(QDockWidget):
             ),
             self.tr("Voxels inside the solid: {count}").format(count=analysis.inside_count),
         ]
-        if analysis.thinnest_wall_m is not None:
-            wall = format_mm(analysis.thinnest_wall_m)
-            if analysis.thinnest_wall_source == "given":
-                text = self.tr("Thinnest wall (given): {thickness} mm")
-            else:
-                text = self.tr("Thinnest wall (estimate): {thickness} mm")
-            lines.append(text.format(thickness=wall))
-        if analysis.voxels_across_thinnest_wall is not None:
+        undetermined = wall_not_determined(
+            analysis.thinnest_wall_m, analysis.thinnest_wall_source, analysis.warnings
+        )
+        if undetermined:
+            lines.append(
+                self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
+            )
+        elif analysis.thinnest_wall_m is not None:
+            lines.append(self.wall_text(analysis))
+        if analysis.voxels_across_thinnest_wall is not None and not undetermined:
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
                     count=f"{analysis.voxels_across_thinnest_wall:.1f}",
@@ -210,12 +257,72 @@ class FieldPanel(QDockWidget):
                 distance=format_mm(analysis.max_distance_m)
             )
         )
+        lines.append(self.modulus_text(analysis))
+        deviation = self.deviation_text(analysis)
+        if deviation is not None:
+            lines.append(deviation)
+        lines.append(self.comparison_text(analysis))
         lines.append(self.tr("Computed in {seconds} s").format(seconds=f"{analysis.elapsed_s:.2f}"))
         if analysis.record is None:
             lines.append(self.tr("Not saved: no project is open."))
         else:
             lines.append(self.tr("Stored in the project."))
         return "\n".join(lines)
+
+    def modulus_text(self, analysis: ShownAnalysis) -> str:
+        """Return the solidification-modulus line: M = V/A of the whole casting."""
+        if analysis.modulus is None:
+            return self.tr("Solidification modulus: not computed (stored before it was added)")
+        texts = modulus_texts(analysis.modulus)
+        if texts.modulus_mm is None:
+            return self.tr(
+                "Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)"
+            ).format(volume=texts.volume_cm3, area=texts.area_cm2)
+        return self.tr(
+            "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
+        ).format(modulus=texts.modulus_mm, volume=texts.volume_cm3, area=texts.area_cm2)
+
+    def deviation_text(self, analysis: ShownAnalysis) -> str | None:
+        """Return the voxel volume deviation the modulus carries, shown next to it.
+
+        ``None`` when there is no modulus or it has no reference volume.
+        """
+        if analysis.modulus is None:
+            return None
+        deviation = modulus_texts(analysis.modulus).volume_deviation_percent
+        if deviation is None:
+            return None
+        return self.tr(
+            "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
+            "tolerance {limit} %)"
+        ).format(deviation=deviation, limit=DEVIATION_LIMIT_PERCENT)
+
+    def comparison_text(self, analysis: ShownAnalysis) -> str:
+        """Return the shape-factor comparison r/k (ADR 0005, option 2), not the modulus."""
+        values = {shape: value for shape, _k, value in comparison_mm(analysis.max_distance_m)}
+        return self.tr(
+            "For comparison only, r/k with r = maximum distance: plate {plate} mm, "
+            "cylinder {cylinder} mm, sphere {sphere} mm"
+        ).format(plate=values["plate"], cylinder=values["cylinder"], sphere=values["sphere"])
+
+    def wall_text(self, analysis: ShownAnalysis) -> str:
+        """Return the thinnest-wall line: given, or estimated with its uncertainty."""
+        assert analysis.thinnest_wall_m is not None
+        if analysis.thinnest_wall_source == "given":
+            return self.tr("Thinnest wall (given): {thickness} mm").format(
+                thickness=format_mm(analysis.thinnest_wall_m)
+            )
+        uncertainty = analysis.thinnest_wall_uncertainty_m
+        if uncertainty is None or uncertainty <= 0.0:
+            # No stated uncertainty (fewer than four voxels, with a warning), or stored
+            # before the uncertainty was recorded: the value alone.
+            return self.tr("Thinnest wall (estimate): {thickness} mm").format(
+                thickness=format_mm(analysis.thinnest_wall_m)
+            )
+        value, plus_minus = format_with_uncertainty_mm(analysis.thinnest_wall_m, uncertainty)
+        return self.tr("Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm").format(
+            thickness=value, uncertainty=plus_minus
+        )
 
     def warnings_text(self) -> str:
         """Return the analysis warnings, or a note that there are none."""
@@ -253,10 +360,42 @@ class FieldPanel(QDockWidget):
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
             )
+        if warning.quantity == VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: the voxel volume differs "
+                "from the volume of the model by {deviation} %, so walls thinner than a voxel "
+                "may be missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(deviation=f"{100.0 * warning.value:+.1f}")
+        if warning.quantity == UNRESOLVED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel inside the solid nearby, so walls thinner than a voxel are "
+                "missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=f"{100.0 * warning.value:.1f}")
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
             ).format(thickness=format_mm(warning.value))
+        if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
+            limit = warning.valid_max
+            return self.tr(
+                "The solidification modulus is unreliable: the voxel volume differs from the "
+                "volume of the model by {deviation} % (at most {limit} % allowed), and the "
+                "modulus carries this error. Give a finer voxel spacing."
+            ).format(
+                deviation=f"{100.0 * warning.value:+.1f}",
+                limit=f"{100.0 * limit:g}" if limit is not None else "?",
+            )
+        if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The solidification modulus may be too large: {share} % of the casting surface "
+                "has no voxel of the casting nearby, so its cooling area is not counted. Give "
+                "a finer voxel spacing."
+            ).format(share=f"{100.0 * warning.value:.1f}")
+        if warning.quantity == MODULUS_SURFACE_QUANTITY:
+            return self.tr(
+                "The solidification modulus is undefined: the region touches no casting surface."
+            )
         return warning.message
