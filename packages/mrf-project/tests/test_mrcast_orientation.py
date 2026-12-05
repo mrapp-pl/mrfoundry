@@ -144,6 +144,16 @@ def test_migrate_v2_to_v3_sets_the_orientation_to_not_set() -> None:
     assert "mold_orientation" not in original.project["casting_model"]
 
 
+def test_migrate_v2_to_v3_keeps_an_existing_orientation() -> None:
+    project = _v2_project()
+    project["casting_model"]["mold_orientation"] = {"up": [0.0, 0.0, -1.0]}
+    original = RawDocuments(project=project, provenance={})
+
+    migrated = migrate_v2_to_v3(original)
+
+    assert migrated.project["casting_model"]["mold_orientation"] == {"up": [0.0, 0.0, -1.0]}
+
+
 def test_migrate_v2_to_v3_without_a_casting_model() -> None:
     original = RawDocuments(project=_v2_project(with_model=False), provenance={})
 

@@ -380,6 +380,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
     </message>
+    <message>
+        <source>Open a project to choose the mold top.</source>
+        <translation>Otwórz projekt, aby wybrać górę formy.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>

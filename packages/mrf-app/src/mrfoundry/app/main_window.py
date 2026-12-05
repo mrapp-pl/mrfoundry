@@ -276,6 +276,7 @@ class MainWindow(QMainWindow):
         # orientations. That analysis belongs to mrfoundry.analysis (partner A); when it
         # exists, list its proposals in this menu above the axis choices.
         self.orientation_menu = menu_bar.addMenu("")
+        self.orientation_menu.setToolTipsVisible(True)
         self._mold_top_group = QActionGroup(self)
         self._mold_top_group.setExclusive(True)
         self.mold_top_actions: dict[MoldUpAxis, QAction] = {}
@@ -366,6 +367,7 @@ class MainWindow(QMainWindow):
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
@@ -471,8 +473,6 @@ class MainWindow(QMainWindow):
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
-        if not self.maybe_save_changes():
-            return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("Open model"), "", ";;".join(self.model_file_filters())
         )
@@ -489,7 +489,8 @@ class MainWindow(QMainWindow):
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
-        self.load_model(model, unit)
+        if self.maybe_save_changes():
+            self.load_model(model, unit)
 
     def project_file_filters(self) -> list[str]:
         """Return the file dialog filters of project files."""
@@ -500,8 +501,6 @@ class MainWindow(QMainWindow):
 
         Then import the model and create the project (:meth:`create_project`).
         """
-        if not self.maybe_save_changes():
-            return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("New project from model"), "", ";;".join(self.model_file_filters())
         )
@@ -524,18 +523,16 @@ class MainWindow(QMainWindow):
             str(model.with_suffix(PROJECT_SUFFIX)),
             ";;".join(self.project_file_filters()),
         )
-        if not target:
+        if not target or not self.maybe_save_changes():
             return
         self.create_project(model, unit, Path(target))
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
-        if not self.maybe_save_changes():
-            return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("Open project"), "", ";;".join(self.project_file_filters())
         )
-        if path:
+        if path and self.maybe_save_changes():
             self.open_project(Path(path))
 
     def model_file_filters(self) -> list[str]:
@@ -1044,6 +1041,9 @@ class MainWindow(QMainWindow):
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+            action.setToolTip(
+                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+            )
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         self._show_slice()
