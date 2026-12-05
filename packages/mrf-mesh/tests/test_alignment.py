@@ -11,7 +11,12 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
     layout_voxel_grid,
 )
-from mrfoundry.mesh.alignment import ALIGN_TOL, GridLayout
+from mrfoundry.mesh.alignment import (
+    ALIGN_TOL,
+    GridLayout,
+    coordinate_band_voxels,
+    max_abs_coordinate_m,
+)
 
 BOUNDS = np.array([[-0.05, -0.0213, 0.0], [0.0731, 0.04, 0.02]])
 
@@ -94,6 +99,43 @@ def test_plane_outside_the_bounding_box_still_sets_the_phase() -> None:
     layout = layout_voxel_grid(BOUNDS, 0.01, Alignment.reference_planes(plane))
     assert _is_whole(_voxels_from_origin(layout, 1, plane.coordinate_m))
     _covers_with_padding(layout, BOUNDS)
+
+
+FLOAT32_CASES = {
+    "none": Alignment.none(),
+    "bbox": Alignment.with_bounding_box(),
+    "planes": Alignment.reference_planes(
+        ReferencePlane("parting_plane", "z", 0.01), ReferencePlane("symmetry_x", "x", 0.0)
+    ),
+    "planes+bbox": Alignment.with_bounding_box(
+        ReferencePlane("parting_plane", "z", 0.01, PlanePlacement.VOXEL_CENTERS)
+    ),
+}
+
+
+@pytest.mark.parametrize("alignment", FLOAT32_CASES.values(), ids=FLOAT32_CASES.keys())
+def test_float32_bounds_give_the_float64_layout(alignment: Alignment) -> None:
+    """Issue #48: rounding the bounding box to float32 (an STL file) adds no cell."""
+    # Whole numbers of 2 mm voxels on every axis; none of these values is exact in float32.
+    bounds = np.array([[-0.05, -0.03, -0.01], [0.07, 0.05, 0.03]])
+    rounded = bounds.astype(np.float32).astype(np.float64)
+    assert not np.array_equal(rounded, bounds)
+    exact = layout_voxel_grid(bounds, 0.002, alignment)
+    layout = layout_voxel_grid(rounded, 0.002, alignment)
+    assert layout.shape == exact.shape
+    band_m = coordinate_band_voxels(max_abs_coordinate_m(bounds), 0.002) * 0.002
+    assert np.all(np.abs(np.subtract(layout.origin_m, exact.origin_m)) <= band_m)
+    assert np.all(np.abs(np.subtract(layout.spacing_m, exact.spacing_m)) <= band_m)
+
+
+def test_an_overshoot_beyond_the_band_still_adds_a_cell() -> None:
+    bounds = np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+    band_m = float(coordinate_band_voxels(0.1, 0.01)[0]) * 0.01
+    upper = np.array([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
+    inside = layout_voxel_grid(bounds + 0.5 * band_m * upper, 0.01, Alignment.none())
+    beyond = layout_voxel_grid(bounds + 2.0 * band_m * upper, 0.01, Alignment.none())
+    assert inside.shape == (12, 12, 12)
+    assert beyond.shape == (13, 13, 13)
 
 
 def test_incompatible_bounding_box_and_plane_raise() -> None:

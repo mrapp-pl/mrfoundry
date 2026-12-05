@@ -13,8 +13,9 @@ Alignment options:
   maximum corner with a whole number of cells, so the maximum face of the bounding box
   generally lies inside a voxel.
 * ``Alignment.bounding_box()``: both faces of the bounding box lie on voxel faces on every
-  axis. The spacing on each axis is reduced (never increased) to the extent divided by a
-  whole number of cells.
+  axis. The spacing on each axis is reduced to the extent divided by a whole number of
+  cells; it is never increased by more than the coordinate band (see below), which an
+  extent that exceeds a whole number of cells only by rounding may need.
 * Reference planes (:class:`ReferencePlane`): a named plane ``axis = coordinate_m`` lies on
   voxel faces or through voxel centers, e.g. a parting plane or a symmetry plane. At most
   one plane per axis. Planes can be combined with the bounding-box alignment; the number of
@@ -23,6 +24,18 @@ Alignment options:
 
 Every grid gets ``padding_voxels`` empty voxel layers on each side, outside the bounding
 box, so the solid never touches the grid border.
+
+**Coordinate band.** The same model may arrive with float64 coordinates (a STEP import, a
+T0 solid) or rounded to float32 (an STL file), which moves every coordinate by up to half a
+float32 unit in the last place (ulp). The layout therefore treats a bounding-box face or a
+reference plane that lies within the *coordinate band* of a voxel face or center as lying
+on it: the band is :data:`COORDINATE_BAND_ULPS` float32 ulps of the largest absolute
+coordinate of the bounding box (see :func:`coordinate_band_voxels`), far above that
+rounding and far below anything the grid resolves. So both versions of the model get the
+same number of cells and, up to rounding, the same origin and spacing. The voxel fill uses
+the same band (see :mod:`mrfoundry.mesh.voxelize`). The same holds for a spacing that
+carries rounding noise of its own, such as one derived from a single-precision distance
+field: an extent of 15.0000002 voxels gets 15 cells, not 16.
 """
 
 from __future__ import annotations
@@ -33,15 +46,19 @@ from enum import StrEnum
 from typing import Literal
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 
 __all__ = [
     "AXES",
+    "COORDINATE_BAND_ULPS",
+    "MAX_COORDINATE_BAND_VOXELS",
     "Alignment",
     "GridLayout",
     "PlanePlacement",
     "ReferencePlane",
+    "coordinate_band_voxels",
     "layout_voxel_grid",
+    "max_abs_coordinate_m",
 ]
 
 Axis = Literal["x", "y", "z"]
@@ -54,6 +71,55 @@ AXES: tuple[Axis, Axis, Axis] = ("x", "y", "z")
 COUNT_RTOL = 1e-9
 # Tolerance (in voxels) for accepting that a plane lies on a voxel face or center.
 ALIGN_TOL = 1e-9
+
+FLOAT32_EPS = float(np.finfo(np.float32).eps)
+"""Spacing of float32 numbers at 1.0 (2**-23): a coordinate ``c`` stored as float32 is
+rounded by at most ``FLOAT32_EPS / 2 * |c|``. A property of IEEE 754 binary32."""
+
+COORDINATE_BAND_ULPS = 32.0
+"""Width of the coordinate band, in float32 ulps (:data:`FLOAT32_EPS`) of the largest
+absolute coordinate of the model. A numerical tolerance, not a physical constant.
+Rounding the vertices to float32 moves a coordinate by at most 0.5 of these units, and the
+layout derived from the rounded bounding box moves a voxel center by at most 1 more (each
+bounding-box face moves by at most 0.5). Measured on the stepped block of issue #48 and
+the T0 solids (voxels of 2 to 5 mm), the largest change of a vertex position relative to
+the voxel centers was 0.42 units. 32 units leaves a wide margin and is still about 4e-6
+of the largest coordinate, far below any voxel the cell limit allows."""
+
+MAX_COORDINATE_BAND_VOXELS = 0.01
+"""Largest coordinate band, in voxels, that the layout and the fill use. A numerical
+tolerance, not a physical constant: a wider band would shift the sampled voxel centers
+enough to bias the voxel volume. A model whose band is wider (coordinates more than about
+2600 voxels from the origin) gets a warning that float32 rounding of its coordinates may
+change the mask (rule 11)."""
+
+
+def max_abs_coordinate_m(points_m: ArrayLike) -> float:
+    """Largest absolute coordinate of a set of points (or a bounding box), in meters."""
+    return float(np.max(np.abs(np.asarray(points_m, dtype=np.float64))))
+
+
+def coordinate_band_voxels(
+    max_abs_coordinate: float, spacing_m: ArrayLike, *, capped: bool = True
+) -> NDArray[np.float64]:
+    """Width of the coordinate band on each axis, in voxels.
+
+    The band is :data:`COORDINATE_BAND_ULPS` float32 ulps of the largest absolute
+    coordinate. Coordinates closer than this to a voxel face or center plane count as lying
+    on it, so that float64 and float32 versions of the same model give the same grid.
+
+    Args:
+        max_abs_coordinate: Largest absolute coordinate of the model, in meters.
+        spacing_m: Voxel spacing, one value or one per axis.
+        capped: Limit the band to :data:`MAX_COORDINATE_BAND_VOXELS` (as the layout and
+            the fill do); ``False`` gives the full band for the warning check.
+    """
+    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
+    band_m = COORDINATE_BAND_ULPS * FLOAT32_EPS * abs(float(max_abs_coordinate))
+    band = band_m / spacing
+    return np.minimum(band, MAX_COORDINATE_BAND_VOXELS) if capped else band
+
+
 # When a reference plane and the bounding-box alignment are combined on one axis, the
 # search for a common cell count stops at this multiple of the starting count (the
 # spacing then is half of the requested one).
@@ -208,12 +274,15 @@ def _spacing_vector(spacing_m: ArrayLike) -> tuple[float, float, float]:
     return x, y, z
 
 
-def _cells_to_cover(extent_m: float, spacing_m: float) -> int:
-    return max(math.ceil(extent_m / spacing_m * (1.0 - COUNT_RTOL)), 1)
+def _cells_to_cover(extent_m: float, spacing_m: float, band_voxels: float) -> int:
+    """Whole cells that cover the extent; an overshoot within the band does not count."""
+    cells = extent_m / spacing_m
+    return max(math.ceil(cells - max(cells * COUNT_RTOL, band_voxels)), 1)
 
 
-def _is_whole(value: float) -> bool:
-    return abs(value - round(value)) <= ALIGN_TOL * max(1.0, abs(value))
+def _is_whole(value: float, band_voxels: float) -> bool:
+    tolerance = max(ALIGN_TOL * max(1.0, abs(value)), band_voxels)
+    return abs(value - round(value)) <= tolerance
 
 
 def _plane_offset(plane: ReferencePlane) -> float:
@@ -222,22 +291,27 @@ def _plane_offset(plane: ReferencePlane) -> float:
 
 
 def _layout_axis(
-    lo: float, hi: float, spacing: float, alignment: Alignment, plane: ReferencePlane | None
+    lo: float,
+    hi: float,
+    spacing: float,
+    alignment: Alignment,
+    plane: ReferencePlane | None,
+    band_voxels: float,
 ) -> tuple[float, float, int]:
     """Start (first face inside the padding), spacing and inner cell count of one axis."""
     extent = hi - lo
     if plane is None:
-        cells = _cells_to_cover(extent, spacing)
+        cells = _cells_to_cover(extent, spacing, band_voxels)
         if alignment.bounding_box:
             return lo, extent / cells, cells
         return lo, spacing, cells
 
     offset = _plane_offset(plane)
     if alignment.bounding_box:
-        first = _cells_to_cover(extent, spacing)
+        first = _cells_to_cover(extent, spacing, band_voxels)
         for cells in range(first, _MAX_REFINEMENT_FACTOR * first + 2):
             step = extent / cells
-            if _is_whole((plane.coordinate_m - lo) / step - offset):
+            if _is_whole((plane.coordinate_m - lo) / step - offset, band_voxels):
                 return lo, step, cells
         raise ValueError(
             f"reference plane {plane.name!r} at {plane.axis} = {plane.coordinate_m} m cannot "
@@ -248,9 +322,9 @@ def _layout_axis(
 
     # Grid faces lie at phase + k * spacing.
     phase = plane.coordinate_m - offset * spacing
-    steps = math.floor((lo - phase) / spacing + COUNT_RTOL)
+    steps = math.floor((lo - phase) / spacing + max(COUNT_RTOL, band_voxels))
     start = phase + steps * spacing
-    cells = _cells_to_cover(hi - start, spacing)
+    cells = _cells_to_cover(hi - start, spacing, band_voxels)
     return start, spacing, cells
 
 
@@ -285,6 +359,7 @@ def layout_voxel_grid(
     if padding_voxels < 1:
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
     spacing = _spacing_vector(spacing_m)
+    band = coordinate_band_voxels(max_abs_coordinate_m(bounds), spacing)
 
     origin: list[float] = []
     steps: list[float] = []
@@ -296,6 +371,7 @@ def layout_voxel_grid(
             spacing[axis],
             alignment,
             alignment.plane_for_axis(axis),
+            float(band[axis]),
         )
         origin.append(start - padding_voxels * step)
         steps.append(step)
