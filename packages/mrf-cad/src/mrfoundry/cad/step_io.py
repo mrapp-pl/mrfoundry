@@ -12,7 +12,11 @@ import/export boundary:
 
 from __future__ import annotations
 
+import contextlib
 import math
+import os
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -24,9 +28,11 @@ from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Wr
 from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
 from OCP.TopoDS import TopoDS_Shape
 
+from mrfoundry.cad.solids import is_valid
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
 
 __all__ = [
+    "InvalidShapeError",
     "StepError",
     "StepLengthUnit",
     "StepSchema",
@@ -54,6 +60,14 @@ _UNIT_MATCH_RTOL = 1e-9
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
+
+
+class InvalidShapeError(StepError):
+    """The shape failed OCCT's validity check and was not exported."""
+
+
+# The OCCT writer is configured through process-wide parameters; one writer at a time.
+_WRITER_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -172,32 +186,58 @@ def write_step(shape: TopoDS_Shape, path: str | Path, schema: StepSchema = "AP21
         path: the output file; its parent directory must exist.
         schema: ``"AP214"`` or ``"AP242"``.
 
+    The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
+    written to a temporary file in the target directory and moved into place with
+    :func:`os.replace`, so a failure never leaves a partial file and never touches an
+    existing target.
+
     The OCCT writer is configured through process-wide parameters. They are restored
-    after the call, but the function is not thread-safe.
+    after the call; access to them is serialized with a module-level lock.
 
     Raises:
         ValueError: unsupported schema or empty shape.
+        InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
     if shape.IsNull():
         raise ValueError("cannot write an empty shape")
+    if not is_valid(shape):
+        raise InvalidShapeError(
+            "refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); "
+            "repair the geometry first"
+        )
 
     file_path = Path(path)
-    writer = STEPControl_Writer()
-    saved = {
-        name: Interface_Static.CVal_s(name) for name in ("write.step.schema", "write.step.unit")
-    }
+    fd, temp_name = tempfile.mkstemp(
+        dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp"
+    )
+    os.close(fd)
     try:
-        Interface_Static.SetCVal_s("write.step.schema", _OCCT_SCHEMA[schema])
-        Interface_Static.SetCVal_s("write.step.unit", _FILE_LENGTH_UNIT)
-        # The shape is in meters; the writer converts it to the file unit.
-        writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
-        if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
-            raise StepError(f"cannot translate shape to STEP {schema}")
-        if writer.Write(str(file_path)) != IFSelect_RetDone:
-            raise StepError(f"cannot write STEP file: {file_path}")
-    finally:
-        for name, value in saved.items():
-            Interface_Static.SetCVal_s(name, value)
+        _write_step_file(shape, Path(temp_name), schema)
+        os.replace(temp_name, file_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp_name)
+        raise
+
+
+def _write_step_file(shape: TopoDS_Shape, file_path: Path, schema: StepSchema) -> None:
+    with _WRITER_LOCK:
+        writer = STEPControl_Writer()
+        saved = {
+            name: Interface_Static.CVal_s(name) for name in ("write.step.schema", "write.step.unit")
+        }
+        try:
+            Interface_Static.SetCVal_s("write.step.schema", _OCCT_SCHEMA[schema])
+            Interface_Static.SetCVal_s("write.step.unit", _FILE_LENGTH_UNIT)
+            # The shape is in meters; the writer converts it to the file unit.
+            writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
+            if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
+                raise StepError(f"cannot translate shape to STEP {schema}")
+            if writer.Write(str(file_path)) != IFSelect_RetDone:
+                raise StepError(f"cannot write STEP file: {file_path}")
+        finally:
+            for name, value in saved.items():
+                Interface_Static.SetCVal_s(name, value)

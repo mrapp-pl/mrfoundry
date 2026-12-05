@@ -11,11 +11,13 @@ import pytest
 from pydantic import ValidationError
 
 from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
     AnalysisInputRef,
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
     CorruptedProjectError,
+    ModulusRecord,
     Project,
     load_project,
     save_project,
@@ -112,6 +114,107 @@ def test_analyses_are_plain_json_in_project_json(tmp_path: Path) -> None:
     assert entry["warnings"][0]["code"] == "out_of_range"
 
 
+def test_the_thinnest_wall_uncertainty_is_stored(tmp_path: Path) -> None:
+    path = tmp_path / "cube.mrcast"
+    record = _record(thinnest_wall_uncertainty_m=0.002)
+    save_project(_project(record), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+
+    with zipfile.ZipFile(path) as archive:
+        entry = json.loads(archive.read("project.json"))["analyses"][0]
+    assert entry["thinnest_wall_uncertainty_m"] == 0.002
+    assert load_project(path).project.analyses[0].thinnest_wall_uncertainty_m == 0.002
+
+
+def test_an_analysis_stored_without_the_uncertainty_still_loads(tmp_path: Path) -> None:
+    # Analyses stored before the uncertainty was recorded have no such entry.
+    path = tmp_path / "cube.mrcast"
+    save_project(_project(_record()), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+    older = tmp_path / "older.mrcast"
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(older, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                for entry in document["analyses"]:
+                    del entry["thinnest_wall_uncertainty_m"]
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    record = load_project(older).project.analyses[0]
+
+    assert record.thinnest_wall_uncertainty_m is None
+    assert record.thinnest_wall_m == 0.0101
+
+
+def _modulus(**overrides: Any) -> ModulusRecord:
+    values: dict[str, Any] = {
+        "method": "mrfoundry.analysis.modulus.region_volume_over_cooling_area",
+        "version": "1",
+        "modulus_m": 0.001 / 0.06,
+        "volume_m3": 0.001,
+        "cooling_area_m2": 0.06,
+        "reference_volume_m3": 0.001,
+    }
+    values.update(overrides)
+    return ModulusRecord(**values)
+
+
+def test_the_modulus_is_stored(tmp_path: Path) -> None:
+    path = tmp_path / "cube.mrcast"
+    record = _record(modulus=_modulus())
+    save_project(_project(record), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+
+    with zipfile.ZipFile(path) as archive:
+        entry = json.loads(archive.read("project.json"))["analyses"][0]
+    assert entry["modulus"]["modulus_m"] == pytest.approx(0.001 / 0.06)
+    assert entry["modulus"]["region"] == "whole_casting"
+    stored = load_project(path).project.analyses[0].modulus
+    assert stored == record.modulus
+    assert stored is not None
+    assert stored.contact_area_m2 == 0.0
+
+
+def test_an_analysis_stored_without_the_modulus_still_loads(tmp_path: Path) -> None:
+    # Analyses stored before the modulus was computed have no "modulus" entry; the schema
+    # version is unchanged, so no migration is involved.
+    path = tmp_path / "cube.mrcast"
+    save_project(_project(_record()), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+    older = tmp_path / "older.mrcast"
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(older, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                for entry in document["analyses"]:
+                    del entry["modulus"]
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    loaded = load_project(older).project
+    assert loaded.schema_version == CURRENT_SCHEMA_VERSION
+    assert loaded.analyses[0].modulus is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("modulus_m", 0.0),
+        ("modulus_m", math.inf),
+        ("volume_m3", -1.0),
+        ("cooling_area_m2", math.nan),
+        ("region", "zone_1"),
+        ("reference_volume_m3", 0.0),
+    ],
+)
+def test_invalid_modulus_records_are_rejected(field: str, value: Any) -> None:
+    with pytest.raises(ValidationError):
+        _modulus(**{field: value})
+
+
+def test_an_undefined_modulus_is_stored_as_none() -> None:
+    assert _modulus(modulus_m=None, cooling_area_m2=0.0).modulus_m is None
+
+
 def test_save_requires_the_results_file_of_an_analysis(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"results file .* is missing"):
         save_project(_project(_record()), tmp_path / "p.mrcast", {"input/cube.stl": STL_BYTES})
@@ -139,6 +242,8 @@ def test_load_reports_a_missing_results_file(tmp_path: Path) -> None:
         ("max_distance_m", math.inf),
         ("timings_s", {"distance_field": -1.0}),
         ("thinnest_wall_source", "guessed"),
+        ("thinnest_wall_uncertainty_m", -0.001),
+        ("thinnest_wall_uncertainty_m", math.nan),
     ],
 )
 def test_invalid_analysis_records_are_rejected(field: str, value: Any) -> None:
