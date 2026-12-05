@@ -9,9 +9,10 @@ import pytest
 
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
-from mrfoundry.project import load_project, save_project
+from mrfoundry.project import LoadedProject, load_project, save_project
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
+    MODEL_IDENTITY_FIELDS,
     ProjectMismatchError,
     create_project_from_import,
     import_casting_model,
@@ -59,8 +60,40 @@ def test_analyses_added_by_someone_else_are_kept(plate_project: Path) -> None:
 
     merged = merge_stored_analyses(on_disk, held)
 
-    assert merged is on_disk
+    assert merged.project.analyses == on_disk.project.analyses
+    assert merged.files == on_disk.files
+    assert merged.provenance == on_disk.provenance
     assert len(merged.project.analyses) == 3
+
+
+def test_settings_changed_in_the_program_are_saved(plate_project: Path) -> None:
+    # The user edits the project in the app while "mrf analyze" adds an analysis to the file.
+    # A field outside MODEL_IDENTITY_FIELDS stands for any setting stored with the casting
+    # model (such as a mold orientation): it must neither block the merge nor be dropped.
+    loaded = load_project(plate_project)
+    model = loaded.project.casting_model
+    assert model is not None
+    edited_model = model.model_copy(update={"user_setting": "edited"})
+    held = LoadedProject(
+        project=loaded.project.model_copy(
+            update={"name": "renamed in the app", "casting_model": edited_model}
+        ),
+        provenance=loaded.provenance,
+        files=loaded.files,
+    )
+    _analyze(plate_project, COARSE_SPACING_M, LATER)
+    on_disk = load_project(plate_project)
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged.project.name == "renamed in the app"
+    assert merged.project.casting_model is edited_model
+    assert merged.project.analyses == on_disk.project.analyses
+    assert merged.files == on_disk.files
+
+
+def test_the_model_is_identified_by_its_identity_fields() -> None:
+    assert frozenset({"path", "original_units", "scale_to_m"}) == MODEL_IDENTITY_FIELDS
 
 
 def test_an_analysis_missing_from_the_file_is_added_back_with_its_results(
