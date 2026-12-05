@@ -3,8 +3,10 @@
 STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import json
 import subprocess
 import sys
+import zipfile
 from importlib import metadata
 from pathlib import Path
 
@@ -12,6 +14,7 @@ import numpy as np
 import pytest
 import trimesh
 
+from mrfoundry.app.wall_text import format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.project import load_project
 
@@ -188,7 +191,7 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v3"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v4"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -201,9 +204,43 @@ def test_import_analyze_info_on_stl(tmp_path: Path) -> None:
     assert abs(max_distance_mm - 20.0) <= spacing_mm
     assert "analyses: 1" in info
     assert "  results file: results/distance_field_001.npz" in info
+    # The block's faces lie on voxel faces, so V is exact: 120 x 80 x 40 mm gives
+    # V = 384 cm3, A = 352 cm2 and M = V/A = 10.91 mm (the whole casting, ADR 0005).
+    modulus_line = "modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)"
+    assert _line(summary, "modulus: ") == modulus_line
+    assert f"  {modulus_line}" in info
+    comparison = _line(summary, "shape-factor comparison")
+    assert "(not the modulus)" in comparison
     record = load_project(project).project.analyses[0]
+    r_mm = record.max_distance_m * 1000.0
+    assert f"r/1 = {r_mm:.4g} mm (plate)" in comparison
+    assert f"r/3 = {r_mm / 3:.4g} mm (sphere)" in comparison
+    assert record.modulus is not None
+    assert record.modulus.modulus_m == pytest.approx(0.384e-3 / 0.0352)
     assert record.input_model.path == "input/block.stl"
     assert record.results_file == "results/distance_field_001.npz"
+
+
+def test_info_on_an_analysis_stored_before_the_modulus(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+    assert _mrf("analyze", project, "--no-field").returncode == 0
+    older = tmp_path / "older.mrcast"
+    with zipfile.ZipFile(project) as source, zipfile.ZipFile(older, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                for entry in document["analyses"]:
+                    del entry["modulus"]
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    shown = _mrf("info", older)
+
+    assert shown.returncode == 0, shown.stderr
+    assert "  modulus: not computed (analysis stored before the modulus was added)" in shown.stdout
 
 
 def test_import_analyze_info_on_step(tmp_path: Path) -> None:
@@ -214,7 +251,7 @@ def test_import_analyze_info_on_step(tmp_path: Path) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v3" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v4" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]
@@ -224,7 +261,14 @@ def test_import_analyze_info_on_step(tmp_path: Path) -> None:
     # The thinnest wall is the cylinder (40 mm), estimated after the grid refinement settled.
     wall = _line(summary, "thinnest wall: ")
     assert ", settled after " in wall
+    # An estimate is printed with its stated uncertainty, two voxels of the grid.
     wall_mm = float(wall.split()[2])
+    assert record.thinnest_wall_m is not None
+    uncertainty_m = record.thinnest_wall_uncertainty_m
+    assert uncertainty_m is not None
+    assert uncertainty_m == pytest.approx(2.0 * max(record.spacing_m))
+    value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty_m)
+    assert wall.startswith(f"thinnest wall: {value} mm \u00b1 {plus_minus} mm (estimated, ")
     spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
     assert abs(wall_mm - 40.0) <= 2.0 * spacing_mm
     assert _line(summary, "warnings: ") == "warnings: 0"
@@ -281,6 +325,57 @@ def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Pat
     assert "--thinnest-wall-mm" in analyzed.stderr
     record = load_project(project).project.analyses[0]
     assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
+
+
+def _open_housing_stl(path: Path) -> Path:
+    """Open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm boss (issue #21)."""
+    from mrfoundry.geometry import t0
+
+    w, d, h, t = 0.3, 0.2, 0.15, 0.006
+    housing = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (w, d, t)),
+            ((0.0, 0.0, 0.0), (t, d, h)),
+            ((w - t, 0.0, 0.0), (w, d, h)),
+            ((0.0, 0.0, 0.0), (w, t, h)),
+            ((0.0, d - t, 0.0), (w, d, h)),
+            ((0.1, 0.05, t), (0.2, 0.15, t + 0.1)),
+        ]
+    )
+    trimesh.Trimesh(np.asarray(housing.vertices) * 1000.0, housing.faces, process=False).export(
+        path, file_type="stl"
+    )
+    return path
+
+
+def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Path) -> None:
+    # Wave-5 finding F3: on 15 mm voxels the 6 mm walls vanish; the estimate saw only the
+    # boss and printed "90 mm ... 6 voxels across" as if valid.
+    project = tmp_path / "housing.mrcast"
+    model = _open_housing_stl(tmp_path / "housing.stl")
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "15", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    not_determined = "thinnest wall: not determined (part of the solid is not resolved)"
+    assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
+    assert "voxels across" not in analyzed.stdout
+    # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
+    # casting is computed on the same grid, so it warns too (rule 11): its voxel volume is
+    # far below the model's and much of the casting surface has no voxel near it.
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 4"
+    assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
+    assert "warning: the modulus is unreliable" in analyzed.stderr
+    assert "warning: the modulus may be too large" in analyzed.stderr
+    assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
+    info = _mrf("info", project)
+    assert info.returncode == 0, info.stderr
+    assert f"  {not_determined}" in info.stdout.splitlines()
+    record = load_project(project).project.analyses[0]
+    assert record.thinnest_wall_source == "estimated"
+    assert record.thinnest_wall_m is None
+    assert record.voxels_across_thinnest_wall is None
 
 
 def test_analyze_with_spacing_and_no_field_warns_but_succeeds(tmp_path: Path) -> None:
