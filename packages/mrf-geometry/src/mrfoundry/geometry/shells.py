@@ -1,0 +1,536 @@
+"""Closed shells of a surface mesh: bodies, voids and overlapping bodies.
+
+A surface mesh can hold several closed *shells*: sets of triangles connected across shared
+edges. An STL or STEP export of a casting with its risers or gating as separate bodies gives
+one shell per body, and a hollow body gives an outer shell and one inner shell per enclosed
+void. The shells may overlap: the bodies of such an export are often not merged.
+
+**Roles.** :class:`SurfaceMesh` triangles are oriented counterclockwise when seen from
+outside the solid, so the orientation of a shell says on which side of it the material is:
+
+* A shell with a positive enclosed volume is the outer boundary of a **body**.
+* A shell with a negative enclosed volume faces inwards. If it lies inside a body shell, it
+  is the boundary of a **void** (an enclosed hole) of that body.
+* A shell with a negative volume that lies inside no body shell cannot bound a void: it is
+  an inverted body (its normals point inwards) and is treated as a body.
+
+Whether a shell lies inside a body is decided by its *test points*: one just inside the
+region the shell encloses, next to the centroid of each of its triangles. A negative shell
+is a void when at least half of them lie inside a body. A negative shell with test points
+both inside and outside the bodies crosses a body surface: its role is a guess, and it is
+reported as overlapping (below).
+
+**Material.** A point belongs to the solid when its *material count*, the number of body
+shells that enclose it minus the number of void shells that enclose it, is positive. This
+is the union of all bodies, each without its own voids, and it does not depend on how the
+bodies overlap. For a consistently oriented surface it is the winding-number rule
+(:attr:`ShellStructure.face_weights` gives the triangle weights that turn the signed ray
+crossings of the surface into the material count). The plain parity rule (inside when a
+ray crosses the surface an odd number of times) agrees with it only when no bodies overlap:
+it removes the overlap of two bodies (issue #23).
+
+**Overlap.** A body overlaps other shells when one of its test points lies in their
+material (their material count there is at least one). This catches bodies with flush
+(coplanar) side faces, whose surfaces meet only along shared planes and edges, and bodies
+lying wholly inside other bodies (a duplicated body, a riser modeled inside the casting).
+Two shells also overlap when their surfaces cross: an edge of one passes through the
+interior of a triangle of the other, clear of the triangle's edges, which catches overlaps
+that no test point falls into (two crossing bars). A void overlaps when one of its test
+points lies outside the material of the other shells: it leaves the body it is a void of.
+Shells that only touch (along a face, an edge or a vertex) do not overlap: a test point lies
+inside its own shell, off the touching face. Overlapping bodies make the volume enclosed by
+the surface (:attr:`SurfaceMesh.volume_m3`) count the overlap more than once; the voxel grid
+and everything computed from it use the union.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterator
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
+
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+
+__all__ = ["Shell", "ShellRole", "ShellStructure", "find_shells", "overlapping_shells"]
+
+# Numerical tolerances, not physical constants.
+#
+# Distance of the test points of a shell from the centroids of its triangles, as a fraction
+# of the bounding-box diagonal of the mesh: far above the rounding noise of the coordinates
+# (~1e-16 of the diagonal) and far below any wall a casting model has.
+_INSIDE_OFFSET_FRACTION: Final = 1e-6
+# Shift of the ray of a point-in-shell test in x and y, as a fraction of the diagonal, so
+# that the ray misses edges and vertices; irrational ratios keep it off grid-like models.
+_RAY_SHIFT_FRACTION: Final = (1e-9 * (math.sqrt(2.0) - 1.0), 1e-9 * (math.sqrt(3.0) - 1.0))
+# Smallest distance, as a fraction of the diagonal, that an edge end must lie off the plane
+# of a triangle, and that the crossing point must lie inside the triangle's edges, for the
+# edge to count as passing through it. Smaller distances are rounding noise of faces that
+# only touch.
+_PIERCE_TOLERANCE_FRACTION: Final = 1e-9
+# Upper bound on the (edge, triangle) candidate pairs held at once by the overlap test, and
+# on the cell entries of its broad phase. Software limits on memory use.
+_PAIR_CHUNK: Final = 2_000_000
+_MAX_CELL_ENTRIES: Final = 4_000_000
+# Test points of a shell that the overlap test tries first, before all the others: most
+# overlaps show in them, and the test stops there. A software limit, for speed only.
+_FIRST_POINTS: Final = 4096
+
+
+class ShellRole(StrEnum):
+    """What a closed shell bounds (see the module docstring)."""
+
+    BODY = "body"
+    """The outer boundary of a body: the material is inside the shell."""
+    VOID = "void"
+    """The boundary of a void of a body: the material is outside the shell."""
+
+
+@dataclass(frozen=True, eq=False)
+class Shell:
+    """One closed shell of a surface mesh.
+
+    Attributes:
+        face_indices: Indices of the shell's triangles in :attr:`SurfaceMesh.faces`.
+        volume_m3: Volume enclosed by the shell, signed by its orientation: negative when
+            its triangles face inwards.
+        role: Whether the shell bounds a body or a void.
+    """
+
+    face_indices: NDArray[np.int64]
+    volume_m3: float
+    role: ShellRole
+
+    @property
+    def role_sign(self) -> int:
+        """``+1`` for a body, ``-1`` for a void: the shell's share of the material count."""
+        return 1 if self.role is ShellRole.BODY else -1
+
+    @property
+    def material_volume_m3(self) -> float:
+        """The enclosed volume counted as material: positive for a body, negative for a void."""
+        return self.role_sign * abs(self.volume_m3)
+
+
+@dataclass(frozen=True, eq=False)
+class ShellStructure:
+    """The closed shells of a surface mesh and their roles.
+
+    Attributes:
+        shells: The shells, in the order of their first triangle in the mesh.
+        face_shell: Index into :attr:`shells` of every triangle of the mesh.
+        oriented: Whether the triangles are consistently oriented (every edge is used once
+            in each direction). Only then do the shell volumes, and so the roles, mean
+            anything; otherwise every shell is taken as a body.
+    """
+
+    shells: tuple[Shell, ...]
+    face_shell: NDArray[np.int64]
+    oriented: bool
+
+    @property
+    def material_volume_m3(self) -> float:
+        """The body volumes minus the void volumes, overlaps counted once per body."""
+        return float(sum(shell.material_volume_m3 for shell in self.shells))
+
+    @property
+    def face_weights(self) -> NDArray[np.int8] | None:
+        """Weight of every triangle for the material count, or ``None`` if not oriented.
+
+        A ray that crosses a triangle from its outer to its inner side (against the
+        triangle's normal) adds the triangle's weight to the count along the ray, one that
+        crosses it the other way subtracts it. The weight is the role sign of the shell
+        times the sign of its volume, so the count is the material count of the module
+        docstring whichever way each shell is oriented.
+        """
+        if not self.oriented:
+            return None
+        per_shell = np.array(
+            [shell.role_sign * int(np.sign(shell.volume_m3)) for shell in self.shells],
+            dtype=np.int8,
+        )
+        weights: NDArray[np.int8] = per_shell[self.face_shell]
+        return weights
+
+
+def find_shells(mesh: SurfaceMesh) -> ShellStructure:
+    """Split a surface mesh into its closed shells and give each its role.
+
+    Args:
+        mesh: The surface mesh. The roles are only meaningful for a watertight mesh.
+
+    Returns:
+        The shells, their roles and the shell of every triangle.
+    """
+    faces = mesh.faces
+    labels = _edge_connected_components(faces)
+    count = int(labels.max()) + 1
+    oriented = _is_consistently_oriented(faces)
+    triangles = mesh.triangles_m
+    # Volumes relative to the bounding-box center: the same for a closed shell, with less
+    # cancellation for models far from the origin.
+    center = mesh.bounds_m.mean(axis=0)
+    a, b, c = (triangles[:, k] - center for k in range(3))
+    tetra = np.einsum("ij,ij->i", a, np.cross(b, c)) / 6.0
+    volumes = np.bincount(labels, weights=tetra, minlength=count)
+    order = np.argsort(labels, kind="stable")
+    starts = np.searchsorted(labels[order], np.arange(count + 1))
+    members = [order[starts[k] : starts[k + 1]] for k in range(count)]
+
+    roles = [ShellRole.BODY] * count
+    if oriented:
+        bodies = [k for k in range(count) if volumes[k] > 0.0]
+        diagonal = mesh.diagonal_m
+        for k in range(count):
+            if volumes[k] >= 0.0 or not bodies:
+                continue
+            points = _test_points(triangles[members[k]], volumes[k], diagonal)
+            inside = np.zeros(len(points), dtype=bool)
+            for j in bodies:
+                inside |= _inside(points, triangles[members[j]], diagonal)
+            if 2 * np.count_nonzero(inside) >= len(points):
+                roles[k] = ShellRole.VOID
+    shells = tuple(
+        Shell(face_indices=members[k], volume_m3=float(volumes[k]), role=roles[k])
+        for k in range(count)
+    )
+    return ShellStructure(shells=shells, face_shell=labels, oriented=oriented)
+
+
+def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[int, ...]:
+    """Indices of the shells that overlap another shell (see the module docstring).
+
+    The test needs the roles, so it is only meaningful for a watertight, consistently
+    oriented mesh (:attr:`ShellStructure.oriented`).
+
+    Args:
+        mesh: The surface mesh the shells were found in.
+        structure: Its shells, from :func:`find_shells`.
+
+    Returns:
+        The indices into ``structure.shells`` of every shell that overlaps another shell,
+        and of the bodies it overlaps; empty when none do.
+    """
+    shells = structure.shells
+    if len(shells) < 2:
+        return ()
+    triangles = mesh.triangles_m
+    diagonal = mesh.diagonal_m
+    tolerance = _PIERCE_TOLERANCE_FRACTION * diagonal
+    shell_faces = [mesh.faces[shell.face_indices] for shell in shells]
+    shell_triangles = [triangles[shell.face_indices] for shell in shells]
+    boxes = np.array([[t.min(axis=(0, 1)), t.max(axis=(0, 1))] for t in shell_triangles])
+    meeting = np.all(
+        (boxes[:, None, 0] <= boxes[None, :, 1] + tolerance)
+        & (boxes[None, :, 0] <= boxes[:, None, 1] + tolerance),
+        axis=2,
+    )
+    vertices = mesh.vertices_m
+    found: set[int] = set()
+    # The test points first: they also catch flush faces and coincident surfaces.
+    for k, shell in enumerate(shells):
+        others = [j for j in range(len(shells)) if j != k and meeting[k, j]]
+        if not others:
+            continue
+        all_points = _test_points(shell_triangles[k], shell.volume_m3, diagonal)
+        body = shell.role is ShellRole.BODY
+        for points in (all_points[:_FIRST_POINTS], all_points[_FIRST_POINTS:]):
+            count = np.zeros(len(points), dtype=np.int64)
+            inside: dict[int, NDArray[np.bool_]] = {}
+            for j in others:
+                inside[j] = _inside(points, shell_triangles[j], diagonal)
+                count += shells[j].role_sign * inside[j]
+            # A body must not reach into material, a void must stay inside it.
+            wrong = count >= 1 if body else count <= 0
+            if not wrong.any():
+                continue
+            found.add(k)
+            # A body is reported with the bodies its test points reach into, a void with
+            # the bodies it lies in partly. Bodies missed by stopping here are found by
+            # their own test points or by the crossing test below.
+            found.update(
+                j
+                for j, mask in inside.items()
+                if shells[j].role is ShellRole.BODY
+                and bool(np.any((mask & wrong) if body else mask))
+            )
+            break
+    for i, j in np.argwhere(np.triu(meeting, k=1)).tolist():
+        if i in found and j in found:
+            continue
+        if _surfaces_cross(vertices, shell_faces[i], shell_faces[j], tolerance) or (
+            _surfaces_cross(vertices, shell_faces[j], shell_faces[i], tolerance)
+        ):
+            found.update((i, j))
+    return tuple(sorted(found))
+
+
+def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:
+    """Label of every triangle: triangles sharing an edge get the same label."""
+    _, edge_ids = np.unique(_edge_keys(faces), return_inverse=True)
+    face_count = len(faces)
+    nodes = face_count + int(edge_ids.max()) + 1
+    rows = np.repeat(np.arange(face_count, dtype=np.int64), 3)
+    graph = coo_array(
+        (np.ones(len(rows), dtype=np.int8), (rows, face_count + edge_ids)), shape=(nodes, nodes)
+    )
+    _, labels = connected_components(graph, directed=False)
+    # Number the shells in the order of their first triangle.
+    face_labels = labels[:face_count]
+    _, first, inverse = np.unique(face_labels, return_index=True, return_inverse=True)
+    rank = np.empty(len(first), dtype=np.int64)
+    rank[np.argsort(first)] = np.arange(len(first))
+    result: NDArray[np.int64] = rank[inverse.ravel()]
+    return result
+
+
+def _edge_keys(faces: NDArray[np.int64], vertex_count: int | None = None) -> NDArray[np.int64]:
+    """One integer per triangle side, equal for the two sides of a shared edge."""
+    n = int(faces.max()) + 1 if vertex_count is None else vertex_count
+    sides = np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1)
+    keys: NDArray[np.int64] = sides[:, 0] * n + sides[:, 1]
+    return keys
+
+
+def _is_consistently_oriented(faces: NDArray[np.int64]) -> bool:
+    """Whether no directed edge is used twice (neighbors traverse a shared edge oppositely)."""
+    directed = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    keys = directed[:, 0] * (int(faces.max()) + 1) + directed[:, 1]
+    return len(np.unique(keys)) == len(keys)
+
+
+def _test_points(
+    triangles: NDArray[np.float64], volume_m3: float, diagonal_m: float
+) -> NDArray[np.float64]:
+    """Points just inside the region a shell encloses, one next to each triangle's centroid.
+
+    Triangles without area give no point.
+    """
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    keep = lengths > 0.0
+    # The enclosed region is behind the normals of a positive shell, in front of them for
+    # a negative one.
+    inward = (-1.0 if volume_m3 > 0.0 else 1.0) * normals[keep] / lengths[keep, None]
+    points: NDArray[np.float64] = (
+        triangles[keep].mean(axis=1) + _INSIDE_OFFSET_FRACTION * diagonal_m * inward
+    )
+    return points
+
+
+def _inside(
+    points: NDArray[np.float64], triangles: NDArray[np.float64], diagonal_m: float
+) -> NDArray[np.bool_]:
+    """Whether a closed shell encloses each point (parity of the crossings of +z rays).
+
+    The rays are shifted slightly in x and y so that they miss edges and vertices.
+    """
+    result = np.zeros(len(points), dtype=bool)
+    if len(points) == 0 or len(triangles) == 0:
+        return result
+    # A point outside the bounding box of a closed shell is outside it.
+    corners = triangles.reshape(-1, 3)
+    near = np.all((points >= corners.min(axis=0)) & (points <= corners.max(axis=0)), axis=1)
+    if not near.all():
+        result[near] = _inside(points[near], triangles, diagonal_m)
+        return result
+    px = points[:, 0] + _RAY_SHIFT_FRACTION[0] * diagonal_m
+    py = points[:, 1] + _RAY_SHIFT_FRACTION[1] * diagonal_m
+    # Broad phase in the xy plane: a ray meets a triangle only where their xy boxes meet.
+    point_boxes = np.zeros((len(points), 2, 3))
+    point_boxes[:, :, 0] = px[:, None]
+    point_boxes[:, :, 1] = py[:, None]
+    triangle_boxes = np.zeros((len(triangles), 2, 3))
+    triangle_boxes[:, 0, :2] = triangles[:, :, :2].min(axis=1)
+    triangle_boxes[:, 1, :2] = triangles[:, :, :2].max(axis=1)
+    crossings = np.zeros(len(points), dtype=np.int64)
+    # Without a tolerance a point lies in one cell of the broad phase: no pair comes twice.
+    for point_index, triangle_index in _box_pairs(point_boxes, triangle_boxes, 0.0):
+        qx, qy = px[point_index], py[point_index]
+        x, y, z = (triangles[triangle_index, :, k] for k in range(3))
+        # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.
+        wa = (x[:, 2] - x[:, 1]) * (qy - y[:, 1]) - (y[:, 2] - y[:, 1]) * (qx - x[:, 1])
+        wb = (x[:, 0] - x[:, 2]) * (qy - y[:, 2]) - (y[:, 0] - y[:, 2]) * (qx - x[:, 2])
+        wc = (x[:, 1] - x[:, 0]) * (qy - y[:, 0]) - (y[:, 1] - y[:, 0]) * (qx - x[:, 0])
+        hit = ((wa > 0) & (wb > 0) & (wc > 0)) | ((wa < 0) & (wb < 0) & (wc < 0))
+        wa, wb, wc, z, hit_points = wa[hit], wb[hit], wc[hit], z[hit], point_index[hit]
+        z_hit = (wa * z[:, 0] + wb * z[:, 1] + wc * z[:, 2]) / (wa + wb + wc)
+        above = hit_points[z_hit > points[hit_points, 2]]
+        crossings += np.bincount(above, minlength=len(points))
+    inside: NDArray[np.bool_] = crossings % 2 == 1
+    return inside
+
+
+def _surfaces_cross(
+    vertices_m: NDArray[np.float64],
+    edge_faces: NDArray[np.int64],
+    target_faces: NDArray[np.int64],
+    tolerance_m: float,
+) -> bool:
+    """Whether an edge of the first shell passes through a triangle of the second."""
+    # Within a closed shell every edge is shared by two triangles: test each edge once.
+    keys = np.unique(_edge_keys(edge_faces, len(vertices_m)))
+    segments = vertices_m[np.stack([keys // len(vertices_m), keys % len(vertices_m)], axis=1)]
+    targets = vertices_m[target_faces]
+    segment_box = np.stack([segments.min(axis=1), segments.max(axis=1)], axis=1)
+    target_box = np.stack([targets.min(axis=1), targets.max(axis=1)], axis=1)
+    for segment_index, target_index in _box_pairs(segment_box, target_box, tolerance_m):
+        if _pierces(segments[segment_index], targets[target_index], tolerance_m):
+            return True
+    return False
+
+
+def _box_pairs(
+    boxes_a: NDArray[np.float64], boxes_b: NDArray[np.float64], tolerance_m: float
+) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """Pairs of overlapping axis-aligned boxes, in chunks (broad phase on a uniform grid).
+
+    Args:
+        boxes_a: Boxes, shape ``(n, 2, 3)``: minimum corner, maximum corner.
+        boxes_b: Boxes, shape ``(m, 2, 3)``.
+        tolerance_m: Boxes closer than this count as overlapping.
+
+    Yields:
+        Index arrays into ``boxes_a`` and ``boxes_b`` of the same length. A pair can be
+        yielded more than once, unless every box of ``boxes_a`` is a single point and
+        ``tolerance_m`` is zero.
+    """
+    lo = np.maximum(boxes_a[:, 0].min(axis=0), boxes_b[:, 0].min(axis=0)) - tolerance_m
+    hi = np.minimum(boxes_a[:, 1].max(axis=0), boxes_b[:, 1].max(axis=0)) + tolerance_m
+    if np.any(lo > hi):
+        return
+    keep_a = _boxes_meeting(boxes_a, lo, hi, tolerance_m)
+    keep_b = _boxes_meeting(boxes_b, lo, hi, tolerance_m)
+    if len(keep_a) == 0 or len(keep_b) == 0:
+        return
+    a, b = boxes_a[keep_a], boxes_b[keep_b]
+    # Point boxes without a tolerance lie in one cell each: no pair can come twice.
+    single_cells = tolerance_m == 0.0 and bool(np.all(a[:, 0] == a[:, 1]))
+    sizes = np.concatenate([(a[:, 1] - a[:, 0]).max(axis=1), (b[:, 1] - b[:, 0]).max(axis=1)])
+    # Point boxes (the test points of a point-in-shell test) do not set the cell size.
+    sizes = sizes[sizes > 0.0]
+    typical = float(np.median(sizes)) if len(sizes) else 0.0
+    cell = max(typical, float((hi - lo).max()) / 1024.0, tolerance_m)
+    if cell <= 0.0:
+        # All boxes are the same single point: any cell size puts them in one cell.
+        cell = 1.0
+    while True:
+        dims = np.floor((hi - lo) / cell).astype(np.int64) + 1
+        cells_a = _cell_ranges(a, lo, cell, dims, tolerance_m)
+        cells_b = _cell_ranges(b, lo, cell, dims, tolerance_m)
+        if int(cells_a[2].sum() + cells_b[2].sum()) <= _MAX_CELL_ENTRIES:
+            break
+        cell *= 2.0
+    keys_a, owner_a = _cell_entries(*cells_a, dims)
+    keys_b, owner_b = _cell_entries(*cells_b, dims)
+    order = np.argsort(keys_b, kind="stable")
+    keys_b, owner_b = keys_b[order], owner_b[order]
+    left = np.searchsorted(keys_b, keys_a, side="left")
+    counts = np.searchsorted(keys_b, keys_a, side="right") - left
+    cumulative = np.cumsum(counts)
+    start = 0
+    while start < len(keys_a):
+        offset = int(cumulative[start - 1]) if start > 0 else 0
+        stop = max(int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, side="right")), start + 1)
+        reps = counts[start:stop]
+        first = np.repeat(left[start:stop], reps)
+        local = np.arange(int(reps.sum())) - np.repeat(np.cumsum(reps) - reps, reps)
+        pa = np.repeat(owner_a[start:stop], reps)
+        pb = owner_b[first + local]
+        if not single_cells:
+            pairs = np.unique(pa * len(b) + pb)
+            pa, pb = pairs // len(b), pairs % len(b)
+        meet = np.all(
+            (a[pa, 0] <= b[pb, 1] + tolerance_m) & (b[pb, 0] <= a[pa, 1] + tolerance_m), axis=1
+        )
+        if meet.any():
+            yield keep_a[pa[meet]], keep_b[pb[meet]]
+        start = stop
+
+
+def _boxes_meeting(
+    boxes: NDArray[np.float64], lo: NDArray[np.float64], hi: NDArray[np.float64], tol: float
+) -> NDArray[np.int64]:
+    meet = np.all((boxes[:, 0] <= hi + tol) & (boxes[:, 1] >= lo - tol), axis=1)
+    found: NDArray[np.int64] = np.flatnonzero(meet)
+    return found
+
+
+def _cell_ranges(
+    boxes: NDArray[np.float64],
+    lo: NDArray[np.float64],
+    cell: float,
+    dims: NDArray[np.int64],
+    tolerance_m: float,
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    """First cell, cells per axis and cell count of every box."""
+    first = np.clip(np.floor((boxes[:, 0] - tolerance_m - lo) / cell), 0, dims - 1)
+    last = np.clip(np.floor((boxes[:, 1] + tolerance_m - lo) / cell), 0, dims - 1)
+    first = first.astype(np.int64)
+    extent = last.astype(np.int64) - first + 1
+    return first, extent, extent.prod(axis=1)
+
+
+def _cell_entries(
+    first: NDArray[np.int64],
+    extent: NDArray[np.int64],
+    counts: NDArray[np.int64],
+    dims: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Cell key and owning box of every (box, cell) incidence."""
+    owner = np.repeat(np.arange(len(counts), dtype=np.int64), counts)
+    local = np.arange(int(counts.sum()), dtype=np.int64) - np.repeat(
+        np.cumsum(counts) - counts, counts
+    )
+    ex, ey = extent[owner, 0], extent[owner, 1]
+    ix = first[owner, 0] + local % ex
+    rest = local // ex
+    iy = first[owner, 1] + rest % ey
+    iz = first[owner, 2] + rest // ey
+    keys = (ix * dims[1] + iy) * dims[2] + iz
+    return keys, owner
+
+
+def _pierces(
+    segments: NDArray[np.float64], triangles: NDArray[np.float64], tolerance_m: float
+) -> bool:
+    """Whether any segment passes through the interior of its paired triangle.
+
+    The ends must lie on opposite sides of the triangle's plane, each farther from it than
+    ``tolerance_m`` (faces that only touch do not count), and the line must pass inside all
+    three edges of the triangle, farther from each than ``tolerance_m`` (an edge that only
+    grazes the border of a triangle, as at touching faces, does not count either).
+    """
+    p, q = segments[:, 0], segments[:, 1]
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    normal = np.cross(b - a, c - a)
+    length = np.linalg.norm(normal, axis=1)
+    valid = length > 0.0
+    dp = np.einsum("ij,ij->i", normal, p - a)
+    dq = np.einsum("ij,ij->i", normal, q - a)
+    limit = tolerance_m * length
+    opposite = valid & (((dp > limit) & (dq < -limit)) | ((dp < -limit) & (dq > limit)))
+    if not opposite.any():
+        return False
+    p, q, a, b, c = p[opposite], q[opposite], a[opposite], b[opposite], c[opposite]
+    d = q - p
+    # The triple product d . ((a - x) x (b - x)) is the same for every point x on the line;
+    # at the crossing point it is (d . n) |b - a| times the signed distance of the point
+    # from the edge ab, with n the unit normal of the triangle.
+    scale = tolerance_m * np.abs(dq[opposite] - dp[opposite]) / length[opposite]
+    s_ab = np.einsum("ij,ij->i", d, np.cross(a - p, b - p))
+    s_bc = np.einsum("ij,ij->i", d, np.cross(b - p, c - p))
+    s_ca = np.einsum("ij,ij->i", d, np.cross(c - p, a - p))
+    l_ab = scale * np.linalg.norm(b - a, axis=1)
+    l_bc = scale * np.linalg.norm(c - b, axis=1)
+    l_ca = scale * np.linalg.norm(a - c, axis=1)
+    inside = ((s_ab > l_ab) & (s_bc > l_bc) & (s_ca > l_ca)) | (
+        (s_ab < -l_ab) & (s_bc < -l_bc) & (s_ca < -l_ca)
+    )
+    return bool(inside.any())
