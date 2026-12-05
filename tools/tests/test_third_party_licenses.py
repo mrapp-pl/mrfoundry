@@ -234,7 +234,12 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
     (tmp_path / "LICENSE.txt").write_text("psf text\n")
     on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
     elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
-    assert [n.name for n in on_windows] == ["CPython", "Microsoft Visual C++ Runtime"]
+    assert [n.name for n in on_windows] == [
+        "CPython",
+        "Microsoft Visual C++ Runtime",
+        "OpenSSL",
+        "libffi",
+    ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]
     assert msvc.license_files == []
@@ -244,6 +249,36 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
     assert "NOTE: " + msvc.license_note in text
     assert "psf text" in text
     assert tool.NO_LICENSE_FILE_NOTE not in text.split("Microsoft Visual C++ Runtime 14")[-1]
+
+
+def test_openssl_version_comes_from_the_interpreter_string(tool: ModuleType) -> None:
+    assert tool.openssl_version("OpenSSL 3.5.9 29 Sep 2026") == "3.5.9"
+    assert tool.openssl_version("OpenSSL 3.0.13 30 Jan 2024") == "3.0.13"
+    assert tool.openssl_version("LibreSSL 3.8.2") == "3.x"  # not the Apache-2.0 OpenSSL text
+    assert tool.openssl_version() != ""
+
+
+def test_openssl_and_libffi_notices_carry_the_upstream_license_texts(tool: ModuleType) -> None:
+    openssl = tool.openssl_notice("OpenSSL 3.5.9 29 Sep 2026")
+    assert (openssl.name, openssl.version) == ("OpenSSL", "3.5.9")
+    assert openssl.license_expression == "Apache-2.0"
+    (text,) = [lf.text for lf in openssl.license_files]
+    assert text.lstrip().startswith("Apache License")
+    assert "Version 2.0, January 2004" in text
+    assert "END OF TERMS AND CONDITIONS" in text
+    libffi = tool.libffi_notice()
+    assert libffi.name == "libffi"
+    assert libffi.license_expression == "MIT"
+    (ffi_text,) = [lf.text for lf in libffi.license_files]
+    assert "Permission is hereby granted, free of charge" in ffi_text
+    assert "Anthony Green" in ffi_text
+    # The exact libffi version is unknown (TODO(source)); the entry must not invent one.
+    assert "not determinable" in libffi.version
+    rendered = tool.render_notices([openssl, libffi])
+    assert "Declared license: Apache-2.0" in rendered
+    assert "Declared license: MIT" in rendered
+    assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in rendered
+    assert rendered.count("License files: 1") == 2
 
 
 @pytest.mark.skipif(
@@ -256,6 +291,7 @@ def test_real_collect_includes_the_bundled_runtime(tool: ModuleType, tmp_path: P
     names = {n.name for n in found}
     assert "CPython" in names
     assert ("Microsoft Visual C++ Runtime" in names) == (sys.platform == "win32")
+    assert {"OpenSSL", "libffi"} <= names or sys.platform != "win32"
     out = tmp_path / "licenses"
     tool.write_output(found, out)
     assert tool.check_output(found, out) == []
