@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from mrfoundry.app.logging_setup import ROOT_LOGGER_NAME, configure_file_logging
+from mrfoundry.core.units import LENGTH_UNITS
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -304,7 +305,7 @@ def test_open_dialog_offers_stl_and_step(
     assert {".stl", ".step", ".stp"} <= window.reader_registry.suffixes
 
 
-@pytest.mark.parametrize("choice", [0, 1, 2])
+@pytest.mark.parametrize("choice", range(len(LENGTH_UNITS)))
 def test_open_dialog_asks_for_the_stl_unit(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path, choice: int
 ) -> None:
@@ -334,6 +335,18 @@ def test_open_dialog_asks_for_the_stl_unit(
     assert asked == [("Length unit of the coordinates in part.stl:", 0)]
     assert STL_UNITS[0] == "mm"
     assert loaded == [(path, STL_UNITS[choice])]
+
+
+def test_gui_stl_units_match_the_cli_and_all_have_a_label(window: "MainWindow") -> None:
+    from mrfoundry.app.main_window import STL_UNITS
+
+    assert STL_UNITS == LENGTH_UNITS
+    labels = window.stl_unit_labels()
+    assert set(labels) == set(LENGTH_UNITS)
+    names = window.stl_unit_names()
+    assert len(names) == len(LENGTH_UNITS)
+    assert len(set(names)) == len(names)
+    assert names[-1] == "inches (in)"
 
 
 def test_open_dialog_does_not_ask_the_unit_of_a_step_file(
