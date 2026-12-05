@@ -239,3 +239,11 @@ source_modules = [
     "mrfoundry.app",
 ]
 forbidden_modules = ["OCP"]
+# The only allowed paths to OCP outside mrfoundry.cad (ADR 0008). Any other import of
+# mrfoundry.cad from these packages breaks the contract.
+ignore_imports = [
+    # Composition root: registers the STEP reader of mrf-cad.
+    "mrfoundry.app.model_readers -> mrfoundry.cad",
+    # Bundle smoke test: writes and reads a STEP solid with mrf-cad.
+    "mrfoundry.app.smoke_test -> mrfoundry.cad",
+]
