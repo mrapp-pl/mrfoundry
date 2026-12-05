@@ -141,6 +141,15 @@ def oblique_view_vector(up: NDArray[np.float64]) -> NDArray[np.float64]:
     return view
 
 
+def file_stamp(path: Path) -> tuple[int, int] | None:
+    """Return the modification time (ns) and size of ``path``, or ``None`` if it is missing."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
 def app_version() -> str:
     """Return the installed version of the ``mrf-app`` distribution."""
     try:
@@ -200,6 +209,7 @@ class MainWindow(QMainWindow):
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
         self._modified = False
+        self._disk_stamp: tuple[int, int] | None = None  # project file as last read/written
         self._mold_top_actor: pv.Actor | None = None
 
         self.project_panel = ProjectPanel(self)
@@ -273,6 +283,7 @@ class MainWindow(QMainWindow):
         # orientations. That analysis belongs to mrfoundry.analysis (partner A); when it
         # exists, list its proposals in this menu above the axis choices.
         self.orientation_menu = menu_bar.addMenu("")
+        self.orientation_menu.setToolTipsVisible(True)
         self._mold_top_group = QActionGroup(self)
         self._mold_top_group.setExclusive(True)
         self.mold_top_actions: dict[MoldUpAxis, QAction] = {}
@@ -363,6 +374,7 @@ class MainWindow(QMainWindow):
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
@@ -465,8 +477,6 @@ class MainWindow(QMainWindow):
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
-        if not self.maybe_save_changes():
-            return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("Open model"), "", ";;".join(self.model_file_filters())
         )
@@ -483,7 +493,8 @@ class MainWindow(QMainWindow):
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
-        self.load_model(model, unit)
+        if self.maybe_save_changes():
+            self.load_model(model, unit)
 
     def project_file_filters(self) -> list[str]:
         """Return the file dialog filters of project files."""
@@ -494,8 +505,6 @@ class MainWindow(QMainWindow):
 
         Then import the model and create the project (:meth:`create_project`).
         """
-        if not self.maybe_save_changes():
-            return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("New project from model"), "", ";;".join(self.model_file_filters())
         )
@@ -518,18 +527,16 @@ class MainWindow(QMainWindow):
             str(model.with_suffix(PROJECT_SUFFIX)),
             ";;".join(self.project_file_filters()),
         )
-        if not target:
+        if not target or not self.maybe_save_changes():
             return
         self.create_project(model, unit, Path(target))
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
-        if not self.maybe_save_changes():
-            return
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("Open project"), "", ";;".join(self.project_file_filters())
         )
-        if path:
+        if path and self.maybe_save_changes():
             self.open_project(Path(path))
 
     def model_file_filters(self) -> list[str]:
@@ -668,18 +675,43 @@ class MainWindow(QMainWindow):
         Analyses are stored when they finish, so the file is normally up to date already;
         saving writes it again from the state the window holds (for example after the file
         was moved away). Returns ``False`` without a project or while an analysis runs.
+
+        When another program (for example ``mrf analyze``) changed the file since the
+        window last read or wrote it, the user is asked whether to overwrite it; nothing is
+        written and ``False`` is returned if they cancel.
         """
         loaded, path = self._loaded_project, self._project_path
         if loaded is None or path is None or self.is_analysis_running:
+            return False
+        stamp = file_stamp(path)
+        if stamp is not None and stamp != self._disk_stamp and not self.confirm_overwrite(path):
             return False
         try:
             write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
         except (OSError, ValueError, ProjectFileError) as error:
             self._show_project_error(path, error, saving=True)
             return False
+        self._disk_stamp = file_stamp(path)
         self._set_modified(False)
         self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
         return True
+
+    def confirm_overwrite(self, path: Path) -> bool:
+        """Ask whether to overwrite the project file ``path`` that another program changed."""
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            self.tr("Project changed on disk"),
+            self.tr(
+                "The project {name} was changed by another program, for example mrf analyze. "
+                "Overwriting it loses those changes."
+            ).format(name=path.name),
+            QMessageBox.StandardButton.Cancel,
+            self,
+        )
+        overwrite = box.addButton(self.tr("Overwrite"), QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is overwrite
 
     @property
     def is_modified(self) -> bool:
@@ -784,6 +816,7 @@ class MainWindow(QMainWindow):
         self._project_path = path
         self._loaded_project = loaded
         self._modified = False
+        self._disk_stamp = file_stamp(path) if path is not None else None
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
@@ -910,6 +943,8 @@ class MainWindow(QMainWindow):
         if isinstance(result, ProjectAnalysis):
             loaded = result.loaded
             self._loaded_project = loaded
+            if self._project_path is not None:  # the analysis wrote the file
+                self._disk_stamp = file_stamp(self._project_path)
             self.project_panel.set_project(loaded.project, self._project_path)
             shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
             self._show_analysis(shown, stored=False)
@@ -996,6 +1031,9 @@ class MainWindow(QMainWindow):
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+            action.setToolTip(
+                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+            )
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         self._show_slice()

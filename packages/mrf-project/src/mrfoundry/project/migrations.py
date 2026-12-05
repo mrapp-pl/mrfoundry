@@ -102,12 +102,15 @@ def migrate_v1_to_v2(documents: RawDocuments) -> RawDocuments:
 
 @DEFAULT_MIGRATIONS.register(2)
 def migrate_v2_to_v3(documents: RawDocuments) -> RawDocuments:
-    """Schema 2 -> 3: add ``mold_orientation: null`` to the casting model, if there is one.
+    """Schema 2 -> 3: add ``mold_orientation: null`` to the casting model where it is missing.
 
-    Version 2 did not record the mold orientation, so it is "not set".
+    Version 2 did not record the mold orientation, so it is "not set". A value that is
+    already there is kept.
     """
     project = dict(documents.project)
     model = project.get("casting_model")
     if isinstance(model, dict):
-        project["casting_model"] = {**model, "mold_orientation": None}
+        model = dict(model)
+        model.setdefault("mold_orientation", None)
+        project["casting_model"] = model
     return RawDocuments(project=project, provenance=documents.provenance)

@@ -313,6 +313,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisano projekt: {file}</translation>
     </message>
     <message>
+        <source>Project changed on disk</source>
+        <translation>Projekt zmieniony na dysku</translation>
+    </message>
+    <message>
+        <source>The project {name} was changed by another program, for example mrf analyze. Overwriting it loses those changes.</source>
+        <translation>Projekt {name} został zmieniony przez inny program, na przykład mrf analyze. Nadpisanie go usunie te zmiany.</translation>
+    </message>
+    <message>
+        <source>Overwrite</source>
+        <translation>Nadpisz</translation>
+    </message>
+    <message>
         <source>Unsaved changes</source>
         <translation>Niezapisane zmiany</translation>
     </message>
@@ -367,6 +379,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Open a project to choose the mold top.</source>
+        <translation>Otwórz projekt, aby wybrać górę formy.</translation>
     </message>
 </context>
 <context>

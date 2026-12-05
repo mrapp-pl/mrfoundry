@@ -496,6 +496,130 @@ def test_mold_top_needs_a_project(window: "MainWindow", tmp_path: Path) -> None:
     assert not any(action.isEnabled() for action in window.mold_top_actions.values())
     assert not window.set_mold_top("+z")
     assert window.mold_orientation is None
+    assert all(
+        action.toolTip() == "Open a project to choose the mold top."
+        for action in window.mold_top_actions.values()
+    )
+
+
+def _no_question(*_args: object) -> object:
+    raise AssertionError("no question was expected")
+
+
+@pytest.mark.parametrize(
+    "dialog", ["new_project_dialog", "open_project_dialog", "open_model_dialog"]
+)
+def test_canceled_file_dialog_asks_nothing_and_keeps_the_change(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dialog: str
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
+    monkeypatch.setattr(QMessageBox, "question", _no_question)
+
+    getattr(window, dialog)()
+
+    assert window.project_path == project
+    assert window.is_modified
+    assert _checked_mold_top(window) == ["+x"]
+    # Save, so that closing the window in the fixture teardown asks nothing.
+    assert window.save_current_project()
+    assert not window.is_modified
+
+
+def test_discard_opens_the_chosen_project_without_the_change(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from mrfoundry.project import load_project
+
+    other = tmp_path / "other"
+    other.mkdir()
+    second = _stl_project(window, other)
+    first = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(second), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+
+    window.open_project_action.trigger()
+
+    assert window.project_path == second
+    assert not window.is_modified
+    assert window.mold_orientation is None
+    stored = load_project(first).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation is None
+    monkeypatch.setattr(QMessageBox, "question", _no_question)
+    assert window.close()  # nothing left to save
+
+
+def _answer_changed_file(
+    monkeypatch: pytest.MonkeyPatch, overwrite: list[bool], asked: list[str]
+) -> None:
+    """Answer the "changed on disk" dialog: Overwrite or Cancel, by the next of ``overwrite``."""
+    from PySide6.QtWidgets import QMessageBox
+
+    def answer(box: QMessageBox) -> int:
+        asked.append(box.windowTitle())
+        assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
+        if overwrite.pop(0):
+            button = next(b for b in box.buttons() if b.text() == "Overwrite")
+        else:
+            button = box.button(QMessageBox.StandardButton.Cancel)
+        button.click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", answer)
+
+
+def test_save_asks_before_overwriting_a_project_changed_by_mrf_analyze(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.cli import main as mrf
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("-y")
+    with redirect_stdout(io.StringIO()):
+        assert mrf(["analyze", str(project)]) == 0
+    asked: list[str] = []
+    _answer_changed_file(monkeypatch, [False, False, True], asked)
+
+    assert not window.save_current_project()  # canceled
+    assert window.is_modified
+    assert len(load_project(project).project.analyses) == 1
+    assert not window.start_analysis()  # saving first was canceled, so no analysis
+
+    assert window.save_current_project()  # overwritten
+    assert asked == ["Project changed on disk"] * 3
+    assert not window.is_modified
+    stored = load_project(project).project
+    assert stored.analyses == []
+    assert stored.casting_model is not None
+    assert stored.casting_model.mold_orientation is not None
+
+
+def test_save_after_own_analysis_does_not_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_until: WaitUntil
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    _analyze(window, wait_until)
+    assert window.set_mold_top("+z")
+
+    assert window.save_current_project()
+
+    stored = load_project(project).project
+    assert len(stored.analyses) == 1
+    assert stored.casting_model is not None
+    assert stored.casting_model.mold_orientation is not None
 
 
 @pytest.mark.parametrize(
