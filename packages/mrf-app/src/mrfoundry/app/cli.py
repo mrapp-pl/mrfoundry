@@ -21,8 +21,10 @@ the grid does not resolve the whole solid); the desktop app shows the same value
 same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
 exit code.
 
-Exit codes: 0 success (warnings allowed), 1 error (an unexpected one is logged with its traceback),
-2 invalid command line.
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+
+An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
+stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
 
 The model size and volume are printed in SI units (meters), the units the project stores.
 Voxel spacing, wall thickness and distances of an analysis are printed in millimeters, the
@@ -43,6 +45,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import comparison_mm, modulus_texts
 from mrfoundry.app.wall_text import (
@@ -92,6 +95,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
     parser = _parser()
     args = parser.parse_args(argv)
+    configure_cli_logging(verbose=args.verbose)
     try:
         if args.command == "import":
             return _import(args, sys.stdout, sys.stderr)
@@ -111,6 +115,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mrf", description="mrFOUNDRY Cast Design")
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="show the traceback of an unexpected error on stderr (give it before the command)",
+    )
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     importer = commands.add_parser(
