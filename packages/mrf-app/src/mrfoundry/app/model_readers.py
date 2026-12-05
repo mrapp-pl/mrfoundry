@@ -5,37 +5,24 @@ with a reader registry passed in by the caller. The desktop app and the ``mrf`` 
 here, from the STL reader of ``mrfoundry.geometry`` and the STEP reader of ``mrfoundry.cad``.
 Readers are not discovered through package entry points.
 
-``mrfoundry.cad`` is imported by name, in this one function. The import-linter contract
-"Only mrfoundry.cad imports OCP" also forbids indirect imports from ``mrfoundry.app``, so a
-static ``from mrfoundry.cad import StepReader`` here would break it. Until that contract
-names this composition root as its exception (an owner decision, see ADR 0008), this is the
-only place in ``mrf-app`` that loads ``mrfoundry.cad``. The module does not import Qt, so
-the CLI can use it without a display.
+``mrfoundry.cad`` is imported statically, so import-linter sees this path to OCP. The contract
+"Only mrfoundry.cad imports OCP" names this module as an allowed exception (``ignore_imports``
+in ``pyproject.toml``); no other module of ``mrf-app`` may import ``mrfoundry.cad``, except the
+bundle smoke test. The import sits inside :func:`build_reader_registry`, so importing the CLI
+does not load OCP. The module does not import Qt, so the CLI can use it without a display.
 """
 
 from __future__ import annotations
 
-import importlib
-from typing import Final
+from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 
-from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader, SurfaceMeshReader
-
-__all__ = ["CAD_PACKAGE", "build_reader_registry"]
-
-CAD_PACKAGE: Final = "mrfoundry.cad"
-"""The package that provides the STEP reader (the only package that imports OCP)."""
+__all__ = ["build_reader_registry"]
 
 
 def build_reader_registry() -> ReaderRegistry:
-    """Return a new registry with every format the app reads: STL and STEP (``.step``, ``.stp``).
+    """Return a new registry with every format the app reads: STL and STEP (``.step``, ``.stp``)."""
+    from mrfoundry.cad import StepReader  # loads OCP; allowed edge, see the module docstring
 
-    Raises:
-        TypeError: The STEP reader of ``mrfoundry.cad`` does not satisfy the reader protocol.
-    """
     registry = ReaderRegistry([StlReader()])
-    cad = importlib.import_module(CAD_PACKAGE)
-    step_reader = cad.StepReader()
-    if not isinstance(step_reader, SurfaceMeshReader):  # pragma: no cover - guarded by tests
-        raise TypeError(f"{CAD_PACKAGE}.StepReader is not a surface mesh reader")
-    registry.register(step_reader)
+    registry.register(StepReader())
     return registry

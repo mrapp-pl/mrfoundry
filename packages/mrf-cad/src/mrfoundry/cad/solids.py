@@ -7,25 +7,37 @@ All lengths are in meters, areas in square meters and volumes in cubic meters
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCP.TopAbs import TopAbs_SOLID
-from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import (
+    TopAbs_EDGE,
+    TopAbs_FACE,
+    TopAbs_ShapeEnum,
+    TopAbs_SHELL,
+    TopAbs_SOLID,
+    TopAbs_VERTEX,
+)
+from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Solid
 
 __all__ = [
+    "ShapeSignature",
     "Vector3",
     "area_m2",
+    "fuse_solids",
     "fuse_with_casting",
     "is_valid",
     "make_box_with_cylinder",
     "make_cylindrical_riser",
+    "shape_signature",
     "volume_m3",
 ]
 
@@ -144,6 +156,27 @@ def make_cylindrical_riser(
     return _fuse(neck, body, "riser")
 
 
+def fuse_solids(
+    first: TopoDS_Shape, second: TopoDS_Shape, what: str = "union of two solids"
+) -> TopoDS_Solid:
+    """Boolean union of two touching or overlapping solids, returned as one solid.
+
+    Coplanar faces of the result are merged, so two boxes that share a face give a solid
+    with the faces of their union and no inner seam.
+
+    Args:
+        first: The first solid.
+        second: The second solid.
+        what: What is being fused, for the error messages.
+
+    Raises:
+        ValueError: the union is not exactly one solid, for example because the solids
+            do not touch.
+        RuntimeError: the OCCT boolean operation fails.
+    """
+    return _fuse(first, second, what)
+
+
 def fuse_with_casting(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Solid:
     """Boolean union of a casting and a riser, returned as one solid.
 
@@ -175,3 +208,39 @@ def area_m2(shape: TopoDS_Shape) -> float:
     properties = GProp_GProps()
     BRepGProp.SurfaceProperties_s(shape, properties)
     return float(properties.Mass())
+
+
+@dataclass(frozen=True)
+class ShapeSignature:
+    """Volume, area and topology counts of a shape, for reproducibility checks.
+
+    Counts are of unique sub-shapes: a face shared by two solids counts once.
+    """
+
+    volume_m3: float
+    area_m2: float
+    solids: int
+    shells: int
+    faces: int
+    edges: int
+    vertices: int
+
+
+def _count_unique(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> int:
+    shapes = IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher()
+    TopExp.MapShapes_s(shape, kind, shapes)
+    return int(shapes.Extent())
+
+
+def shape_signature(shape: TopoDS_Shape) -> ShapeSignature:
+    """Measure ``shape`` (in meters): volume, area and numbers of solids, shells, faces,
+    edges and vertices."""
+    return ShapeSignature(
+        volume_m3=volume_m3(shape),
+        area_m2=area_m2(shape),
+        solids=_count_unique(shape, TopAbs_SOLID),
+        shells=_count_unique(shape, TopAbs_SHELL),
+        faces=_count_unique(shape, TopAbs_FACE),
+        edges=_count_unique(shape, TopAbs_EDGE),
+        vertices=_count_unique(shape, TopAbs_VERTEX),
+    )

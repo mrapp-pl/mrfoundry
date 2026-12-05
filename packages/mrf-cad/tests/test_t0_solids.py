@@ -29,7 +29,8 @@ WALL_M = 0.02
 # A numerical tolerance, not a physical constant.
 PROPERTY_RTOL = 1e-6
 
-# OCCT pads bounding boxes by the shape tolerance (1e-7 m by default). A numerical
+# OCCT pads bounding boxes by the shape tolerance: measured 1e-7 m on every T0 solid and
+# 1.5e-7 m on the fused X junction, against the bounds of the surface mesh. A numerical
 # tolerance, not a physical constant.
 BOUNDS_ATOL_M = 1e-6
 
@@ -64,12 +65,10 @@ def test_t0_solid_has_the_analytic_volume_and_area(solid: t0.T0Solid) -> None:
 
 @pytest.mark.parametrize("solid", SOLIDS, ids=lambda s: s.name)
 def test_t0_solid_is_placed_as_its_surface_mesh(solid: t0.T0Solid) -> None:
-    # The faceted cylinder and sphere lie inside the exact ones, so their mesh bounds are
-    # smaller by at most the facet sagitta; compare them within that.
-    sagitta_m = 0.0 if solid.name not in ("cylinder", "sphere") else 0.01 * SIZE_M
-    np.testing.assert_allclose(
-        _bounds_m(solid), solid.mesh.bounds_m, atol=BOUNDS_ATOL_M + sagitta_m
-    )
+    # The faceted cylinder (256 sides) and the icosphere have vertices on the extreme
+    # points of each axis, so their mesh bounds equal the exact ones (no facet sagitta);
+    # every solid is compared within the bounding-box padding of OCCT alone.
+    np.testing.assert_allclose(_bounds_m(solid), solid.mesh.bounds_m, atol=BOUNDS_ATOL_M)
 
 
 @pytest.mark.parametrize("solid", SOLIDS, ids=lambda s: s.name)
