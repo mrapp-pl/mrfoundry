@@ -9,8 +9,9 @@ through a temporary directory. Shapes are in meters, the STEP files in millimete
 The format records no hash for ``cad/`` files, so nothing beyond the ZIP CRC-32 that
 :func:`mrfoundry.project.load_project` already checks is verified on read.
 
-OCCT writes the current time into the STEP header, so exporting the same shape twice
-gives different bytes.
+Exporting the same shape twice gives identical bytes:
+:func:`~mrfoundry.cad.step_io.write_step` writes a fixed header timestamp and renumbers
+the products, so a project saved twice with the same solid is byte-identical.
 """
 
 from __future__ import annotations

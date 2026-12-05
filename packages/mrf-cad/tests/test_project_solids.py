@@ -85,7 +85,9 @@ def test_add_cad_solid_refuses_to_replace_a_file() -> None:
         add_cad_solid(files, CAD_NAME, make_box_with_cylinder())
 
 
-@pytest.mark.parametrize("name", ["input/a.step", "results/a.step", "cad/", "cad/a.stl", "a.step"])
+@pytest.mark.parametrize(
+    "name", ["input/a.step", "results/a.step", "cad/", "cad/a.stl", "a.step", "CAD/a.step"]
+)
 def test_cad_solid_name_must_be_a_step_file_under_cad(name: str) -> None:
     with pytest.raises(ValueError, match="must"):
         add_cad_solid({}, name, make_box_with_cylinder())
@@ -133,3 +135,48 @@ def test_casting_model_export_needs_a_casting_model() -> None:
     loaded = LoadedProject(_project(), Provenance(), {})
     with pytest.raises(ValueError, match="no casting model"):
         casting_model_to_cad(loaded)
+
+
+def test_step_suffix_is_case_insensitive() -> None:
+    files = add_cad_solid({}, "cad/a.STP", make_box_with_cylinder())
+    assert list(files) == ["cad/a.STP"]
+
+
+def test_step_export_is_reproducible() -> None:
+    solid = make_box_with_cylinder()
+    assert shape_to_step_bytes(solid) == shape_to_step_bytes(solid)
+
+
+def test_saving_a_project_with_a_cad_solid_twice_gives_identical_files(tmp_path: Path) -> None:
+    solid = make_box_with_cylinder()
+    first, second = tmp_path / "a.mrcast", tmp_path / "b.mrcast"
+    save_project(_project(), first, add_cad_solid({}, CAD_NAME, solid))
+    save_project(_project(), second, add_cad_solid({}, CAD_NAME, solid))
+    assert first.read_bytes() == second.read_bytes()
+
+
+def _loaded_with_step_model() -> LoadedProject:
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    files = {model.path: shape_to_step_bytes(make_box_with_cylinder())}
+    return LoadedProject(_project(model), Provenance(), files)
+
+
+def test_casting_model_export_to_an_explicit_name() -> None:
+    loaded = _loaded_with_step_model()
+    name, files = casting_model_to_cad(loaded, name="cad/custom.step")
+    assert name == "cad/custom.step"
+    assert set(files) == {"input/part.stp", "cad/custom.step"}
+    assert set(loaded.files) == {"input/part.stp"}
+
+
+def test_casting_model_export_twice_to_the_same_name_fails() -> None:
+    loaded = _loaded_with_step_model()
+    _, files = casting_model_to_cad(loaded)
+    again = LoadedProject(loaded.project, loaded.provenance, files)
+    with pytest.raises(ValueError, match="already exists"):
+        casting_model_to_cad(again)
+
+
+def test_casting_model_export_rejects_an_unsafe_name() -> None:
+    with pytest.raises(UnsafeArchiveError):
+        casting_model_to_cad(_loaded_with_step_model(), name="cad/../a.step")
