@@ -135,12 +135,15 @@ def test_analysis_of_the_demo_model_shows_a_slice(
     nx, ny, nz = result.shape
     assert f"Voxel grid: {nx} \u00d7 {ny} \u00d7 {nz} cells" in info
     # The panel shows the one thinnest wall of the analysis, as "mrf analyze" prints it.
-    from mrfoundry.app.field_panel import format_mm
+    from mrfoundry.app.wall_text import format_with_uncertainty_mm
 
     wall_m = result.thinnest_wall_m
     assert wall_m is not None
     assert result.thinnest_wall_source == "estimated"
-    assert f"Thinnest wall (estimate): {format_mm(wall_m)} mm" in info
+    uncertainty_m = result.thinnest_wall_uncertainty_m
+    assert uncertainty_m is not None
+    value, plus_minus = format_with_uncertainty_mm(wall_m, uncertainty_m)
+    assert f"Thinnest wall (estimate): {value} mm \u00b1 {plus_minus} mm" in info
     assert "Not saved: no project is open." in info
 
 
