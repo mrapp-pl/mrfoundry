@@ -13,9 +13,9 @@ in the last place: it grows with the distance counted in voxels (see
 
 Note: the maximum of this field over a region approximates the radius of the largest
 inscribed sphere, not the modulus V/A (for example, a cube of edge a has an inscribed
-radius a/2 but a modulus a/6). The conversion from the distance field to the modulus is
-the subject of ADR 0005, which is not accepted yet, so it is deliberately not implemented
-here.
+radius a/2 but a modulus a/6). The modulus is computed as V/A of a region of the voxel
+grid in :mod:`mrfoundry.analysis.modulus` (ADR 0005, option 1), not from this field; the
+shape-factor values r/k there use its maximum for comparison only.
 """
 
 from __future__ import annotations

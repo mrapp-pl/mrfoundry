@@ -95,6 +95,7 @@ from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
     STAGE_MODEL_IMPORT,
+    STAGE_MODULUS,
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
     ImportResult,
@@ -414,6 +415,7 @@ class MainWindow(QMainWindow):
             STAGE_MODEL_IMPORT: self.tr("Analyzing: reading the casting model of the project..."),
             STAGE_GRID_GENERATION: self.tr("Analyzing: generating the voxel grid..."),
             STAGE_DISTANCE_FIELD: self.tr("Analyzing: computing the distance field..."),
+            STAGE_MODULUS: self.tr("Analyzing: computing the solidification modulus..."),
             STAGE_RESULTS_FILE: self.tr("Analyzing: saving the results in the project..."),
         }
         return texts.get(stage, self.tr("Analyzing..."))
