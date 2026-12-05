@@ -8,7 +8,8 @@ computational meshes are built from it elsewhere.
 solids, imported STL and STEP models and the meshes handed to ``mrfoundry.mesh`` all use it.
 
 This module also holds the one check run on every imported surface mesh: plausibility of the
-overall size (a common sign of a wrong length unit) and watertightness.
+overall size (a common sign of a wrong length unit), watertightness, orientation and
+overlapping bodies.
 """
 
 from __future__ import annotations
@@ -51,6 +52,8 @@ class ImportWarningCode(StrEnum):
     """Neighboring triangles have opposite orientation."""
     INVERTED = "inverted"
     """The surface is closed but its normals point inwards (negative volume)."""
+    OVERLAPPING_SHELLS = "overlapping_shells"
+    """Closed shells (separate bodies) intersect or lie inside one another."""
     UNIT_IGNORED = "unit_ignored"
     """The caller passed a length unit, but the file declares its own unit."""
     UNIT_UNKNOWN = "unit_unknown"
@@ -227,14 +230,36 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
                 "neighboring triangles have opposite orientation; the volume is unreliable",
             )
         )
-    elif tri.volume <= 0.0:
-        found.append(
-            ImportWarning(
-                ImportWarningCode.INVERTED,
-                "the surface is closed but its normals point inwards (volume is not positive)",
+    else:
+        if tri.volume <= 0.0:
+            found.append(
+                ImportWarning(
+                    ImportWarningCode.INVERTED,
+                    "the surface is closed but its normals point inwards (volume is not positive)",
+                )
             )
-        )
+        overlap = _overlap_warning(mesh)
+        if overlap is not None:
+            found.append(overlap)
     return found
+
+
+def _overlap_warning(mesh: SurfaceMesh) -> ImportWarning | None:
+    """Warning that closed shells overlap, for a watertight, consistently oriented mesh."""
+    # Imported here: the shells module builds on SurfaceMesh.
+    from mrfoundry.geometry.shells import find_shells, overlapping_shells
+
+    structure = find_shells(mesh)
+    overlapping = overlapping_shells(mesh, structure)
+    if not overlapping:
+        return None
+    return ImportWarning(
+        ImportWarningCode.OVERLAPPING_SHELLS,
+        f"{len(overlapping)} of the {len(structure.shells)} closed shells of the surface "
+        "(separate bodies) intersect or lie inside one another; the analysis uses their "
+        f"union, but the volume enclosed by the surface ({mesh.volume_m3:.6g} m3) counts "
+        "the overlap more than once; merge the bodies in CAD if they form one casting",
+    )
 
 
 def _validate_arrays(vertices: NDArray[np.float64], faces: NDArray[np.int64]) -> None:
