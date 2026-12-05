@@ -15,10 +15,10 @@ does not import Qt, so it runs without a display.
 analysis provenance (and, unless ``--no-field``, the distance field) in the project; the
 desktop app calls the same function when a project is open. The thinnest wall it prints is
 the one value decided by the grid generator (``--thinnest-wall-mm`` as given, or the
-estimate refined until it settles, with its stated uncertainty, or "not determined" when
-the grid does not resolve the whole solid); the desktop app shows the same value from the
-same stored record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the
-exit code.
+estimate refined until it settles, with its stated uncertainty when it has at least four
+voxels across it, or "not determined" when the grid does not resolve the whole solid); the
+desktop app shows the same value from the same stored record, formatted by
+:mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -278,7 +278,7 @@ def _modulus_text(record: AnalysisRecord) -> str:
 
 
 def _wall_text(record: AnalysisRecord) -> str:
-    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` for a given or older record."""
+    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` without a stated uncertainty."""
     assert record.thinnest_wall_m is not None
     uncertainty = record.thinnest_wall_uncertainty_m
     if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:

@@ -9,8 +9,10 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
   to 354, and to one significant digit otherwise (355 to 999 rounds up to the next power of
   ten with two digits), and the value to the same decimal place: a common convention
   (the rounding rule of the Particle Data Group's Review of Particle Physics), so an
-  uncertainty of millimeters never comes with two decimals. Analyses stored before the
-  uncertainty was recorded show the value alone, as before.
+  uncertainty of millimeters never comes with two decimals. An estimate of fewer than four
+  voxels has no stated uncertainty (it may come from a step of the voxelized surface) and
+  shows the value alone, next to the warning that the grid is too coarse and the estimate
+  unreliable; so do analyses stored before the uncertainty was recorded.
 * A **given** thinnest wall is shown as given, without an uncertainty.
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
