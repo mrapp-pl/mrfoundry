@@ -269,6 +269,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
     </message>
     <message>
+        <source>&amp;Orientation</source>
+        <translation>&amp;Orientacja</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>The mold top is in the {direction} direction of the model</source>
+        <translation>Góra formy jest w kierunku {direction} modelu</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -361,6 +373,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisano projekt: {file}</translation>
     </message>
     <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes. Save them?</source>
+        <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
         <source>Cannot save project</source>
         <translation>Nie można zapisać projektu</translation>
     </message>
@@ -407,6 +427,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Open a project to choose the mold top.</source>
+        <translation>Otwórz projekt, aby wybrać górę formy.</translation>
     </message>
 </context>
 <context>
@@ -539,6 +563,14 @@ wall [mm]</source>
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Mold top: not set</source>
+        <translation>Góra formy: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>

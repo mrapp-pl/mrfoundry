@@ -19,23 +19,30 @@ from mrfoundry.project.migrations import (
     MigrationRegistry,
     RawDocuments,
     migrate_v1_to_v2,
+    migrate_v2_to_v3,
 )
 from mrfoundry.project.models import (
+    AXIS_DIRECTIONS,
     CURRENT_SCHEMA_VERSION,
+    UNIT_LENGTH_TOLERANCE,
     AnalysisInputRef,
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
     ModulusRecord,
+    MoldOrientation,
+    MoldUpAxis,
     Project,
     Provenance,
     ProvenanceStep,
 )
 
 __all__ = [
+    "AXIS_DIRECTIONS",
     "CURRENT_SCHEMA_VERSION",
     "DEFAULT_MAX_UNCOMPRESSED_BYTES",
     "DEFAULT_MIGRATIONS",
+    "UNIT_LENGTH_TOLERANCE",
     "AnalysisInputRef",
     "AnalysisRecord",
     "AnalysisWarning",
@@ -46,6 +53,8 @@ __all__ = [
     "Migration",
     "MigrationRegistry",
     "ModulusRecord",
+    "MoldOrientation",
+    "MoldUpAxis",
     "Project",
     "ProjectFileError",
     "Provenance",
@@ -55,5 +64,6 @@ __all__ = [
     "UnsupportedSchemaVersionError",
     "load_project",
     "migrate_v1_to_v2",
+    "migrate_v2_to_v3",
     "save_project",
 ]

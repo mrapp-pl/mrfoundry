@@ -61,7 +61,7 @@ from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
+from mrfoundry.project import AnalysisRecord, MoldOrientation, ProjectFileError, load_project
 from mrfoundry.report import render_project_file
 from mrfoundry.workflow import (
     ImportResult,
@@ -374,6 +374,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"casting model: {reference.path}", file=out)
         print(f"original unit: {reference.original_units}", file=out)
         print(f"scale to m: {reference.scale_to_m:.12g}", file=out)
+        print(f"mold top: {_mold_top_text(reference.mold_orientation)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
         _print_warnings(result, err)
         _print_model(result, out)
@@ -399,6 +400,15 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
     output.write_text(render_project_file(project), encoding="utf-8")
     print(f"wrote {output}", file=out)
     return EXIT_OK
+
+
+def _mold_top_text(orientation: MoldOrientation | None) -> str:
+    """Return the mold-top direction: the axis (e.g. ``+z``), the vector, or ``not set``."""
+    if orientation is None:
+        return "not set"
+    if orientation.axis is not None:
+        return orientation.axis
+    return "({:.6g}, {:.6g}, {:.6g})".format(*orientation.up)
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:

@@ -12,14 +12,22 @@ behind ``mrf analyze``, which stores the entry and the results file in the proje
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
 distance field without recomputing it.
+
+Orientation > Mold top records which model axis points to the mold top (workflow step 2).
+The choice is kept in the open project, marks it as modified until File > Save, and turns
+the 3D view so the mold top is up, with an arrow pointing to it.
 """
 
+from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
 
+import numpy as np
 import pyvista as pv
+from numpy.typing import NDArray
 from PySide6.QtCore import QEvent, QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
@@ -59,11 +67,17 @@ from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
-from mrfoundry.app.project_panel import DATE_TIME_FORMAT, ProjectPanel
+from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
-from mrfoundry.project import LoadedProject, ProjectFileError, load_project
+from mrfoundry.project import (
+    LoadedProject,
+    MoldOrientation,
+    MoldUpAxis,
+    ProjectFileError,
+    load_project,
+)
 from mrfoundry.project import save_project as write_project
 from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
@@ -109,6 +123,25 @@ _LEGEND_LABEL_FORMAT = "%.1f"
 _LEGEND_POSITION = (0.25, 0.04)
 _LEGEND_SIZE = (0.5, 0.07)
 _PROGRESS_BAR_WIDTH_PX = 160
+
+# Mold-top arrow (pure display geometry): it starts on the bounding box of the model.
+_MOLD_TOP_ARROW_COLOR = "orangered"
+_MOLD_TOP_ARROW_LENGTH_PER_DIAGONAL = 0.3
+
+
+def oblique_view_vector(up: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return a camera direction (from the focal point) for an oblique view with ``up`` up.
+
+    The direction is the isometric one, ``(1, 1, 1)``, of a right-handed frame whose third
+    axis is ``up`` and whose first axis is the model axis least aligned with ``up``. For
+    ``up = +z`` it is the usual isometric view.
+    """
+    first = np.zeros(3)
+    first[int(np.argmin(np.abs(up)))] = 1.0
+    first -= float(first @ up) * up
+    first /= np.linalg.norm(first)
+    view: NDArray[np.float64] = first + np.cross(up, first) + up
+    return view
 
 
 def app_version() -> str:
@@ -171,6 +204,8 @@ class MainWindow(QMainWindow):
         self._analysis_stage: str | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
+        self._modified = False
+        self._mold_top_actor: pv.Actor | None = None
 
         self.project_panel = ProjectPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.project_panel)
@@ -239,6 +274,22 @@ class MainWindow(QMainWindow):
         self.tool_bar.addAction(self.analyze_action)
         self.addToolBar(self.tool_bar)
 
+        # TODO(orientation-proposal): workflow step 2 also has the program propose 2-3
+        # orientations. That analysis belongs to mrfoundry.analysis (partner A); when it
+        # exists, list its proposals in this menu above the axis choices.
+        self.orientation_menu = menu_bar.addMenu("")
+        self.orientation_menu.setToolTipsVisible(True)
+        self._mold_top_group = QActionGroup(self)
+        self._mold_top_group.setExclusive(True)
+        self.mold_top_actions: dict[MoldUpAxis, QAction] = {}
+        for axis in MOLD_TOP_LABELS:
+            action = QAction(self)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _checked=False, up=axis: self.set_mold_top(up))
+            self._mold_top_group.addAction(action)
+            self.orientation_menu.addAction(action)
+            self.mold_top_actions[axis] = action
+
         self.language_menu = menu_bar.addMenu("")
         self._language_group = QActionGroup(self)
         self._language_group.setExclusive(True)
@@ -306,9 +357,19 @@ class MainWindow(QMainWindow):
             self.tr("Generate a voxel grid of the casting model and compute its distance field")
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        self.orientation_menu.setTitle(self.tr("&Orientation"))
+        for axis, action in self.mold_top_actions.items():
+            label = MOLD_TOP_LABELS[axis]
+            action.setText(self.tr("Mold top: {direction}").format(direction=label))
+            action.setStatusTip(
+                self.tr("The mold top is in the {direction} direction of the model").format(
+                    direction=label
+                )
+            )
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
@@ -317,10 +378,14 @@ class MainWindow(QMainWindow):
             self._show_slice()
 
     def window_title(self) -> str:
-        """Return the window title: the project file name and the product name."""
+        """Return the window title: the project file name and the product name.
+
+        The file name starts with ``*`` while the project has unsaved changes.
+        """
         if self._project_path is None:
             return APP_NAME
-        return f"{self._project_path.name} - {APP_NAME}"
+        marker = "*" if self._modified else ""
+        return f"{marker}{self._project_path.name} - {APP_NAME}"
 
     def stage_text(self, stage: str) -> str:
         """Return the status bar message of an analysis stage (a workflow ``STAGE_*`` key)."""
@@ -431,7 +496,8 @@ class MainWindow(QMainWindow):
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
-        self.load_model(model, unit)
+        if self.maybe_save_changes():
+            self.load_model(model, unit)
 
     def project_file_filters(self) -> list[str]:
         """Return the file dialog filters of project files."""
@@ -464,7 +530,7 @@ class MainWindow(QMainWindow):
             str(model.with_suffix(PROJECT_SUFFIX)),
             ";;".join(self.project_file_filters()),
         )
-        if not target:
+        if not target or not self.maybe_save_changes():
             return
         self.create_project(model, unit, Path(target))
 
@@ -473,7 +539,7 @@ class MainWindow(QMainWindow):
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("Open project"), "", ";;".join(self.project_file_filters())
         )
-        if path:
+        if path and self.maybe_save_changes():
             self.open_project(Path(path))
 
     def model_file_filters(self) -> list[str]:
@@ -630,6 +696,7 @@ class MainWindow(QMainWindow):
             self._show_project_error(path, error, saving=True)
             return False
         self._refresh_project(loaded)
+        self._set_modified(False)
         self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
         return True
 
@@ -642,9 +709,109 @@ class MainWindow(QMainWindow):
         index = analyses.index(record) if record is not None and record in analyses else None
         self.project_panel.select(index, notify=False)
 
+    @property
+    def is_modified(self) -> bool:
+        """Whether the open project has changes that are not saved in its file."""
+        return self._modified
+
+    def maybe_save_changes(self) -> bool:
+        """Offer to save unsaved changes of the open project; return whether to go on.
+
+        Without unsaved changes nothing is asked. Otherwise the user saves (going on only
+        if the save succeeds), discards the changes, or cancels.
+        """
+        if not self._modified or self._project_path is None:
+            return True
+        buttons = (
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel
+        )
+        answer = QMessageBox.question(
+            self,
+            self.tr("Unsaved changes"),
+            self.tr("The project {name} has unsaved changes. Save them?").format(
+                name=self._project_path.name
+            ),
+            buttons,
+            QMessageBox.StandardButton.Save,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_current_project()
+        return answer == QMessageBox.StandardButton.Discard
+
+    def _set_modified(self, modified: bool) -> None:
+        self._modified = modified
+        self.setWindowTitle(self.window_title())
+
+    # -- mold orientation --------------------------------------------------------------
+
+    @property
+    def mold_orientation(self) -> MoldOrientation | None:
+        """The mold orientation of the open project's casting model, or ``None`` if not set."""
+        loaded = self._loaded_project
+        if loaded is None or loaded.project.casting_model is None:
+            return None
+        return loaded.project.casting_model.mold_orientation
+
+    def set_mold_top(self, axis: MoldUpAxis) -> bool:
+        """Set the mold top of the open project's casting model to the model axis ``axis``.
+
+        The change is kept in the open project and marks it as modified until it is saved.
+        The 3D view turns so that the mold top is up and shows an arrow pointing to it.
+        Returns ``False`` without a project or casting model and while an analysis runs.
+        """
+        loaded = self._loaded_project
+        if loaded is None or loaded.project.casting_model is None or self.is_analysis_running:
+            return False
+        reference = loaded.project.casting_model
+        orientation = MoldOrientation.from_axis(axis)
+        if reference.mold_orientation != orientation:
+            project = loaded.project.model_copy(
+                update={
+                    "casting_model": reference.model_copy(update={"mold_orientation": orientation}),
+                    "modified_at": datetime.now(UTC),
+                }
+            )
+            self._loaded_project = replace(loaded, project=project)
+            selected = self.project_panel.selected_index
+            self.project_panel.set_project(project, self._project_path)
+            self.project_panel.select(selected, notify=False)
+            self._set_modified(True)
+        self._update_actions()
+        self._show_mold_top(turn_view=True)
+        return True
+
+    def _show_mold_top(self, *, turn_view: bool) -> None:
+        """Draw the mold-top arrow above the model; with ``turn_view``, turn the camera."""
+        if self.plotter is None:
+            return
+        if self._mold_top_actor is not None:
+            self.plotter.remove_actor(self._mold_top_actor, render=False)
+            self._mold_top_actor = None
+        orientation, surface = self.mold_orientation, self._surface_mesh
+        if orientation is None or surface is None:
+            return
+        up = np.asarray(orientation.up, dtype=np.float64)
+        center = surface.bounds_m.mean(axis=0)
+        # Distance from the center to the face of the bounding box that the arrow leaves.
+        half_height_m = 0.5 * float(np.abs(up) @ surface.extent_m)
+        arrow = pv.Arrow(
+            start=center + half_height_m * up,
+            direction=up,
+            scale=_MOLD_TOP_ARROW_LENGTH_PER_DIAGONAL * surface.diagonal_m,
+        )
+        self._mold_top_actor = self.plotter.add_mesh(
+            arrow, color=_MOLD_TOP_ARROW_COLOR, render=False, reset_camera=False
+        )
+        if turn_view:
+            self.plotter.renderer.view_vector(oblique_view_vector(up), viewup=up, render=False)
+        self.plotter.render()
+
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
         self._loaded_project = loaded
+        self._modified = False
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
@@ -656,6 +823,7 @@ class MainWindow(QMainWindow):
         self.model_panel.set_result(result)
         self.model_panel.show()
         self._update_actions()
+        self._show_mold_top(turn_view=True)
         self.statusBar().showMessage(self.status_text())
 
     def _show_project_error(self, path: Path, error: Exception, *, saving: bool = False) -> None:
@@ -687,6 +855,7 @@ class MainWindow(QMainWindow):
         self._clear_field()
         self._surface_mesh = surface
         self._model_actor = None
+        self._mold_top_actor = None
         if self.plotter is None:
             return
         self.plotter.clear_actors()
@@ -716,6 +885,11 @@ class MainWindow(QMainWindow):
         """The actor of the shown distance-field slice, if any."""
         return self._slice_actor
 
+    @property
+    def mold_top_actor(self) -> pv.Actor | None:
+        """The actor of the mold-top arrow, if one is shown."""
+        return self._mold_top_actor
+
     def start_analysis(self) -> bool:
         """Start the distance-field analysis of the shown model in a background thread.
 
@@ -725,8 +899,13 @@ class MainWindow(QMainWindow):
         ``mrfoundry.workflow.analyze_casting_model`` analyzes the shown surface mesh and
         nothing is stored. Both use automatic spacing; :attr:`analysis_finished` is
         emitted at the end. Returns ``False`` when an analysis is already running.
+
+        The project analysis reads and writes the project file, so unsaved changes of the
+        project are saved first; when that fails, no analysis starts.
         """
         if self.is_analysis_running or self._surface_mesh is None:
+            return False
+        if self._modified and not self.save_current_project():
             return False
         job: AnalysisJob
         if self._project_path is not None:
@@ -861,6 +1040,17 @@ class MainWindow(QMainWindow):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.project_panel.analyses_list.setEnabled(idle)
+        has_model = self._loaded_project is not None and (
+            self._loaded_project.project.casting_model is not None
+        )
+        orientation = self.mold_orientation
+        current = orientation.axis if orientation is not None else None
+        for axis, action in self.mold_top_actions.items():
+            action.setEnabled(idle and has_model)
+            action.setChecked(axis == current)
+            action.setToolTip(
+                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+            )
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         self._show_slice()
@@ -923,6 +1113,9 @@ class MainWindow(QMainWindow):
         return str(bars[0].GetTitle()) if bars else None
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.maybe_save_changes():
+            event.ignore()
+            return
         worker = self._worker
         if worker is not None:
             # The distance transform cannot be interrupted: let it finish first, and drop

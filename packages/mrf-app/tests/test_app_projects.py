@@ -676,3 +676,276 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
         window.set_language("en")
         window.close()
         qapp.processEvents()
+
+
+def _stl_project(window: "MainWindow", tmp_path: Path) -> Path:
+    project = tmp_path / "block.mrcast"
+    assert window.create_project(_stl_file(tmp_path / "block.stl"), "mm", project)
+    return project
+
+
+def _checked_mold_top(window: "MainWindow") -> list[str]:
+    return [axis for axis, action in window.mold_top_actions.items() if action.isChecked()]
+
+
+def test_mold_top_is_kept_marked_as_modified_and_saved(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.project import load_project
+
+    window = make_window()
+    project = _stl_project(window, tmp_path)
+    assert window.mold_orientation is None
+    assert _checked_mold_top(window) == []
+    assert all(action.isEnabled() for action in window.mold_top_actions.values())
+    assert "Mold top: not set" in window.project_panel.info_text()
+
+    window.mold_top_actions["+y"].trigger()
+
+    orientation = window.mold_orientation
+    assert orientation is not None
+    assert orientation.up == (0.0, 1.0, 0.0)
+    assert window.is_modified
+    assert window.windowTitle() == "*block.mrcast - mrFOUNDRY Cast Design"
+    assert _checked_mold_top(window) == ["+y"]
+    assert "Mold top: +Y" in window.project_panel.info_text()
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation is None  # not saved yet
+    if window.plotter is not None and sys.platform != "win32":
+        assert window.mold_top_actor is not None
+        assert float(np.dot(window.plotter.camera.up, orientation.up)) > 0.0
+
+    window.save_project_action.trigger()
+
+    assert not window.is_modified
+    assert window.windowTitle() == "block.mrcast - mrFOUNDRY Cast Design"
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == orientation
+
+    reopened = make_window()
+    assert reopened.open_project(project)
+    assert reopened.mold_orientation == orientation
+    assert _checked_mold_top(reopened) == ["+y"]
+    assert not reopened.is_modified
+
+
+def test_unsaved_mold_top_is_saved_before_an_analysis(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    from mrfoundry.project import MoldOrientation, load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("-z")
+    _analyze(window, wait_until)
+
+    loaded = load_project(project)
+    assert len(loaded.project.analyses) == 1
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.mold_orientation == MoldOrientation.from_axis("-z")
+    assert window.mold_orientation == MoldOrientation.from_axis("-z")
+    assert not window.is_modified
+    assert _checked_mold_top(window) == ["-z"]
+
+
+def test_unsaved_mold_top_asks_before_going_on(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    answers = [QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Save]
+    asked: list[str] = []
+
+    def answer(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+
+    assert not window.maybe_save_changes()  # canceled
+    assert window.is_modified
+    assert window.maybe_save_changes()  # saved
+    assert asked == ["Unsaved changes", "Unsaved changes"]
+    assert not window.is_modified
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation is not None
+    assert stored.mold_orientation.axis == "+x"
+
+
+def test_mold_top_needs_a_project(window: "MainWindow", tmp_path: Path) -> None:
+    assert not any(action.isEnabled() for action in window.mold_top_actions.values())
+    assert not window.set_mold_top("+z")
+
+    assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+
+    assert not any(action.isEnabled() for action in window.mold_top_actions.values())
+    assert not window.set_mold_top("+z")
+    assert window.mold_orientation is None
+    assert all(
+        action.toolTip() == "Open a project to choose the mold top."
+        for action in window.mold_top_actions.values()
+    )
+
+
+def _no_question(*_args: object) -> object:
+    raise AssertionError("no question was expected")
+
+
+@pytest.mark.parametrize(
+    "dialog", ["new_project_dialog", "open_project_dialog", "open_model_dialog"]
+)
+def test_canceled_file_dialog_asks_nothing_and_keeps_the_change(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dialog: str
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: ("", ""))
+    monkeypatch.setattr(QMessageBox, "question", _no_question)
+
+    getattr(window, dialog)()
+
+    assert window.project_path == project
+    assert window.is_modified
+    assert _checked_mold_top(window) == ["+x"]
+    # Save, so that closing the window in the fixture teardown asks nothing.
+    assert window.save_current_project()
+    assert not window.is_modified
+
+
+def test_discard_opens_the_chosen_project_without_the_change(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from mrfoundry.project import load_project
+
+    other = tmp_path / "other"
+    other.mkdir()
+    second = _stl_project(window, other)
+    first = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(second), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+
+    window.open_project_action.trigger()
+
+    assert window.project_path == second
+    assert not window.is_modified
+    assert window.mold_orientation is None
+    stored = load_project(first).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation is None
+    monkeypatch.setattr(QMessageBox, "question", _no_question)
+    assert window.close()  # nothing left to save
+
+
+def test_save_after_own_analysis_does_not_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_until: WaitUntil
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    _analyze(window, wait_until)
+    assert window.set_mold_top("+z")
+
+    assert window.save_current_project()
+
+    stored = load_project(project).project
+    assert len(stored.analyses) == 1
+    assert stored.casting_model is not None
+    assert stored.casting_model.mold_orientation is not None
+
+
+def test_mold_top_round_trip_through_a_save_that_merges_analyses(
+    make_window: Callable[[], "MainWindow"],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait_until: WaitUntil,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.cli import main as mrf
+    from mrfoundry.project import MoldOrientation, load_project
+
+    # One analysis in the app, then an unsaved mold top; "mrf analyze" adds a second
+    # analysis to the file on disk (which still has no mold top). File > Save merges both.
+    window = make_window()
+    project = _stl_project(window, tmp_path)
+    _analyze(window, wait_until)
+    assert window.set_mold_top("-y")
+    assert window.is_modified
+    with redirect_stdout(io.StringIO()):
+        assert mrf(["analyze", str(project)]) == 0
+    on_disk = load_project(project).project
+    assert len(on_disk.analyses) == 2
+    assert on_disk.casting_model is not None
+    assert on_disk.casting_model.mold_orientation is None
+    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    monkeypatch.setattr(QMessageBox, "question", _no_question)
+
+    window.save_project_action.trigger()
+
+    assert not window.is_modified
+    assert window.statusBar().currentMessage() == "Project saved: block.mrcast"
+    assert window.project_panel.analyses_list.topLevelItemCount() == 2
+    assert window.mold_orientation == MoldOrientation.from_axis("-y")
+    stored = load_project(project).project
+    assert stored.analyses == on_disk.analyses
+    assert stored.casting_model is not None
+    assert stored.casting_model.mold_orientation == MoldOrientation.from_axis("-y")
+
+    reopened = make_window()
+    assert reopened.open_project(project)
+    assert reopened.mold_orientation == MoldOrientation.from_axis("-y")
+    assert _checked_mold_top(reopened) == ["-y"]
+    assert reopened.project_panel.analyses_list.topLevelItemCount() == 2
+    assert not reopened.is_modified
+
+
+@pytest.mark.parametrize(
+    "up", [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)]
+)
+def test_oblique_view_has_equal_parts_along_up_and_across(up: tuple[float, float, float]) -> None:
+    from mrfoundry.app.main_window import oblique_view_vector
+
+    view = oblique_view_vector(np.array(up))
+
+    assert float(view @ np.array(up)) == pytest.approx(1.0)
+    assert float(np.linalg.norm(view)) == pytest.approx(np.sqrt(3.0))
+
+
+def test_oblique_view_with_z_up_is_the_isometric_view() -> None:
+    from mrfoundry.app.main_window import oblique_view_vector
+
+    np.testing.assert_allclose(oblique_view_vector(np.array([0.0, 0.0, 1.0])), [1.0, 1.0, 1.0])
+
+
+def test_polish_mold_top_texts(
+    window: "MainWindow", tmp_path: Path, ui_translation: Translate
+) -> None:
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("-x")
+    window.language_actions["pl"].trigger()
+
+    def pl(context: str, source: str) -> str:
+        return ui_translation("pl", context, source)
+
+    minus_x = "\N{MINUS SIGN}X"
+    assert window.orientation_menu.title() == pl("MainWindow", "&Orientation")
+    assert window.mold_top_actions["-x"].text() == pl("MainWindow", "Mold top: {direction}").format(
+        direction=minus_x
+    )
+    panel_line = pl("ProjectPanel", "Mold top: {direction}").format(direction=minus_x)
+    assert panel_line in window.project_panel.info_text()
+    assert window.save_current_project()
