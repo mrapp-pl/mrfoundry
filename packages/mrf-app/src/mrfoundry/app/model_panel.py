@@ -17,6 +17,14 @@ from mrfoundry.workflow import ImportResult
 __all__ = ["ModelPanel"]
 
 _PANEL_MIN_WIDTH_PX = 260
+_CM2_PER_M2 = 1.0e4  # display only (rule 1)
+_CM3_PER_M3 = 1.0e6  # display only (rule 1)
+_DISPLAY_DIGITS = 4
+
+
+def _format_cm(value: float) -> str:
+    """Format a number for display with a few significant digits."""
+    return f"{value:.{_DISPLAY_DIGITS}g}"
 
 
 class ModelPanel(QDockWidget):
@@ -92,8 +100,26 @@ class ModelPanel(QDockWidget):
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
+            self.tr("Surface area: {area} cm²").format(area=_format_cm(mesh.area_m2 * _CM2_PER_M2)),
+            self.volume_line(),
+            # TODO(source): show the mass (volume x density) once the data/ package holds
+            # density values for the alloys (partner A); no density source exists yet.
         ]
         return "\n".join(lines)
+
+    def volume_line(self) -> str:
+        """Return the enclosed volume in cm³, or a note when the surface encloses none.
+
+        The volume comes from the mesh; it is meaningful only for a watertight surface with
+        outward normals (the import warns otherwise).
+        """
+        mesh = self._result.mesh if self._result is not None else None
+        if mesh is None or not mesh.is_watertight:
+            return self.tr("Volume: not available (the surface is not watertight)")
+        volume_m3 = mesh.volume_m3
+        if volume_m3 <= 0.0:
+            return self.tr("Volume: not available (see the import warnings)")
+        return self.tr("Volume: {volume} cm³").format(volume=_format_cm(volume_m3 * _CM3_PER_M3))
 
     def warnings_text(self) -> str:
         """Return the import warnings, or a note that there are none."""
