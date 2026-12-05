@@ -83,6 +83,75 @@ def test_voxelize_rejects_open_mesh() -> None:
         generate_voxel_grid(open_mesh, 0.1)
 
 
+# Rounding-noise perturbation of a face, in meters (issue #24): far below anything a voxel
+# grid resolves, so it must not change the mask.
+FACE_NOISE_M = 1e-13
+MM = 1e-3
+
+
+def _stepped_block(step_top_shift_m: float = 0.0) -> SurfaceMesh:
+    """Integer-mm part of issue #24: block, step to z = 61 mm, pad to z = 70 mm.
+
+    With 2 mm voxels and the default (bounding-box) alignment the voxel centers lie on odd
+    millimeters, so the top face of the step (z = 61 mm) lies on a voxel-center plane.
+    """
+    boxes_mm = np.array(
+        [
+            ((0, 0, 0), (100, 80, 50)),
+            ((20, 20, 50), (80, 60, 61)),
+            ((40, 30, 61), (60, 50, 70)),
+        ],
+        dtype=np.float64,
+    )
+    boxes_m: list[t0.Box] = [
+        ((lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2])) for lo, hi in (boxes_mm * MM).tolist()
+    ]
+    mesh = t0.boxes_union_mesh(boxes_m)
+    vertices = mesh.vertices.copy()
+    vertices[np.isclose(vertices[:, 2], 61 * MM), 2] += step_top_shift_m
+    return SurfaceMesh.from_arrays(vertices, mesh.faces, merge_vertices=False)
+
+
+def test_face_on_a_voxel_center_plane_gives_a_whole_layer() -> None:
+    grid = generate_voxel_grid(_stepped_block(), 2 * MM).grid
+    z = grid.centers_m(2)
+    (layer,) = np.flatnonzero(np.isclose(z, 61 * MM, rtol=0.0, atol=1e-9))
+    x, y = grid.centers_m(0), grid.centers_m(1)
+    over_step = ((x > 20 * MM) & (x < 80 * MM))[:, None] & ((y > 20 * MM) & (y < 60 * MM))
+    over_pad = ((x > 40 * MM) & (x < 60 * MM))[:, None] & ((y > 30 * MM) & (y < 50 * MM))
+    cells = grid.mask[:, :, layer]
+    # Half-open rule: a center on the top face of the step is outside, a center on the
+    # bottom face of the pad (the same plane, inside the pad) is inside.
+    assert over_step.sum() == 600
+    assert not cells[over_step & ~over_pad].any()
+    assert cells[over_pad].all()
+    # Centers at z = 1..49 mm (block), 51..59 mm (step) and 61..69 mm (pad), 2 mm apart:
+    # 25 x 50 x 40 + 5 x 30 x 20 + 5 x 10 x 10.
+    assert int(grid.mask.sum()) == 50_000 + 3_000 + 500
+
+
+def test_rounding_noise_on_a_face_does_not_change_the_mask() -> None:
+    grids = [
+        generate_voxel_grid(_stepped_block(shift), 2 * MM).grid
+        for shift in (0.0, FACE_NOISE_M, -FACE_NOISE_M)
+    ]
+    assert len({int(g.mask.sum()) for g in grids}) == 1
+    assert len({g.mask_sha256 for g in grids}) == 1
+
+
+def test_box_with_faces_on_voxel_center_planes_keeps_its_voxel_count() -> None:
+    # Voxel faces at 0.005 m + k * 0.01 m put every cube face on a voxel-center plane.
+    grid = _anchored(t0.cube(0.1).mesh, 0.01, np.full(3, 0.005))
+    for axis in range(3):
+        centers = grid.centers_m(axis)
+        lower = int(np.flatnonzero(np.isclose(centers, -0.05, rtol=0.0, atol=1e-9))[0])
+        upper = int(np.flatnonzero(np.isclose(centers, 0.05, rtol=0.0, atol=1e-9))[0])
+        # The same half-open rule on every axis: the lower face is in, the upper one out.
+        assert np.take(grid.mask, lower, axis=axis).sum() == 100
+        assert not np.take(grid.mask, upper, axis=axis).any()
+    assert int(grid.mask.sum()) == 1000
+
+
 def _rms_volume_error(solid: t0.T0Solid, voxel_m: float) -> float:
     """RMS relative volume error over a regular lattice of grid offsets within one voxel."""
     offsets = (np.arange(PLACEMENTS_PER_AXIS) + 0.5) / PLACEMENTS_PER_AXIS * voxel_m
