@@ -11,7 +11,7 @@ An AI assistant guides the conversation with the casting engineer, but all calcu
 
 > **Status:** early stage. Code development starts in January 2027.
 
-Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md).
+Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The `.mrcast` project file format is described in [docs/mrcast-format.md](docs/mrcast-format.md).
 
 ## Development
 
