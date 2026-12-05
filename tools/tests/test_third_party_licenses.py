@@ -213,3 +213,52 @@ def test_check_compares_with_the_files_on_disk(
     # The package's file changes after it was read: the written copy no longer matches it.
     (site / "disk_pkg-1.0.dist-info" / "licenses" / "LICENSE").write_bytes(b"changed")
     assert any("differs" in p for p in tool.check_output(found, out))
+
+
+def test_cpython_notice_uses_the_license_file_of_the_interpreter(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "LICENSE.txt").write_text("PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2\n")
+    notice, problems = tool.cpython_notice(str(tmp_path))
+    assert problems == []
+    assert notice is not None
+    assert notice.name == "CPython"
+    assert notice.license_expression == "PSF-2.0"
+    assert notice.license_files[0].text.startswith("PYTHON SOFTWARE FOUNDATION LICENSE")
+    missing, problems = tool.cpython_notice(str(tmp_path / "nowhere"))
+    assert missing is None
+    assert problems
+
+
+def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Path) -> None:
+    (tmp_path / "LICENSE.txt").write_text("psf text\n")
+    on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
+    elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
+    assert [n.name for n in on_windows] == ["CPython", "Microsoft Visual C++ Runtime"]
+    assert [n.name for n in elsewhere] == ["CPython"]
+    msvc = on_windows[1]
+    assert msvc.license_files == []
+    assert msvc.license_note is not None
+    assert "Software License Terms" in msvc.license_note
+    text = tool.render_notices(on_windows)
+    assert "NOTE: " + msvc.license_note in text
+    assert "psf text" in text
+    assert tool.NO_LICENSE_FILE_NOTE not in text.split("Microsoft Visual C++ Runtime 14")[-1]
+
+
+@pytest.mark.skipif(
+    not any((Path(sys.base_prefix) / n).is_file() for n in ("LICENSE.txt", "LICENSE")),
+    reason="this interpreter does not ship its license file in sys.base_prefix",
+)
+def test_real_collect_includes_the_bundled_runtime(tool: ModuleType, tmp_path: Path) -> None:
+    found, problems = tool.collect_notices()
+    assert problems == []
+    names = {n.name for n in found}
+    assert "CPython" in names
+    assert ("Microsoft Visual C++ Runtime" in names) == (sys.platform == "win32")
+    out = tmp_path / "licenses"
+    tool.write_output(found, out)
+    assert tool.check_output(found, out) == []
+    assert "PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2" in (out / tool.NOTICES_NAME).read_text(
+        encoding="utf-8"
+    )

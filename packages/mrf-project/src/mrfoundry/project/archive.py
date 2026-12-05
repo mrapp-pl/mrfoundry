@@ -83,6 +83,13 @@ def _default_file_mode() -> int:
     return 0o666 & ~mask
 
 
+def _default_file_mode() -> int:
+    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def save_project(
     project: Project,
     path: str | os.PathLike[str],

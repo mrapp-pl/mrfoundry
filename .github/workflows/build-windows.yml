@@ -6,12 +6,23 @@ name: Build Windows
 on:
   pull_request:
   workflow_dispatch:
+  # Reused by release.yml. The artifacts below are what the caller downloads.
+  workflow_call:
+    outputs:
+      onedir-artifact:
+        description: Name of the artifact with the onedir bundle (contents of dist/mrfoundry/)
+        value: ${{ jobs.build.outputs.onedir-artifact }}
+      setup-artifact:
+        description: Name of the artifact with the Inno Setup installer (*-setup.exe)
+        value: ${{ jobs.build.outputs.setup-artifact }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-windows-${{ github.ref }}
+  # github.workflow is the caller's name in a workflow_call run, so a called run does not
+  # cancel the standalone run of the same ref (and the other way round).
+  group: build-windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +30,9 @@ jobs:
     name: onedir + installer (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      onedir-artifact: mrfoundry-onedir-windows
+      setup-artifact: mrfoundry-setup-windows
     defaults:
       run:
         shell: pwsh
@@ -34,10 +48,10 @@ jobs:
       MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
       INNOSETUP_VERSION: "6.7.1"
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -234,6 +248,84 @@ jobs:
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe "$dir\mrfoundry.exe" `
             -Log "$env:RUNNER_TEMP\smoke-installed.log" -Name INSTALLED
 
+      # ---- Installer upgrade, .mrcast association and mrf.exe checks --------------------
+      # (kept together in this block on purpose: it is the only part of this file that
+      # these checks touch)
+
+      - name: "[installer checks] mrf.exe --help (bundle)"
+        run: |
+          $out = & dist\mrfoundry\mrf.exe --help
+          $code = $LASTEXITCODE
+          $out | Select-Object -First 5 | ForEach-Object { Write-Host "mrf --help: $_" }
+          Write-Host "mrf.exe --help (bundle): exit code $code"
+          if ($code -ne 0) { throw "mrf.exe --help exited with $code" }
+          if (-not ($out -match 'mrFOUNDRY Cast Design')) { throw "unexpected mrf.exe --help output" }
+
+      - name: "[installer checks] mrf.exe --help (installed)"
+        run: |
+          $out = & "$env:RUNNER_TEMP\installed\mrf.exe" --help
+          $code = $LASTEXITCODE
+          Write-Host "mrf.exe --help (installed): exit code $code"
+          if ($code -ne 0) { throw "installed mrf.exe --help exited with $code" }
+
+      - name: "[installer checks] upgrade removes stale files from _internal"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          function Install-Setup {
+            $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+            if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          }
+          # $dir is the folder of the silent install above: this install is the upgrade.
+          if (-not (Test-Path "$dir\_internal")) { throw "no _internal folder after the first install" }
+          $sentinel = "$dir\_internal\stale-sentinel.txt"
+          $sentinelDir = "$dir\_internal\stale-dir"
+          "from the previous version" | Set-Content $sentinel
+          New-Item -ItemType Directory $sentinelDir | Out-Null
+          "x" | Set-Content "$sentinelDir\file.txt"
+          $userFile = "$dir\user-file.txt"
+          "kept" | Set-Content $userFile
+          Write-Host "sentinels present before the upgrade: $((Test-Path $sentinel) -and (Test-Path $sentinelDir))"
+          Install-Setup
+          Write-Host "stale file present after the upgrade: $(Test-Path $sentinel)"
+          Write-Host "stale folder present after the upgrade: $(Test-Path $sentinelDir)"
+          if (Test-Path $sentinel) { throw "the upgrade left the stale file in _internal" }
+          if (Test-Path $sentinelDir) { throw "the upgrade left the stale folder in _internal" }
+          if (-not (Test-Path $userFile)) { throw "the upgrade removed a file outside _internal" }
+          $out = & "$dir\mrf.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "mrf.exe does not work after the upgrade" }
+          Write-Host "upgrade check passed: stale files removed, user file kept, mrf.exe works"
+
+      - name: "[installer checks] .mrcast file association (per-user)"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast'
+          Write-Host "HKCU\Software\Classes\.mrcast = '$($ext.'(default)')'"
+          if ($ext.'(default)' -ne 'mrFOUNDRY.Project') { throw ".mrcast is not associated with mrFOUNDRY.Project" }
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\mrFOUNDRY.Project\shell\open\command').'(default)'
+          Write-Host "open command: $cmd"
+          $expected = "`"$dir\mrfoundry.exe`" `"%1`""
+          if ($cmd -ne $expected) { throw "open command differs, expected: $expected" }
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "the executable in the command does not exist" }
+          if (Test-Path 'HKLM:\Software\Classes\.mrcast') { throw "unexpected machine-wide association" }
+          Write-Host "association check passed (HKCU only, no administrator rights used)"
+
+      - name: "[installer checks] uninstall removes the association"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          $prog = Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project'
+          Write-Host "ProgID key present after uninstall: $prog"
+          if ($prog) { throw "uninstall left the ProgID key" }
+          $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
+          if ($ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project') { throw "uninstall left the .mrcast default value" }
+          Write-Host "uninstall check passed"
+
+      # ---- end of the installer checks ----------------------------------------------
+
       - name: Job summary
         if: always()
         run: |
@@ -276,7 +368,7 @@ jobs:
 
       - name: Upload the smoke test logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-test-logs
           path: ${{ runner.temp }}/smoke-*.log
@@ -284,14 +376,14 @@ jobs:
           retention-days: 14
 
       - name: Upload the onedir bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mrfoundry-onedir-windows
           path: dist/mrfoundry/
           retention-days: 7
 
       - name: Upload the setup .exe
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mrfoundry-setup-windows
           path: dist/installer/*-setup.exe
