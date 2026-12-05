@@ -1,13 +1,24 @@
-"""Sprint 0 benchmark: voxelization and EDT time and memory at several voxel sizes.
+"""Sprint 0 benchmark: grid generation and EDT time and memory at several voxel sizes.
 
 Usage::
 
     uv run python tools/bench_edt.py <mesh files...> [--voxel-mm 2 1] [--t0] [--out results.json]
 
-For every input and voxel size the tool reports the grid shape, the number of voxels, the
-voxelization time, the EDT time and the peak memory, and checks them against the decision
-thresholds for bringing in native code. Results are printed as a Markdown table and can be
-written to a JSON file with ``--out``.
+For every input the tool benchmarks two grid paths, each reported in its own row:
+
+* ``fixed``: ``layout_voxel_grid`` with ``Alignment.none()`` and ``voxelize`` at each
+  requested voxel size (``--voxel-mm``), then the EDT. This is the cost of one
+  voxelization and one distance transform at a known spacing.
+* ``auto``: ``generate_voxel_grid`` with its defaults (automatic spacing from the thinnest
+  wall, default alignment and cell limit), then the EDT of the grid it returns. This is the
+  grid path the analysis takes when no spacing is given; its grid time includes every
+  refinement pass (each pass voxelizes a grid and runs the distance transforms of the
+  thinnest-wall estimate). It does not depend on ``--voxel-mm`` and runs once per input.
+
+``--paths`` selects the paths (default: both). For every case the tool reports the grid
+shape, the number of voxels, the grid time, the EDT time and the peak memory, and checks
+them against the decision thresholds for bringing in native code. Results are printed as a
+Markdown table and can be written to a JSON file with ``--out``.
 
 Inputs:
 
@@ -24,23 +35,35 @@ Thresholds: ``--max-seconds`` (default 30) and ``--max-memory-gb`` (default 8) a
 decision thresholds of ADR 0001 ("Language and architecture"): native code is brought in
 when voxelization or EDT of the target casting takes longer than 15-30 s or needs more
 than 8 GB. They are decision criteria for the project, not physical constants. A case
-passes when the voxelization time plus the EDT time is at most ``--max-seconds`` (the
-conservative reading of the ADR) and the peak memory is at most ``--max-memory-gb``
-(1 GB = 1e9 bytes).
+passes when the grid time plus the EDT time is at most ``--max-seconds`` (the
+conservative reading of the ADR) and the native peak memory is at most
+``--max-memory-gb`` (1 GB = 1e9 bytes).
+
+Verdict: ``PASS``, ``FAIL``, or ``NOT MEASURED``. A case passes only with a native peak
+memory figure. When the native peak cannot be measured, the case is ``NOT MEASURED``
+(and does not count as passed) unless it already fails on time or on the ``tracemalloc``
+peak: ``tracemalloc`` alone never makes a case pass, because it misses native buffers.
 
 Measurement:
 
-* Each case runs in a fresh child process (``spawn``), so the peak resident set size
-  (``resource.getrusage`` max RSS) belongs to that case alone. Max RSS includes the
-  interpreter and the imported libraries; the RSS before the case starts is reported as
-  the baseline. Max RSS is not available on Windows and is reported as ``n/a`` there.
-  The memory check uses the full max RSS (conservative); the bytes per voxel column uses
-  the memory attributable to the case, the larger of the RSS growth over the baseline
-  and the ``tracemalloc`` peak.
-* ``tracemalloc`` traces the Python and NumPy allocations during voxelization and EDT. It
-  does not see buffers allocated inside native extensions (for example the ``edt``
-  package's working memory), which is why max RSS is reported too. The memory check uses
-  the larger of the two.
+* Each case runs in a fresh child process (``spawn``), so the native peak memory belongs
+  to that case alone. It is the peak memory of the whole process, read from the
+  operating system:
+
+  * POSIX: the maximum resident set size, ``resource.getrusage(RUSAGE_SELF).ru_maxrss``
+    (kibibytes on Linux, bytes on macOS);
+  * Windows: the peak working set, ``PeakWorkingSetSize`` from ``GetProcessMemoryInfo``
+    (called through ``ctypes`` as ``K32GetProcessMemoryInfo`` in ``kernel32``, so no extra
+    dependency is needed).
+
+  It includes the interpreter and the imported libraries; the native peak before the case
+  starts is reported as the baseline. The memory check uses the full native peak
+  (conservative); the bytes per voxel column uses the memory attributable to the case, the
+  larger of the native peak growth over the baseline and the ``tracemalloc`` peak.
+* ``tracemalloc`` traces the Python and NumPy allocations during grid generation and EDT.
+  It does not see buffers allocated inside native extensions (for example the ``edt``
+  package's working memory), which is why the native peak is measured too. The memory
+  check uses the larger of the two.
 * Times are wall-clock times measured with ``tracemalloc`` running.
 
 The tool also prints, without allocating anything, the estimated voxel count and memory
@@ -52,6 +75,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import ctypes
 import json
 import math
 import multiprocessing
@@ -87,6 +111,10 @@ PADDING_VOXELS = 1
 _T0_WALL_FRACTION = 0.1
 
 T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "t_junction")
+
+PATHS = ("fixed", "auto")
+"""Grid paths: fixed spacing (``layout_voxel_grid`` + ``voxelize``) and the automatic
+``generate_voxel_grid`` (see the module docstring)."""
 
 
 # ---------------------------------------------------------------------------
@@ -136,32 +164,128 @@ def estimate_grid(bbox_m: Sequence[float], voxel_m: float) -> tuple[tuple[int, i
 
 
 # ---------------------------------------------------------------------------
+# Native peak memory of this process
+# ---------------------------------------------------------------------------
+
+
+class ProcessMemoryCounters(ctypes.Structure):
+    """``PROCESS_MEMORY_COUNTERS`` of the Windows process status API (``psapi.h``).
+
+    ``DWORD`` is a 32-bit unsigned integer and ``SIZE_T`` the pointer-sized unsigned
+    integer, so the layout is the same as the Windows one on any platform of the same
+    pointer size; the structure is only filled on Windows.
+    """
+
+    _fields_ = (
+        ("cb", ctypes.c_uint32),
+        ("PageFaultCount", ctypes.c_uint32),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    )
+
+
+MEMORY_SOURCE_WINDOWS = "peak working set (GetProcessMemoryInfo)"
+MEMORY_SOURCE_POSIX = "max RSS (getrusage)"
+
+
+def _query_process_memory_counters(counters: ProcessMemoryCounters) -> bool:
+    """Fill ``counters`` for the current process; ``False`` when that is not possible.
+
+    Calls ``K32GetProcessMemoryInfo`` in ``kernel32`` (the ``psapi`` function
+    ``GetProcessMemoryInfo`` lives there since Windows 7). Returns ``False`` off Windows.
+    """
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    get_current_process = kernel32.GetCurrentProcess
+    get_current_process.argtypes = []
+    get_current_process.restype = wintypes.HANDLE
+    get_memory_info = kernel32.K32GetProcessMemoryInfo
+    get_memory_info.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(ProcessMemoryCounters),
+        wintypes.DWORD,
+    ]
+    get_memory_info.restype = wintypes.BOOL
+    counters.cb = ctypes.sizeof(ProcessMemoryCounters)
+    return bool(get_memory_info(get_current_process(), ctypes.byref(counters), counters.cb))
+
+
+def _windows_peak_working_set_bytes() -> int | None:
+    """Peak working set of this process in bytes, or ``None`` when it cannot be read."""
+    counters = ProcessMemoryCounters()
+    counters.cb = ctypes.sizeof(ProcessMemoryCounters)
+    if not _query_process_memory_counters(counters):
+        return None
+    peak = int(counters.PeakWorkingSetSize)
+    # A process always has a working set; zero means the call did not report it.
+    return peak if peak > 0 else None
+
+
+def ru_maxrss_bytes(ru_maxrss: int, platform: str) -> int:
+    """Convert ``ru_maxrss`` to bytes: Linux reports kibibytes, macOS bytes."""
+    return int(ru_maxrss) if platform == "darwin" else int(ru_maxrss) * 1024
+
+
+def _posix_max_rss_bytes() -> int | None:
+    """Maximum resident set size of this process in bytes, or ``None`` off POSIX."""
+    if sys.platform == "win32":
+        return None
+    import resource
+
+    return ru_maxrss_bytes(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, sys.platform)
+
+
+def native_peak_memory(platform: str | None = None) -> tuple[int | None, str]:
+    """Peak native memory of this process in bytes and how it was measured.
+
+    Args:
+        platform: ``sys.platform`` value that selects the measurement; the running
+            platform by default.
+
+    Returns:
+        The peak in bytes, or ``None`` when it cannot be measured, and a description of
+        the source (``"not measured"`` when it cannot be measured).
+    """
+    platform = sys.platform if platform is None else platform
+    if platform == "win32":
+        peak = _windows_peak_working_set_bytes()
+        source = MEMORY_SOURCE_WINDOWS
+    else:
+        peak = _posix_max_rss_bytes()
+        source = MEMORY_SOURCE_POSIX
+    return peak, (source if peak is not None else "not measured")
+
+
+# ---------------------------------------------------------------------------
 # One benchmark case (runs in a child process)
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class CaseSpec:
-    """What to benchmark: a T0 solid or a mesh file, at one voxel size."""
+    """What to benchmark: a T0 solid or a mesh file, on one grid path.
+
+    ``path`` is ``"fixed"`` (``layout_voxel_grid`` + ``voxelize`` at ``voxel_m``) or
+    ``"auto"`` (``generate_voxel_grid`` with automatic spacing; ``voxel_m`` is ``None``).
+    """
 
     label: str
-    voxel_m: float
+    voxel_m: float | None
+    path: str = "fixed"
     t0_solid: str | None = None
     t0_size_m: float = 0.0
     mesh_path: str | None = None
     mesh_unit: str = "mm"
     threads: int = 1
-
-
-def _max_rss_bytes() -> int | None:
-    """Peak resident set size of this process, or ``None`` where it is unavailable."""
-    if sys.platform == "win32":
-        return None
-    import resource
-
-    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # Linux reports kibibytes, macOS bytes.
-    return int(rss) if sys.platform == "darwin" else int(rss) * 1024
 
 
 def _t0_mesh(name: str, size_m: float) -> Any:
@@ -182,12 +306,16 @@ def _t0_mesh(name: str, size_m: float) -> Any:
 
 
 def run_case(spec: CaseSpec) -> dict[str, Any]:
-    """Voxelize and transform one case and return the measurements."""
+    """Build the grid of one case on its path, transform it and return the measurements."""
     from mrfoundry.analysis.edt_field import distance_field_m
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.mesh import Alignment, layout_voxel_grid, voxelize
+    from mrfoundry.mesh import Alignment, generate_voxel_grid, layout_voxel_grid, voxelize
     from mrfoundry.workflow import import_casting_model
 
+    if spec.path not in PATHS:
+        raise ValueError(f"unknown grid path {spec.path!r}; choose from {PATHS}")
+    if spec.path == "fixed" and spec.voxel_m is None:
+        raise ValueError("the fixed path needs a voxel size")
     if spec.t0_solid is not None:
         mesh = _t0_mesh(spec.t0_solid, spec.t0_size_m)
     elif spec.mesh_path is not None:
@@ -196,34 +324,51 @@ def run_case(spec: CaseSpec) -> dict[str, Any]:
     else:
         raise ValueError("a case needs a T0 solid or a mesh path")
 
-    baseline_rss = _max_rss_bytes()
+    baseline_peak, _ = native_peak_memory()
+    generation: dict[str, Any] = {}
     tracemalloc.start()
     try:
         t_start = time.perf_counter()
-        # The plain layout and the fill alone, without the thinnest-wall check of
-        # generate_voxel_grid, so the time is that of the voxelization itself.
-        layout = layout_voxel_grid(
-            mesh.bounds_m, spec.voxel_m, Alignment.none(), padding_voxels=PADDING_VOXELS
-        )
-        grid = voxelize(mesh, layout)
-        t_voxelized = time.perf_counter()
+        if spec.path == "fixed":
+            assert spec.voxel_m is not None
+            # The plain layout and the fill alone, without the thinnest-wall check of
+            # generate_voxel_grid, so the time is that of one voxelization.
+            layout = layout_voxel_grid(
+                mesh.bounds_m, spec.voxel_m, Alignment.none(), padding_voxels=PADDING_VOXELS
+            )
+            grid = voxelize(mesh, layout)
+        else:
+            # The grid path of the analysis when no spacing is given, refinement included.
+            generated = generate_voxel_grid(mesh, parallel=spec.threads)
+            grid = generated.grid
+            generation = {
+                "estimate_passes": len(generated.estimate_passes),
+                "estimate_stable": generated.estimate_stable,
+                "thinnest_wall_m": generated.thinnest_wall_m,
+                "warnings": [w.code.value for w in generated.warnings],
+            }
+        t_grid = time.perf_counter()
         field = distance_field_m(grid, parallel=spec.threads).values_m
         t_done = time.perf_counter()
         _, traced_peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
+    native_peak, memory_source = native_peak_memory()
 
     nx, ny, nz = (int(v) for v in grid.mask.shape)
     return {
         "grid_shape": [nx, ny, nz],
+        "spacing_m": float(max(grid.spacing_m)),
         "voxels": nx * ny * nz,
         "inside_voxels": int(np.count_nonzero(grid.mask)),
         "max_distance_m": float(field.max()),
-        "voxelize_s": t_voxelized - t_start,
-        "edt_s": t_done - t_voxelized,
+        "grid_s": t_grid - t_start,
+        "edt_s": t_done - t_grid,
         "tracemalloc_peak_bytes": int(traced_peak),
-        "baseline_rss_bytes": baseline_rss,
-        "max_rss_bytes": _max_rss_bytes(),
+        "baseline_native_peak_bytes": baseline_peak,
+        "native_peak_bytes": native_peak,
+        "native_memory_source": memory_source,
+        **generation,
     }
 
 
@@ -243,26 +388,46 @@ def _run_isolated(spec: CaseSpec) -> dict[str, Any]:
             return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+VERDICT_PASS = "PASS"
+VERDICT_FAIL = "FAIL"
+VERDICT_NOT_MEASURED = "NOT MEASURED"
+
+
 def evaluate(result: dict[str, Any], max_seconds: float, max_memory_gb: float) -> dict[str, Any]:
-    """Add the total time, the memory used for the check and the pass/fail verdict."""
+    """Add the total time, the memory used for the check and the verdict.
+
+    The verdict is ``PASS`` only when the time and a native peak memory figure are within
+    the thresholds. Without a native peak it is ``NOT MEASURED`` unless the time or the
+    ``tracemalloc`` peak already exceeds a threshold (``FAIL``); ``passed`` is ``True``
+    only for ``PASS``.
+    """
     if "error" in result:
-        return {**result, "passed": False}
-    total_s = float(result["voxelize_s"]) + float(result["edt_s"])
-    peaks = [result["tracemalloc_peak_bytes"], result["max_rss_bytes"]]
-    memory_bytes = max(int(p) for p in peaks if p is not None)
-    passed = total_s <= max_seconds and memory_bytes <= max_memory_gb * BYTES_PER_GB
-    # Memory attributable to the case: the RSS growth over the baseline, or the traced peak.
-    case_bytes = int(result["tracemalloc_peak_bytes"])
-    if result["max_rss_bytes"] is not None and result["baseline_rss_bytes"] is not None:
-        case_bytes = max(
-            case_bytes, int(result["max_rss_bytes"]) - int(result["baseline_rss_bytes"])
-        )
+        return {**result, "verdict": VERDICT_FAIL, "passed": False}
+    max_memory_bytes = max_memory_gb * BYTES_PER_GB
+    total_s = float(result["grid_s"]) + float(result["edt_s"])
+    traced = int(result["tracemalloc_peak_bytes"])
+    native = result["native_peak_bytes"]
+    memory_bytes = traced if native is None else max(traced, int(native))
+    if total_s > max_seconds or memory_bytes > max_memory_bytes:
+        verdict = VERDICT_FAIL
+    elif native is None:
+        verdict = VERDICT_NOT_MEASURED
+    else:
+        verdict = VERDICT_PASS
+    # Memory attributable to the case: the native peak growth over the baseline, or the
+    # traced peak.
+    case_bytes = traced
+    baseline = result["baseline_native_peak_bytes"]
+    if native is not None and baseline is not None:
+        case_bytes = max(case_bytes, int(native) - int(baseline))
     return {
         **result,
         "total_s": total_s,
         "memory_checked_bytes": memory_bytes,
+        "memory_measured": native is not None,
         "bytes_per_voxel": case_bytes / int(result["voxels"]),
-        "passed": passed,
+        "verdict": verdict,
+        "passed": verdict == VERDICT_PASS,
     }
 
 
@@ -270,24 +435,46 @@ def _gb(value: float | None) -> str:
     return "n/a" if value is None else f"{value / BYTES_PER_GB:.2f}"
 
 
+def _path_text(row: dict[str, Any]) -> str:
+    if row["path"] != "auto":
+        return "fixed"
+    passes = row.get("estimate_passes")
+    return "auto" if passes is None else f"auto ({passes} passes)"
+
+
 def results_table(rows: Sequence[dict[str, Any]]) -> str:
     """Format the evaluated results as a Markdown table."""
     header = (
-        "| case | voxel [mm] | grid | voxels | voxelize [s] | EDT [s] | total [s] "
-        "| tracemalloc peak [GB] | max RSS [GB] | B/voxel | result |"
+        "| case | path | voxel [mm] | grid | voxels | grid [s] | EDT [s] | total [s] "
+        "| tracemalloc peak [GB] | native peak [GB] | B/voxel | result |"
     )
-    lines = [header, "|" + "---|" * 11]
+    lines = [header, "|" + "---|" * 12]
+    sources: list[str] = []
     for row in rows:
-        voxel_mm = f"{m_to_mm(row['voxel_m']):g}"
+        path = _path_text(row)
         if "error" in row:
-            lines.append(f"| {row['label']} | {voxel_mm} | | | | | | | | | FAIL ({row['error']}) |")
+            voxel_mm = "" if row["voxel_m"] is None else f"{m_to_mm(row['voxel_m']):g}"
+            lines.append(
+                f"| {row['label']} | {path} | {voxel_mm} | | | | | | | | "
+                f"| {row['verdict']} ({row['error']}) |"
+            )
             continue
+        if row["native_memory_source"] not in sources:
+            sources.append(row["native_memory_source"])
         shape = "x".join(str(n) for n in row["grid_shape"])
         lines.append(
-            f"| {row['label']} | {voxel_mm} | {shape} | {row['voxels']:.3e} "
-            f"| {row['voxelize_s']:.2f} | {row['edt_s']:.2f} | {row['total_s']:.2f} "
-            f"| {_gb(row['tracemalloc_peak_bytes'])} | {_gb(row['max_rss_bytes'])} "
-            f"| {row['bytes_per_voxel']:.1f} | {'PASS' if row['passed'] else 'FAIL'} |"
+            f"| {row['label']} | {path} | {m_to_mm(row['spacing_m']):.3g} | {shape} "
+            f"| {row['voxels']:.3e} | {row['grid_s']:.2f} | {row['edt_s']:.2f} "
+            f"| {row['total_s']:.2f} | {_gb(row['tracemalloc_peak_bytes'])} "
+            f"| {_gb(row['native_peak_bytes'])} | {row['bytes_per_voxel']:.1f} "
+            f"| {row['verdict']} |"
+        )
+    if sources:
+        lines += ["", f"Native peak memory: {', '.join(sources)}."]
+    if any(row.get("verdict") == VERDICT_NOT_MEASURED for row in rows):
+        lines.append(
+            "NOT MEASURED: the native peak memory could not be read, and the tracemalloc "
+            "peak alone misses native buffers, so the memory threshold is not confirmed."
         )
     return "\n".join(lines)
 
@@ -326,7 +513,7 @@ def _positive(text: str) -> float:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="bench_edt",
-        description="Benchmark voxelization and EDT time and memory (ADR 0001 thresholds).",
+        description="Benchmark grid generation and EDT time and memory (ADR 0001 thresholds).",
     )
     parser.add_argument("meshes", nargs="*", type=Path, help="local model files (STL/STEP)")
     parser.add_argument("--voxel-mm", nargs="+", type=_positive, default=list(DEFAULT_VOXEL_MM))
@@ -338,12 +525,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--mesh-unit", choices=LENGTH_UNITS, default="mm", help="length unit of STL files"
     )
+    parser.add_argument(
+        "--paths",
+        nargs="+",
+        choices=PATHS,
+        default=list(PATHS),
+        help="grid paths to benchmark: fixed spacing per --voxel-mm, and/or the automatic "
+        "generate_voxel_grid once per input",
+    )
     parser.add_argument("--threads", type=int, default=1, help="threads for the edt package")
     parser.add_argument(
         "--max-seconds",
         type=_positive,
         default=DEFAULT_MAX_SECONDS,
-        help="ADR 0001 decision threshold for voxelization + EDT time",
+        help="ADR 0001 decision threshold for grid + EDT time",
     )
     parser.add_argument(
         "--max-memory-gb",
@@ -362,31 +557,36 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
-    specs: list[CaseSpec] = []
-    for v_mm in args.voxel_mm:
-        voxel_m = mm_to_m(v_mm)
-        if args.t0:
-            for name in args.t0_solids:
-                specs.append(
-                    CaseSpec(
-                        label=f"T0 {name} {args.t0_size_mm:g} mm",
-                        voxel_m=voxel_m,
-                        t0_solid=name,
-                        t0_size_m=mm_to_m(args.t0_size_mm),
-                        threads=args.threads,
-                    )
-                )
-        for path in args.meshes:
-            specs.append(
-                CaseSpec(
-                    label=path.name,
-                    voxel_m=voxel_m,
-                    mesh_path=str(path),
-                    mesh_unit=args.mesh_unit,
-                    threads=args.threads,
-                )
+def _inputs(args: argparse.Namespace) -> list[dict[str, Any]]:
+    """The benchmark inputs: the selected T0 solids, then the mesh files."""
+    inputs: list[dict[str, Any]] = []
+    if args.t0:
+        for name in args.t0_solids:
+            inputs.append(
+                {
+                    "label": f"T0 {name} {args.t0_size_mm:g} mm",
+                    "t0_solid": name,
+                    "t0_size_m": mm_to_m(args.t0_size_mm),
+                }
             )
+    for path in args.meshes:
+        inputs.append({"label": path.name, "mesh_path": str(path), "mesh_unit": args.mesh_unit})
+    return inputs
+
+
+def build_specs(args: argparse.Namespace) -> list[CaseSpec]:
+    """Fixed-spacing cases for every voxel size, then one automatic case per input."""
+    specs: list[CaseSpec] = []
+    inputs = _inputs(args)
+    if "fixed" in args.paths:
+        for v_mm in args.voxel_mm:
+            for item in inputs:
+                specs.append(
+                    CaseSpec(voxel_m=mm_to_m(v_mm), path="fixed", threads=args.threads, **item)
+                )
+    if "auto" in args.paths:
+        for item in inputs:
+            specs.append(CaseSpec(voxel_m=None, path="auto", threads=args.threads, **item))
     return specs
 
 
@@ -400,12 +600,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rows: list[dict[str, Any]] = []
     for spec in build_specs(args):
-        print(f"running {spec.label} at {m_to_mm(spec.voxel_m):g} mm ...", file=sys.stderr)
+        where = "auto spacing" if spec.voxel_m is None else f"{m_to_mm(spec.voxel_m):g} mm"
+        print(f"running {spec.label} ({spec.path}, {where}) ...", file=sys.stderr)
         result = evaluate(_run_isolated(spec), args.max_seconds, args.max_memory_gb)
         rows.append({**asdict(spec), **result})
 
     print(
-        f"Thresholds (ADR 0001): voxelization + EDT <= {args.max_seconds:g} s, "
+        f"Thresholds (ADR 0001): grid + EDT <= {args.max_seconds:g} s, "
         f"peak memory <= {args.max_memory_gb:g} GB."
     )
     print()
