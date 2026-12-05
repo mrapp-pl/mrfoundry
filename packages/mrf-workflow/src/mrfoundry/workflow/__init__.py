@@ -24,12 +24,17 @@ from mrfoundry.workflow.model_import import (
     import_casting_model,
     import_casting_model_from_project,
 )
-from mrfoundry.workflow.project_merge import ProjectMismatchError, merge_stored_analyses
+from mrfoundry.workflow.project_merge import (
+    MODEL_IDENTITY_FIELDS,
+    ProjectMismatchError,
+    merge_stored_analyses,
+)
 
 __all__ = [
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
     "IMPORT_STEP_NAME",
+    "MODEL_IDENTITY_FIELDS",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
     "STAGE_MODEL_IMPORT",
