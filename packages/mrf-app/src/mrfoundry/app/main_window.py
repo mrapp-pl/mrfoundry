@@ -14,6 +14,7 @@ persistence. The project panel lists the stored analyses; selecting one shows it
 distance field without recomputing it.
 """
 
+from collections.abc import Callable
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -35,12 +36,11 @@ from PySide6.QtWidgets import (
 from pyvistaqt import QtInteractor
 
 from mrfoundry.app.analysis_worker import (
-    AnalysisJob,
-    AnalysisWorker,
     ProjectAnalysis,
     analyze_model,
     analyze_project,
 )
+from mrfoundry.app.background_jobs import Job, JobWorker
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     ShownAnalysis,
@@ -91,8 +91,12 @@ STL files carry no unit, so the user states it when opening one; the first, mill
 is preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
-REPORT_SUFFIX: Final = ".html"
 """File name suffix of a project."""
+REPORT_SUFFIX: Final = ".html"
+"""File name suffix of a report."""
+
+JOB_ANALYSIS: Final = "analysis"
+"""Kind of the background job that runs the distance-field analysis (Analyze)."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -152,6 +156,10 @@ class MainWindow(QMainWindow):
 
     analysis_finished = Signal(bool)
     """A distance-field analysis ended; the argument tells whether it succeeded."""
+    job_finished = Signal(str, bool)
+    """A background job ended: its kind (a ``JOB_*`` constant) and whether it succeeded.
+
+    Emitted after the window has shown the result or the error and enabled its actions."""
 
     def __init__(
         self,
@@ -171,10 +179,16 @@ class MainWindow(QMainWindow):
         self._slice_actor: pv.Actor | None = None
         self._shown: ShownAnalysis | None = None
         self._shown_is_stored = False
-        self._worker: AnalysisWorker | None = None
-        self._analysis_succeeded = False
+        # The one background job (see _start_job): its worker and kind until the thread
+        # ends; the status bar shows the job's own message until its result arrives.
+        self._worker: JobWorker | None = None
+        self._worker_kind: str | None = None
+        self._job_status_kind: str | None = None
+        self._job_stage: str | None = None
+        self._job_succeeded = False
+        self._job_success_handler: Callable[[object], None] | None = None
+        self._job_failure_handler: Callable[[str], None] | None = None
         self._analysis_failed = False
-        self._analysis_stage: str | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
 
@@ -355,8 +369,8 @@ class MainWindow(QMainWindow):
 
     def status_text(self) -> str:
         """Return the status bar message for the current state."""
-        if self._analysis_stage is not None:
-            return self.stage_text(self._analysis_stage)
+        if self._job_status_kind == JOB_ANALYSIS:
+            return self.stage_text(self._job_stage or "")
         parts: list[str] = []
         shown = self._shown
         result = self._import_result
@@ -566,7 +580,7 @@ class MainWindow(QMainWindow):
         its current content and ``False`` is returned. Nothing is loaded while an analysis
         is running.
         """
-        if self.is_analysis_running:
+        if self.is_busy:
             return False
         try:
             result = import_casting_model(path, source_unit, registry=self.reader_registry)
@@ -588,7 +602,7 @@ class MainWindow(QMainWindow):
         Returns ``False`` (after a warning dialog) when the model cannot be imported or the
         project cannot be written, and while an analysis is running.
         """
-        if self.is_analysis_running:
+        if self.is_busy:
             return False
         if project.suffix.lower() != PROJECT_SUFFIX:
             project = project.with_name(project.name + PROJECT_SUFFIX)
@@ -615,7 +629,7 @@ class MainWindow(QMainWindow):
         Returns ``False`` (after a warning dialog) when the project cannot be opened, and
         while an analysis is running.
         """
-        if self.is_analysis_running:
+        if self.is_busy:
             return False
         try:
             loaded = load_project(path)
@@ -641,7 +655,7 @@ class MainWindow(QMainWindow):
         a project or while an analysis runs.
         """
         loaded, path = self._loaded_project, self._project_path
-        if loaded is None or path is None or self.is_analysis_running:
+        if loaded is None or path is None or self.is_busy:
             return False
         try:
             if path.exists():
@@ -674,7 +688,7 @@ class MainWindow(QMainWindow):
         finish, so the file matches the window). Returns whether the report was written.
         """
         path = self._project_path
-        if path is None or self._loaded_project is None or self.is_analysis_running:
+        if path is None or self._loaded_project is None or self.is_busy:
             return False
         target, _selected_filter = QFileDialog.getSaveFileName(
             self,
@@ -693,7 +707,7 @@ class MainWindow(QMainWindow):
         in a message box.
         """
         path = self._project_path
-        if path is None or self._loaded_project is None or self.is_analysis_running:
+        if path is None or self._loaded_project is None or self.is_busy:
             return False
         try:
             write_project_report(path, output, overwrite=True)
@@ -769,9 +783,14 @@ class MainWindow(QMainWindow):
     # -- distance-field analysis -------------------------------------------------------
 
     @property
+    def is_busy(self) -> bool:
+        """Whether a background job (analysis, import, open, save or export) is running."""
+        return self._worker is not None
+
+    @property
     def is_analysis_running(self) -> bool:
         """Whether a background analysis is in progress."""
-        return self._worker is not None
+        return self._worker is not None and self._worker_kind == JOB_ANALYSIS
 
     @property
     def shown_analysis(self) -> ShownAnalysis | None:
@@ -791,41 +810,107 @@ class MainWindow(QMainWindow):
         distance field in the project. Without a project,
         ``mrfoundry.workflow.analyze_casting_model`` analyzes the shown surface mesh and
         nothing is stored. Both use automatic spacing; :attr:`analysis_finished` is
-        emitted at the end. Returns ``False`` when an analysis is already running.
+        emitted at the end. Returns ``False`` when a background job is already running.
         """
-        if self.is_analysis_running or self._surface_mesh is None:
+        if self.is_busy or self._surface_mesh is None:
             return False
-        job: AnalysisJob
+        job: Job
         if self._project_path is not None:
             job = partial(analyze_project, self._project_path, self.reader_registry)
             first_stage = STAGE_MODEL_IMPORT
         else:
             job = partial(analyze_model, self._surface_mesh)
             first_stage = STAGE_GRID_GENERATION
-        worker = AnalysisWorker(job)
-        worker.stage_changed.connect(self._on_analysis_stage)
-        worker.succeeded.connect(self._on_analysis_succeeded)
-        worker.failed.connect(self._on_analysis_failed)
+        self._analysis_failed = False
+        return self._start_job(
+            JOB_ANALYSIS,
+            job,
+            on_success=self._on_analysis_succeeded,
+            on_failure=self._on_analysis_failed,
+            first_stage=first_stage,
+        )
+
+    # -- background jobs ---------------------------------------------------------------
+
+    def _start_job(
+        self,
+        kind: str,
+        job: Job,
+        *,
+        on_success: Callable[[object], None],
+        on_failure: Callable[[str], None],
+        first_stage: str | None = None,
+    ) -> bool:
+        """Run ``job`` in the background thread; return ``False`` when a job already runs.
+
+        ``job`` gets everything it needs as arguments, read here on the GUI thread; it must
+        not touch the window. While it runs the conflicting actions are disabled, the
+        progress bar is shown and the status bar tells what is going on. ``on_success`` gets
+        the job's result and ``on_failure`` the reason of its error, both on the GUI thread;
+        then the actions are enabled again and :attr:`job_finished` is emitted.
+        """
+        if self.is_busy:
+            return False
+        worker = JobWorker(job)
+        # Bound methods of the window: the signals come from the worker thread and must be
+        # queued to the GUI thread.
+        worker.stage_changed.connect(self._on_job_stage)
+        worker.succeeded.connect(self._on_job_succeeded)
+        worker.failed.connect(self._on_job_failed)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
-        self._analysis_succeeded = False
-        self._analysis_failed = False
-        self._analysis_stage = first_stage
+        self._worker_kind = kind
+        self._job_status_kind = kind
+        self._job_stage = first_stage
+        self._job_succeeded = False
+        self._job_success_handler = on_success
+        self._job_failure_handler = on_failure
         self._update_actions()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
         return True
 
-    def _on_analysis_stage(self, stage: str) -> None:
-        if self._worker is None:
+    def _on_job_stage(self, stage: str) -> None:
+        if self._worker is None or self._job_status_kind is None:
             return
-        self._analysis_stage = stage
+        self._job_stage = stage
         self.statusBar().showMessage(self.status_text())
 
+    def _on_job_succeeded(self, result: object) -> None:
+        self._job_status_kind = None
+        self._job_succeeded = True
+        handler, self._job_success_handler = self._job_success_handler, None
+        if handler is not None:
+            handler(result)
+
+    def _on_job_failed(self, reason: str) -> None:
+        self._job_status_kind = None
+        handler, self._job_failure_handler = self._job_failure_handler, None
+        if handler is not None:
+            handler(reason)
+
+    def _on_worker_finished(self) -> None:
+        worker, kind = self._worker, self._worker_kind
+        self._worker = None
+        self._worker_kind = None
+        self._job_status_kind = None
+        self._job_stage = None
+        self._job_success_handler = None
+        self._job_failure_handler = None
+        self._update_actions()
+        self.progress_bar.hide()
+        self.statusBar().showMessage(self.status_text())
+        if worker is not None:
+            worker.deleteLater()
+        if kind == JOB_ANALYSIS:
+            self.analysis_finished.emit(self._job_succeeded)
+        if kind is not None:
+            self.job_finished.emit(kind, self._job_succeeded)
+
+    # -- analysis results --------------------------------------------------------------
+
     def _on_analysis_succeeded(self, result: object) -> None:
-        self._analysis_stage = None
-        self._analysis_succeeded = True
         if isinstance(result, ProjectAnalysis):
             shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
             self._show_analysis(shown, stored=False)
@@ -841,7 +926,7 @@ class MainWindow(QMainWindow):
         the entry has no readable distance field, and while an analysis is running.
         """
         loaded = self._loaded_project
-        if loaded is None or self.is_analysis_running:
+        if loaded is None or self.is_busy:
             return False
         if not 0 <= index < len(loaded.project.analyses):
             return False
@@ -900,7 +985,6 @@ class MainWindow(QMainWindow):
         )
 
     def _on_analysis_failed(self, reason: str) -> None:
-        self._analysis_stage = None
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
         QMessageBox.warning(
@@ -909,22 +993,16 @@ class MainWindow(QMainWindow):
             self.tr("The distance field could not be computed:\n{reason}").format(reason=reason),
         )
 
-    def _on_worker_finished(self) -> None:
-        worker = self._worker
-        self._worker = None
-        self._analysis_stage = None
-        self._update_actions()
-        self.progress_bar.hide()
-        self.statusBar().showMessage(self.status_text())
-        if worker is not None:
-            worker.deleteLater()
-        self.analysis_finished.emit(self._analysis_succeeded)
-
     def _update_actions(self) -> None:
-        """Enable the actions that fit the state: nothing that changes it during an analysis."""
-        idle = not self.is_analysis_running
+        """Enable the actions that fit the state: nothing that changes it while a job runs."""
+        idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
-        for action in (self.new_project_action, self.open_project_action, self.open_model_action):
+        for action in (
+            self.new_project_action,
+            self.open_project_action,
+            self.open_model_action,
+            self.quit_action,
+        ):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
@@ -993,13 +1071,15 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         worker = self._worker
         if worker is not None:
-            # The distance transform cannot be interrupted: let it finish first, and drop
-            # its result, which would arrive after the 3D view is closed.
+            # A job cannot be interrupted (the distance transform, a file being written):
+            # let it finish first, and drop its result, which would arrive after the 3D view
+            # is closed.
             for signal in (worker.stage_changed, worker.succeeded, worker.failed):
                 signal.disconnect()
             worker.finished.disconnect()
             worker.wait()
             self._worker = None
+            self._worker_kind = None
         if self.plotter is not None:
             self.plotter.close()
         super().closeEvent(event)
