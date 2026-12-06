@@ -25,19 +25,23 @@ from mrfoundry.cad import (
     NotClosedSolidError,
     StepError,
     StepSchema,
+    StepVerificationError,
     casting_model_to_cad,
     is_valid,
     read_cad_solid,
     volume_m3,
     write_step,
 )
-from mrfoundry.project import CAD_DIR, load_project, save_project
+from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 
 __all__ = [
     "ExportedSolid",
     "InvalidShapeError",
     "NotClosedSolidError",
     "StepError",
+    "StepVerificationError",
+    "check_step_arguments",
+    "export_loaded_solid",
     "export_project_solid",
     "store_casting_solid",
 ]
@@ -92,6 +96,48 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
     return name
 
 
+def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
+    """Check the paths of an export (the first three errors of :func:`export_project_solid`)."""
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    if output.resolve() == project.resolve() or (
+        output.exists() and os.path.samefile(output, project)
+    ):
+        raise ValueError(f"the STEP file must differ from the project file: {output}")
+    if output.exists() and not overwrite:
+        raise FileExistsError(f"STEP file already exists: {output} (use --force)")
+
+
+def export_loaded_solid(
+    loaded: LoadedProject,
+    output: Path,
+    schema: StepSchema = "AP214",
+    solid: str | None = None,
+) -> ExportedSolid:
+    """Write a solid of the already loaded project to the STEP file ``output``.
+
+    What :func:`export_project_solid` does after it read the file, so a caller that loaded
+    the project once (and checked it) exports exactly that object. The paths are not
+    checked here, see :func:`check_step_arguments`.
+    """
+    model = loaded.project.casting_model
+    name = _select_solid(
+        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
+    )
+    try:
+        shape = read_cad_solid(loaded.files, name)
+    except StepError as exc:
+        # The same type with the solid's name in the message: the window picks its text by type.
+        raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
+    if not is_valid(shape):
+        raise InvalidShapeError(
+            f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
+            "nothing was written"
+        )
+    write_step(shape, output, schema, verify=True)
+    return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
+
+
 def export_project_solid(
     project: Path,
     output: Path,
@@ -125,31 +171,8 @@ def export_project_solid(
             moved into place, so ``output`` is then not created and an existing ``output``
             (``overwrite``) is left unchanged.
     """
-    if not project.is_file():
-        raise FileNotFoundError(f"project file not found: {project}")
-    if output.resolve() == project.resolve() or (
-        output.exists() and os.path.samefile(output, project)
-    ):
-        raise ValueError(f"the STEP file must differ from the project file: {output}")
-    if output.exists() and not overwrite:
-        raise FileExistsError(f"STEP file already exists: {output} (use --force)")
-    loaded = load_project(project)
-    model = loaded.project.casting_model
-    name = _select_solid(
-        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
-    )
-    try:
-        shape = read_cad_solid(loaded.files, name)
-    except StepError as exc:
-        # The same type with the solid's name in the message: the window picks its text by type.
-        raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
-    if not is_valid(shape):
-        raise InvalidShapeError(
-            f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
-            "nothing was written"
-        )
-    write_step(shape, output, schema, verify=True)
-    return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
+    check_step_arguments(project, output, overwrite=overwrite)
+    return export_loaded_solid(load_project(project), output, schema, solid)
 
 
 def store_casting_solid(project: Path) -> str | None:

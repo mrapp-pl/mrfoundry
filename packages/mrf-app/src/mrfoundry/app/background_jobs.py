@@ -21,17 +21,26 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from PySide6.QtCore import QThread, Signal
 
-from mrfoundry.app.report_export import render_report_html, write_project_report
+from mrfoundry.app.report_export import (
+    ProjectReplacedError,
+    check_report_arguments,
+    read_project_once,
+    render_loaded_report_html,
+    write_report_bytes,
+)
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
 from mrfoundry.project import save_project as write_project
 from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     ImportResult,
+    ProjectMismatchError,
     StageReporter,
+    check_same_model,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
@@ -45,6 +54,7 @@ __all__ = [
     "OpenedProject",
     "RegistrySource",
     "SolidNotStored",
+    "StepSchema",
     "create_project",
     "export_report",
     "export_step",
@@ -64,6 +74,10 @@ RegistrySource = Callable[[], ReaderRegistry]
 
 The window passes its ``mrfoundry.app.model_readers.ReaderRegistryProvider``.
 """
+
+StepSchema = Literal["AP214", "AP242"]
+"""STEP protocol of an export (the same values as ``mrfoundry.cad.StepSchema``, declared here
+so that the window does not import ``mrfoundry.cad``, which loads OCP)."""
 
 STAGE_PROJECT_FILE = "project_file"
 """Stage of :func:`create_project`: the model is imported, the project file is written."""
@@ -177,15 +191,43 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     return loaded
 
 
-def export_report(project: Path, output: Path, report_stage: StageReporter) -> Path:
-    """Write the HTML report of the project file ``project`` to ``output`` (replacing it)."""
+def _render_report_of_open_project(
+    project: Path, held: LoadedProject, output: Path, fmt: str
+) -> str:
+    """Return the report HTML of ``project``, which must hold the model of ``held``.
+
+    The arguments are checked first (as ``write_project_report`` does), then the file is
+    read once: the same loaded project is compared with ``held`` and rendered, so a file
+    replaced meanwhile cannot yield the report of another model. Raises
+    :class:`ProjectReplacedError` when the file holds another model than ``held``; analyses
+    another program added to the same model are not a mismatch, the report shows them, as
+    the project file is the source of the report.
+    """
+    check_report_arguments(project, output, overwrite=True, fmt=fmt)
+    loaded, project_sha256 = read_project_once(project)
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+    return render_loaded_report_html(loaded, project_sha256, fmt)
+
+
+def export_report(
+    project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
+) -> Path:
+    """Write the HTML report of the project file ``project`` to ``output`` (replacing it).
+
+    ``held`` is the project the window shows; the file must hold the same casting model
+    (:class:`ProjectReplacedError` otherwise, nothing is written).
+    """
     report_stage(STAGE_PROJECT_FILE)
-    write_project_report(project, output, overwrite=True)
+    html = _render_report_of_open_project(project, held, output, "html")
+    write_report_bytes(output, html.encode("utf-8"))
     return output
 
 
 def render_report_pdf_source(
-    project: Path, output: Path, report_stage: StageReporter
+    project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
 ) -> tuple[Path, str]:
     """Render the print HTML of the report for a PDF at ``output`` (no Qt, no file written).
 
@@ -194,20 +236,36 @@ def render_report_pdf_source(
     (see ``MainWindow._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
-    return output, render_report_html(project, output, overwrite=True, fmt="pdf")
+    return output, _render_report_of_open_project(project, held, output, "pdf")
 
 
-def export_step(project: Path, output: Path, report_stage: StageReporter) -> Path:
+def export_step(
+    project: Path,
+    held: LoadedProject,
+    output: Path,
+    schema: StepSchema,
+    report_stage: StageReporter,
+) -> Path:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
-    This is ``mrf export-step`` (``mrfoundry.app.step_export.export_project_solid``, schema
-    AP214); an existing ``output`` is replaced.
+    This is ``mrf export-step`` (``mrfoundry.app.step_export.export_loaded_solid``, schema
+    ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced. ``held`` is the
+    project the window shows; the file must hold the same casting model
+    (:class:`ProjectReplacedError` otherwise, nothing is written).
     """
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
-    from mrfoundry.app.step_export import export_project_solid
+    from mrfoundry.app.step_export import check_step_arguments, export_loaded_solid
 
     report_stage(STAGE_PROJECT_FILE)
-    export_project_solid(project, output, overwrite=True)
+    check_step_arguments(project, output, overwrite=True)
+    # The file is read once: the loaded project is compared with ``held`` and exported, so a
+    # file replaced meanwhile cannot yield the solid of another model.
+    loaded, _ = read_project_once(project)
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+    export_loaded_solid(loaded, output, schema)
     return output
 
 

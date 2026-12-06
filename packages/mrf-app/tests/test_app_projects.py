@@ -1427,3 +1427,38 @@ def test_parting_plane_is_refused_while_a_job_runs(window: "MainWindow", tmp_pat
     assert plane is not None
     assert plane.offset_m == pytest.approx(0.0)
     assert not window.is_modified
+
+
+# -- keyboard mnemonics ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
+    window: "MainWindow", language: str
+) -> None:
+    """Docked panels share the Alt+letter scope of the menu bar, so no letter may repeat."""
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QDockWidget, QGroupBox, QLabel
+
+    window.language_actions[language].trigger()
+    owners: dict[str, list[str]] = {}
+
+    def add(text: str) -> None:
+        for match in re.finditer(r"&(?!&)(.)", text):
+            owners.setdefault(match.group(1).casefold(), []).append(text)
+
+    for action in window.menuBar().actions():
+        add(action.text())
+    for dock in window.findChildren(QDockWidget):
+        widget = dock.widget()
+        assert widget is not None
+        for label in widget.findChildren(QLabel):
+            add(label.text())
+        for button in widget.findChildren(QAbstractButton):
+            add(button.text())
+        for group in widget.findChildren(QGroupBox):
+            add(group.title())
+    assert len(owners) >= 9  # menu bar titles plus the panel labels were found
+    duplicates = {letter: texts for letter, texts in owners.items() if len(texts) > 1}
+    assert not duplicates

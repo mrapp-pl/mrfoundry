@@ -29,6 +29,9 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     qapp.processEvents()
     yield created
     created.set_language("en")
+    # A test may end with unsaved changes; closing must never open the real "Unsaved
+    # changes" dialog (it blocks the whole run).
+    created._set_modified(False)
     created.close()
     qapp.processEvents()
 
@@ -355,3 +358,194 @@ def test_pdf_write_failure_reports_a_failed_job(
     assert shown == ["Cannot export report"]
     assert finished == [("export_report", False)]
     assert not (tmp_path / "r.pdf").exists()
+
+
+def test_export_refuses_a_project_file_replaced_after_loading(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    import trimesh
+    from PySide6.QtWidgets import QMessageBox
+
+    project = _project(window, tmp_path)
+    other_model = tmp_path / "other.stl"
+    trimesh.creation.box(extents=[10.0, 20.0, 30.0]).export(other_model, file_type="stl")
+    other = tmp_path / "other.mrcast"
+    assert window.create_project(other_model, "mm", other)
+    _finish_job(window)
+    assert window.open_project(project)  # the window shows the first project again
+    _finish_job(window)
+    shutil.copyfile(other, project)  # another program replaces the file
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
+    for name in ("r.html", "r.pdf"):
+        assert window.export_report(tmp_path / name)
+        _finish_job(window)
+
+    assert [title for title, _text in shown] == ["Cannot export report"] * 2
+    assert all("replaced by another program" in text for _title, text in shown)
+    assert not (tmp_path / "r.html").exists()
+    assert not (tmp_path / "r.pdf").exists()
+
+
+def _answer_unsaved_question(
+    monkeypatch: pytest.MonkeyPatch, button_text: str | None, asked: list[str]
+) -> None:
+    """Make the unsaved-changes question click ``button_text`` (``None``: Cancel)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    def fake_exec(box: QMessageBox) -> int:
+        asked.append(box.text())
+        wanted = button_text if button_text is not None else "Cancel"
+        for button in box.buttons():
+            if button.text().replace("&", "") == wanted:
+                button.click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+
+
+def _stub_file_dialog(monkeypatch: pytest.MonkeyPatch, output: Path) -> list[str]:
+    from PySide6.QtWidgets import QFileDialog
+
+    calls: list[str] = []
+
+    def save_dialog(_parent: object, _title: str, start: str, _filters: str) -> tuple[str, str]:
+        calls.append(start)
+        return str(output), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
+    return calls
+
+
+def test_unsaved_changes_save_and_export(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+    from mrfoundry.report import render_project_file
+
+    output = tmp_path / "out.html"
+    project = _project(window, tmp_path)
+    before = render_project_file(project)
+    assert window.set_mold_top("+x")
+    assert window.is_modified
+    _stub_file_dialog(monkeypatch, output)
+    asked: list[str] = []
+    _answer_unsaved_question(monkeypatch, "Save and export", asked)
+
+    assert window.export_report_dialog()
+    assert not output.exists()  # the save job runs first
+    _finish_job(window)
+
+    assert asked == [
+        "The project block.mrcast has unsaved changes that the report would not show. "
+        "Save them before exporting?"
+    ]
+    assert not window.is_modified
+    casting_model = load_project(project).project.casting_model
+    assert casting_model is not None
+    assert casting_model.mold_orientation is not None
+    after = render_project_file(project)
+    assert after != before
+    assert output.read_text(encoding="utf-8") == after
+
+
+def test_unsaved_changes_export_saved_version(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.report import render_project_file
+
+    output = tmp_path / "out.html"
+    project = _project(window, tmp_path)
+    saved = render_project_file(project)
+    assert window.set_mold_top("+x")
+    _stub_file_dialog(monkeypatch, output)
+    asked: list[str] = []
+    _answer_unsaved_question(monkeypatch, "Export saved version", asked)
+
+    assert window.export_report_dialog()
+    _finish_job(window)
+
+    assert len(asked) == 1
+    assert window.is_modified  # still unsaved
+    assert output.read_text(encoding="utf-8") == saved
+    assert render_project_file(project) == saved
+
+
+def test_unsaved_changes_cancel_does_nothing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.report import render_project_file
+
+    output = tmp_path / "out.html"
+    project = _project(window, tmp_path)
+    saved = render_project_file(project)
+    assert window.set_mold_top("+x")
+    dialog_calls = _stub_file_dialog(monkeypatch, output)
+    asked: list[str] = []
+    _answer_unsaved_question(monkeypatch, None, asked)
+
+    assert not window.export_report_dialog()
+
+    assert len(asked) == 1
+    assert dialog_calls == []  # no file dialog after Cancel
+    assert not output.exists()
+    assert window.is_modified
+    assert render_project_file(project) == saved
+
+
+def test_unsaved_changes_save_failure_exports_nothing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import background_jobs
+
+    output = tmp_path / "out.html"
+    _project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    _stub_file_dialog(monkeypatch, output)
+    _answer_unsaved_question(monkeypatch, "Save and export", [])
+
+    def failing_save(*_args: object) -> object:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(background_jobs, "save_project", failing_save)
+    warned: list[str] = []
+    question_exec = QMessageBox.exec
+
+    def exec_box(box: QMessageBox) -> int:
+        # The error dialog of the failed save is run with exec like the question before it.
+        if box.windowTitle() == "Cannot save project":
+            warned.append(box.windowTitle())
+            return 0
+        return question_exec(box)
+
+    monkeypatch.setattr(QMessageBox, "exec", exec_box)
+
+    assert window.export_report_dialog()
+    _finish_job(window)
+
+    assert warned
+    assert not output.exists()
+    assert window.is_modified
+
+
+def test_no_question_without_unsaved_changes(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "out.html"
+    _project(window, tmp_path)
+    _stub_file_dialog(monkeypatch, output)
+    asked: list[str] = []
+    _answer_unsaved_question(monkeypatch, None, asked)
+
+    assert window.export_report_dialog()
+    _finish_job(window)
+
+    assert asked == []
+    assert output.exists()

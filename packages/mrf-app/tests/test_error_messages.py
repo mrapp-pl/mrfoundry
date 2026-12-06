@@ -80,8 +80,8 @@ def test_invalid_length_is_explained_in_polish(
         (
             None,
             "Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, "
-            "więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. "
-            "Spróbuj podać rozmiar woksela ręcznie.",
+            "więc automatyczny dobór rozmiaru woksela nie znalazł użytecznej rozdzielczości. "
+            "Spróbuj podać jawnie rozmiar woksela.",
         ),
     ],
 )
@@ -134,8 +134,10 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
 def test_describe_error_is_polish_without_the_english_message(window: "MainWindow") -> None:
     import zipfile
 
+    from mrfoundry.app import step_export  # noqa: F401  # describe_error looks it up in sys.modules
     from mrfoundry.app.error_texts import describe_error
-    from mrfoundry.app.report_export import OutputIsProjectFileError
+    from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
+    from mrfoundry.cad import StepVerificationError
     from mrfoundry.geometry.model_readers import ModelImportError
     from mrfoundry.mesh import CellLimitError, OpenSurfaceError
     from mrfoundry.project import (
@@ -166,6 +168,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
             "Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.",
         ),
         (
+            ProjectReplacedError("English detail"),
+            "Plik projektu został podmieniony przez inny program. "
+            "Otwórz go ponownie, a potem wyeksportuj jeszcze raz.",
+        ),
+        (
             OpenSurfaceError("English detail"),
             "Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. "
             "Najpierw napraw go w programie CAD.",
@@ -178,6 +185,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             OutputIsProjectFileError("English detail"),
             "Plik wynikowy musi być inny niż plik projektu.",
+        ),
+        (
+            StepVerificationError("English detail"),
+            "Nie udało się potwierdzić zapisanego pliku STEP przez ponowny odczyt, "
+            "więc plik nie został zapisany, a istniejący plik pozostał bez zmian.",
         ),
         (zipfile.BadZipFile("English detail"), "Plik jest uszkodzony lub niekompletny."),
         (EOFError("English detail"), "Plik jest uszkodzony lub niekompletny."),
@@ -266,6 +278,6 @@ def test_unreadable_project_and_model_show_polish_text(
     assert [text for _title, text in shown] == [
         "Nie udało się otworzyć projektu broken.mrcast:\n"
         "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
-        "Nie można otworzyć pliku corrupt.stl jako modelu odlewu:\n"
+        "Nie udało się otworzyć pliku corrupt.stl jako modelu odlewu:\n"
         "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
     ]

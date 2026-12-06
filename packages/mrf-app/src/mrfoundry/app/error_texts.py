@@ -15,7 +15,7 @@ import zipfile
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QMessageBox, QWidget
 
-from mrfoundry.app.report_export import OutputIsProjectFileError
+from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
 from mrfoundry.mesh import CellLimitError, OpenSurfaceError
 from mrfoundry.project import (
@@ -82,6 +82,11 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
             "ErrorTexts",
             "The file on disk now holds another casting model, so it was not overwritten.",
         )
+    if isinstance(error, ProjectReplacedError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The project file was replaced by another program. Reopen it, then export again.",
+        )
     if isinstance(error, OpenSurfaceError):
         return QCoreApplication.translate(
             "ErrorTexts",
@@ -140,6 +145,12 @@ def _describe_step_error(error: BaseException) -> str | None:
     if isinstance(error, step_export.InvalidShapeError):
         return QCoreApplication.translate(
             "ErrorTexts", "The solid fails the geometry validity check."
+        )
+    if isinstance(error, step_export.StepVerificationError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The STEP file written could not be confirmed by reading it back, so no file "
+            "was written and an existing file was kept.",
         )
     if isinstance(error, step_export.StepError):
         return QCoreApplication.translate(
