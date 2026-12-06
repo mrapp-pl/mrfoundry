@@ -115,11 +115,18 @@ reproducing a result, not for reading line by line.
 
 ### Sources and validity ranges
 
-This section is a statement, not a table. The plan is that every number in a report names its
-source key (from `refs.bib`) and the range where it is valid. No rule produces a number yet, so
-the report says that no source key or validity range applies to it. The values above are
-**measured from the stored geometry and grid**; the only validity ranges stored are those
-attached to the warnings. Source keys per number arrive with the rules (not yet).
+A table with one row for every number that comes from a method: the analysis it belongs to,
+the quantity (largest distance, thinnest wall, solidification modulus), the method and its
+version, the **source key** (an entry of `docs/theory/refs.bib`) and the validity range. A
+thinnest wall given by the user is an input, so it has no row. Source keys are looked up by
+quantity and a stable method identifier (name and version), not by the displayed label.
+
+No source key is recorded yet: `refs.bib` has no entries, so every row shows
+`TODO(source): no source recorded`; a key is never invented. A validity range is shown only
+where one is stored, and the only stored ranges are those attached to the warnings. Volume,
+area, grid size, spacings and hashes are **measured from the stored geometry and grid** and are
+not method results. Not covered yet: the uncertainty of an estimated thinnest wall and the
+required number of voxels across the wall.
 
 ### Software and schema versions
 
@@ -178,6 +185,7 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 - **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
 - **PDF** output: not yet, a later milestone. The report is HTML only.
-- **A source key and validity range for every number**, and a recorded **constants hash**: not
-  yet; they come with the rules and the constants registry.
+- **Real source keys and validity ranges**: the sources table exists but every key is still
+  `TODO(source)`; keys come with the entries of `refs.bib`. A recorded **constants hash**: not
+  yet; it comes with the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.

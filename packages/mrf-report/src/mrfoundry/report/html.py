@@ -33,10 +33,13 @@ from mrfoundry.project import (
 
 __all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
 
-# Source key (an entry of docs/theory/refs.bib) per method-derived quantity, as named in
-# the sources table. Empty: refs.bib has no entry yet, and a key is never invented. A
-# test checks that every key listed here exists in refs.bib.
-SOURCE_KEYS: dict[str, str] = {}
+# Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
+# ``(quantity, method id)``. The method id is the stable identifier of the method and its
+# version (``"<analysis name>@<version>"`` or ``"<modulus method>@<version>"``), never the
+# display label, so a new method or version does not inherit the key of an older one.
+# Empty: refs.bib has no entry yet, and a key is never invented. A test checks that every
+# key listed here exists in refs.bib.
+SOURCE_KEYS: dict[tuple[str, str], str] = {}
 
 _CSS = """
 body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b}
@@ -223,8 +226,8 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     """
     rows: list[str] = []
     for number, record in enumerate(analyses, start=1):
-        for quantity, method in _method_quantities(record):
-            key = SOURCE_KEYS.get(quantity)
+        for quantity, method_id, method in _method_quantities(record):
+            key = SOURCE_KEYS.get((quantity, method_id))
             source = f"<code>{_e(key)}</code>" if key else "TODO(source): no source recorded"
             rows.append(
                 f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{_e(method)}</td>"
@@ -248,14 +251,24 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     return "".join(out)
 
 
-def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str]]:
-    """``(quantity, method)`` of the method-derived numbers stored in ``record``."""
-    found = [("Largest distance", f"{record.name} v{record.version}")]
-    if record.thinnest_wall_m is not None:
-        found.append(("Thinnest wall", record.thinnest_wall_source or "method not recorded"))
+def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str]]:
+    """``(quantity, method id, method label)`` of the method-derived numbers in ``record``.
+
+    A thinnest wall given by the user is an input, not a method result, so it has no row.
+    """
+    analysis_id = f"{record.name}@{record.version}"
+    found = [("Largest distance", analysis_id, f"{record.name} v{record.version}")]
+    if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
+        label = record.thinnest_wall_source or "method not recorded"
+        found.append(("Thinnest wall", f"{analysis_id}:{label}", label))
     if record.modulus is not None:
+        modulus = record.modulus
         found.append(
-            ("Solidification modulus", f"{record.modulus.method} v{record.modulus.version}")
+            (
+                "Solidification modulus",
+                f"{modulus.method}@{modulus.version}",
+                f"{modulus.method} v{modulus.version}",
+            )
         )
     return found
 

@@ -77,3 +77,30 @@ def test_no_modulus_row_without_a_modulus_record(tmp_path: Path) -> None:
     page = render_project_file(_project_file(tmp_path, with_modulus=False))
     assert page.count(TODO) == 2
     assert "<td>Solidification modulus</td>" not in page
+
+
+def test_method_ids_are_stable_identifiers_and_given_wall_has_no_row() -> None:
+    record = AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="2",
+        created_at=NOW,
+        input_model=AnalysisInputRef(
+            path="input/part.stl", sha256="a" * 64, source_unit="mm", scale_to_m=0.001
+        ),
+        grid={"shape": [3, 2, 1]},
+        spacing_m=(0.004, 0.004, 0.004),
+        max_distance_m=0.02,
+        thinnest_wall_m=0.04,
+        thinnest_wall_source="given",
+        voxels_across_thinnest_wall=10.0,
+        min_voxels_across_wall=4.0,
+        warnings=[],
+    )
+    rows = report_html._method_quantities(record)
+    assert rows == [("Largest distance", "mrfoundry.analysis.distance_field@2", rows[0][2])]
+    estimated = record.model_copy(update={"thinnest_wall_source": "estimated"})
+    ids = [method_id for _, method_id, _ in report_html._method_quantities(estimated)]
+    assert ids == [
+        "mrfoundry.analysis.distance_field@2",
+        "mrfoundry.analysis.distance_field@2:estimated",
+    ]
