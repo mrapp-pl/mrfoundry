@@ -15,8 +15,7 @@ project's own code and are not covered here.
 
 The PyInstaller bundle also contains runtime components that are not Python distributions:
 the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visual C++ runtime
-DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), the Microsoft Universal C Runtime
-(``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3.dll``, ``libssl-3.dll``),
+DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), OpenSSL (``libcrypto-3.dll``, ``libssl-3.dll``),
 libffi (``libffi-8.dll``) and the libraries linked statically into CPython's binaries that its
 LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma), bzip2 (whose text LICENSE.txt
 does quote; its entry names the file it covers), plus the third-party
@@ -1045,26 +1044,6 @@ MSVC_NOTE = (
 )
 
 
-# The Universal C Runtime: ucrtbase.dll and the api-ms-win-crt-*.dll / api-ms-win-core-*.dll
-# forwarders that PyInstaller copies from the build machine's Windows into the bundle (the
-# files carry the company Microsoft Corporation and the product "Microsoft Windows Operating
-# System", file version 10.0.26100.1742 in the checked CI bundle). Microsoft's page "Universal
-# CRT deployment" says the UCRT is a Windows operating system component and that local
-# deployment of the files from the Windows SDK is supported but not recommended:
-# https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment
-# That page states no license terms, so none are described here.
-# TODO(source): the license text that applies to these files must come from Microsoft; a
-# human decides what to ship.
-UCRT_DEPLOYMENT_DOC = "https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment"
-UCRT_NOTE = (
-    "The bundle contains the Microsoft Universal C Runtime (ucrtbase.dll and the "
-    "api-ms-win-crt-*.dll and api-ms-win-core-*.dll files in the application folder), "
-    "copied from the Windows of the build machine. Microsoft describes the Universal CRT as a "
-    f"Windows operating system component ({UCRT_DEPLOYMENT_DOC}). The license terms that "
-    "apply to these files are Microsoft's; their text is not included in this file."
-)
-
-
 # --- Native libraries that ship with the CPython Windows runtime --------------------------
 #
 # The CPython LICENSE.txt does not contain the OpenSSL or libffi license texts (checked on
@@ -2042,20 +2021,6 @@ def msvc_notice() -> PackageNotice:
     )
 
 
-def ucrt_notice() -> PackageNotice:
-    """The notice for the Microsoft Universal CRT DLLs (no license text, see ``UCRT_NOTE``)."""
-    return PackageNotice(
-        name="Microsoft Universal C Runtime",
-        version="10.x (ucrtbase, api-ms-win DLLs)",
-        license_expression=None,
-        license_field=None,
-        classifiers=[],
-        home_page=UCRT_DEPLOYMENT_DOC,
-        note=UCRT_NOTE,
-        declared_text="Microsoft Windows component; terms not included, see the note below",
-    )
-
-
 def openssl_version(version_string: str | None = None) -> str:
     """The OpenSSL version of the build interpreter, e.g. ``3.5.9``, from ``ssl.OPENSSL_VERSION``.
 
@@ -2287,7 +2252,7 @@ def runtime_notices(
     if notice is not None:
         found.append(notice)
     if on_windows:
-        found += [msvc_notice(), ucrt_notice(), openssl_notice(), libffi_notice()]
+        found += [msvc_notice(), openssl_notice(), libffi_notice()]
         found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
         found.append(bzip2_notice())
         found += cpython_internal_notices()
@@ -2325,7 +2290,7 @@ def render_notices(notices: list[PackageNotice]) -> str:
         f"{NO_LICENSE_FILE_NOTE}. It also lists the runtime components bundled with the",
         "application that are not Python packages: CPython (license text from the",
         "interpreter's own LICENSE file) and, on Windows, the Microsoft Visual C++ runtime,",
-        "the Microsoft Universal C Runtime, OpenSSL, libffi and the libraries linked into",
+        "OpenSSL, libffi and the libraries linked into",
         "CPython (expat, mpdecimal, zlib, xz, bzip2) and the third-party components inside CPython",
         "(mimalloc, SipHash24, dtoa, Unicode database and others, texts from CPython's",
         "Doc/license.rst).",

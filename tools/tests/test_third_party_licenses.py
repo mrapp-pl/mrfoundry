@@ -237,7 +237,6 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
     assert [n.name for n in on_windows] == [
         "CPython",
         "Microsoft Visual C++ Runtime",
-        "Microsoft Universal C Runtime",
         "OpenSSL",
         "libffi",
         "expat",
@@ -307,34 +306,23 @@ def test_real_collect_includes_the_bundled_runtime(tool: ModuleType, tmp_path: P
     )
 
 
-def test_runtime_notices_list_ucrt_and_cpython_static_libraries_on_windows(
+def test_runtime_notices_list_cpython_static_libraries_on_windows(
     tool: ModuleType, tmp_path: Path
 ) -> None:
     (tmp_path / "LICENSE.txt").write_text("psf text\n")
     on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
     names = [n.name for n in on_windows]
-    for expected in ("Microsoft Universal C Runtime", "expat", "mpdecimal", "zlib", "xz (liblzma)"):
+    for expected in ("expat", "mpdecimal", "zlib", "xz (liblzma)"):
         assert expected in names
     assert "bzip2 (libbzip2)" in names
+    assert "Microsoft Universal C Runtime" not in names
     elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
     assert [n.name for n in elsewhere] == ["CPython"]
 
 
-def test_ucrt_notice_is_a_note_without_license_text(tool: ModuleType) -> None:
-    ucrt = tool.ucrt_notice()
-    assert ucrt.license_files == []
-    assert ucrt.license_note is not None
-    assert "ucrtbase.dll" in ucrt.license_note
-    assert "universal-crt-deployment" in ucrt.license_note
-    assert "Visual Studio" not in ucrt.license_note  # no claim about which terms apply
-    assert "Microsoft Software License Terms" not in ucrt.declared
-    assert "Microsoft Windows component" in ucrt.declared
-    assert not any(c in ucrt.directory for c in r"*/\:")
-    rendered = tool.render_notices([ucrt])
-    assert "NOTE: " + ucrt.license_note in rendered
-    assert "License files: none included" in rendered
-    # The MSVC entry keeps its own declared line.
+def test_msvc_notice_keeps_its_declared_line(tool: ModuleType) -> None:
     assert "Software License Terms" in tool.msvc_notice().declared
+    assert not hasattr(tool, "ucrt_notice")  # the UCRT is not bundled (Windows 10+ system copy)
 
 
 @pytest.mark.parametrize(
