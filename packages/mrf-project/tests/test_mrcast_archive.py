@@ -17,6 +17,7 @@ from mrfoundry.project import (
     ArchiveTooLargeError,
     CastingModelRef,
     CorruptedProjectError,
+    NewerSchemaVersionError,
     Project,
     ProjectFileError,
     Provenance,
@@ -409,9 +410,10 @@ def test_load_reports_a_newer_schema_even_with_unknown_entries(tmp_path: Path) -
     path = _write_zip(tmp_path / "p.mrcast", entries)
 
     with pytest.raises(
-        UnsupportedSchemaVersionError, match=f"supports up to version {CURRENT_SCHEMA_VERSION}"
+        NewerSchemaVersionError, match=f"supports up to version {CURRENT_SCHEMA_VERSION}"
     ):
         load_project(path)
+    assert issubclass(NewerSchemaVersionError, UnsupportedSchemaVersionError)
 
 
 def test_load_still_rejects_unknown_entries_for_the_current_schema(tmp_path: Path) -> None:

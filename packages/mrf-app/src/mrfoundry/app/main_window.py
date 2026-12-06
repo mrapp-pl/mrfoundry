@@ -27,6 +27,7 @@ export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a t
 the window stays responsive; the actions that would conflict are disabled meanwhile.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -34,6 +35,7 @@ from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
+from zipfile import BadZipFile
 
 import numpy as np
 import pyvista as pv
@@ -66,6 +68,7 @@ from mrfoundry.app.analysis_worker import (
     analyze_project,
 )
 from mrfoundry.app.background_jobs import Job, JobWorker
+from mrfoundry.app.error_texts import describe_error, log_error
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     ShownAnalysis,
@@ -116,6 +119,8 @@ from mrfoundry.workflow import (
     load_distance_field,
 )
 
+_log = logging.getLogger(__name__)
+
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
@@ -155,6 +160,7 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
+
 _FIELD_COLORMAP: Final = "viridis"
 _PROGRESS_BAR_WIDTH_PX = 160
 
@@ -251,7 +257,7 @@ class MainWindow(QMainWindow):
         self._job_stage: str | None = None
         self._job_succeeded = False
         self._job_success_handler: Callable[[object], None] | None = None
-        self._job_failure_handler: Callable[[str], None] | None = None
+        self._job_failure_handler: Callable[[BaseException], None] | None = None
         # A success message the status bar shows when the job has ended (Save, Export).
         self._job_done_message: str | None = None
         # A result or error handler of the job is running (it may hold a modal dialog); the
@@ -390,7 +396,13 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
-        self._switcher.set_language(language)
+        try:
+            self._switcher.set_language(language)
+        except FileNotFoundError as error:
+            # A missing compiled translation: keep the current language and its menu mark.
+            _log.warning("cannot switch to the language %r: %s", language, error)
+            self.language_actions[self._switcher.language].setChecked(True)
+            return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
         # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
@@ -756,12 +768,12 @@ class MainWindow(QMainWindow):
             on_failure=partial(self._on_create_project_failed, model, project),
         )
 
-    def _on_create_project_failed(self, model: Path, project: Path, reason: str) -> None:
+    def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
         # The last stage the job reported tells which step failed.
         if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
-            self._show_project_error(project, reason)
+            self._show_project_error(project, error)
         else:
-            self._show_import_error(model, reason)
+            self._show_import_error(model, error)
 
     def open_project(self, path: Path) -> bool:
         """Open the project ``path``: show its casting model and list its analyses.
@@ -1066,12 +1078,13 @@ class MainWindow(QMainWindow):
         assert isinstance(output, Path)
         self._job_done_message = self.tr("Report written: {file}").format(file=output.name)
 
-    def _show_export_error(self, output: Path, reason: str) -> None:
+    def _show_export_error(self, output: Path, error: BaseException) -> None:
+        log_error(_log, f"report {output.name}", error)
         QMessageBox.warning(
             self,
             self.tr("Cannot export report"),
             self.tr("The report {name} could not be written:\n{reason}").format(
-                name=output.name, reason=reason
+                name=output.name, reason=describe_error(error)
             ),
         )
 
@@ -1096,7 +1109,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(self.status_text())
 
     def _show_project_error(
-        self, path: Path, error: Exception | str, *, saving: bool = False
+        self, path: Path, error: BaseException, *, saving: bool = False
     ) -> None:
         if saving:
             title = self.tr("Cannot save project")
@@ -1104,14 +1117,16 @@ class MainWindow(QMainWindow):
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
-        QMessageBox.warning(self, title, text.format(name=path.name, reason=error))
+        log_error(_log, f"project {path.name}", error)
+        QMessageBox.warning(self, title, text.format(name=path.name, reason=describe_error(error)))
 
-    def _show_import_error(self, path: Path, error: Exception | str) -> None:
+    def _show_import_error(self, path: Path, error: BaseException) -> None:
+        log_error(_log, f"opening model {path.name}", error)
         QMessageBox.warning(
             self,
             self.tr("Cannot open model"),
             self.tr("The file {name} could not be opened as a casting model:\n{reason}").format(
-                name=path.name, reason=error
+                name=path.name, reason=describe_error(error)
             ),
         )
 
@@ -1220,7 +1235,9 @@ class MainWindow(QMainWindow):
             JOB_ANALYSIS,
             job,
             on_success=self._on_analysis_succeeded,
-            on_failure=self._on_analysis_failed,
+            on_failure=partial(
+                self._on_analysis_failed, automatic_spacing=resolution.spacing_mm is None
+            ),
             first_stage=first_stage,
         )
 
@@ -1232,7 +1249,7 @@ class MainWindow(QMainWindow):
         job: Job,
         *,
         on_success: Callable[[object], None],
-        on_failure: Callable[[str], None],
+        on_failure: Callable[[BaseException], None],
         first_stage: str | None = None,
     ) -> bool:
         """Run ``job`` in the background thread; return ``False`` when a job already runs.
@@ -1240,7 +1257,7 @@ class MainWindow(QMainWindow):
         ``job`` gets everything it needs as arguments, read here on the GUI thread; it must
         not touch the window. While it runs the conflicting actions are disabled, the
         progress bar is shown and the status bar tells what is going on. ``on_success`` gets
-        the job's result and ``on_failure`` the reason of its error, both on the GUI thread;
+        the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
         then the actions are enabled again and :attr:`job_finished` is emitted.
         """
         if self.is_busy:
@@ -1294,7 +1311,7 @@ class MainWindow(QMainWindow):
         finally:
             self._after_job_handler()
 
-    def _on_job_failed(self, reason: str) -> None:
+    def _on_job_failed(self, error: BaseException) -> None:
         if not self._job_is_current():
             return
         self._job_status_kind = None
@@ -1302,7 +1319,7 @@ class MainWindow(QMainWindow):
         self._in_job_handler = True
         try:
             if handler is not None:
-                handler(reason)  # may show a modal dialog with its own event loop
+                handler(error)  # may show a modal dialog with its own event loop
         finally:
             self._after_job_handler()
 
@@ -1377,12 +1394,13 @@ class MainWindow(QMainWindow):
             return False
         try:
             field = load_distance_field(loaded, record)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
+            log_error(_log, "reading the stored distance field", error)
             QMessageBox.warning(
                 self,
                 self.tr("Cannot show analysis"),
                 self.tr("The stored distance field could not be read:\n{reason}").format(
-                    reason=error
+                    reason=describe_error(error)
                 ),
             )
             return False
@@ -1421,13 +1439,16 @@ class MainWindow(QMainWindow):
             Qt.Orientation.Vertical,
         )
 
-    def _on_analysis_failed(self, reason: str) -> None:
+    def _on_analysis_failed(self, error: BaseException, *, automatic_spacing: bool) -> None:
+        log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
         QMessageBox.warning(
             self,
             self.tr("Analysis failed"),
-            self.tr("The distance field could not be computed:\n{reason}").format(reason=reason),
+            self.tr("The distance field could not be computed:\n{reason}").format(
+                reason=describe_error(error, automatic_spacing=automatic_spacing)
+            ),
         )
 
     def _update_actions(self) -> None:
