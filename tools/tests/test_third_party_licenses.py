@@ -213,3 +213,182 @@ def test_check_compares_with_the_files_on_disk(
     # The package's file changes after it was read: the written copy no longer matches it.
     (site / "disk_pkg-1.0.dist-info" / "licenses" / "LICENSE").write_bytes(b"changed")
     assert any("differs" in p for p in tool.check_output(found, out))
+
+
+def test_cpython_notice_uses_the_license_file_of_the_interpreter(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "LICENSE.txt").write_text("PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2\n")
+    notice, problems = tool.cpython_notice(str(tmp_path))
+    assert problems == []
+    assert notice is not None
+    assert notice.name == "CPython"
+    assert notice.license_expression == "PSF-2.0"
+    assert notice.license_files[0].text.startswith("PYTHON SOFTWARE FOUNDATION LICENSE")
+    missing, problems = tool.cpython_notice(str(tmp_path / "nowhere"))
+    assert missing is None
+    assert problems
+
+
+def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Path) -> None:
+    (tmp_path / "LICENSE.txt").write_text("psf text\n")
+    on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
+    elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
+    assert [n.name for n in on_windows] == [
+        "CPython",
+        "Microsoft Visual C++ Runtime",
+        "Microsoft Universal C Runtime",
+        "OpenSSL",
+        "libffi",
+        "expat",
+        "mpdecimal",
+        "zlib",
+        "xz (liblzma)",
+    ]
+    assert [n.name for n in elsewhere] == ["CPython"]
+    msvc = on_windows[1]
+    assert msvc.license_files == []
+    assert msvc.license_note is not None
+    assert "Software License Terms" in msvc.license_note
+    text = tool.render_notices(on_windows)
+    assert "NOTE: " + msvc.license_note in text
+    assert "psf text" in text
+    assert tool.NO_LICENSE_FILE_NOTE not in text.split("Microsoft Visual C++ Runtime 14")[-1]
+
+
+def test_openssl_version_comes_from_the_interpreter_string(tool: ModuleType) -> None:
+    assert tool.openssl_version("OpenSSL 3.5.9 29 Sep 2026") == "3.5.9"
+    assert tool.openssl_version("OpenSSL 3.0.13 30 Jan 2024") == "3.0.13"
+    assert tool.openssl_version("LibreSSL 3.8.2") == "3.x"  # not the Apache-2.0 OpenSSL text
+    assert tool.openssl_version() != ""
+
+
+def test_openssl_and_libffi_notices_carry_the_upstream_license_texts(tool: ModuleType) -> None:
+    openssl = tool.openssl_notice("OpenSSL 3.5.9 29 Sep 2026")
+    assert (openssl.name, openssl.version) == ("OpenSSL", "3.5.9")
+    assert openssl.license_expression == "Apache-2.0"
+    (text,) = [lf.text for lf in openssl.license_files]
+    assert text.lstrip().startswith("Apache License")
+    assert "Version 2.0, January 2004" in text
+    assert "END OF TERMS AND CONDITIONS" in text
+    libffi = tool.libffi_notice()
+    assert libffi.name == "libffi"
+    assert libffi.license_expression == "MIT"
+    (ffi_text,) = [lf.text for lf in libffi.license_files]
+    assert "Permission is hereby granted, free of charge" in ffi_text
+    assert "Anthony Green" in ffi_text
+    assert libffi.version == "3.4.4"
+    rendered = tool.render_notices([openssl, libffi])
+    assert "Declared license: Apache-2.0" in rendered
+    assert "Declared license: MIT" in rendered
+    assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in rendered
+    assert rendered.count("License files: 1") == 2
+
+
+@pytest.mark.skipif(
+    not any((Path(sys.base_prefix) / n).is_file() for n in ("LICENSE.txt", "LICENSE")),
+    reason="this interpreter does not ship its license file in sys.base_prefix",
+)
+def test_real_collect_includes_the_bundled_runtime(tool: ModuleType, tmp_path: Path) -> None:
+    found, problems = tool.collect_notices()
+    assert problems == []
+    names = {n.name for n in found}
+    assert "CPython" in names
+    assert ("Microsoft Visual C++ Runtime" in names) == (sys.platform == "win32")
+    assert {"OpenSSL", "libffi"} <= names or sys.platform != "win32"
+    out = tmp_path / "licenses"
+    tool.write_output(found, out)
+    assert tool.check_output(found, out) == []
+    assert "PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2" in (out / tool.NOTICES_NAME).read_text(
+        encoding="utf-8"
+    )
+
+
+def test_runtime_notices_list_ucrt_and_cpython_static_libraries_on_windows(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "LICENSE.txt").write_text("psf text\n")
+    on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
+    names = [n.name for n in on_windows]
+    for expected in ("Microsoft Universal C Runtime", "expat", "mpdecimal", "zlib", "xz (liblzma)"):
+        assert expected in names
+    elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
+    assert [n.name for n in elsewhere] == ["CPython"]
+
+
+def test_ucrt_notice_is_a_note_without_license_text(tool: ModuleType) -> None:
+    ucrt = tool.ucrt_notice()
+    assert ucrt.license_files == []
+    assert ucrt.license_note is not None
+    assert "ucrtbase.dll" in ucrt.license_note
+    assert "universal-crt-deployment" in ucrt.license_note
+    assert "Visual Studio" not in ucrt.license_note  # no claim about which terms apply
+    assert "Microsoft Software License Terms" not in ucrt.declared
+    assert "Microsoft Windows component" in ucrt.declared
+    assert not any(c in ucrt.directory for c in r"*/\:")
+    rendered = tool.render_notices([ucrt])
+    assert "NOTE: " + ucrt.license_note in rendered
+    assert "License files: none included" in rendered
+    # The MSVC entry keeps its own declared line.
+    assert "Software License Terms" in tool.msvc_notice().declared
+
+
+@pytest.mark.parametrize(
+    ("function", "text", "expected"),
+    [
+        ("expat_version", "expat_2.8.5", "2.8.5"),
+        ("mpdecimal_version", "4.0.0", "4.0.0"),
+        ("zlib_version", "1.3.1", "1.3.1"),
+    ],
+)
+def test_library_versions_come_from_the_interpreter_strings(
+    tool: ModuleType, function: str, text: str, expected: str
+) -> None:
+    read = getattr(tool, function)
+    assert read(text) == expected
+    assert "TODO(source)" in read("garbage")
+    assert read() != ""  # the running interpreter either reports a version or gets a TODO
+
+
+def test_xz_version_is_the_cpython_pin_and_flags_other_interpreters(tool: ModuleType) -> None:
+    assert tool.xz_version("3.13.17") == "5.2.5 (as pinned by CPython 3.13.17)"
+    other = tool.xz_version("3.13.99")
+    assert other.startswith("5.2.5")
+    assert "TODO(source)" in other
+    assert "3.13.99" in other
+
+
+def test_static_library_notices_carry_the_upstream_texts(tool: ModuleType) -> None:
+    expat = tool.expat_notice("expat_2.8.5")
+    mpdecimal = tool.mpdecimal_notice("4.0.0")
+    zlib = tool.zlib_notice("1.3.1")
+    xz = tool.xz_notice("3.13.17")
+    assert [n.license_expression for n in (expat, mpdecimal, zlib)] == [
+        "MIT",
+        "BSD-2-Clause",
+        "Zlib",
+    ]
+    assert (expat.name, expat.version) == ("expat", "2.8.5")
+    (expat_text,) = [lf.text for lf in expat.license_files]
+    assert "Thai Open Source Software Center" in expat_text
+    assert "Permission is hereby granted, free of charge" in expat_text
+    (mpd_text,) = [lf.text for lf in mpdecimal.license_files]
+    assert "Stefan Krah" in mpd_text
+    assert "Redistributions of source code must retain" in mpd_text
+    (zlib_text,) = [lf.text for lf in zlib.license_files]
+    assert "Jean-loup Gailly" in zlib_text
+    assert "must not be misrepresented" in zlib_text
+    (xz_text,) = [lf.text for lf in xz.license_files]
+    assert "liblzma is in the public domain" in xz_text
+    for notice in (expat, mpdecimal, zlib, xz):
+        assert not any(c in notice.directory for c in r"*/\:")
+    rendered = tool.render_notices([expat, mpdecimal, zlib, xz])
+    assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in rendered
+    assert rendered.count("License files: 1") == 4
+
+
+def test_libffi_notice_is_pinned_to_the_cpython_externals_version(tool: ModuleType) -> None:
+    libffi = tool.libffi_notice()
+    assert libffi.version == "3.4.4"
+    (text,) = [lf.text for lf in libffi.license_files]
+    assert text.startswith("libffi - Copyright (c) 1996-2022")
