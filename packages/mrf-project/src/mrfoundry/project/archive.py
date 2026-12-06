@@ -15,7 +15,6 @@ the files out later cannot be tricked into writing outside its directory.
 
 import json
 import os
-import tempfile
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -25,6 +24,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
@@ -68,13 +68,6 @@ class LoadedProject:
     provenance: Provenance
     files: Mapping[str, bytes] = field(default_factory=dict)
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
-
-
-def _default_file_mode() -> int:
-    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
-    mask = os.umask(0)
-    os.umask(mask)
-    return 0o666 & ~mask
 
 
 def save_project(
@@ -131,7 +124,7 @@ def save_project(
         raise ArchiveTooLargeError(msg)
 
     target = Path(path)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
             for name, content in entries.items():
@@ -140,8 +133,6 @@ def save_project(
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 archive.writestr(info, content)
-        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
-            os.chmod(tmp_name, _default_file_mode())
         os.replace(tmp_name, target)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)

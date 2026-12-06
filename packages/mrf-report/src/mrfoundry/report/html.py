@@ -22,11 +22,12 @@ from collections.abc import Iterable
 from importlib import metadata
 from pathlib import Path
 
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import m2_to_cm2, m3_to_cm3, m_to_mm
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     LoadedProject,
+    ModulusRecord,
     load_project,
 )
 
@@ -157,6 +158,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
+        *_modulus_rows(record.modulus),
         ("Voxels required across the wall", _e(f"{record.min_voxels_across_wall:g}")),
         ("Timings", _e(_timings(record))),
         ("Results file", _results_file(record, loaded)),
@@ -268,7 +270,44 @@ def _wall(record: AnalysisRecord) -> str:
         return "not found"
     voxels = record.voxels_across_thinnest_wall
     across = "" if voxels is None else f", {voxels:.3g} voxels across"
-    return f"{_mm(record.thinnest_wall_m)} ({_e(record.thinnest_wall_source)}{_e(across)})"
+    value = _mm(record.thinnest_wall_m)
+    uncertainty = record.thinnest_wall_uncertainty_m
+    if uncertainty is not None:
+        value = f"{value} ± {_mm(uncertainty)}"
+    return f"{value} ({_e(record.thinnest_wall_source)}{_e(across)})"
+
+
+def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
+    """A converted value with its exact stored SI value in ``data-si`` and the tooltip."""
+    si = _e(f"{value_si!r} {unit_si}")
+    return f'<span data-si="{si}" title="{si}">{_e(f"{shown:.6g}")} {unit}</span>'
+
+
+def _volume(volume_m3: float) -> str:
+    return _scaled(volume_m3, m3_to_cm3(volume_m3), "m3", "cm3")
+
+
+def _area(area_m2: float) -> str:
+    return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
+
+
+def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
+    """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
+    if modulus is None:
+        return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
+    reference = modulus.reference_volume_m3
+    return [
+        (
+            "Solidification modulus",
+            "undefined" if modulus.modulus_m is None else _mm(modulus.modulus_m),
+        ),
+        ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
+        ("Modulus volume V", _volume(modulus.volume_m3)),
+        ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
+        ("Modulus contact area", _area(modulus.contact_area_m2)),
+        ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),
+        ("Model volume (reference)", "not stored" if reference is None else _volume(reference)),
+    ]
 
 
 def _timings(record: AnalysisRecord) -> str:
