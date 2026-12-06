@@ -46,6 +46,9 @@ Shown when the project has a casting model; otherwise it reads "No casting model
 - **Model file**: the path inside the project archive, for example `input/block.stl`. The model
   is stored inside the project.
 - **Model file SHA-256**: the hash of those stored bytes.
+- **CAD solid**: one row for every file in the `cad/` folder of the project (the solid stored by
+  a STEP import), with its archive path and the SHA-256 of the stored bytes. There is no such row
+  when the project has no solid, for example after an STL import.
 - **Original length unit** and **Scale to meters**: the unit the file was read in (`mm`, `cm`,
   `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
   has no unit; the importer assumes millimeters unless `--unit` was given, so check this row when
@@ -132,7 +135,7 @@ created and analyzed.
 | --- | --- |
 | Project file (.mrcast) SHA-256 | The SHA-256 of the `.mrcast` file **as it is on disk when the report is written**. |
 | Constants hash | The hash of the constants registry the results were computed with. It is **not recorded yet**; the report says "not recorded (no constants registry yet)". |
-| File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the distance fields under `results/`), computed from the stored bytes. |
+| File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the solids under `cad/`, the distance fields under `results/`), computed from the stored bytes. |
 
 A SHA-256 is a 64-character fingerprint of a file's bytes: the same bytes always give the same
 hash, and any change gives a different one.

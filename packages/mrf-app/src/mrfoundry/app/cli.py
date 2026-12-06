@@ -48,6 +48,7 @@ shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import math
 import os
@@ -444,6 +445,9 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         result = import_casting_model_from_project(loaded, build_registry())
         _print_warnings(result, err)
         _print_model(result, out)
+    for name, content in loaded.cad_files.items():
+        digest = hashlib.sha256(content).hexdigest()
+        print(f"cad file: {name} ({len(content)} bytes, SHA-256 {digest})", file=out)
     for step in loaded.provenance.steps:
         print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
     print(f"analyses: {len(project.analyses)}", file=out)

@@ -1,7 +1,9 @@
 """The draft PDF report (``mrf report`` with a ``.pdf`` output, Qt ``QTextDocument``)."""
 
+import hashlib
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +15,7 @@ from PySide6.QtPdf import QPdfDocument
 
 from mrfoundry.app import cli
 from mrfoundry.app.report_export import report_format
+from mrfoundry.project import CastingModelRef, Project, save_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 
@@ -109,6 +112,26 @@ def test_pdf_separates_labels_from_values_and_prints_exact_si(
         assert "(0.04 m)" in text
         assert "data-si" not in text
         assert "Grid provenance (stored, SI)" in text
+    buffer.close()
+
+
+def test_pdf_renders_a_project_with_a_cad_solid(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
+    stored = Project(name="Cad PDF", casting_model=reference, created_at=now, modified_at=now)
+    cad = b"ISO-10303-21; fake solid"
+    source = tmp_path / "cad.mrcast"
+    save_project(stored, source, {"input/part.stl": b"solid x\nendsolid x\n", "cad/part.step": cad})
+    output = tmp_path / "cad.pdf"
+    assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        text = " ".join(" ".join(pages).split())
+        assert "cad/part.step" in text
+        # The 64-hex digest may wrap in the PDF: compare without whitespace.
+        assert hashlib.sha256(cad).hexdigest() in text.replace(" ", "")
     buffer.close()
 
 

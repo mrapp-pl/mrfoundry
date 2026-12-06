@@ -203,3 +203,23 @@ def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path
     assert "40 mm (0.04 m)" in report
     assert "printed in parentheses" in report
     assert 'cellpadding="4"' in report
+
+
+def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
+    cad = b"ISO-10303-21; fake solid"
+    reference = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=0.001)
+    project = Project(name="Cad", casting_model=reference, created_at=NOW, modified_at=NOW)
+    path = tmp_path / "cad.mrcast"
+    save_project(project, path, {"input/part.step": MODEL_BYTES, "cad/part.step": cad})
+    report = render_project_file(path)
+    sha = hashlib.sha256(cad).hexdigest()
+    assert f"<code>cad/part.step</code><br>SHA-256 <code>{sha}</code>" in report
+    assert "File cad/part.step SHA-256" in report
+    assert report.count(sha) == 2  # the import section and the Hashes section
+
+
+def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path)
+    assert "CAD solid" not in report
+    assert "cad/" not in report
