@@ -39,6 +39,8 @@ OutputBaseFilename=mrfoundry-cast-design-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; Icon of the setup program; built by tools/build_app_icon.py. Path relative to this file.
+SetupIconFile=..\packages\mrf-app\src\mrfoundry\app\resources\mrfoundry.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 ; Tells Explorer to refresh its file-type links after the .mrcast association is written.
 ChangesAssociations=yes
