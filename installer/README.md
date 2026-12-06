@@ -80,6 +80,25 @@ VTK-m (Viskores) accelerated filters (about 90 MB).
 
 CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
+## Release version
+
+The app version, the About dialog and the installer all use one number: the `version` of
+`packages/mrf-app/pyproject.toml`. `build-windows.yml` reads it with
+`importlib.metadata.version('mrf-app')`, passes it to Inno Setup as `/DAppVersion`
+(installer name `mrfoundry-cast-design-<version>-setup.exe`) and bundles the metadata for
+the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
+not read by the build.
+
+`release.yml` runs on a `vX.Y.Z` tag and starts with `tools/check_release_version.py`,
+which fails the run, before anything is built, when the tag version differs from that
+`version`. Release steps:
+
+1. Set `version` in `packages/mrf-app/pyproject.toml` to `X.Y.Z` (pull request, merge).
+2. Tag the merge commit `vX.Y.Z` and push the tag.
+
+The check is skipped in the pull request dry run and in `build-windows.yml` runs, which have
+no tag. Locally: `python tools/check_release_version.py v0.1.0`.
+
 ## Smoke test
 
 `mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
