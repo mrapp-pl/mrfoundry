@@ -67,6 +67,24 @@ def without_gpl_only_qt(toc):
     """
     return [e for e in toc if "virtualkeyboard" not in e[0].lower().replace("\\", "/")]
 
+# OpenSSL files that the bundle must not carry. Facts from CI (draft PR #164, runs
+# 47696240829 and 47697757220): _internal/libssl-3-x64.dll and libcrypto-3-x64.dll were
+# copied from C:\Program Files\MySQL\MySQL Server 8.4\bin on the windows-latest runner (which
+# copy wins depends on the runner PATH). PyInstaller's QtNetwork hook collects them because
+# the qopensslbackend TLS plugin is bundled. The app uses no Qt networking or TLS, so the
+# plugin and the x64 pair go. CPython's own OpenSSL (the non-x64 pair from the Python DLLs
+# folder, used by _ssl/_hashlib) is a different pair and stays. The Windows-native TLS
+# plugins (qschannelbackend, qcertonlybackend) use no OpenSSL and stay (issue #30).
+STRAY_OPENSSL = ("libssl-3-x64.dll", "libcrypto-3-x64.dll", "qopensslbackend.dll")
+
+
+def without_stray_openssl(toc):
+    """``toc`` without the OpenSSL x64 DLLs and the Qt OpenSSL TLS plugin."""
+    return [
+        e for e in toc if e[0].lower().replace("\\", "/").rsplit("/", 1)[-1] not in STRAY_OPENSSL
+    ]
+
+
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
     pathex=[],
@@ -81,6 +99,8 @@ a = Analysis(
 )
 a.binaries = without_gpl_only_qt(a.binaries)
 a.datas = without_gpl_only_qt(a.datas)
+a.binaries = without_stray_openssl(a.binaries)
+a.datas = without_stray_openssl(a.datas)
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -115,6 +135,8 @@ cli_a = Analysis(
 )
 cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
 cli_a.datas = without_gpl_only_qt(cli_a.datas)
+cli_a.binaries = without_stray_openssl(cli_a.binaries)
+cli_a.datas = without_stray_openssl(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
 
 cli_exe = EXE(
