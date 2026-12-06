@@ -1,0 +1,108 @@
+"""Tests for ``tools/native_binaries_inventory.py`` (fake bundles in ``tmp_path``)."""
+
+import base64
+import hashlib
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "native_binaries_inventory.py"
+
+
+@pytest.fixture(scope="module")
+def tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("native_binaries_inventory", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def _put(root: Path, rel: str, data: bytes) -> str:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_record_hash_to_hex(tool: ModuleType) -> None:
+    digest = hashlib.sha256(b"abc")
+    encoded = base64.urlsafe_b64encode(digest.digest()).rstrip(b"=").decode()
+    assert tool.record_hash_to_hex(f"sha256={encoded}") == digest.hexdigest()
+    assert tool.record_hash_to_hex("md5=abcd") is None
+    assert tool.record_hash_to_hex("") is None
+
+
+def test_owner_by_path_hash_name_none_and_ambiguous(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "mrfoundry"
+    h_ocp = _put(bundle, "_internal/OCP/OCP.pyd", b"ocp")
+    h_moved = _put(bundle, "_internal/moved.dll", b"moved-by-pyinstaller")
+    _put(bundle, "_internal/qt/Qt6Core.dll", b"qt")
+    _put(bundle, "_internal/python313.dll", b"cpython")
+    _put(bundle, "_internal/dup.dll", b"dup")
+    _put(bundle, "_internal/readme.txt", b"not native")
+    _put(bundle, "mrfoundry.exe", b"exe is not native-listed")
+    dists = [
+        tool.DistFiles("cadquery-ocp", "7.8", {"ocp/ocp.pyd": h_ocp, "x.libs/moved.dll": h_moved}),
+        tool.DistFiles("PySide6", "6.9", {"pyside6/qt6core.dll": None}),
+        tool.DistFiles("a", "1", {"a/dup.dll": "0" * 64}),
+        tool.DistFiles("b", "2", {"b/dup.dll": "1" * 64}),
+    ]
+    found = {b.path: b for b in tool.build_inventory(bundle, dists)}
+    assert set(found) == {
+        "_internal/OCP/OCP.pyd",
+        "_internal/moved.dll",
+        "_internal/qt/Qt6Core.dll",
+        "_internal/python313.dll",
+        "_internal/dup.dll",
+    }
+    ocp = found["_internal/OCP/OCP.pyd"]
+    assert (ocp.owner, ocp.match, ocp.sha256, ocp.size) == ("cadquery-ocp 7.8", "path", h_ocp, 3)
+    moved = found["_internal/moved.dll"]
+    assert (moved.owner, moved.match) == ("cadquery-ocp 7.8", "hash")
+    qt = found["_internal/qt/Qt6Core.dll"]
+    assert (qt.owner, qt.match) == ("PySide6 6.9", "name")
+    assert found["_internal/python313.dll"].owner == tool.NO_OWNER
+    dup = found["_internal/dup.dll"]
+    assert dup.owner == tool.AMBIGUOUS
+    assert dup.candidates == ["a 1", "b 2"]
+
+
+def test_name_fallback_when_unique(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "b"
+    _put(bundle, "_internal/flat.dll", b"x")
+    dists = [tool.DistFiles("vtk", "9", {"vtk.libs/flat.dll": None})]
+    (binary,) = tool.build_inventory(bundle, dists)
+    assert (binary.owner, binary.match) == ("vtk 9", "name")
+
+
+def test_reports_and_cli(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = tmp_path / "mrfoundry"
+    _put(bundle, "_internal/python313.dll", b"cpython")
+    _put(bundle, "_internal/pkg/ext.so", b"so")
+    out = tmp_path / "out"
+    assert tool.main([str(bundle), str(out)]) == 0
+    data = json.loads((out / "native-binaries.json").read_text(encoding="utf-8"))
+    assert data["total_files"] == 2
+    assert data["total_bytes"] == len(b"cpython") + len(b"so")
+    md = (out / "native-binaries.md").read_text(encoding="utf-8")
+    assert "`_internal/python313.dll`" in md
+    assert hashlib.sha256(b"cpython").hexdigest() in md
+    assert "native files" in capsys.readouterr().out
+
+
+def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
+    assert tool.main([str(tmp_path / "nope"), str(tmp_path / "out")]) == 1
+
+
+def test_installed_distributions_lists_numpy(tool: ModuleType) -> None:
+    names = {d.name.lower() for d in tool.installed_distributions()}
+    assert "numpy" in names
