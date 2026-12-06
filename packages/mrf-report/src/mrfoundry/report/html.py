@@ -50,10 +50,24 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 _HASH_CHUNK_BYTES = 1024**2
 
 
-def default_constants_dir() -> Path | None:
-    """Return ``data/constants`` of the source checkout this package runs from, if it exists."""
-    candidate = Path(__file__).resolve().parents[5] / "data" / "constants"
-    return candidate if candidate.is_dir() else None
+def default_constants_dir(module_file: str | os.PathLike[str] | None = None) -> Path | None:
+    """Return ``data/constants`` of the source checkout this package runs from, else ``None``.
+
+    Never raises. The directory is accepted only when the checkout root (five levels above this
+    file) also holds the workspace ``pyproject.toml`` with ``[tool.uv.workspace]``, so an
+    installed app never picks up an unrelated ``data/constants`` directory.
+    """
+    parents = Path(module_file or __file__).resolve().parents
+    if len(parents) <= 5:
+        return None
+    root = parents[5]
+    try:
+        if "[tool.uv.workspace]" not in (root / "pyproject.toml").read_text(encoding="utf-8"):
+            return None
+        candidate = root / "data" / "constants"
+        return candidate if candidate.is_dir() else None
+    except (OSError, ValueError):
+        return None
 
 
 def render_project_file(path: str | os.PathLike[str], *, constants_dir: Path | None = None) -> str:
@@ -261,10 +275,13 @@ def _constants_row(constants_dir: Path | None) -> str:
         fingerprint = constants_fingerprint(constants_dir)
     except ConstantsLoadError:
         return "not checked (constants directory not found)"
+    except OSError as error:
+        return f"not checked (constants directory unreadable: {_e(type(error).__name__)})"
     if fingerprint is None:
         return (
-            "no constants: the constants directory holds no <code>*.toml</code> file, "
-            "so no constant was used and there is nothing to hash"
+            "no constants: this installation has no <code>*.toml</code> constants files, "
+            "so there is nothing to hash (this says nothing about the constants used "
+            "for the results)"
         )
     count = len(fingerprint.file_names)
     return f"<code>{_e(fingerprint.sha256)}</code> ({count} file{'s' if count != 1 else ''})"

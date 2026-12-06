@@ -19,6 +19,7 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.report import render_html, render_project_file
+from mrfoundry.report.html import default_constants_dir
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_BYTES = b"solid fake\nendsolid fake\n"
@@ -211,7 +212,8 @@ def test_integrity_says_so_when_there_are_no_constants(tmp_path: Path) -> None:
     empty.mkdir()
     (empty / "README.md").write_text("not a constants file")
     report = render_project_file(path, constants_dir=empty)
-    assert "no constants: the constants directory holds no" in report
+    assert "no constants: this installation has no" in report
+    assert "no constant was used" not in report
     assert "Constants SHA-256 (this installation)</th><td><code>" not in report
 
 
@@ -234,3 +236,40 @@ def test_integrity_constants_directory_missing_or_not_given(tmp_path: Path) -> N
     assert "not checked (no constants directory given)" in render_html(loaded, project_sha256=sha)
     missing = render_html(loaded, project_sha256=sha, constants_dir=tmp_path / "nope")
     assert "not checked (constants directory not found)" in missing
+
+
+def _module_file(root: Path) -> Path:
+    return root / "packages" / "mrf-report" / "src" / "mrfoundry" / "report" / "html.py"
+
+
+def test_default_constants_dir_found_in_a_source_checkout(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.uv.workspace]\nmembers = []\n")
+    (tmp_path / "data" / "constants").mkdir(parents=True)
+    assert default_constants_dir(_module_file(tmp_path)) == (tmp_path / "data" / "constants")
+
+
+def test_default_constants_dir_none_for_a_shallow_install_path() -> None:
+    anchor = Path(Path.cwd().anchor)
+    assert default_constants_dir(anchor / "html.py") is None
+    assert default_constants_dir(anchor / "app" / "_internal" / "html.py") is None
+
+
+def test_default_constants_dir_none_without_the_workspace_marker(tmp_path: Path) -> None:
+    (tmp_path / "data" / "constants").mkdir(parents=True)
+    assert default_constants_dir(_module_file(tmp_path)) is None
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "other"\n')
+    assert default_constants_dir(_module_file(tmp_path)) is None
+
+
+def test_default_constants_dir_of_this_repository_is_the_checkout() -> None:
+    found = default_constants_dir()
+    assert found is not None
+    assert found.parts[-2:] == ("data", "constants")
+
+
+def test_unreadable_constants_directory_is_reported_not_raised(tmp_path: Path) -> None:
+    path, sha = _save(tmp_path, [])
+    constants = tmp_path / "constants"
+    (constants / "sub.toml").mkdir(parents=True)  # a directory named like a constants file
+    report = render_html(load_project(path), project_sha256=sha, constants_dir=constants)
+    assert "not checked (constants directory unreadable:" in report

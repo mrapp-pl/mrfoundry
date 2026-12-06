@@ -285,7 +285,9 @@ def constants_fingerprint(directory: Path) -> ConstantsFingerprint | None:
     The hash covers the files themselves, so it also changes when only a source, a validity
     range or a description changes. The definition (documented in ``docs/report.md``):
 
-    1. Take the ``*.toml`` files directly in ``directory`` (not recursive), sorted by file name.
+    1. Take the ``*.toml`` files directly in ``directory`` (not recursive), sorted by file
+       name (Unicode code point). ``.toml`` is matched case-sensitively, so ``A.TOML`` is
+       ignored on every system.
     2. For each file, in that order, feed the SHA-256 with ``name`` (UTF-8), a ``0x00`` byte,
        the decimal byte count of ``content``, a ``0x00`` byte and ``content``. ``content`` is
        the file with every CRLF replaced by LF, so a checkout with Windows line endings gives
@@ -296,7 +298,7 @@ def constants_fingerprint(directory: Path) -> ConstantsFingerprint | None:
     """
     if not directory.is_dir():
         raise ConstantsLoadError(directory, "constants directory does not exist")
-    paths = sorted(directory.glob("*.toml"), key=lambda path: path.name)
+    paths = sorted(directory.glob("*.toml", case_sensitive=True), key=lambda path: path.name)
     if not paths:
         return None
     digest = hashlib.sha256()

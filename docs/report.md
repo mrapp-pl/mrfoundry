@@ -137,12 +137,12 @@ constants it claims.
 | Row | What it is |
 | --- | --- |
 | Project file (.mrcast) SHA-256 | The SHA-256 of the `.mrcast` file **as it is on disk when the report is written**. |
-| Constants SHA-256 (this installation) | The hash of the constants (`data/constants/*.toml`) of the mrFOUNDRY installation that wrote the report, defined below, with the number of files. When that directory holds no `*.toml` file the row says "no constants" instead of showing a hash, because nothing was used and there is nothing to hash. It reads "not checked" when the directory cannot be found (for example outside a source checkout). |
+| Constants SHA-256 (this installation) | The hash of the constants (`data/constants/*.toml`) of the mrFOUNDRY installation that wrote the report, defined below, with the number of files. When that directory holds no `*.toml` file the row says "no constants" instead of showing a hash. This describes the installation that wrote the report, not the one that computed the results, so it does not mean that no constant was used. It reads "not checked" when the directory cannot be found or read (for example outside a source checkout, where the report does not look for one). |
 | Constants hash recorded in the project | The constants hash stored in the project when its results were computed. It is **not recorded yet** and reads "not recorded". |
 | File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the solids under `cad/`, the distance fields under `results/`), computed from the stored bytes. |
 
 **Constants hash definition.** The SHA-256 is fed, in this order, for every `*.toml` file
-directly in `data/constants/` (not recursive), sorted by file name: the file name in UTF-8, a
+directly in `data/constants/` (not recursive), sorted by file name (by Unicode code point; `.toml` is matched case-sensitively, so `A.TOML` is ignored on every system): the file name in UTF-8, a
 zero byte, the decimal number of bytes of the content, a zero byte, and the content. The content
 is the file with every CRLF replaced by LF, so a Windows checkout gives the same hash. Because it
 covers whole files, a changed source, validity range or description changes the hash, not only a

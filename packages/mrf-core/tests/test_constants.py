@@ -240,3 +240,14 @@ def test_constants_fingerprint_missing_directory(tmp_path: Path) -> None:
 
     with pytest.raises(ConstantsLoadError):
         constants_fingerprint(tmp_path / "nope")
+
+
+def test_constants_fingerprint_matches_suffix_case_sensitively(tmp_path: Path) -> None:
+    from mrfoundry.core.constants import constants_fingerprint
+
+    (tmp_path / "A.TOML").write_text("# upper\n")
+    assert constants_fingerprint(tmp_path) is None
+    (tmp_path / "b.toml").write_text("# lower\n")
+    fingerprint = constants_fingerprint(tmp_path)
+    assert fingerprint is not None
+    assert fingerprint.file_names == ("b.toml",)

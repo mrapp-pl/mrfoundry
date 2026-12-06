@@ -213,7 +213,7 @@ def test_project_without_casting_model(tmp_path: Path) -> None:
     assert "Alloy</th><td>not set</td>" in report
     assert "Stored analyses</th><td>0</td>" in report
     assert "Warnings in all analyses</th><td>0</td>" in report
-    assert "not recorded" in report
+    assert "Constants hash recorded in the project</th><td>not recorded</td>" in report
 
 
 def test_several_analyses_with_and_without_warnings(tmp_path: Path) -> None:
