@@ -73,7 +73,8 @@ them to the standard New, Open and Save keys).
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
-(*.html)", "PDF files (*.pdf)" and "STEP files (*.step *.STEP *.stp *.STP)".
+(*.html)", "PDF files (*.pdf)". Export STEP offers "STEP AP214 (*.step *.STEP *.stp *.STP)" (the default)
+and "STEP AP242 (*.step *.STEP *.stp *.STP)".
 
 If a file cannot be imported, a warning "Cannot open model" says why and the view keeps its
 content. If a project cannot be opened or saved, "Cannot open project" or "Cannot save project"
@@ -159,7 +160,7 @@ direction:
 
 - the check box "Flat parting plane" switches the plane on (it starts halfway between the lowest
   and highest point of the model along the mold top) or removes it;
-- "Height along the mold top:" is the distance in millimeters from the model origin to the plane
+- "Height along the mold top:" (English keyboard mnemonic T) is the distance in millimeters from the model origin to the plane
   along the mold-top direction, set with a number field or the slider;
 - the button "Mid-height" moves the plane halfway between the lowest and highest point of the
   model.
@@ -187,7 +188,7 @@ Below it the import warnings are listed ("No import warnings." when there are no
 
 ### Distance field
 
-Appears after an analysis. At the top are the **Slice axis** (X, Y or Z) and a slider that moves
+Appears after an analysis. At the top are the **Slice axis** (X, Y or Z; English keyboard mnemonic S) and a slider that moves
 the slice through the voxel grid; the line under it reads, for example, "Layer 7 of 13, Y = 0
 mm". The slice starts at the middle layer.
 
@@ -282,7 +283,22 @@ writes a PDF. The PDF is a draft rendering through Qt (see [report.md](report.md
 is read and the report rendered in the background job, the PDF page layout runs on the GUI
 thread right after it. It writes the report of the project **as saved in its file**; the status
 bar says
-"Report written: <file>". The report file must differ from the project file. The file is
+"Report written: <file>".
+
+Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
+unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
+<name> has unsaved changes that the report would not show. Save them before exporting?" The
+buttons are "Save and export" (the default: the project is saved, then the file is asked for and
+the report is written; if the save fails, its error dialog shows and nothing is exported),
+"Export saved version" (the report shows the file as it was saved) and Cancel. The file dialog
+comes after this question, so cancelling it saves nothing.
+
+The report is rendered from the project as it was loaded. If another program replaced the
+project file with another casting model since the project was opened, the export is refused
+with "The project file was replaced by another program. Reopen it, then export again." and
+nothing is written.
+
+The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
 report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
 (see [cli.md](cli.md)). What each section of the report means is explained in
@@ -298,8 +314,17 @@ has no solid to export.
 
 **File > Export STEP...** asks for a file (suggested name: the project file name plus `-export`
 with `.step`, for example `part-export.step`; `.step` is added when the name has no STEP suffix)
-and writes the stored solid to it, checked for validity and as AP214, in the background; the
-status bar says "STEP file written: <file>".
+and writes the stored solid to it in the background; the status bar says "STEP file written:
+<file>". The file dialog has two filters, "STEP AP214" (the default) and "STEP AP242"; the
+selected one sets the STEP schema. AP242 is written as AP242DIS, the Draft International
+Standard version of AP242 that the OCCT library offers. The solid is checked for validity
+first. The file is written to a temporary file and checked by reading it back (valid solid, the
+same number of solids, shells and faces, volume and area within a tolerance, the same center
+of mass and inertia) before it is moved into place. If that check fails, the message is "The
+STEP file written could not be confirmed by reading it back, so no file was written and an
+existing file was kept." As with the report, the export is refused with "The project file was
+replaced by another program. Reopen it, then export again." when another program replaced the
+project file with another casting model since it was opened; nothing is written then.
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
 stored, or a project made by an app version that did not store one) and while the app is

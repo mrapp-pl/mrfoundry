@@ -200,7 +200,8 @@ HTML report; the look is plainer. Known limitations:
 
 - **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
 - **A finished PDF**: `mrf report -o report.pdf` writes a draft, see [PDF (draft)](#pdf-draft).
-  The desktop app (File > Export report...) still writes HTML only.
+  The desktop app (File > Export report...) writes the same draft PDF as well as HTML, chosen
+  by the suffix of the file name.
 - **A source key and validity range for every number**, and a recorded **constants hash**: not
   yet; they come with the rules and the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.
