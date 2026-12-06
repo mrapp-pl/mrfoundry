@@ -446,12 +446,13 @@ class FieldPanel(QDockWidget):
             limit = warning.valid_max
             return self.tr(
                 "The model lies far from the origin compared with the voxel spacing: the "
-                "rounding band of its coordinates is {band} voxel (more than {limit} voxel). "
+                "rounding band of its coordinates is {band} (more than {limit}), in units of the "
+                "voxel spacing. "
                 "Rounding the coordinates to float32, as an STL file stores them, may move a "
                 "face to the other side of a voxel center, so the same model stored with other "
                 "precision may give a different voxel mask. Move the model nearer the origin."
             ).format(
-                band=self.number(_fixed_significant(warning.value)),
+                band=self.number(_fixed_significant(warning.value, 3)),
                 limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
             )
         return warning.message

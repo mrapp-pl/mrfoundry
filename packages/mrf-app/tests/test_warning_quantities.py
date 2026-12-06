@@ -101,16 +101,40 @@ def test_every_emitted_quantity_has_a_panel_message() -> None:
     names, _unresolved = _emitted_quantities()
     without_message = []
     for quantity in sorted(names):
-        # A value is given so the cases that need one (spacing, wall counts) can match.
-        warning = AnalysisWarning(
-            code="out_of_range", message=_SENTINEL, quantity=quantity, value=1.0, valid_min=1.0
-        )
+        warning = _warning(quantity)
         if panel.warning_message(warning) == _SENTINEL:
             without_message.append(quantity)
     assert not without_message, f"no message in FieldPanel.warning_message for {without_message}"
 
 
-def test_a_coordinate_band_of_100_voxels_has_no_exponent() -> None:
+def _warning(quantity: str) -> AnalysisWarning:
+    # A value is given so the cases that need one (spacing, wall counts) can match.
+    return AnalysisWarning(
+        code="out_of_range", message=_SENTINEL, quantity=quantity, value=1.0, valid_min=1.0
+    )
+
+
+def test_every_emitted_quantity_has_a_polish_translation() -> None:
+    """A message that exists but has no entry in the Polish catalog stays English."""
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    panel = _panel()
+    names, _unresolved = _emitted_quantities()
+    english = {quantity: panel.warning_message(_warning(quantity)) for quantity in names}
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        polish = {quantity: panel.warning_message(_warning(quantity)) for quantity in names}
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    untranslated = sorted(q for q in names if polish[q] == english[q])
+    assert not untranslated, f"no Polish translation for the warning of {untranslated}"
+
+
+def test_a_coordinate_band_of_123_voxels_has_no_exponent() -> None:
     warning = AnalysisWarning(
         code="out_of_range",
         message=_SENTINEL,
@@ -122,8 +146,21 @@ def test_a_coordinate_band_of_100_voxels_has_no_exponent() -> None:
     message = _panel().warning_message(warning)
 
     assert "e+" not in message.lower()
-    assert "123 voxel" in message
-    assert "0.01 voxel" in message
+    assert "is 123 (more than 0.01), in units of the voxel spacing" in message
+    # No plural form of "voxel" depends on the number.
+    assert "123 voxel" not in message
+
+
+def test_a_coordinate_band_just_above_the_limit_differs_from_the_limit() -> None:
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="coordinate_band_voxels",
+        value=0.0101,
+        valid_max=0.01,
+    )
+
+    assert "is 0.0101 (more than 0.01)" in _panel().warning_message(warning)
 
 
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
