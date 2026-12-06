@@ -68,7 +68,6 @@ def _fake_context(
 
 
 def _probe(monkeypatch: pytest.MonkeyPatch, **kwargs: object) -> opengl.OpenGLStatus:
-    QApplication.instance() or QApplication([])
     monkeypatch.delenv(opengl.DISABLE_3D_VIEW_ENV, raising=False)
     monkeypatch.setattr(opengl, "QOpenGLContext", _fake_context(**kwargs))  # type: ignore[arg-type]
     monkeypatch.setattr(opengl, "QOffscreenSurface", _Surface)
@@ -82,40 +81,52 @@ def test_probe_without_a_qt_application_raises(monkeypatch: pytest.MonkeyPatch) 
         opengl.probe_opengl()
 
 
-def test_a_context_that_cannot_be_created_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.gui
+def test_a_context_that_cannot_be_created_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+) -> None:
     status = _probe(monkeypatch, creates=False)
     assert not status.available
     assert "cannot create" in status.reason
 
 
+@pytest.mark.gui
 def test_a_context_that_cannot_become_current_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
+    qapp: QApplication,
 ) -> None:
     status = _probe(monkeypatch, current=False)
     assert not status.available
     assert "cannot make" in status.reason
 
 
-def test_opengl_es_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.gui
+def test_opengl_es_is_unavailable(monkeypatch: pytest.MonkeyPatch, qapp: QApplication) -> None:
     status = _probe(monkeypatch, es=True)
     assert not status.available
     assert "only OpenGL ES" in status.reason
 
 
-def test_an_old_version_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.gui
+def test_an_old_version_is_unavailable(monkeypatch: pytest.MonkeyPatch, qapp: QApplication) -> None:
     status = _probe(monkeypatch, version=(1, 1))
     assert not status.available
     assert "OpenGL 1.1" in status.reason
 
 
-def test_a_compatibility_profile_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.gui
+def test_a_compatibility_profile_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+) -> None:
     status = _probe(monkeypatch, profile=COMPAT)
     assert not status.available
     assert "no OpenGL core profile" in status.reason
 
 
+@pytest.mark.gui
 def test_a_core_context_of_the_required_version_is_available(
     monkeypatch: pytest.MonkeyPatch,
+    qapp: QApplication,
 ) -> None:
     status = _probe(monkeypatch)
     assert status.available
