@@ -516,7 +516,16 @@ def test_unsaved_changes_save_failure_exports_nothing(
 
     monkeypatch.setattr(background_jobs, "save_project", failing_save)
     warned: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, _t: warned.append(title))
+    question_exec = QMessageBox.exec
+
+    def exec_box(box: QMessageBox) -> int:
+        # The error dialog of the failed save is run with exec like the question before it.
+        if box.windowTitle() == "Cannot save project":
+            warned.append(box.windowTitle())
+            return 0
+        return question_exec(box)
+
+    monkeypatch.setattr(QMessageBox, "exec", exec_box)
 
     assert window.export_report_dialog()
     _finish_job(window)
