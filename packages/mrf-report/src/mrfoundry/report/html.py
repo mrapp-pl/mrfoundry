@@ -221,49 +221,75 @@ def _warning_values(warning: AnalysisWarning) -> str:
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
 
 
-def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
-    """Source key and validity range of every method-derived number of every analysis.
+_OWN_METHOD = (
+    "Our own method, not taken from the literature; no literature source applies "
+    "(documented in the <code>mrfoundry.mesh.resolution</code> module docstring)"
+)
 
-    A source key comes only from :data:`SOURCE_KEYS`; a quantity without one is shown as
-    ``TODO(source)``. No key or range is ever derived or guessed here.
+
+def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
+    """Literature source and method with validation of every method-derived number.
+
+    Two separate notions: the *literature source* (an entry of ``refs.bib``, or
+    ``TODO(source)`` where none is recorded) and the *method and validation* (method name and
+    version, as stored in the record). The thinnest-wall estimate and its uncertainty are our
+    own numerical method, so they have no literature source and are not ``TODO(source)``. A
+    source key comes only from :data:`SOURCE_KEYS`; no key or range is derived or guessed.
     """
     rows: list[str] = []
     for number, record in enumerate(analyses, start=1):
-        for quantity, method_id, method in _method_quantities(record):
-            key = SOURCE_KEYS.get((quantity, method_id))
-            source = f"<code>{_e(key)}</code>" if key else "TODO(source): no source recorded"
+        for quantity, method_id, method, own in _method_quantities(record):
+            if own:
+                source = _OWN_METHOD
+            elif key := SOURCE_KEYS.get((quantity, method_id)):
+                source = f"<code>{_e(key)}</code>"
+            else:
+                source = "TODO(source): no source recorded"
             rows.append(
-                f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{_e(method)}</td>"
-                f"<td>{source}</td><td>none recorded</td></tr>"
+                f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{source}</td>"
+                f"<td>{_e(method)}</td><td>none recorded</td></tr>"
             )
     out = [
         "<h2>Sources and validity ranges</h2>",
         "<p>Volume, area, grid size, spacings and hashes are measured from the stored "
-        "geometry and are not method results. The numbers below come from a method; a "
-        "source key must be an entry of <code>docs/theory/refs.bib</code>. A validity "
+        "geometry and are not method results. The numbers below come from a method. The "
+        "literature source is an entry of <code>docs/theory/refs.bib</code> "
+        "(<code>TODO(source)</code> where none is recorded); the method and "
+        "validation is the method name and version stored in the record. A validity "
         "range is shown only where one is stored; the only stored ranges are those "
         "attached to the warnings above.</p>",
     ]
     if rows:
         out.append(
-            "<table><tr><th>Analysis</th><th>Quantity</th><th>Method</th>"
-            "<th>Source key</th><th>Validity range</th></tr>" + "".join(rows) + "</table>"
+            "<table><tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
+            "<th>Method and validation</th><th>Validity range</th></tr>"
+            + "".join(rows)
+            + "</table>"
         )
     else:
         out.append("<p>No method-derived number is stored in this project.</p>")
     return "".join(out)
 
 
-def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str]]:
-    """``(quantity, method id, method label)`` of the method-derived numbers in ``record``.
+def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool]]:
+    """``(quantity, method id, method label, own method)`` of the numbers in ``record``.
 
     A thinnest wall given by the user is an input, not a method result, so it has no row.
+    An estimated thinnest wall and its stated uncertainty are our own numerical method
+    (``own method`` is true): they have no literature source to look up.
     """
     analysis_id = f"{record.name}@{record.version}"
-    found = [("Largest distance", analysis_id, f"{record.name} v{record.version}")]
+    analysis_label = f"{record.name} v{record.version}"
+    found = [("Largest distance", analysis_id, analysis_label, False)]
     if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
         label = record.thinnest_wall_source or "method not recorded"
-        found.append(("Thinnest wall", f"{analysis_id}:{label}", label))
+        own = record.thinnest_wall_source == "estimated"
+        method = f"{analysis_label}, thinnest wall {label}"
+        found.append(("Thinnest wall", f"{analysis_id}:{label}", method, own))
+        if own and record.thinnest_wall_uncertainty_m is not None:
+            found.append(
+                ("Thinnest wall uncertainty", f"{analysis_id}:{label}:uncertainty", method, own)
+            )
     if record.modulus is not None:
         modulus = record.modulus
         found.append(
@@ -271,6 +297,7 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str]]:
                 "Solidification modulus",
                 f"{modulus.method}@{modulus.version}",
                 f"{modulus.method} v{modulus.version}",
+                False,
             )
         )
     return found

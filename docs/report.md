@@ -115,18 +115,28 @@ reproducing a result, not for reading line by line.
 
 ### Sources and validity ranges
 
-A table with one row for every number that comes from a method: the analysis it belongs to,
-the quantity (largest distance, thinnest wall, solidification modulus), the method and its
-version, the **source key** (an entry of `docs/theory/refs.bib`) and the validity range. A
-thinnest wall given by the user is an input, so it has no row. Source keys are looked up by
-quantity and a stable method identifier (name and version), not by the displayed label.
+A table with one row for every number that comes from a method: the analysis it belongs to, the
+quantity (largest distance, thinnest wall and its uncertainty, solidification modulus), and
+two separate notions:
 
-No source key is recorded yet: `refs.bib` has no entries, so every row shows
-`TODO(source): no source recorded`; a key is never invented. A validity range is shown only
-where one is stored, and the only stored ranges are those attached to the warnings. Volume,
-area, grid size, spacings and hashes are **measured from the stored geometry and grid** and are
-not method results. Not covered yet: the uncertainty of an estimated thinnest wall and the
-required number of voxels across the wall.
+- **Literature source**: an entry of `docs/theory/refs.bib` (source key), or
+  `TODO(source): no source recorded` where there is none. `refs.bib` has no entries yet, so the
+  largest distance and the solidification modulus show `TODO(source)`; a key is never invented.
+- **Method and validation**: the method name and version, as stored in the record, so a
+  measured method does not look like a missing citation.
+
+The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
+numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
+`mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
+documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+looked up by quantity and a stable method identifier (name and version), not by the displayed
+label.
+
+A validity range is shown only where one is stored, and the only stored ranges are those
+attached to the warnings. Per-number source keys and validity ranges are planned for records
+with schema 4 (M1). Volume, area, grid size, spacings and hashes are **measured from the stored
+geometry and grid** and are not method results. Not covered yet: the required number of voxels
+across the wall.
 
 ### Software and schema versions
 
