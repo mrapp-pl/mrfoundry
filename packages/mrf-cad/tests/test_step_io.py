@@ -432,3 +432,15 @@ def test_write_step_real_read_back_failure_keeps_target_and_leaves_no_temp_file(
 
     assert target.read_bytes() == b"keep me"
     assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+def test_verification_message_shows_the_relative_difference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    with pytest.raises(StepVerificationError, match=r"volume .*\(relative difference 0\.\d+\)"):
+        write_step(make_box_with_cylinder(), tmp_path / "out.step", verify=True)

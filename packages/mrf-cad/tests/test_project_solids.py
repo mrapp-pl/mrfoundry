@@ -226,3 +226,17 @@ def test_casting_model_that_is_an_open_shell_is_not_stored(tmp_path: Path) -> No
 
     with pytest.raises(NotClosedSolidError, match="not a closed solid"):
         casting_model_to_cad(load_project(path))
+
+
+def test_stored_solid_is_verified_by_reading_the_file_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    with pytest.raises(StepVerificationError, match="volume"):
+        shape_to_step_bytes(make_box_with_cylinder())
+    with pytest.raises(StepVerificationError, match="volume"):
+        add_cad_solid({}, CAD_NAME, make_box_with_cylinder())
