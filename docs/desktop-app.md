@@ -31,14 +31,14 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Language** and **Help**, and a tool bar with the **Analyze**
-  button.
+- Menus **File**, **Analysis**, **Orientation**, **Language** and **Help**, and a tool bar with
+  the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Three panels (docks; the code allows the left and right edge): **Project**
+- Four panels (docks; the code allows the left and right edge): **Project** and **Parting plane**
   (left), **Casting model** and **Distance field** (right). Each appears when it has something to
-  show.
+  show; the Parting plane panel appears with a project open.
 - The status bar at the bottom, and a progress bar in its corner while the app works.
 - The window title shows the project file name and the product name when a project is open.
 
@@ -58,7 +58,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 
 | Entry | What it does |
 | --- | --- |
-| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it (the save dialog asks first). The suffix `.mrcast` is added when missing. |
+| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks first whether to save them. |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
@@ -71,7 +71,7 @@ them to the standard New, Open and Save keys).
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
-(*.html)".
+(*.html)", "PDF files (*.pdf)" and "STEP files (*.step *.STEP *.stp *.STP)".
 
 If a file cannot be imported, a warning "Cannot open model" says why and the view keeps its
 content. If a project cannot be opened or saved, "Cannot open project" or "Cannot save project"
@@ -93,9 +93,24 @@ unit and the resulting size, and warns when the size is implausible for a castin
 **Analysis > Analyze** (also the tool bar button) computes the distance field of the model that
 is shown. It is disabled while the app works.
 
-The analysis is the one behind `mrf analyze` and uses automatic voxel spacing and the estimated
-thinnest wall, as `mrf analyze` does without options. The app offers no setting for the spacing
-or the wall thickness. The status bar follows the stages:
+The analysis is the one behind `mrf analyze`. Before it starts, the dialog "Analysis resolution"
+asks how the voxel grid is chosen, with the same options as `mrf analyze`; Cancel stops the
+analysis. The dialog proposes no value. It has two optional fields, each switched on by its
+check box:
+
+- "Given thinnest wall thickness (mm):" a thickness you supply instead of the estimated one. It
+  is used for the spacing when the spacing is chosen automatically, and for the resolution
+  check.
+- "Explicit voxel spacing (mm):" the edge length of the voxels.
+
+With neither field switched on, the spacing is chosen automatically from the estimated thinnest
+wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
+given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
+must be a positive number of millimeters; otherwise the dialog says "Invalid length: enter a
+positive number of millimeters, e.g. 2.5." and stays open. With a project open the dialog starts
+with the choice of the project's last analysis. If the open project has unsaved changes (for
+example a new mold top), they are saved first and the analysis starts after the save. The status
+bar follows the stages:
 
 - "Analyzing: reading the casting model of the project..." (with a project only),
 - "Analyzing: generating the voxel grid...",
@@ -114,6 +129,45 @@ The analysis runs in the background, so the window stays responsive.
 When it ends, the status bar says "Distance field ready. Voxel spacing <spacing> mm, warnings:
 <count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
 New project from model first.
+
+## Mold top and parting plane
+
+With a project open, the casting model of the project can carry a mold top and a flat parting
+plane. Both are stored in the project file. The app does not check the plane for undercuts yet
+("Undercuts are not checked yet."), and the distance-field analysis does not use them.
+
+### Orientation menu
+
+The **Orientation** menu lists six choices, one per model axis direction: "Mold top: +X",
+"Mold top: −X", "Mold top: +Y", "Mold top: −Y", "Mold top: +Z" and
+"Mold top: −Z". The mold top is the direction of the model in which the top of the
+mold is. The choices are exclusive and the current one is checked. They are disabled without a
+project (tool tip: "Open a project to choose the mold top.") and while the app works.
+
+Choosing one turns the 3D view so that the mold top points up, and draws an arrow above the model
+pointing to it. The Project panel shows "Mold top: <direction>" or "Mold top: not set". The
+choice marks the project as modified; it is written by **File > Save** (see
+[Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
+replaced, the app asks "Unsaved changes" first.
+
+### Parting plane panel
+
+The **Parting plane** panel offers one flat parting plane, perpendicular to the mold-top
+direction:
+
+- the check box "Flat parting plane" switches the plane on (it starts halfway between the lowest
+  and highest point of the model along the mold top) or removes it;
+- "Height along the mold top:" is the distance in millimeters from the model origin to the plane
+  along the mold-top direction, set with a number field or the slider;
+- the button "Mid-height" moves the plane halfway between the lowest and highest point of the
+  model.
+
+The plane is drawn as a semi-transparent square in the 3D view, and the Project panel shows
+"Parting plane: <height> mm along the mold top". Until a mold top is chosen, the panel says
+"Choose the mold top first (Orientation menu)." A change of the plane marks the project as
+modified too. Choosing another mold top removes the plane, because its height is measured along
+the mold top; the status bar says "The parting plane was removed: place it again for the new mold
+top."
 
 ## The panels
 
@@ -171,7 +225,8 @@ The screenshot shows the demo solid after Analyze, made with `tools/screenshot_a
 
 ### Project
 
-Appears when a project is open. It shows the project name and file, and the list "Stored
+Appears when a project is open. It shows the project name and file, the mold top and the
+parting plane (see [Mold top and parting plane](#mold-top-and-parting-plane)), and the list "Stored
 analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, **Modulus [mm]**
 and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
@@ -204,7 +259,8 @@ status bar and in the project list.
 A project is one `.mrcast` file holding the casting model and the stored analyses with their
 distance fields. Analyses are saved when they finish, so the file is normally current already.
 
-**File > Save** reads the file again and merges: every analysis already in the file is kept
+A change of the mold top or of the parting plane is not written until you save. **File > Save**
+reads the file again and merges: every analysis already in the file is kept
 (for example one added meanwhile by `mrf analyze`), and one the window holds but the file lacks
 is added back. If the file is gone, the window's state is written. The status bar then says
 "Project saved: <file>". A warning dialog appears if the file cannot be read, holds another
@@ -231,13 +287,21 @@ cannot be stored (for example the STEP file is an open shell or a surface, not a
 the project is still created and a "Solid not stored" warning gives the reason; the project then
 has no solid to export.
 
-**File > Export STEP...** asks for a file (suggested name: the project file name with `.step`;
-`.step` is added when the name has no STEP suffix) and writes the stored solid to it, checked
+**File > Export STEP...** asks for a file (suggested name: the project file name plus `-export` with `.step`, for example
+`part-export.step`; `.step` is added when the name has no STEP suffix) and writes the stored solid to it, checked
 for validity and as AP214, in the background; the status bar says "STEP file written: <file>".
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
 stored, or a project made by an app version that did not store one) and while the app is
 working.
+
+## Replacing files
+
+The save dialogs (new project, report and STEP export) ask before they replace an existing file.
+The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
+`.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
+file": "<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
+was not changed gets no second question. Declining writes nothing.
 
 ## Closing while the app works
 
