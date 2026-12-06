@@ -99,6 +99,7 @@ def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
     parts.extend(
         [
+            _assumptions_section(loaded),
             _sources_section(project.analyses),
             _versions_section(loaded),
             _hash_section(loaded, project_sha256),
@@ -219,6 +220,112 @@ def _warning_values(warning: AnalysisWarning) -> str:
     if not bits:
         return ""
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
+
+
+_NOT_RECORDED = "not recorded"
+_IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+_Row = tuple[str, str, str, str]
+
+
+def _assumptions_section(loaded: LoadedProject) -> str:
+    """The assumptions the project itself records, each with the stored field it comes from.
+
+    Nothing is computed or assumed here: a line is shown only from a stored field, and a
+    field that an older project does not have reads ``not recorded``. The assumptions of
+    the rules and methods are not covered (they come with the rules).
+    """
+    rows: list[_Row] = []
+    reference = loaded.project.casting_model
+    if reference is not None:
+        rows.append(
+            (
+                "Model",
+                "Length unit of the model",
+                _e(reference.original_units),
+                "casting_model.original_units",
+            )
+        )
+        rows.append(_unit_origin_row(loaded))
+    for number, record in enumerate(loaded.project.analyses, start=1):
+        rows.extend(_analysis_assumption_rows(number, record))
+    out = [
+        "<h2>Assumptions</h2>",
+        "<p>Only what the project stores is listed; each line names the stored field it is "
+        "read from, and a field missing in an older project reads "
+        f'"{_NOT_RECORDED}". Nothing here is recomputed. Assumptions of the rules and '
+        "methods are not listed.</p>",
+    ]
+    if rows:
+        body = "".join(
+            f"<tr><td>{_e(who)}</td><td>{_e(what)}</td><td>{value}</td>"
+            f"<td><code>{_e(field)}</code></td></tr>"
+            for who, what, value, field in rows
+        )
+        out.append(
+            "<table><tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
+            f"<th>Stored field</th></tr>{body}</table>"
+        )
+    else:
+        out.append("<p>No casting model and no analysis is stored in this project.</p>")
+    return "".join(out)
+
+
+def _unit_origin_row(loaded: LoadedProject) -> _Row:
+    """Where the model's length unit comes from, read from the stored import step."""
+    what = "Where the unit comes from"
+    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    if step is None:
+        return ("Model", what, _NOT_RECORDED, f"provenance step '{_IMPORT_STEP}' (absent)")
+    reader = step.parameters.get("reader")
+    requested = step.parameters.get("requested_unit")
+    raw = step.parameters.get("warnings")
+    codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
+    fields = "import step: reader, requested_unit, warnings"
+    if reader == "stl" and requested is not None:
+        text = f"an STL file has no unit; chosen by the user: {_e(requested)}"
+    elif reader == "step":
+        if "unit_unknown" in codes:
+            text = (
+                "STEP file: warning unit_unknown was recorded (no length unit declared, so "
+                "millimeters were assumed, or inconsistent units; see the import step above)"
+            )
+        else:
+            text = "declared in the STEP file"
+        if "unit_ignored" in codes:
+            text += f"; the requested unit {_e(requested)} was ignored"
+    else:
+        text = _NOT_RECORDED
+    return ("Model", what, text, fields)
+
+
+def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]:
+    who = f"Analysis {number}"
+    source = record.thinnest_wall_source
+    if source is None:
+        wall = "no thinnest wall determined" if record.thinnest_wall_m is None else _NOT_RECORDED
+    else:
+        wall = _e(source)
+        uncertainty = record.thinnest_wall_uncertainty_m
+        if source == "estimated" and uncertainty is not None:
+            wall += f", uncertainty ± {_mm(uncertainty)}"
+    generation = record.grid.get("generation")
+    mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
+    spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
+    return [
+        (
+            who,
+            "Thinnest wall: given or estimated",
+            wall,
+            "thinnest_wall_source, thinnest_wall_uncertainty_m",
+        ),
+        (who, "Voxel spacing source", spacing, "grid.generation.spacing_mode"),
+        (
+            who,
+            "Voxels required across the wall",
+            _e(format_significant(record.min_voxels_across_wall)),
+            "min_voxels_across_wall",
+        ),
+    ]
 
 
 _OWN_METHOD = (
