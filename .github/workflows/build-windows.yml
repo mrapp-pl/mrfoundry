@@ -231,6 +231,13 @@ jobs:
           if ($found.Count -gt 0) { throw "Stray OpenSSL files in the bundle: $($found.FullName -join ', ')" }
           Write-Host "OK: none of $($names -join ', ') is in dist\mrfoundry"
 
+      - name: Check that no Universal CRT copies are in the bundle (issue #30)
+        run: |
+          # See without_ucrt in installer/mrfoundry.spec: Windows 10+ uses the system UCRT.
+          $found = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { $_.Name -ieq 'ucrtbase.dll' -or $_.Name -ilike 'api-ms-win-*.dll' })
+          if ($found.Count -gt 0) { throw "UCRT files in the bundle: $($found.FullName -join ', ')" }
+          Write-Host "OK: no ucrtbase.dll or api-ms-win-*.dll in dist\mrfoundry"
+
       - name: Upload the native binaries inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

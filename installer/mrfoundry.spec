@@ -84,6 +84,24 @@ def without_stray_openssl(toc):
         e for e in toc if e[0].lower().replace("\\", "/").rsplit("/", 1)[-1] not in STRAY_OPENSSL
     ]
 
+# Universal C Runtime files that the bundle must not carry (issue #30, backlog C7).
+# PyInstaller copies ucrtbase.dll and the api-ms-win-*.dll forwarders from the build
+# machine's Windows (44 files in the checked CI bundle). The installer requires Windows 10
+# (MinVersion=10.0 in installer/mrfoundry.iss), where the UCRT is part of the operating
+# system. Microsoft, "Universal CRT deployment"
+# (https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment): "On Windows 10
+# and Windows 11, the Universal CRT in the system directory is always used, even if an
+# application includes an application-local copy of the Universal CRT." So the copies
+# would never be loaded.
+def is_ucrt_file(name):
+    base = name.lower().replace("\\", "/").rsplit("/", 1)[-1]
+    return base == "ucrtbase.dll" or (base.startswith("api-ms-win-") and base.endswith(".dll"))
+
+
+def without_ucrt(toc):
+    """``toc`` without ucrtbase.dll and the api-ms-win-*.dll forwarders."""
+    return [e for e in toc if not is_ucrt_file(e[0])]
+
 
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
@@ -101,6 +119,8 @@ a.binaries = without_gpl_only_qt(a.binaries)
 a.datas = without_gpl_only_qt(a.datas)
 a.binaries = without_stray_openssl(a.binaries)
 a.datas = without_stray_openssl(a.datas)
+a.binaries = without_ucrt(a.binaries)
+a.datas = without_ucrt(a.datas)
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -137,6 +157,8 @@ cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
 cli_a.datas = without_gpl_only_qt(cli_a.datas)
 cli_a.binaries = without_stray_openssl(cli_a.binaries)
 cli_a.datas = without_stray_openssl(cli_a.datas)
+cli_a.binaries = without_ucrt(cli_a.binaries)
+cli_a.datas = without_ucrt(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
 
 cli_exe = EXE(
