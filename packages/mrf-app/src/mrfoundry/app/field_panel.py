@@ -7,6 +7,7 @@ for display only (rule 1).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -60,6 +61,18 @@ _COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
 _EN_DASH = "\u2013"
+
+
+def _fixed_significant(value: float, digits: int = 2) -> str:
+    """Return ``value`` with ``digits`` significant digits in fixed-point notation.
+
+    Never uses an exponent: 0.0123 gives ``0.012`` and 123.4 gives ``123``. Only a positive
+    value is expected; any other value is shown with two decimals.
+    """
+    if value <= 0 or not math.isfinite(value):
+        return f"{value:.2f}"
+    decimals = max(0, digits - 1 - math.floor(math.log10(value)))
+    return f"{value:.{decimals}f}"
 
 
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -438,7 +451,7 @@ class FieldPanel(QDockWidget):
                 "face to the other side of a voxel center, so the same model stored with other "
                 "precision may give a different voxel mask. Move the model nearer the origin."
             ).format(
-                band=self.number(f"{warning.value:.2g}"),
-                limit=self.number(f"{limit:g}") if limit is not None else "?",
+                band=self.number(_fixed_significant(warning.value)),
+                limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
             )
         return warning.message

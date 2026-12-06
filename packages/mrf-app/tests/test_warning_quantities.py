@@ -24,7 +24,7 @@ _SENTINEL = "ENGLISH MESSAGE OF THE ANALYSIS"
 def _package_sources(package: object) -> list[Path]:
     init = getattr(package, "__file__", None)
     assert init is not None
-    return sorted(Path(init).resolve().parent.glob("*.py"))
+    return sorted(Path(init).resolve().parent.rglob("*.py"))
 
 
 def _string_constants(tree: ast.Module) -> dict[str, str]:
@@ -108,6 +108,22 @@ def test_every_emitted_quantity_has_a_panel_message() -> None:
         if panel.warning_message(warning) == _SENTINEL:
             without_message.append(quantity)
     assert not without_message, f"no message in FieldPanel.warning_message for {without_message}"
+
+
+def test_a_coordinate_band_of_100_voxels_has_no_exponent() -> None:
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="coordinate_band_voxels",
+        value=123.4,
+        valid_max=0.01,
+    )
+
+    message = _panel().warning_message(warning)
+
+    assert "e+" not in message.lower()
+    assert "123 voxel" in message
+    assert "0.01 voxel" in message
 
 
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
