@@ -15,14 +15,21 @@ from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
 
 __all__ = ["ModelPanel", "format_quantity"]
 
 _PANEL_MIN_WIDTH_PX = 260
-_CM2_PER_M2 = 1.0e4  # display only (rule 1)
-_CM3_PER_M3 = 1.0e6  # display only (rule 1)
+# Import warnings after which the volume of the surface is not the volume of the casting.
+_VOLUME_UNRELIABLE_CODES = frozenset(
+    {
+        ImportWarningCode.INCONSISTENT_WINDING,
+        ImportWarningCode.INVERTED,
+        ImportWarningCode.OVERLAPPING_SHELLS,
+    }
+)
 _DISPLAY_DIGITS = 4
 
 
@@ -122,7 +129,7 @@ class ModelPanel(QDockWidget):
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
             self.tr("Surface area: {area} cm²").format(
-                area=format_quantity(mesh.area_m2 * _CM2_PER_M2, point)
+                area=format_quantity(m2_to_cm2(mesh.area_m2), point)
             ),
             self.volume_line(),
             # TODO(source): show the mass (volume x density) once the data/ package holds
@@ -134,16 +141,22 @@ class ModelPanel(QDockWidget):
         """Return the enclosed volume in cm³, or a note when the surface encloses none.
 
         The volume comes from the mesh; it is meaningful only for a watertight surface with
-        outward normals (the import warns otherwise).
+        consistently oriented, outward normals and no overlapping bodies. The import checks
+        (``check_surface_mesh``) report the other cases as warnings, which are used here:
+        the volume is withheld after an inconsistent orientation, inverted normals or
+        overlapping bodies, because the signed mesh volume is then wrong.
         """
-        mesh = self._result.mesh if self._result is not None else None
-        if mesh is None or not mesh.is_watertight:
+        result = self._result
+        mesh = result.mesh if result is not None else None
+        if result is None or mesh is None or not mesh.is_watertight:
             return self.tr("Volume: not available (the surface is not watertight)")
+        if any(w.code in _VOLUME_UNRELIABLE_CODES for w in result.warnings):
+            return self.tr("Volume: not available (see the import warnings)")
         volume_m3 = mesh.volume_m3
         if volume_m3 <= 0.0:
             return self.tr("Volume: not available (see the import warnings)")
         return self.tr("Volume: {volume} cm³").format(
-            volume=format_quantity(volume_m3 * _CM3_PER_M3, self.decimal_point())
+            volume=format_quantity(m3_to_cm3(volume_m3), self.decimal_point())
         )
 
     def warnings_text(self) -> str:

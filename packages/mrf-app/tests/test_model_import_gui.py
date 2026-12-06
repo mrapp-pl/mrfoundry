@@ -227,3 +227,35 @@ def test_model_panel_withholds_the_volume_of_an_open_surface(
     assert "Watertight: no" in text
     assert "Volume: not available (the surface is not watertight)" in text
     assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    from mrfoundry.geometry import ImportWarningCode
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
+    path = tmp_path / "flipped.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    result = window.import_result
+    assert result is not None
+    assert ImportWarningCode.INCONSISTENT_WINDING in [w.code for w in result.warnings]
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_overlapping_bodies(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _open_through_the_dialog(
+        window, monkeypatch, _overlapping_boxes_stl_file(tmp_path / "bodies.stl")
+    )
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
