@@ -36,9 +36,11 @@ from mrfoundry.project.models import (
     Provenance,
     ProvenanceStep,
 )
+from mrfoundry.project.paths import CAD_DIR, validate_cad_file_name
 
 __all__ = [
     "AXIS_DIRECTIONS",
+    "CAD_DIR",
     "CURRENT_SCHEMA_VERSION",
     "DEFAULT_MAX_UNCOMPRESSED_BYTES",
     "DEFAULT_MIGRATIONS",
@@ -66,4 +68,5 @@ __all__ = [
     "migrate_v1_to_v2",
     "migrate_v2_to_v3",
     "save_project",
+    "validate_cad_file_name",
 ]
