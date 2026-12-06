@@ -5,7 +5,7 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
-    mrf report <project.mrcast> -o <report.html> [--force]
+    mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -60,7 +60,7 @@ from typing import Final, TextIO
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
-from mrfoundry.app.report_export import write_project_report
+from mrfoundry.app.report_export import REPORT_FORMATS, write_project_report
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -201,15 +201,24 @@ def _parser() -> argparse.ArgumentParser:
 
     report = commands.add_parser(
         "report",
-        help="write a self-contained HTML report of a .mrcast project",
+        help="write a report of a .mrcast project (HTML; PDF is a draft)",
         description=(
             "Write an HTML report of the project and its stored analyses. The report only "
-            "shows values stored in the project; nothing is recomputed."
+            "shows values stored in the project; nothing is recomputed. The format follows "
+            "the suffix of the output file (.pdf writes a draft PDF, anything else HTML) "
+            "unless --format is given."
         ),
     )
     report.add_argument("project", help="the .mrcast project file")
-    report.add_argument("-o", "--output", required=True, help="the HTML file to create")
-    report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
+    report.add_argument("-o", "--output", required=True, help="the report file to create")
+    report.add_argument(
+        "--format",
+        choices=REPORT_FORMATS,
+        help="html (the default) or pdf (draft); by default taken from the suffix of the output",
+    )
+    report.add_argument(
+        "--force", action="store_true", help="overwrite the report file if it exists"
+    )
 
     export_step = commands.add_parser(
         "export-step",
@@ -463,7 +472,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
-    write_project_report(project, output, overwrite=args.force)
+    write_project_report(project, output, overwrite=args.force, fmt=args.format)
     print(f"wrote {output}", file=out)
     return EXIT_OK
 

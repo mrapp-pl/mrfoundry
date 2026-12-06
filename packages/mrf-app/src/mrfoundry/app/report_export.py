@@ -1,7 +1,8 @@
-"""Write the HTML report of a ``.mrcast`` project to a file (``mrf report`` and the desktop app).
+"""Write the HTML (or draft PDF) report of a ``.mrcast`` project to a file.
 
-Shared by the CLI and the main window so both write the same bytes the same way. This module
-does not import Qt.
+Shared by ``mrf report`` and the main window so both write the same bytes the same way. This
+module does not import Qt at import time; the PDF renderer (:mod:`mrfoundry.app.report_pdf`,
+Qt) is imported only when a PDF is written.
 """
 
 from __future__ import annotations
@@ -12,14 +13,29 @@ from pathlib import Path
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.report import render_project_file
 
+<<<<<<< HEAD
 __all__ = ["OutputIsProjectFileError", "write_project_report"]
 
 
 class OutputIsProjectFileError(ValueError):
     """The output file chosen for the report is the project file itself."""
+=======
+__all__ = ["REPORT_FORMATS", "report_format", "write_project_report"]
+
+REPORT_FORMATS = ("html", "pdf")
+>>>>>>> origin/feat/report-pdf
 
 
-def write_project_report(project: Path, output: Path, *, overwrite: bool) -> None:
+def report_format(output: Path, requested: str | None = None) -> str:
+    """``requested`` if given, else ``pdf`` for a ``.pdf`` suffix, else ``html``."""
+    if requested is not None:
+        return requested
+    return "pdf" if output.suffix.lower() == ".pdf" else "html"
+
+
+def write_project_report(
+    project: Path, output: Path, *, overwrite: bool, fmt: str | None = None
+) -> None:
     """Render the report of ``project`` and write it atomically to ``output``.
 
     The report is rendered completely before ``output`` is touched, then written to a
@@ -28,8 +44,12 @@ def write_project_report(project: Path, output: Path, *, overwrite: bool) -> Non
     :class:`OutputIsProjectFileError` (a ``ValueError``) when ``output`` is the project
     file itself, ``FileExistsError`` when
     ``output`` exists and ``overwrite`` is false, ``ProjectFileError`` for an unreadable
-    project and ``OSError`` when writing fails.
+    project and ``OSError`` when writing fails. ``fmt`` is ``html`` or ``pdf`` (draft); by
+    default it follows the suffix of ``output`` (see :func:`report_format`).
     """
+    kind = report_format(output, fmt)
+    if kind not in REPORT_FORMATS:
+        raise ValueError(f"unknown report format: {kind!r}")
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
     if output.resolve() == project.resolve() or (
@@ -40,11 +60,16 @@ def write_project_report(project: Path, output: Path, *, overwrite: bool) -> Non
         )
     if output.exists() and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
-    html = render_project_file(project)
+    html = render_project_file(project, for_print=kind == "pdf")
+    content = html.encode("utf-8")
+    if kind == "pdf":
+        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+
+        content = html_to_pdf_bytes(html)
     handle, temporary = create_temp_file(output.parent, prefix=f".{output.name}.", suffix=".tmp")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            file.write(html)
+        with os.fdopen(handle, "wb") as file:
+            file.write(content)
         os.replace(temporary, output)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
