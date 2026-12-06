@@ -56,7 +56,6 @@ from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.report_export import write_project_report
-from mrfoundry.app.step_export import StepError, export_project_solid
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -114,7 +113,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
-    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError, StepError) as exc:
+    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as exc:
@@ -429,10 +428,16 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    # Imported here: step_export loads OCP (about a second), which the other commands do not need.
+    from mrfoundry.app.step_export import StepError, export_project_solid
+
     output = Path(args.output)
-    exported = export_project_solid(
-        Path(args.project), output, args.schema, args.solid, overwrite=args.force
-    )
+    try:
+        exported = export_project_solid(
+            Path(args.project), output, args.schema, args.solid, overwrite=args.force
+        )
+    except StepError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     print(f"solid: {exported.solid}", file=out)
     print(f"schema: {exported.schema}", file=out)
