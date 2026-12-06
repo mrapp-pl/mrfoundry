@@ -38,6 +38,13 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
   (`tools/check_translations.py`), so the bundle never needs a translation build step.
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
+- `mrfoundry/app/resources/mrfoundry-<size>.png`: the window icon images. The same images in
+  `mrfoundry.ico` are the icon of `mrfoundry.exe` and `mrf.exe` (`icon=` in the spec, which
+  also gives `.mrcast` files their icon) and of the setup program (`SetupIconFile` in the
+  `.iss` script). All of them are built from the master artwork `mrfoundry.svg` by
+  `tools/build_app_icon.py` and committed; after changing the SVG run
+  `uv run python tools/build_app_icon.py`. The smoke test fails when the bundle has no icon
+  images.
 - The `mrf-app` package metadata (the About dialog shows its version).
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
