@@ -122,10 +122,11 @@ class _Messages:
 
         self.warnings: list[tuple[str, str]] = []
         self.informations: list[tuple[str, str]] = []
+        # Error dialogs are QMessageBox instances shown with exec (show_error_dialog).
         monkeypatch.setattr(
             QMessageBox,
-            "warning",
-            lambda _parent, title, text, *_a: self.warnings.append((title, text)),
+            "exec",
+            lambda box: self.warnings.append((box.windowTitle(), box.text())),
         )
         monkeypatch.setattr(
             QMessageBox,
