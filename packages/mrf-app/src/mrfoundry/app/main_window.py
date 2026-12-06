@@ -661,10 +661,15 @@ class MainWindow(QMainWindow):
         dialog.setDefaultSuffix(PROJECT_SUFFIX.removeprefix("."))
         dialog.setNameFilters(self.project_file_filters())
         dialog.selectFile(str(model.with_suffix(PROJECT_SUFFIX)))
-        if not dialog.exec():
-            return None
-        files = dialog.selectedFiles()
-        return Path(files[0]) if files else None
+        try:
+            if not dialog.exec():
+                return None
+            files = dialog.selectedFiles()
+            return Path(files[0]) if files else None
+        finally:
+            # The dialog is parented to the window; release it instead of keeping one
+            # dialog per call alive until the window is closed.
+            dialog.deleteLater()
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
