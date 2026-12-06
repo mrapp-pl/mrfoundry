@@ -18,7 +18,9 @@ the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visua
 DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), the Microsoft Universal C Runtime
 (``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3*.dll``, ``libssl-3*.dll``),
 libffi (``libffi-8.dll``) and the libraries linked statically into CPython's binaries that its
-LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma). They get their own entries,
+LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma), plus the third-party
+components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
+Unicode database and others). They get their own entries,
 see ``runtime_notices``.
 
 Usage (from the repository root)::
@@ -527,9 +529,475 @@ LIBFFI_VERSION = "3.4.4"
 # The bundle has no _sqlite3.pyd and no _tkinter.pyd, so SQLite and Tcl/Tk are not shipped.
 # The versions are read from the interpreter where it reports them (pyexpat, zlib, decimal);
 # liblzma reports none, so its version is the CPython pin above.
-# TODO(source): not covered here are CPython-internal components whose texts are in CPython's
-# Doc/license.rst at v3.13.17: mimalloc (MIT), strtod/dtoa (David Gay), SipHash24 and the
-# Unicode Character Database (Unicode License V3, unicodedata.pyd).
+# --- Components inside CPython itself -----------------------------------------------------
+#
+# These are third-party works that CPython's Doc/license.rst ("Licenses and Acknowledgements
+# for Incorporated Software") lists and that are in the files the bundle contains: compiled
+# into python313.dll / unicodedata.pyd, or pure Python modules of the standard library. Source
+# of every text below: Doc/license.rst of the tag v3.13.17 of https://github.com/python/cpython
+# (https://github.com/python/cpython/blob/v3.13.17/Doc/license.rst), the section named in the
+# comment of each constant. The texts are the literal blocks of that file, copied verbatim
+# by a script (only the common indentation of the reStructuredText block is removed); they
+# were not typed or reworded by hand. That these sections apply to the python.org build is
+# checked in PCbuild/pythoncore.vcxproj of the same tag, which compiles Python/pyhash.c,
+# Python/dtoa.c, Python/hashtable.c, Python/qsbr.c and Modules/_randommodule.c into
+# python313.dll.
+#
+# Left out on purpose, because the files they cover are not part of the Windows bundle: the
+# WIDE Project getaddrinfo/getnameinfo (Modules/getaddrinfo.c is not compiled by
+# PCbuild/_socket.vcxproj), the kqueue notice of the select module (BSD and macOS only),
+# test_epoll (a test), test.support.asyncore/asynchat (test support package) and the W3C C14N
+# test suite (test data). The OpenSSL, expat, libffi, zlib and libmpdec sections of the same
+# file have their own entries above.
+# TODO(source): the file list of the bundle was not compared with this list file by file. An
+# entry for a component that is absent from the bundle is harmless; a component of the bundle
+# that Doc/license.rst does not list would be a gap, and this list cannot show it.
+CPYTHON_NOTICES_SOURCE_URL = "https://github.com/python/cpython/blob/v3.13.17/Doc/license.rst"
+CPYTHON_NOTICES_FOR_PYTHON = "3.13.17"
+
+# Doc/license.rst of v3.13.17, section "mimalloc".
+MIMALLOC_LICENSE_TEXT = r"""Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+"""
+
+# Doc/license.rst of v3.13.17, section "SipHash24".
+SIPHASH24_LICENSE_TEXT = r"""<MIT License>
+Copyright (c) 2013  Marek Majkowski <marek@popcount.org>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+</MIT License>
+
+Original location:
+   https://github.com/majek/csiphash/
+
+Solution inspired by code from:
+   Samuel Neves (supercop/crypto_auth/siphash24/little)
+   djb (supercop/crypto_auth/siphash24/little2)
+   Jean-Philippe Aumasson (https://131002.net/siphash/siphash24.c)
+"""
+
+# Doc/license.rst of v3.13.17, section "strtod and dtoa".
+DTOA_LICENSE_TEXT = r"""/****************************************************************
+ *
+ * The author of this software is David M. Gay.
+ *
+ * Copyright (c) 1991, 2000, 2001 by Lucent Technologies.
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose without fee is hereby granted, provided that this entire notice
+ * is included in all copies of any software which is or includes a copy
+ * or modification of this software and in all copies of the supporting
+ * documentation for such software.
+ *
+ * THIS SOFTWARE IS BEING PROVIDED "AS IS", WITHOUT ANY EXPRESS OR IMPLIED
+ * WARRANTY.  IN PARTICULAR, NEITHER THE AUTHOR NOR LUCENT MAKES ANY
+ * REPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY
+ * OF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE.
+ *
+ ***************************************************************/
+"""
+
+# Doc/license.rst of v3.13.17, section "Unicode Character Database".
+UNICODE_LICENSE_TEXT = r"""UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+"""
+
+# Doc/license.rst of v3.13.17, section "Mersenne Twister".
+MERSENNE_LICENSE_TEXT = r"""A C-program for MT19937, with initialization improved 2002/1/26.
+Coded by Takuji Nishimura and Makoto Matsumoto.
+
+Before using, initialize the state by using init_genrand(seed)
+or init_by_array(init_key, key_length).
+
+Copyright (C) 1997 - 2002, Makoto Matsumoto and Takuji Nishimura,
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+ 1. Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+ 2. Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+ 3. The names of its contributors may not be used to endorse or promote
+    products derived from this software without specific prior written
+    permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+Any feedback is very welcome.
+http://www.math.sci.hiroshima-u.ac.jp/~m-mat/MT/emt.html
+email: m-mat @ math.sci.hiroshima-u.ac.jp (remove space)
+"""
+
+# Doc/license.rst of v3.13.17, section "cfuhash".
+CFUHASH_LICENSE_TEXT = r"""Copyright (c) 2005 Don Owens
+All rights reserved.
+
+This code is released under the BSD license:
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above
+    copyright notice, this list of conditions and the following
+    disclaimer in the documentation and/or other materials provided
+    with the distribution.
+
+  * Neither the name of the author nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+OF THE POSSIBILITY OF SUCH DAMAGE.
+"""
+
+# Doc/license.rst of v3.13.17, section "Global Unbounded Sequences (GUS)".
+GUS_LICENSE_TEXT = r"""Copyright (c) 2019,2020 Jeffrey Roberson <jeff@FreeBSD.org>
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice unmodified, this list of conditions, and the following
+   disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR "AS IS" AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+"""
+
+# Doc/license.rst of v3.13.17, section "asyncio".
+ASYNCIO_LICENSE_TEXT = r"""Copyright (c) 2015-2021 MagicStack Inc.  http://magic.io
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+
+# Doc/license.rst of v3.13.17, section "Cookie management".
+COOKIE_LICENSE_TEXT = r"""Copyright 2000 by Timothy O'Malley <timo@alum.mit.edu>
+
+               All Rights Reserved
+
+Permission to use, copy, modify, and distribute this software
+and its documentation for any purpose and without fee is hereby
+granted, provided that the above copyright notice appear in all
+copies and that both that copyright notice and this permission
+notice appear in supporting documentation, and that the name of
+Timothy O'Malley  not be used in advertising or publicity
+pertaining to distribution of the software without specific, written
+prior permission.
+
+Timothy O'Malley DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS, IN NO EVENT SHALL Timothy O'Malley BE LIABLE FOR
+ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS
+ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+"""
+
+# Doc/license.rst of v3.13.17, section "Execution tracing".
+TRACE_LICENSE_TEXT = r"""portions copyright 2001, Autonomous Zones Industries, Inc., all rights...
+err...  reserved and offered to the public under the terms of the
+Python 2.2 license.
+Author: Zooko O'Whielacronx
+http://zooko.com/
+mailto:zooko@zooko.com
+
+Copyright 2000, Mojam Media, Inc., all rights reserved.
+Author: Skip Montanaro
+
+Copyright 1999, Bioreason, Inc., all rights reserved.
+Author: Andrew Dalke
+
+Copyright 1995-1997, Automatrix, Inc., all rights reserved.
+Author: Skip Montanaro
+
+Copyright 1991-1995, Stichting Mathematisch Centrum, all rights reserved.
+
+
+Permission to use, copy, modify, and distribute this Python software and
+its associated documentation for any purpose without fee is hereby
+granted, provided that the above copyright notice appears in all copies,
+and that both that copyright notice and this permission notice appear in
+supporting documentation, and that the name of neither Automatrix,
+Bioreason or Mojam Media be used in advertising or publicity pertaining to
+distribution of the software without specific, written prior permission.
+"""
+
+# Doc/license.rst of v3.13.17, section "UUencode and UUdecode functions".
+UU_LICENSE_TEXT = r"""Copyright 1994 by Lance Ellinghouse
+Cathedral City, California Republic, United States of America.
+                       All Rights Reserved
+Permission to use, copy, modify, and distribute this software and its
+documentation for any purpose and without fee is hereby granted,
+provided that the above copyright notice appear in all copies and that
+both that copyright notice and this permission notice appear in
+supporting documentation, and that the name of Lance Ellinghouse
+not be used in advertising or publicity pertaining to distribution
+of the software without specific, written prior permission.
+LANCE ELLINGHOUSE DISCLAIMS ALL WARRANTIES WITH REGARD TO
+THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS, IN NO EVENT SHALL LANCE ELLINGHOUSE CENTRUM BE LIABLE
+FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
+OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+Modified by Jack Jansen, CWI, July 1995:
+- Use binascii module to do the actual line-by-line conversion
+  between ascii and binary. This results in a 1000-fold speedup. The C
+  version is still 5 times faster, though.
+- Arguments more compliant with Python standard
+"""
+
+# Doc/license.rst of v3.13.17, section "XML Remote Procedure Calls".
+XMLRPC_LICENSE_TEXT = r"""    The XML-RPC client interface is
+
+Copyright (c) 1999-2002 by Secret Labs AB
+Copyright (c) 1999-2002 by Fredrik Lundh
+
+By obtaining, using, and/or copying this software and/or its
+associated documentation, you agree that you have read, understood,
+and will comply with the following terms and conditions:
+
+Permission to use, copy, modify, and distribute this software and
+its associated documentation for any purpose and without fee is
+hereby granted, provided that the above copyright notice appears in
+all copies, and that both that copyright notice and this permission
+notice appear in supporting documentation, and that the name of
+Secret Labs AB or the author not be used in advertising or publicity
+pertaining to distribution of the software without specific, written
+prior permission.
+
+SECRET LABS AB AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD
+TO THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANT-
+ABILITY AND FITNESS.  IN NO EVENT SHALL SECRET LABS AB OR THE AUTHOR
+BE LIABLE FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY
+DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS
+ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE
+OF THIS SOFTWARE.
+"""
+
+# (name, license expression, License field text, file name, license text, where it is)
+CPYTHON_INTERNAL_COMPONENTS: tuple[tuple[str, str | None, str | None, str, str, str], ...] = (
+    (
+        "mimalloc",
+        "MIT",
+        None,
+        "mimalloc-LICENSE.txt",
+        MIMALLOC_LICENSE_TEXT,
+        "python313.dll (Objects/mimalloc, the allocator of the default build)",
+    ),
+    (
+        "SipHash24",
+        "MIT",
+        None,
+        "siphash24-license.txt",
+        SIPHASH24_LICENSE_TEXT,
+        "python313.dll (Python/pyhash.c, string and bytes hashing)",
+    ),
+    (
+        "strtod and dtoa (David M. Gay)",
+        None,
+        "license name not stated by CPython; text below",
+        "dtoa-license.txt",
+        DTOA_LICENSE_TEXT,
+        "python313.dll (Python/dtoa.c, float parsing and formatting)",
+    ),
+    (
+        "Unicode Character Database",
+        "Unicode License V3",
+        None,
+        "unicode-license.txt",
+        UNICODE_LICENSE_TEXT,
+        "python313.dll (str type) and unicodedata.pyd",
+    ),
+    (
+        "Mersenne Twister",
+        None,
+        "license name not stated by CPython; text below",
+        "mersenne-twister-license.txt",
+        MERSENNE_LICENSE_TEXT,
+        "python313.dll (Modules/_randommodule.c, the random module)",
+    ),
+    (
+        "cfuhash",
+        None,
+        "BSD license (as the notice itself says)",
+        "cfuhash-license.txt",
+        CFUHASH_LICENSE_TEXT,
+        "python313.dll (Python/hashtable.c, used by tracemalloc)",
+    ),
+    (
+        "Global Unbounded Sequences (GUS)",
+        "BSD-2-Clause",
+        None,
+        "gus-license.txt",
+        GUS_LICENSE_TEXT,
+        "python313.dll (Python/qsbr.c, adapted from FreeBSD subr_smr.c)",
+    ),
+    (
+        "asyncio (uvloop 0.16 parts)",
+        "MIT",
+        None,
+        "uvloop-license.txt",
+        ASYNCIO_LICENSE_TEXT,
+        "Lib/asyncio (pure Python standard library)",
+    ),
+    (
+        "http.cookies (Timothy O'Malley)",
+        None,
+        "license name not stated by CPython; text below",
+        "cookies-license.txt",
+        COOKIE_LICENSE_TEXT,
+        "Lib/http/cookies.py (pure Python standard library)",
+    ),
+    (
+        "trace (Autonomous Zones Industries)",
+        None,
+        "license name not stated by CPython; text below",
+        "trace-license.txt",
+        TRACE_LICENSE_TEXT,
+        "Lib/trace.py (pure Python standard library)",
+    ),
+    (
+        "uu codec (Lance Ellinghouse)",
+        None,
+        "license name not stated by CPython; text below",
+        "uu-license.txt",
+        UU_LICENSE_TEXT,
+        "Lib/encodings/uu_codec.py (pure Python standard library)",
+    ),
+    (
+        "xmlrpc.client (Secret Labs AB)",
+        None,
+        "license name not stated by CPython; text below",
+        "xmlrpc-license.txt",
+        XMLRPC_LICENSE_TEXT,
+        "Lib/xmlrpc/client.py (pure Python standard library)",
+    ),
+)
 
 EXPAT_LICENSE_URL = "https://github.com/libexpat/libexpat/blob/R_2_8_5/expat/COPYING"
 # Text of expat/COPYING of the tag R_2_8_5 of libexpat/libexpat; it is byte-identical to
@@ -914,6 +1382,34 @@ def xz_notice(python_version: str | None = None) -> PackageNotice:
     )
 
 
+def cpython_internal_version(python_version: str | None = None) -> str:
+    """The version label of the CPython-internal entries; flags an interpreter that differs."""
+    running = platform.python_version() if python_version is None else python_version
+    if running == CPYTHON_NOTICES_FOR_PYTHON:
+        return f"as in CPython {CPYTHON_NOTICES_FOR_PYTHON}"
+    return (
+        f"as in CPython {CPYTHON_NOTICES_FOR_PYTHON}; TODO(source) - the Doc/license.rst of "
+        f"CPython {running} was not checked"
+    )
+
+
+def cpython_internal_notices(python_version: str | None = None) -> list[PackageNotice]:
+    """Notices for the third-party components inside CPython (texts from Doc/license.rst)."""
+    version = cpython_internal_version(python_version)
+    return [
+        PackageNotice(
+            name=name,
+            version=version,
+            license_expression=expression,
+            license_field=field,
+            classifiers=[],
+            home_page=CPYTHON_NOTICES_SOURCE_URL,
+            license_files=[LicenseFile(file_name, text.encode("utf-8"))],
+        )
+        for name, expression, field, file_name, text, _where in CPYTHON_INTERNAL_COMPONENTS
+    ]
+
+
 def runtime_notices(
     base_prefix: str | None = None, windows: bool | None = None
 ) -> tuple[list[PackageNotice], list[str]]:
@@ -926,6 +1422,7 @@ def runtime_notices(
     if on_windows:
         found += [msvc_notice(), ucrt_notice(), openssl_notice(), libffi_notice()]
         found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
+        found += cpython_internal_notices()
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -961,7 +1458,9 @@ def render_notices(notices: list[PackageNotice]) -> str:
         "application that are not Python packages: CPython (license text from the",
         "interpreter's own LICENSE file) and, on Windows, the Microsoft Visual C++ runtime,",
         "the Microsoft Universal C Runtime, OpenSSL, libffi and the libraries linked into",
-        "CPython (expat, mpdecimal, zlib, xz).",
+        "CPython (expat, mpdecimal, zlib, xz) and the third-party components inside CPython",
+        "(mimalloc, SipHash24, dtoa, Unicode database and others, texts from CPython's",
+        "Doc/license.rst).",
         "",
         f"Copies of the license files are also in the {PACKAGES_DIRNAME}/ folder next to this",
         "file. The application's own packages (mrf-*) are not covered by this file.",
