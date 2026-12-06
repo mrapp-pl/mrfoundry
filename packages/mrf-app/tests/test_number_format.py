@@ -163,7 +163,7 @@ def _wait_for_analysis(qapp: "QApplication", window: "MainWindow") -> None:
 
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    window.analyze_action.trigger()
+    assert window.start_analysis()  # automatic resolution, without the dialog of Analyze
     deadline = time.monotonic() + _WAIT_TIMEOUT_S
     while not finished:
         assert time.monotonic() < deadline, "the analysis did not finish"

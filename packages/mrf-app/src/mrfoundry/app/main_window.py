@@ -54,6 +54,11 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import background_jobs
+from mrfoundry.app.analysis_resolution import (
+    AUTOMATIC,
+    AnalysisResolution,
+    AnalysisResolutionDialog,
+)
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
     analyze_model,
@@ -333,7 +338,7 @@ class MainWindow(QMainWindow):
 
         self.analysis_menu = menu_bar.addMenu("")
         self.analyze_action = QAction(self)
-        self.analyze_action.triggered.connect(self.start_analysis)
+        self.analyze_action.triggered.connect(self._analyze_with_chosen_resolution)
         self.analysis_menu.addAction(self.analyze_action)
         self.tool_bar = QToolBar(self)
         self.tool_bar.setObjectName("mainToolBar")
@@ -1166,14 +1171,30 @@ class MainWindow(QMainWindow):
         """The actor of the parting plane, if one is shown."""
         return self._parting_plane_actor
 
-    def start_analysis(self) -> bool:
+    def _ask_analysis_resolution(self) -> AnalysisResolution | None:
+        """Ask for the analysis resolution; ``None`` when the user cancels."""
+        dialog = AnalysisResolutionDialog(self)
+        if dialog.exec() != AnalysisResolutionDialog.DialogCode.Accepted:
+            return None
+        return dialog.resolution
+
+    def _analyze_with_chosen_resolution(self) -> None:
+        resolution = self._ask_analysis_resolution()
+        if resolution is not None:
+            self.start_analysis(resolution)
+
+    def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
         """Start the distance-field analysis of the shown model in a background thread.
+
+        ``resolution`` is the technologist's choice (the Analyze action asks for it): the
+        default is automatic spacing; a given thinnest wall or an explicit spacing is passed
+        to the same workflow call as ``mrf analyze --thinnest-wall-mm`` / ``--spacing-mm``.
 
         With a project open, ``mrfoundry.workflow.run_distance_analysis`` (as ``mrf
         analyze``) analyzes the project's casting model and stores the entry and the
         distance field in the project. Without a project,
         ``mrfoundry.workflow.analyze_casting_model`` analyzes the shown surface mesh and
-        nothing is stored. Both use automatic spacing; :attr:`analysis_finished` is
+        nothing is stored. :attr:`analysis_finished` is
         emitted at the end. Returns ``False`` when a background job is already running.
 
         The project analysis reads and writes the project file, so unsaved changes of the
@@ -1183,13 +1204,13 @@ class MainWindow(QMainWindow):
         if self.is_busy or self._surface_mesh is None:
             return False
         if self._modified:
-            return self.save_current_project(then=self.start_analysis)
+            return self.save_current_project(then=partial(self.start_analysis, resolution))
         job: Job
         if self._project_path is not None:
-            job = partial(analyze_project, self._project_path, self._reader_registry)
+            job = partial(analyze_project, self._project_path, self._reader_registry, resolution)
             first_stage = STAGE_MODEL_IMPORT
         else:
-            job = partial(analyze_model, self._surface_mesh)
+            job = partial(analyze_model, self._surface_mesh, resolution)
             first_stage = STAGE_GRID_GENERATION
         self._analysis_failed = False
         return self._start_job(
