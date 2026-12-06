@@ -70,6 +70,13 @@ class LoadedProject:
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
 
 
+def _default_file_mode() -> int:
+    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
 def save_project(
     project: Project,
     path: str | os.PathLike[str],
@@ -133,6 +140,8 @@ def save_project(
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 archive.writestr(info, content)
+        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
+            os.chmod(tmp_name, _default_file_mode())
         os.replace(tmp_name, target)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)

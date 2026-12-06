@@ -1,6 +1,7 @@
 """Application entry point: ``mrf-app`` or ``python -m mrfoundry.app``.
 
-Options (other arguments go to Qt):
+A ``.mrcast`` file given on the command line is opened at start-up (this is how the
+Windows file association starts the app). Options (other arguments go to Qt):
 
 * ``--smoke-test``: build the main window, render one frame and exit (see
   :mod:`mrfoundry.app.smoke_test`),
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import APP_NAME, MainWindow, app_version
+from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow, app_version
 from mrfoundry.app.opengl import probe_opengl
 from mrfoundry.app.smoke_test import run_smoke_test
 
@@ -82,8 +83,23 @@ def create_main_window(
     return MainWindow(switcher, settings, view_3d=view_3d)
 
 
+def split_project_argument(args: Sequence[str]) -> tuple[Path | None, list[str]]:
+    """Take the first ``.mrcast`` path out of ``args``; return it and the remaining arguments.
+
+    The path is found by its suffix rather than by position, so that values of Qt options
+    (``-platform offscreen``) are never taken for a project.
+    """
+    for index, arg in enumerate(args):
+        if not arg.startswith("-") and arg.lower().endswith(PROJECT_SUFFIX):
+            return Path(arg), [*args[:index], *args[index + 1 :]]
+    return None, list(args)
+
+
 def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
-    """Split ``argv`` into the app's options and the arguments left for Qt."""
+    """Split ``argv`` into the app's options and the arguments left for Qt.
+
+    The project to open (``args.project``) is taken from the arguments left over.
+    """
     parser = argparse.ArgumentParser(prog=Path(argv[0]).name if argv else "mrf-app")
     parser.add_argument(
         "--smoke-test",
@@ -94,6 +110,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
         "--smoke-test-log", type=Path, default=None, help="write the smoke test log to this file"
     )
     args, rest = parser.parse_known_args(list(argv[1:]))
+    args.project, rest = split_project_argument(rest)
     return args, [argv[0] if argv else "mrf-app", *rest]
 
 
@@ -110,4 +127,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         _log.warning("3D view disabled: %s", status.reason)
     window = create_main_window(app, view_3d=status.available)
     window.show()
+    if args.project is not None:
+        window.open_project(args.project.resolve())
     return app.exec()
