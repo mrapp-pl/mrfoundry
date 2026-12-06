@@ -11,10 +11,19 @@ A `.mrcast` file is a ZIP archive (`archive.py`, module docstring). Entries are 
 | `project.json` | The `Project` model (section 3), UTF-8 JSON, indented by 2 spaces, ending with a newline | always |
 | `provenance.json` | The `Provenance` model (section 4); an empty `Provenance()` if the caller passes none | always |
 | `input/...` | The imported casting model file | from the caller's `files` |
-| `cad/...` | "Exported solids" (`archive.py` docstring) | from the caller's `files` |
+| `cad/...` | Solids, STEP files with the suffix `.step` or `.stp` (see below) | from the caller's `files` |
 | `results/...` | Analysis results, e.g. a distance field; "written by mrf-workflow" (`archive.py` docstring). `mrf-project` itself stores only the bytes | from the caller's `files` |
 
-The code does not say what format the files under `input/`, `cad/` and `results/` have; they are opaque bytes to `mrf-project`. No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
+The code does not say what format the files under `input/` and `results/` have; they are opaque bytes to `mrf-project`. The files under `cad/` are opaque bytes to `mrf-project` as well, but `mrf-cad` (`project_solids.py`) writes them as STEP (see below). No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
+
+The `cad/` folder (`CAD_DIR` in `paths.py`):
+
+- A name is accepted by `validate_cad_file_name` (`paths.py`) if it is a safe archive path (section 6), names a file (no trailing `/`) and starts with `cad/`. `mrf-project` does not check the file format.
+- `LoadedProject.cad_files` (`archive.py`) returns the entries under `cad/`, sorted by path.
+- `mrf-cad` (`project_solids.py`) stores only files with the suffix `.step` or `.stp` (`STEP_SUFFIXES`). `add_cad_solid` writes the shape as STEP in millimeters (AP214 by default, or AP242); the shape is in meters. The format records no hash, so the only check on read is the ZIP CRC-32 (section 6).
+- `casting_model_to_cad` stores the solid of a STEP casting model under `input/` as `cad/<model file name>`. A model that is not a closed solid is refused (`NotClosedSolidError`), so an open shell is not stored.
+- `mrf import` of a STEP file calls `store_casting_solid` (`mrf-app`, `step_export.py`), which saves the project with the solid added. An STL import stores no solid.
+- `mrf info` lists each `cad/` file with its size and SHA-256 (`cli.py`). The desktop report shows one "CAD solid" row per `cad/` file (`mrf-report`).
 
 Properties of `save_project` (`archive.py`):
 
@@ -189,7 +198,7 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 |---|---|
 | `path` does not exist | `FileNotFoundError` |
 | Not a ZIP archive, or an entry cannot be read (CRC or decompression error) | `CorruptedProjectError` |
-| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/` | `CorruptedProjectError` |
+| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is one this release understands (a newer version is reported first, see the row above) | `CorruptedProjectError` |
 | `project.json` or `provenance.json` missing, not UTF-8, not valid JSON, or not a JSON object | `CorruptedProjectError` |
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
 | **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY | `UnsupportedSchemaVersionError` |
@@ -205,7 +214,6 @@ The archive is read fully into memory and never extracted to disk by this module
 
 ## 7. Unclear or unspecified in the code
 
-- Formats of the files under `input/`, `cad/` and `results/` (opaque to `mrf-project`).
+- Formats of the files under `input/` and `results/` (opaque to `mrf-project`). The files under `cad/` are STEP by `mrf-cad`, and `mrf-project` does not check that.
 - Content of `AnalysisRecord.grid` (defined by `mrfoundry.mesh`) and valid values of `name`, `alloy_id`, `original_units`, `source_unit`.
-- What writes to `cad/`: the code only reserves the directory.
 - Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.
