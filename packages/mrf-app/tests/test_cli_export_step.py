@@ -30,8 +30,8 @@ REL_TOL = 1e-3
 SOLID = make_box_with_cylinder()
 
 
-def _half_solid() -> Any:
-    """A valid solid with a smaller volume and area than SOLID."""
+def _smaller_solid() -> Any:
+    """A valid solid with 1/8 of the volume and 1/4 of the area of SOLID."""
     return make_box_with_cylinder(
         box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02, cylinder_h_m=0.02
     )
@@ -226,8 +226,8 @@ def test_export_step_read_back_mismatch_is_an_error_and_keeps_the_target(
     project = _step_project(tmp_path)
     output = tmp_path / "out.step"
     output.write_bytes(b"keep me")
-    # The file read back has half the volume of the solid that was written.
-    monkeypatch.setattr(step_io, "read_step", lambda path: _half_solid())
+    # The file read back has 1/8 of the volume (and 1/4 of the area) of the solid written.
+    monkeypatch.setattr(step_io, "read_step", lambda path: _smaller_solid())
 
     assert main(["export-step", str(project), str(output), "--force"]) == 1
 
@@ -243,7 +243,7 @@ def test_export_step_read_back_mismatch_creates_no_file(
 ) -> None:
     project = _step_project(tmp_path)
     output = tmp_path / "out.step"
-    monkeypatch.setattr(step_io, "read_step", lambda path: _half_solid())
+    monkeypatch.setattr(step_io, "read_step", lambda path: _smaller_solid())
     with pytest.raises(StepVerificationError):
         step_export.export_project_solid(project, output, "AP242")
     assert not output.exists()

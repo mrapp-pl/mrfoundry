@@ -22,8 +22,12 @@ from pathlib import Path
 from typing import Literal
 
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepGProp import BRepGProp
 from OCP.gp import gp_Pnt, gp_Trsf
+from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPConstruct import STEPConstruct_UnitContext
@@ -32,7 +36,7 @@ from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertai
 from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature
+from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
 
@@ -92,7 +96,12 @@ STEP_VERIFY_RTOL = 1e-6
 and area. B-rep volumes and areas are numerical integrals in OCCT. This is the repository's
 existing bound for them: ``PROPERTY_RTOL`` in ``mrf-cad/tests/test_t0_solids.py`` and
 ``ROUND_TRIP_RTOL`` in ``mrf-cad/tests/test_step_roundtrip.py`` (measured round-trip change
-there: at most 5e-14 relative). A numerical tolerance, not a physical constant."""
+there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
+
+The same value is used for position and orientation, scaled to the size of the shape: the
+centre of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
+each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` times volume times
+diagonal squared. The repository has no separate bound for these quantities."""
 
 
 # The OCCT writer is configured through process-wide parameters; one writer at a time.
@@ -295,17 +304,59 @@ def write_step(
         raise
 
 
+def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
+    """Centre of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
+    properties = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, properties)
+    centre = properties.CentreOfMass()
+    inertia = properties.MatrixOfInertia()
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box)
+    low, high = box.CornerMin(), box.CornerMax()
+    return (
+        (centre.X(), centre.Y(), centre.Z()),
+        [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
+        low.Distance(high),
+    )
+
+
+def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str]:
+    """Differences in position and orientation: centre of mass and inertia matrix."""
+    want_centre, want_inertia, diagonal = _mass_properties(shape)
+    got_centre, got_inertia, _ = _mass_properties(restored)
+    problems: list[str] = []
+    centre_tolerance = STEP_VERIFY_RTOL * diagonal
+    shift = math.dist(got_centre, want_centre)
+    if shift > centre_tolerance:
+        problems.append(
+            f"centre of mass moved by {shift:.3g} m (tolerance {centre_tolerance:.3g} m)"
+        )
+    inertia_tolerance = STEP_VERIFY_RTOL * abs(volume_m3(shape)) * diagonal**2
+    if any(
+        abs(got - want) > inertia_tolerance
+        for got, want in zip(got_inertia, want_inertia, strict=True)
+    ):
+        problems.append("inertia matrix differs (shape moved, rotated or mirrored)")
+    return problems
+
+
 def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     """Read the STEP file ``path`` back and check that it holds ``shape`` (in meters).
 
     The file must be readable, pass :func:`mrfoundry.cad.solids.is_valid`, have the same
-    number of faces as ``shape``, and agree in volume and area within
-    :data:`STEP_VERIFY_RTOL`.
+    number of solids, shells and faces as ``shape``, and agree in volume and area within
+    :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the centre of
+    mass and the inertia matrix about the origin, within the tolerances described at
+    :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. Not checked:
+    the numbers of edges and vertices, the surface types, and the geometry between these
+    integral quantities (a mirror through a plane that leaves the centre of mass and all
+    second moments unchanged is not seen); ``passed`` does not mean the geometry is identical.
 
     Returns:
         The signature of the shape read back.
 
     Raises:
+        FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
         StepVerificationError: the file differs from ``shape``; the message lists every
             difference.
     """
@@ -317,14 +368,20 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     if not is_valid(restored):
         problems.append("the shape read back fails the OCCT validity check (BRepCheck_Analyzer)")
     expected, actual = shape_signature(shape), shape_signature(restored)
-    if actual.faces != expected.faces:
-        problems.append(f"face count {actual.faces}, expected {expected.faces}")
+    for label, got_count, want_count in (
+        ("solid count", actual.solids, expected.solids),
+        ("shell count", actual.shells, expected.shells),
+        ("face count", actual.faces, expected.faces),
+    ):
+        if got_count != want_count:
+            problems.append(f"{label} {got_count}, expected {want_count}")
     for label, got, want, unit in (
         ("volume", actual.volume_m3, expected.volume_m3, "m3"),
         ("area", actual.area_m2, expected.area_m2, "m2"),
     ):
         if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL):
             problems.append(f"{label} {got:.9g} {unit}, expected {want:.9g} {unit}")
+    problems.extend(_placement_problems(shape, restored))
     if problems:
         raise StepVerificationError(
             "the STEP file written does not match the solid: "
