@@ -22,6 +22,9 @@ voxels across it, or "not determined" when the grid does not resolve the whole s
 desktop app shows the same value from the same stored record, formatted by
 :mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
 
+``mrf import`` of a STEP file also stores the solid in the ``cad/`` folder of the project
+(:func:`mrfoundry.app.step_export.store_casting_solid`); an STL import has no solid.
+
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import) is an error.
@@ -56,7 +59,7 @@ from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.report_export import write_project_report
-from mrfoundry.app.step_export import export_project_solid
+from mrfoundry.app.step_export import export_project_solid, store_casting_solid
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -251,7 +254,22 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"created {output}", file=out)
     print(f"project: {project.name}", file=out)
     _print_model(result, out)
+    _store_solid(output, out, err)
     return EXIT_OK
+
+
+def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
+    """Store the solid of a STEP import in ``cad/``; a failure is a warning, not an error."""
+    try:
+        solid = store_casting_solid(project)
+    except (StepError, ValueError) as exc:
+        print(
+            f"warning: the project was created, but its solid could not be stored in 'cad/': {exc}",
+            file=err,
+        )
+        return
+    if solid is not None:
+        print(f"solid: {solid}", file=out)
 
 
 def _positive_length(text: str) -> float:

@@ -16,14 +16,15 @@ from mrfoundry.cad import (
     STEP_SUFFIXES,
     StepError,
     StepSchema,
+    casting_model_to_cad,
     is_valid,
     read_cad_solid,
     volume_m3,
     write_step,
 )
-from mrfoundry.project import CAD_DIR, load_project
+from mrfoundry.project import CAD_DIR, load_project, save_project
 
-__all__ = ["ExportedSolid", "export_project_solid"]
+__all__ = ["ExportedSolid", "export_project_solid", "store_casting_solid"]
 
 
 @dataclass(frozen=True)
@@ -110,3 +111,29 @@ def export_project_solid(
         )
     write_step(shape, output, schema)
     return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
+
+
+def store_casting_solid(project: Path) -> str | None:
+    """Store the solid of a STEP casting model in the ``cad/`` folder of ``project``.
+
+    This is what ``mrf import`` does after it creates the project, so that
+    :func:`export_project_solid` has a solid to write. The model under ``input/`` is read
+    and written with :func:`mrfoundry.cad.casting_model_to_cad`; the project is saved again
+    with its provenance unchanged. A project is rewritten from scratch on a new import
+    (``--force``), so the name ``cad/<model file>`` is never taken already.
+
+    Returns:
+        The archive path of the new solid, or ``None`` when the casting model is not a
+        STEP file (an STL import has no solid, only the surface mesh).
+
+    Raises:
+        ValueError: the solid file name is taken (see :func:`mrfoundry.cad.add_cad_solid`).
+        StepError: the model cannot be read or the solid cannot be written.
+    """
+    loaded = load_project(project)
+    model = loaded.project.casting_model
+    if model is None or PurePosixPath(model.path).suffix.lower() not in STEP_SUFFIXES:
+        return None
+    name, files = casting_model_to_cad(loaded)
+    save_project(loaded.project, project, files, provenance=loaded.provenance)
+    return name

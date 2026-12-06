@@ -59,6 +59,13 @@ options:
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit.
 
+A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
+name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
+command prints `solid: cad/casting.step`. That solid is what `mrf export-step` writes; there
+is no option for it, because an STEP import always has one. An STL file has only a surface
+mesh, so no solid is stored. If the solid cannot be stored, the project is still created and a
+`warning:` on stderr says so. `--force` replaces the whole project, `cad/` included.
+
 ```text
 $ mrf import block.stl -o block.mrcast
 note: block.stl carries no length unit; assuming 'mm' (use --unit)
@@ -247,9 +254,9 @@ error: the project has no STEP solid in 'cad/' (a project imported from an STL f
 (exit 1)
 ```
 
-Only a project that already has a solid in `cad/` can be exported. `mrf import` stores the
-model under `input/` only and no `mrf` command adds a solid to `cad/` yet; the library
-function `mrfoundry.cad.casting_model_to_cad` does.
+Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
+one (see above); a project imported from an STL file, or a STEP project made by the desktop
+app (which does not store a solid yet), has none and is an error.
 
 ## Exit codes and errors
 
