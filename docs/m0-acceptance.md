@@ -33,7 +33,7 @@ The nightly job prints the report in its job summary.
 
 The Nightly workflow (`.github/workflows/nightly.yml`) runs the EDT benchmark
 (`tools/bench_edt.py --t0`, T0 solids) 5 times (`EDT_BENCH_REPETITIONS`) and uploads the
-artifact `edt-benchmark`, with `summary.json` and `report.md`. `tools/bench_compare.py`
+artifact `edt-benchmark`, with `summary.json`, `report.md` and the single runs `run-*.json`. `tools/bench_compare.py`
 reduces the runs to the median total time per case and records the spread across the
 repetitions (`(max - min) / median`), so the runner's noise is measured first.
 

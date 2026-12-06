@@ -77,6 +77,22 @@ def test_compare_flags_only_growth_above_threshold() -> None:
     assert not rows["exact"]["regression"]
 
 
+def test_compare_ignores_growth_within_the_measured_spread() -> None:
+    tool = _load_tool()
+    # Baseline repetitions 1.0 / 1.0 / 1.5 (median 1.0, spread 50 %): a median of 1.3 is +30 %,
+    # over the 20 % threshold but within the runner's own noise.
+    noisy_base = tool.summarize([{"a": 1.0}, {"a": 1.0}, {"a": 1.5}])
+    cur = tool.summarize([{"a": 1.3}])
+    assert not tool.compare(cur, noisy_base)[0]["regression"]
+    # The same growth against a steady baseline is a regression, and so is growth beyond the spread.
+    steady_base = tool.summarize([{"a": 1.0}, {"a": 1.0}, {"a": 1.0}])
+    assert tool.compare(cur, steady_base)[0]["regression"]
+    assert tool.compare(tool.summarize([{"a": 1.6}]), noisy_base)[0]["regression"]
+    # A noisy current summary counts as well.
+    noisy_cur = tool.summarize([{"a": 1.2}, {"a": 1.3}, {"a": 1.8}])
+    assert not tool.compare(noisy_cur, steady_base)[0]["regression"]
+
+
 def test_main_without_baseline_reports_and_succeeds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
