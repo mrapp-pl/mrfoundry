@@ -68,7 +68,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
+from mrfoundry.core.units import LENGTH_UNITS, format_significant, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
@@ -340,7 +340,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
     print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
-    spacing = " x ".join(f"{m_to_mm(h):.6g}" for h in record.spacing_m)
+    spacing = " x ".join(format_significant(m_to_mm(h)) for h in record.spacing_m)
     print(f"{indent}spacing: {spacing} mm", file=out)
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
         print(
@@ -351,11 +351,11 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = "" if voxels is None else f", {voxels:.3g} voxels across"
+        across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
-            f"at least {record.min_voxels_across_wall:g} needed)",
+            f"at least {format_significant(record.min_voxels_across_wall)} needed)",
             file=out,
         )
     print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
@@ -443,7 +443,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     else:
         print(f"casting model: {reference.path}", file=out)
         print(f"original unit: {reference.original_units}", file=out)
-        print(f"scale to m: {reference.scale_to_m:.12g}", file=out)
+        print(f"scale to m: {format_significant(reference.scale_to_m, 12)}", file=out)
         print(f"mold top: {_mold_top_text(reference.mold_orientation)}", file=out)
         print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
@@ -500,7 +500,7 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     print(f"schema: {exported.schema}", file=out)
     print("validity check: passed", file=out)
     print("read-back check: passed", file=out)
-    print(f"volume: {exported.volume_m3:.6g} m3", file=out)
+    print(f"volume: {format_significant(exported.volume_m3)} m3", file=out)
     return EXIT_OK
 
 
@@ -509,15 +509,13 @@ def _print_model(result: ImportResult, out: TextIO) -> None:
     extent_m = mesh.extent_m
     print(f"reader: {result.reader}", file=out)
     print(f"source unit: {result.source_unit}", file=out)
-    print(
-        f"size: {extent_m[0]:.6g} x {extent_m[1]:.6g} x {extent_m[2]:.6g} m",
-        file=out,
-    )
+    size = " x ".join(format_significant(side) for side in extent_m[:3])
+    print(f"size: {size} m", file=out)
     print(f"triangles: {len(mesh.faces)}", file=out)
     watertight = mesh.is_watertight
     print(f"watertight: {'yes' if watertight else 'no'}", file=out)
     if watertight:
-        print(f"volume: {mesh.volume_m3:.6g} m3", file=out)
+        print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
 
 
 def _print_warnings(result: ImportResult, err: TextIO) -> None:
