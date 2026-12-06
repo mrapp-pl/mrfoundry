@@ -53,9 +53,10 @@ def _no_solid_reason(model_path: str | None) -> str:
     if PurePosixPath(model_path).suffix.lower() not in STEP_SUFFIXES:
         return f"its model {model_path!r} is not a STEP file, so it has only a surface mesh"
     return (
-        f"the solid of its STEP model {model_path!r} was not stored: either it could not be "
-        "stored when the project was imported (mrf import printed a warning then), or the "
-        "project was made by the desktop app, which does not store one yet"
+        f"the solid of its STEP model {model_path!r} was not stored: either the model is not a "
+        "closed solid (an open shell or a surface) or it could not be stored for another reason "
+        "when the project was imported (mrf import printed a warning then), or the project was "
+        "made by the desktop app, which does not store one yet"
     )
 
 
@@ -139,7 +140,9 @@ def store_casting_solid(project: Path) -> str | None:
     This is what ``mrf import`` does after it creates the project, so that
     :func:`export_project_solid` has a solid to write. The model under ``input/`` is read
     and written with :func:`mrfoundry.cad.casting_model_to_cad`; the project is saved again
-    with its provenance unchanged. A project is rewritten from scratch on a new import
+    with its provenance unchanged. Only a closed solid is stored (see
+    :func:`mrfoundry.cad.is_closed_solid`): an open shell, which the OCCT validity check
+    accepts, is refused. A project is rewritten from scratch on a new import
     (``--force``), so the name ``cad/<model file>`` is never taken already.
 
     Returns:
@@ -153,8 +156,9 @@ def store_casting_solid(project: Path) -> str | None:
     Raises:
         ValueError: the solid file name is taken (see :func:`mrfoundry.cad.add_cad_solid`).
         StepError: the model cannot be read or the solid cannot be written; this includes
-            :class:`~mrfoundry.cad.InvalidShapeError` for a solid that fails the OCCT
-            validity check.
+            :class:`~mrfoundry.cad.NotClosedSolidError` for a model that is not a closed
+            solid and :class:`~mrfoundry.cad.InvalidShapeError` for a solid that fails the
+            OCCT validity check.
         ProjectFileError: the project cannot be read again, or saved (e.g.
             :class:`~mrfoundry.project.ArchiveTooLargeError` with the solid added).
         OSError: the project cannot be read or written.

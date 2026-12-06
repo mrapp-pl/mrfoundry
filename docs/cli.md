@@ -65,8 +65,11 @@ A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/
 name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
 command prints `solid: cad/casting.step`. That solid is what `mrf export-step` writes; there
 is no option for it, because a STEP import has one. An STL file has only a surface mesh, so
-no solid is stored. If the solid cannot be stored (for example, it fails the OCCT validity
-check, or the project with the solid cannot be saved), the project is still created without
+no solid is stored. Only a closed solid is stored: a STEP model that is an open shell or a
+surface (OCCT accepts it as valid, but it has no volume) is imported with its mesh as usual,
+but nothing goes to `cad/` and a `warning:` on stderr ends with `the STEP model is not a
+closed solid`. In every such case (also when the solid fails the OCCT validity check, or the
+project with the solid cannot be saved) the project is still created without
 it, the exit code is 0 and a `warning:` on stderr says so. `--force` replaces the whole
 project, `cad/` included.
 
@@ -262,7 +265,8 @@ error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is n
 
 Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
 one (see above); a project imported from an STL file, a STEP import whose solid could not be
-stored (`mrf import` printed a warning), or a STEP project made by the desktop app (which
+stored (`mrf import` printed a warning, for example because the model is not a closed solid),
+or a STEP project made by the desktop app (which
 does not store a solid yet) has none and is an error. The error says which case applies.
 
 ## Exit codes and errors

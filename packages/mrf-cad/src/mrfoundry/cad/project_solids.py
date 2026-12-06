@@ -22,11 +22,13 @@ from pathlib import Path, PurePosixPath
 
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad.step_io import StepSchema, read_step, write_step
+from mrfoundry.cad.solids import is_closed_solid
+from mrfoundry.cad.step_io import StepError, StepSchema, read_step, write_step
 from mrfoundry.project import CAD_DIR, LoadedProject, validate_cad_file_name
 
 __all__ = [
     "STEP_SUFFIXES",
+    "NotClosedSolidError",
     "add_cad_solid",
     "casting_model_to_cad",
     "read_cad_solid",
@@ -38,6 +40,10 @@ STEP_SUFFIXES = frozenset({".step", ".stp"})
 """File suffixes accepted for STEP files, the same as :class:`~mrfoundry.cad.StepReader`."""
 
 _TEMP_STEP_NAME = "solid.step"
+
+
+class NotClosedSolidError(StepError):
+    """The shape contains no SOLID with only closed shells (an open shell or a surface)."""
 
 
 def shape_to_step_bytes(shape: TopoDS_Shape, schema: StepSchema = "AP214") -> bytes:
@@ -139,6 +145,8 @@ def casting_model_to_cad(
     Raises:
         ValueError: the project has no casting model, the model is not a STEP file, or
             ``name`` is invalid or already taken (see :func:`add_cad_solid`).
+        NotClosedSolidError: the model contains no closed solid, e.g. it is an open shell
+            (BRepCheck accepts those, so only a closed solid is stored).
         StepError: the model cannot be read or the solid cannot be written.
     """
     model = loaded.project.casting_model
@@ -153,4 +161,6 @@ def casting_model_to_cad(
         raise ValueError(msg)
     target = name if name is not None else f"{CAD_DIR}{source.name}"
     shape = shape_from_step_bytes(loaded.files[model.path])
+    if not is_closed_solid(shape):
+        raise NotClosedSolidError("the STEP model is not a closed solid")
     return target, add_cad_solid(loaded.files, target, shape, schema)

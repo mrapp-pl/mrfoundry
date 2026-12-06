@@ -12,9 +12,10 @@ import pytest
 import trimesh
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.ShapeBuild import ShapeBuild_ReShape
-from OCP.TopAbs import TopAbs_FACE
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
@@ -130,6 +131,8 @@ def test_step_import_of_a_solid_failing_the_validity_check_warns_and_export_step
     invalid = _invalid_solid()
     assert not is_valid(invalid)
     monkeypatch.setattr(project_solids, "shape_from_step_bytes", lambda content: invalid)
+    # The shell of this solid is open, which the closed-solid check would refuse first.
+    monkeypatch.setattr(project_solids, "is_closed_solid", lambda shape: True)
     project = tmp_path / "casting.mrcast"
 
     assert main(["import", str(_step_model(tmp_path)), "-o", str(project)]) == 0
@@ -235,3 +238,41 @@ def test_stored_solid_has_the_extent_of_the_model_in_meters(
     mesh_extent = import_casting_model(model, None, registry=build_registry()).mesh.extent_m
     assert _extent_m(stored) == pytest.approx(tuple(mesh_extent), abs=1e-6)
     assert math.isclose(volume_m3(stored), math.prod(expected_m), rel_tol=REL_TOL)
+
+
+def _open_shell_step(tmp_path: Path) -> Path:
+    """A STEP file of five faces of a box sewn into an open shell, valid for BRepCheck."""
+    sewing = BRepBuilderAPI_Sewing(1.0e-6)
+    faces = TopExp_Explorer(BRepPrimAPI_MakeBox(0.12, 0.08, 0.04).Shape(), TopAbs_FACE)
+    faces.Next()  # leave the first face out
+    while faces.More():
+        sewing.Add(faces.Current())
+        faces.Next()
+    sewing.Perform()
+    model = tmp_path / "shell.step"
+    write_step(sewing.SewedShape(), model)
+    # Premise: OCCT's reader does not repair the file into a solid.
+    read_back = read_step(model)
+    assert is_valid(read_back)
+    assert read_back.ShapeType() == TopAbs_SHELL
+    return model
+
+
+def test_step_import_of_an_open_shell_stores_nothing_and_export_step_says_why(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = tmp_path / "shell.mrcast"
+
+    assert main(["import", str(_open_shell_step(tmp_path)), "-o", str(project)]) == 0
+
+    captured = capsys.readouterr()
+    assert "warning: the project was created, but its solid could not be stored" in captured.err
+    assert "the STEP model is not a closed solid" in captured.err
+    assert "solid:" not in captured.out
+    assert not load_project(project).cad_files
+
+    assert main(["export-step", str(project), str(tmp_path / "out.step")]) == 1
+    err = capsys.readouterr().err
+    assert "no STEP solid" in err
+    assert "not a closed solid" in err
+    assert not (tmp_path / "out.step").exists()

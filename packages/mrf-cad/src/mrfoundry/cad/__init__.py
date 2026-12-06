@@ -10,6 +10,7 @@ composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 
 from mrfoundry.cad.project_solids import (
     STEP_SUFFIXES,
+    NotClosedSolidError,
     add_cad_solid,
     casting_model_to_cad,
     read_cad_solid,
@@ -22,6 +23,7 @@ from mrfoundry.cad.solids import (
     area_m2,
     fuse_solids,
     fuse_with_casting,
+    is_closed_solid,
     is_valid,
     make_box_with_cylinder,
     make_cylindrical_riser,
@@ -45,6 +47,7 @@ __all__ = [
     "STEP_SUFFIXES",
     "T0_SOLID_NAMES",
     "InvalidShapeError",
+    "NotClosedSolidError",
     "ShapeSignature",
     "StepError",
     "StepLengthUnit",
@@ -58,6 +61,7 @@ __all__ = [
     "casting_model_to_cad",
     "fuse_solids",
     "fuse_with_casting",
+    "is_closed_solid",
     "is_valid",
     "make_box_with_cylinder",
     "make_cylindrical_riser",

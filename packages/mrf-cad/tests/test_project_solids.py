@@ -5,14 +5,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from OCP.TopoDS import TopoDS_Shape
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 from mrfoundry.cad import (
+    NotClosedSolidError,
     StepError,
     StepSchema,
     add_cad_solid,
     area_m2,
     casting_model_to_cad,
+    is_closed_solid,
     is_valid,
     make_box_with_cylinder,
     read_cad_solid,
@@ -180,3 +186,43 @@ def test_casting_model_export_twice_to_the_same_name_fails() -> None:
 def test_casting_model_export_rejects_an_unsafe_name() -> None:
     with pytest.raises(UnsafeArchiveError):
         casting_model_to_cad(_loaded_with_step_model(), name="cad/../a.step")
+
+
+def _open_shell() -> TopoDS_Shape:
+    """Five faces of a box sewn into one open shell (valid for ``BRepCheck_Analyzer``)."""
+    box = BRepPrimAPI_MakeBox(0.12, 0.08, 0.04).Shape()
+    sewing = BRepBuilderAPI_Sewing(1.0e-6)
+    faces = TopExp_Explorer(box, TopAbs_FACE)
+    faces.Next()  # leave the first face out
+    while faces.More():
+        sewing.Add(faces.Current())
+        faces.Next()
+    sewing.Perform()
+    return sewing.SewedShape()
+
+
+def test_open_shell_step_reads_back_as_a_valid_open_shell() -> None:
+    # The premise of the closed-solid check: OCCT neither repairs nor rejects this file.
+    shell = shape_from_step_bytes(shape_to_step_bytes(_open_shell()))
+
+    assert is_valid(shell)
+    assert shell.ShapeType() == TopAbs_SHELL
+    assert not is_closed_solid(shell)
+
+
+def test_is_closed_solid() -> None:
+    assert is_closed_solid(make_box_with_cylinder())
+    assert not is_closed_solid(_open_shell())
+    assert not is_closed_solid(TopoDS_Shape())
+    # Solid built on an open shell: every shell of a stored solid must be closed.
+    open_solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell(_open_shell())).Shape()
+    assert not is_closed_solid(open_solid)
+
+
+def test_casting_model_that_is_an_open_shell_is_not_stored(tmp_path: Path) -> None:
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    path = tmp_path / "casting.mrcast"
+    save_project(_project(model), path, {model.path: shape_to_step_bytes(_open_shell())})
+
+    with pytest.raises(NotClosedSolidError, match="not a closed solid"):
+        casting_model_to_cad(load_project(path))
