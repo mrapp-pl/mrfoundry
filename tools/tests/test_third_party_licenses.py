@@ -1,5 +1,6 @@
 """Tests for ``tools/third_party_licenses.py``."""
 
+import hashlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -55,10 +56,9 @@ def test_rendered_notices_contain_every_package_and_the_missing_file_note(
     text = tool.render_notices(list(notices.values()))
     for notice in notices.values():
         assert f"{notice.name} {notice.version}" in text
-    # edt ships no license file: the note must be there, nothing guessed.
-    edt = notices["edt"]
-    assert not edt.license_files
-    assert tool.NO_LICENSE_FILE_NOTE in text
+    # edt's wheel ships no license file; its text comes from PACKAGE_LICENSE_OVERRIDES.
+    assert notices["edt"].license_files
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
 
 
 def test_write_and_check_output(tool: ModuleType, tmp_path: Path) -> None:
@@ -915,3 +915,41 @@ def test_cpython_notice_falls_back_to_the_license_file_without_extension(
     assert problems == []
     assert notice is not None
     assert notice.license_files[0].relative_path == "LICENSE"
+
+
+def _blob_sha1(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def test_edt_license_files_are_the_upstream_texts_of_tag_3_1_2(notices: dict[str, Any]) -> None:
+    # Blob SHAs of COPYING and COPYING.LESSER at the tag 3.1.2 of
+    # seung-lab/euclidean-distance-transform-3d (GitHub contents API).
+    expected = {
+        "COPYING": "94a9ed024d3859793618152ea559a168bbcbb5e2",
+        "COPYING.LESSER": "79b8aa7944ba5a287091d0263b35de89dcb80d1f",
+    }
+    notice = notices["edt"]
+    got = {lf.relative_path: _blob_sha1(lf.content) for lf in notice.license_files}
+    assert got == expected
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in notice.license_files[1].text
+
+
+def test_license_override_is_used_only_without_own_files_and_for_the_exact_version(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(site, "root-pkg", ["Requires-Dist: bare", "Requires-Dist: own"], {})
+    _make_dist(site, "bare", ["License: LGPL-3.0"], {})
+    _make_dist(site, "own", ["License-File: LICENSE"], {"licenses/LICENSE": "own text\n"})
+    monkeypatch.syspath_prepend(str(site))
+    text = (("COPYING", "override text\n"),)
+    overrides = {("bare", "1.0"): text, ("own", "1.0"): text, ("other", "9.9"): text}
+    monkeypatch.setattr(tool, "PACKAGE_LICENSE_OVERRIDES", overrides)
+    found, problems = tool.collect_notices("root-pkg")
+    assert problems == []
+    by_name = {n.name: n for n in found}
+    assert [lf.text for lf in by_name["bare"].license_files] == ["override text\n"]
+    assert [lf.text for lf in by_name["own"].license_files] == ["own text\n"]
+    monkeypatch.setattr(tool, "PACKAGE_LICENSE_OVERRIDES", {("bare", "2.0"): text})
+    found, _ = tool.collect_notices("root-pkg")
+    assert {n.name: n for n in found}["bare"].license_files == []
