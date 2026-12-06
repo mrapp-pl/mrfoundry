@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.project import (
+    ArchiveTooLargeError,
     CastingModelRef,
     CorruptedProjectError,
     Project,
@@ -16,6 +17,7 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
+from mrfoundry.project.archive import _read_entry
 from mrfoundry.project.paths import validate_member_name
 
 CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
@@ -163,3 +165,17 @@ def test_interrupted_write_leaves_no_temp_files(
         save_project(project, tmp_path / "bracket.mrcast", files)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path) -> None:
+    # Defense against a ZIP bomb whose declared sizes are understated: the bytes actually
+    # read are counted, not the declared size.
+    content = b"x" * 100
+    path = _write_zip(tmp_path / "big.mrcast", {PAYLOAD_NAME: content}, stored=True)
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo(PAYLOAD_NAME)
+        with pytest.raises(ArchiveTooLargeError, match=r"expands beyond the limit of 50 bytes"):
+            _read_entry(archive, info, path, 50, 50)
+        data, left = _read_entry(archive, info, path, 150, 150)
+    assert data == content
+    assert left == 50
