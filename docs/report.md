@@ -129,13 +129,25 @@ name; for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages)
 and version of every analysis. The tool versions are those recorded in the project when it was
 created and analyzed.
 
-### Hashes
+### Integrity
+
+The last section. It lets you check that the report belongs to the project file and to the
+constants it claims.
 
 | Row | What it is |
 | --- | --- |
 | Project file (.mrcast) SHA-256 | The SHA-256 of the `.mrcast` file **as it is on disk when the report is written**. |
-| Constants hash | The hash of the constants registry the results were computed with. It is **not recorded yet**; the report says "not recorded (no constants registry yet)". |
+| Constants SHA-256 (this installation) | The hash of the constants (`data/constants/*.toml`) of the mrFOUNDRY installation that wrote the report, defined below, with the number of files. When that directory holds no `*.toml` file the row says "no constants" instead of showing a hash. This describes the installation that wrote the report, not the one that computed the results, so it does not mean that no constant was used. It reads "not checked" when the directory cannot be found or read (for example outside a source checkout, where the report does not look for one). |
+| Constants hash recorded in the project | The constants hash stored in the project when its results were computed. It is **not recorded yet** and reads "not recorded". |
 | File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the solids under `cad/`, the distance fields under `results/`), computed from the stored bytes. |
+
+**Constants hash definition.** The SHA-256 is fed, in this order, for every `*.toml` file
+directly in `data/constants/` (not recursive), sorted by file name (by Unicode code point; `.toml` is matched case-sensitively, so `A.TOML` is ignored on every system): the file name in UTF-8, a
+zero byte, the decimal number of bytes of the content, a zero byte, and the content. The content
+is the file with every CRLF replaced by LF, so a Windows checkout gives the same hash. Because it
+covers whole files, a changed source, validity range or description changes the hash, not only a
+changed value. The PLAN only asks for "a hash of the project and the constants" and does not
+define it further.
 
 A SHA-256 is a 64-character fingerprint of a file's bytes: the same bytes always give the same
 hash, and any change gives a different one.
@@ -178,6 +190,7 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 - **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
 - **PDF** output: not yet, a later milestone. The report is HTML only.
-- **A source key and validity range for every number**, and a recorded **constants hash**: not
-  yet; they come with the rules and the constants registry.
+- **A source key and validity range for every number**: not yet; they come with the rules.
+- **The constants hash stored in the project** when results are computed: not yet. Today the
+  report only hashes the constants of the installation that writes it.
 - **Modulus of other regions than the whole casting**: not yet.
