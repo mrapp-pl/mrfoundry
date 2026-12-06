@@ -134,8 +134,10 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
 def test_describe_error_is_polish_without_the_english_message(window: "MainWindow") -> None:
     import zipfile
 
+    from mrfoundry.app import step_export  # noqa: F401  # describe_error looks it up in sys.modules
     from mrfoundry.app.error_texts import describe_error
     from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
+    from mrfoundry.cad import StepVerificationError
     from mrfoundry.geometry.model_readers import ModelImportError
     from mrfoundry.mesh import CellLimitError, OpenSurfaceError
     from mrfoundry.project import (
@@ -183,6 +185,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             OutputIsProjectFileError("English detail"),
             "Plik wynikowy musi być inny niż plik projektu.",
+        ),
+        (
+            StepVerificationError("English detail"),
+            "Nie udało się potwierdzić zapisanego pliku STEP przez ponowny odczyt, "
+            "więc plik nie został zapisany, a istniejący plik pozostał bez zmian.",
         ),
         (zipfile.BadZipFile("English detail"), "Plik jest uszkodzony lub niekompletny."),
         (EOFError("English detail"), "Plik jest uszkodzony lub niekompletny."),

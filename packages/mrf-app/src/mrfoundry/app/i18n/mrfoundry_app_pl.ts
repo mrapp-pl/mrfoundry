@@ -131,6 +131,10 @@
         <translation>Bryła nie przechodzi kontroli poprawności geometrii.</translation>
     </message>
     <message>
+        <source>The STEP file written could not be confirmed by reading it back, so no file was written and an existing file was kept.</source>
+        <translation>Nie udało się potwierdzić zapisanego pliku STEP przez ponowny odczyt, więc plik nie został zapisany, a istniejący plik pozostał bez zmian.</translation>
+    </message>
+    <message>
         <source>The STEP solid could not be read or written.</source>
         <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
     </message>
