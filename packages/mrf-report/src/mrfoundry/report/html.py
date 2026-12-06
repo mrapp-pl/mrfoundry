@@ -269,12 +269,17 @@ def _mm(length_m: float) -> str:
     return f'<span data-si="{si}" title="{si}">{_e(f"{m_to_mm(length_m):.6g}")} mm</span>'
 
 
+def _without_negative_zero(value: float) -> float:
+    """Return ``value`` with ``-0.0`` replaced by ``0.0``, so that it is not printed as "-0"."""
+    return 0.0 if value == 0 else value
+
+
 def _orientation(reference: CastingModelRef) -> str:
     """The stored mold-top direction (model coordinates), or "not set" in older projects."""
     orientation = reference.mold_orientation
     if orientation is None:
         return "not set"
-    vector = ", ".join(f"{component:.12g}" for component in orientation.up)
+    vector = ", ".join(f"{_without_negative_zero(component):.12g}" for component in orientation.up)
     axis = orientation.axis
     prefix = "" if axis is None else f"{axis} axis, "
     return f"{_e(prefix)}unit vector ({_e(vector)}) in model coordinates"
@@ -285,7 +290,8 @@ def _parting_plane(reference: CastingModelRef) -> str:
     plane = reference.parting_plane
     if plane is None:
         return "not set"
-    return f"flat, {_mm(plane.offset_m)} from the model origin along the mold top direction"
+    offset = _mm(_without_negative_zero(plane.offset_m))
+    return f"flat, {offset} from the model origin along the mold top direction"
 
 
 def _wall(record: AnalysisRecord) -> str:

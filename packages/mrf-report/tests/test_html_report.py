@@ -229,6 +229,22 @@ def test_only_orientation_set(tmp_path: Path) -> None:
     assert _row(report, "Parting plane") == "not set"
 
 
+def test_casting_setup_does_not_print_negative_zero(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation(up=(-0.0, 0.0, 1.0)),
+        plane=PartingPlane(offset_m=-0.0),
+    )
+    report = render_project_file(path)
+    orientation = _row(report, "Mold top direction")
+    assert "unit vector (0, 0, 1)" in orientation
+    assert "-0" not in orientation
+    plane = _row(report, "Parting plane")
+    assert "-0" not in plane
+    assert 'data-si="0.0 m"' in plane
+
+
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
     cad = b"ISO-10303-21; fake solid"
     reference = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=0.001)
