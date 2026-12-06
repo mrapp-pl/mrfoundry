@@ -26,6 +26,7 @@ from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
+    CastingModelRef,
     LoadedProject,
     ModulusRecord,
     load_project,
@@ -140,6 +141,8 @@ def _import_section(loaded: LoadedProject) -> str:
             "Scale to meters",
             f"{_e(format_significant(reference.scale_to_m, 12))} m per original unit",
         ),
+        ("Mold top direction", _orientation(reference)),
+        ("Parting plane", _parting_plane(reference)),
     ]
     rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
     out = ["<h2>Model import</h2>", _table(rows)]
@@ -459,6 +462,33 @@ def _mm(length_m: float) -> str:
     return (
         f'<span data-si="{si}" title="{si}">{_e(format_significant(m_to_mm(length_m)))} mm</span>'
     )
+
+
+def _without_negative_zero(value: float) -> float:
+    """Return ``value`` with ``-0.0`` replaced by ``0.0``, so that it is not printed as "-0"."""
+    return 0.0 if value == 0 else value
+
+
+def _orientation(reference: CastingModelRef) -> str:
+    """The stored mold-top direction (model coordinates), or "not set" in older projects."""
+    orientation = reference.mold_orientation
+    if orientation is None:
+        return "not set"
+    vector = ", ".join(
+        format_significant(_without_negative_zero(component), 12) for component in orientation.up
+    )
+    axis = orientation.axis
+    prefix = "" if axis is None else f"{axis} axis, "
+    return f"{_e(prefix)}unit vector ({_e(vector)}) in model coordinates"
+
+
+def _parting_plane(reference: CastingModelRef) -> str:
+    """The stored flat parting plane: offset along the mold-top direction, or "not set"."""
+    plane = reference.parting_plane
+    if plane is None:
+        return "not set"
+    offset = _mm(_without_negative_zero(plane.offset_m))
+    return f"flat, {offset} from the model origin along the mold top direction"
 
 
 def _wall(record: AnalysisRecord) -> str:
