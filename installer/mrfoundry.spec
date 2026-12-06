@@ -53,6 +53,57 @@ excludes = [
 # delvewheel/auditwheel directory) by binary analysis.
 hiddenimports = ["mrfoundry.cad"]
 
+
+def without_gpl_only_qt(toc):
+    """``toc`` without the Qt Virtual Keyboard files (Qt6VirtualKeyboard.dll, its
+    platforminputcontexts plugin, QML modules).
+
+    Qt Virtual Keyboard is available only under the GPL (Qt licensing,
+    https://doc.qt.io/qt-6/licensing.html). The app does not use it: PyInstaller's PySide6
+    hook collects the whole platforminputcontexts plugin folder with QtGui, and that
+    brings in the plugin and the library it links against. Other input context plugins
+    (for example the Linux ones) stay. tools/check_qt_gpl_only.py fails the build if any
+    GPL-only Qt file is left in the bundle.
+    """
+    return [e for e in toc if "virtualkeyboard" not in e[0].lower().replace("\\", "/")]
+
+# OpenSSL files that the bundle must not carry. Facts from CI (draft PR #164, runs
+# 47696240829 and 47697757220): _internal/libssl-3-x64.dll and libcrypto-3-x64.dll were
+# copied from C:\Program Files\MySQL\MySQL Server 8.4\bin on the windows-latest runner (which
+# copy wins depends on the runner PATH). PyInstaller's QtNetwork hook collects them because
+# the qopensslbackend TLS plugin is bundled. The app uses no Qt networking or TLS, so the
+# plugin and the x64 pair go. CPython's own OpenSSL (the non-x64 pair from the Python DLLs
+# folder, used by _ssl/_hashlib) is a different pair and stays. The Windows-native TLS
+# plugins (qschannelbackend, qcertonlybackend) use no OpenSSL and stay (issue #30).
+STRAY_OPENSSL = ("libssl-3-x64.dll", "libcrypto-3-x64.dll", "qopensslbackend.dll")
+
+
+def without_stray_openssl(toc):
+    """``toc`` without the OpenSSL x64 DLLs and the Qt OpenSSL TLS plugin."""
+    return [
+        e for e in toc if e[0].lower().replace("\\", "/").rsplit("/", 1)[-1] not in STRAY_OPENSSL
+    ]
+
+# Universal C Runtime files that the bundle must not carry (issue #30, backlog C7).
+# PyInstaller copies ucrtbase.dll and the api-ms-win-*.dll forwarders from the build
+# machine's Windows (44 files in the checked CI bundle). The installer requires Windows 10
+# (MinVersion=10.0 in installer/mrfoundry.iss), where the UCRT is part of the operating
+# system. Microsoft, "Universal CRT deployment"
+# (https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment): "On Windows 10
+# and Windows 11, the Universal CRT in the system directory is always used, even if an
+# application includes an application-local copy of the Universal CRT." The page adds: "It's
+# true even when the local copy is newer, because the Universal CRT is a core operating
+# system component on Windows 10 and later." So the copies would never be loaded.
+def is_ucrt_file(name):
+    base = name.lower().replace("\\", "/").rsplit("/", 1)[-1]
+    return base == "ucrtbase.dll" or (base.startswith("api-ms-win-") and base.endswith(".dll"))
+
+
+def without_ucrt(toc):
+    """``toc`` without ucrtbase.dll and the api-ms-win-*.dll forwarders."""
+    return [e for e in toc if not is_ucrt_file(e[0])]
+
+
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
     pathex=[],
@@ -65,6 +116,12 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+a.binaries = without_gpl_only_qt(a.binaries)
+a.datas = without_gpl_only_qt(a.datas)
+a.binaries = without_stray_openssl(a.binaries)
+a.datas = without_stray_openssl(a.datas)
+a.binaries = without_ucrt(a.binaries)
+a.datas = without_ucrt(a.datas)
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -97,6 +154,12 @@ cli_a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
+cli_a.datas = without_gpl_only_qt(cli_a.datas)
+cli_a.binaries = without_stray_openssl(cli_a.binaries)
+cli_a.datas = without_stray_openssl(cli_a.datas)
+cli_a.binaries = without_ucrt(cli_a.binaries)
+cli_a.datas = without_ucrt(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
 
 cli_exe = EXE(

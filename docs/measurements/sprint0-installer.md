@@ -14,7 +14,50 @@ round trip). Earlier runs, kept below for comparison:
   [145035922264](https://github.com/mrapp-pl/mrfoundry/actions/runs/47331477846/job/145035922264)),
   commit `1bbc21f`: the first measurement, without SciPy and OCP.
 
-All three ran on the same day. How the build works: [installer/README.md](../../installer/README.md).
+These three ran on 2026-12-04, and all the numbers in the sections below are from them unless
+a section says otherwise. How the build works: [installer/README.md](../../installer/README.md).
+
+## Update 2026-12-06 (run 47698315088)
+
+Fourth measurement, from run [47698315088](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088)
+(job [146236291997](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088/job/146236291997)),
+started 2026-12-06 20:32 UTC. `Build Windows` does not run on pushes to `main`, so this is the
+pull request run of [#168](https://github.com/mrapp-pl/mrfoundry/pull/168), which changes only
+`.github/workflows/geometry.yml`. The checkout step of the log shows that the workflow built
+the merge of the PR head `32085a9` into `main` at `94ce83b` (merge commit `754d108`), so the
+bundle is `main` as of `94ce83b`; later commits to `main` are not in it. The locked versions
+are the same as below (Python 3.13.17, PySide6 6.12.1, VTK 9.7.2, `cadquery-ocp-novtk`
+8.0.1.1.0, PyInstaller 6.22.3); Inno Setup is 6.7.1 (`INNOSETUP_VERSION` in the workflow).
+
+| Item | 2026-12-06 (`94ce83b`) | 2026-12-04 (`acf8797`) |
+| --- | --- | --- |
+| Onedir bundle `dist/mrfoundry/` | 708 MB, 1775 files | 689.4 MB, 1682 files |
+| Setup `.exe` (`mrfoundry-cast-design-0.0.0-setup.exe`) | 163.5 MB | 146.3 MB |
+| CI artifact: onedir bundle (zip) | 251.7 MB | 234.1 MB |
+| Smoke test, first start, runner OpenGL | 4.61 s | 4.95 s |
+| Smoke test, second start | 3.91 s | 3.83 s |
+| Smoke test, `QT_OPENGL=software` | 3.87 s | 3.71 s |
+| Smoke test, Mesa 26.3.1 llvmpipe | 5.29 s | 5.34 s |
+| Smoke test, installed app | 4.17 s | 4.12 s |
+| PyInstaller build | 185.7 s | 155.7 s |
+| Inno Setup build | 141.5 s | 138.7 s |
+| Silent install | 17.7 s | 20.1 s |
+
+Sources in the run: the onedir size and file count are `ONEDIR_MB` and `ONEDIR_FILES` of the
+`Measure the onedir bundle` step, the setup size is `SETUP_MB`, the times are the `*_S` values
+of the job environment. The zip size is the size of the artifact `mrfoundry-onedir-windows`,
+263 885 348 bytes; sizes are in MiB, like the others (the setup artifact is 171 463 591 bytes,
+which is 163.5 MiB and matches `SETUP_MB`). The 12 largest directories of `_internal/` are
+unchanged to the first decimal (`vtk.libs` 201.1 MB, `PySide6` 103.7 MB, `OCP` 103.0 MB, ...),
+so the growth of 18.6 MB and 93 files is elsewhere; which files it is has not been analysed
+here. Times on a shared runner vary between runs.
+
+The M0 lines of the smoke test log of this run differ from the 2026-12-04 ones because the
+demo solid and the code changed since: analysis of the demo solid 0.059 s (first start) with a
+grid of 19 x 13 x 15 cells (1269 inside), spacing 7.059 x 7.273 x 6.923 mm, max distance
+27.692 mm, 0 warnings; STEP round trip 19312 bytes, relative volume change 3.9e-15, 156
+triangles, 0.039 s (first start). The sections "Start-up time" and "M0 path in the bundle"
+below keep the 2026-12-04 numbers of `acf8797`.
 
 ## Environment
 
