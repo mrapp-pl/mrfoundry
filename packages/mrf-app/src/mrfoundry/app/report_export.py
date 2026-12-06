@@ -13,9 +13,13 @@ from pathlib import Path
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.report import render_project_file
 
-__all__ = ["REPORT_FORMATS", "report_format", "write_project_report"]
+__all__ = ["REPORT_FORMATS", "PdfFontsMissingError", "report_format", "write_project_report"]
 
 REPORT_FORMATS = ("html", "pdf")
+
+
+class PdfFontsMissingError(RuntimeError):
+    """The PDF report cannot be rendered: the Qt platform has no fonts installed."""
 
 
 def report_format(output: Path, requested: str | None = None) -> str:

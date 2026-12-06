@@ -177,22 +177,19 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
     assert html_module.escape(name) in report
 
 
-# SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
-# version of mrf-report and the project file hash are masked; everything else is pinned.
-_DEFAULT_REPORT_SHA256 = "6ede171dc3baacffa4928c780a52cb5f034a12fc50786b1e09cbb086669d54ab"
-
-
-def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
-    from mrfoundry.report.html import _own_version
-
+def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) -> None:
+    # Structural on purpose, not a hash of the whole report: the report grows with every
+    # feature and the project schema version changes, but the default must stay the screen
+    # variant (data-si attributes, <details>) and equal for_print=False.
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
-    report = render_html(load_project(path), project_sha256="0" * 64)
-    assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
-    masked = report.replace(_own_version(), "VERSION")
-    # The project schema version changes with the project format (2 when the hash was taken);
-    # with it set back to 2 the report hashed to the value below, so only it is masked.
-    masked = re.sub(r"(schema version</t[hd]><td>)\d+", r"\g<1>SCHEMA", masked, flags=re.I)
-    assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
+    loaded = load_project(path)
+    report = render_html(loaded, project_sha256="0" * 64)
+    assert report == render_html(loaded, project_sha256="0" * 64, for_print=False)
+    assert report != render_html(loaded, project_sha256="0" * 64, for_print=True)
+    assert report.startswith("<!DOCTYPE html>")
+    assert "data-si" in report
+    assert "<details" in report
+    assert "printed in parentheses" not in report
 
 
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:

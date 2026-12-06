@@ -152,3 +152,19 @@ def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_missing_fonts_give_a_clean_cli_error_and_no_file(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output = tmp_path / "nofonts.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_ERROR
+    error = capsys.readouterr().err
+    assert "needs fonts" in error
+    assert "unexpected" not in error
+    assert "Traceback" not in error
+    assert not output.exists()

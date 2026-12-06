@@ -60,7 +60,11 @@ from typing import Final, TextIO
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
-from mrfoundry.app.report_export import REPORT_FORMATS, write_project_report
+from mrfoundry.app.report_export import (
+    REPORT_FORMATS,
+    PdfFontsMissingError,
+    write_project_report,
+)
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -459,7 +463,10 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
-    write_project_report(project, output, overwrite=args.force, fmt=args.format)
+    try:
+        write_project_report(project, output, overwrite=args.force, fmt=args.format)
+    except PdfFontsMissingError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     return EXIT_OK
 
