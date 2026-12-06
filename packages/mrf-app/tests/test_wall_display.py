@@ -18,6 +18,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
@@ -76,6 +77,14 @@ def test_a_length_is_never_shown_in_exponent_notation(length_m: float, expected:
     text = format_length_mm(length_m)
     assert "e" not in text
     assert text == expected
+
+
+def test_a_length_keeps_all_integer_digits_unlike_the_report_helper() -> None:
+    # By design (see the docstring): 12.3456 m is 12346 mm here, 12350 in the report.
+    assert format_length_mm(12.3456) == "12346"
+    assert format_significant(m_to_mm(12.3456), 4) == "12350"
+    # Below 10000 mm the two helpers agree.
+    assert format_length_mm(0.01234) == format_significant(m_to_mm(0.01234), 4) == "12.34"
 
 
 def _warning(quantity: str) -> AnalysisWarning:

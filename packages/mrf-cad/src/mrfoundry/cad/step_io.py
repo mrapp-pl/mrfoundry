@@ -38,7 +38,13 @@ from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
 from mrfoundry.core.tempfiles import create_temp_file
-from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
+from mrfoundry.core.units import (
+    LENGTH_UNITS,
+    format_significant,
+    length_unit_scale_to_m,
+    m_to_mm,
+    mm_to_m,
+)
 
 __all__ = [
     "STEP_VERIFY_RTOL",
@@ -330,7 +336,8 @@ def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str
     shift = math.dist(got_centre, want_centre)
     if shift > centre_tolerance:
         problems.append(
-            f"centre of mass moved by {shift:.3g} m (tolerance {centre_tolerance:.3g} m)"
+            f"centre of mass moved by {format_significant(shift, 3)} m "
+            f"(tolerance {format_significant(centre_tolerance, 3)} m)"
         )
     inertia_tolerance = STEP_VERIFY_RTOL * abs(volume_m3(shape)) * diagonal**2
     if any(
@@ -383,15 +390,16 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL):
             relative = abs(got - want) / abs(want) if want else math.inf
             problems.append(
-                f"{label} {got:.9g} {unit}, expected {want:.9g} {unit} "
-                f"(relative difference {relative:.3g})"
+                f"{label} {format_significant(got, 9)} {unit}, "
+                f"expected {format_significant(want, 9)} {unit} "
+                f"(relative difference {format_significant(relative, 3)})"
             )
     problems.extend(_placement_problems(shape, restored))
     if problems:
         raise StepVerificationError(
             "the STEP file written does not match the solid: "
             + "; ".join(problems)
-            + f" (relative tolerance {STEP_VERIFY_RTOL:g})"
+            + f" (relative tolerance {format_significant(STEP_VERIFY_RTOL)})"
         )
     return actual
 
