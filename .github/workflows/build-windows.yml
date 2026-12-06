@@ -90,11 +90,22 @@ jobs:
           }
           Write-Host "== build\ files mentioning the DLLs (TOC files record the source path)"
           Get-ChildItem build -Recurse -File -ErrorAction SilentlyContinue |
-            Select-String -Pattern 'libcrypto-3\.dll|libssl-3\.dll' |
-            Select-Object -First 30 | ForEach-Object {
+            Select-String -Pattern 'libcrypto-3(-x64)?\.dll|libssl-3(-x64)?\.dll' |
+            Select-Object -First 60 | ForEach-Object {
               $line = $_.Line.Trim()
               Write-Host ("{0}:{1}: {2}" -f $_.Filename, $_.LineNumber, $line.Substring(0, [math]::Min(300, $line.Length)))
             }
+          Write-Host "== TLS backend plugins in the bundle and the OpenSSL names they contain"
+          Get-ChildItem $int -Recurse -File -Include 'qopensslbackend*', 'qschannelbackend*', 'qcertonlybackend*' |
+            ForEach-Object {
+              $bytes = [IO.File]::ReadAllBytes($_.FullName)
+              $text = [Text.Encoding]::ASCII.GetString($bytes)
+              $names = [regex]::Matches($text, 'lib(?:crypto|ssl)[-0-9a-z]*\.dll') | ForEach-Object { $_.Value } | Sort-Object -Unique
+              Write-Host ("{0} | {1} B | names: {2}" -f $_.FullName.Substring($_.FullName.IndexOf('_internal')), $_.Length, ($names -join ', '))
+            }
+          Write-Host "== PyInstaller warn/xref lines mentioning OpenSSL"
+          Get-ChildItem build -Recurse -File -Include 'warn-*.txt' -ErrorAction SilentlyContinue |
+            Select-String -Pattern 'ssl|crypto' | Select-Object -First 20 | ForEach-Object { Write-Host ("{0}: {1}" -f $_.Filename, $_.Line.Trim()) }
           Write-Host "== which bundled binaries import the DLLs (pefile, shipped with PyInstaller)"
           @'
           import sys, pathlib, pefile
