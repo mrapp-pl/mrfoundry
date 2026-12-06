@@ -216,6 +216,13 @@ jobs:
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
+      - name: Check the bundle for Qt modules available only under the GPL (issue #30)
+        run: |
+          # Warning only for now: the first run found such modules; excluding them is a separate
+          # decision. Drop --warn-only once the bundle is clean.
+          uv run --no-sync python tools/check_qt_gpl_only.py dist\mrfoundry --warn-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload the native binaries inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
