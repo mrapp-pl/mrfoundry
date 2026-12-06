@@ -247,3 +247,18 @@ def test_export_step_read_back_mismatch_creates_no_file(
     with pytest.raises(StepVerificationError):
         step_export.export_project_solid(project, output, "AP242")
     assert not output.exists()
+
+
+def test_export_step_volume_line_has_no_exponent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The printed volume (a few 1e-05 m3 for this solid) is a plain decimal."""
+    project = _step_project(tmp_path)
+    capsys.readouterr()
+    assert main(["export-step", str(project), str(tmp_path / "out.step")]) == 0
+    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("volume: "))
+    assert line.endswith(" m3")
+    assert "e" not in line.removeprefix("volume: ")
+    assert float(line.removeprefix("volume: ").removesuffix(" m3")) == pytest.approx(
+        volume_m3(SOLID), rel=1e-5
+    )
