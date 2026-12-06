@@ -68,6 +68,56 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
 
+      - name: Diagnose the origin of the non-x64 OpenSSL DLLs (issue #30, temporary)
+        continue-on-error: true
+        run: |
+          $int = "dist\mrfoundry\_internal"
+          Write-Host "== version resources of the bundled OpenSSL DLLs"
+          foreach ($n in 'libcrypto-3-x64.dll', 'libssl-3-x64.dll', 'libcrypto-3.dll', 'libssl-3.dll') {
+            $f = Get-Item "$int\$n" -ErrorAction SilentlyContinue
+            if (-not $f) { Write-Host "$n : not in the bundle"; continue }
+            $v = $f.VersionInfo
+            Write-Host ("{0} | {1} B | sha256 {2} | ProductName='{3}' CompanyName='{4}' FileVersion='{5}' OriginalFilename='{6}'" -f $n, $f.Length, (Get-FileHash $f.FullName).Hash.ToLower(), $v.ProductName, $v.CompanyName, $v.FileVersion, $v.OriginalFilename)
+          }
+          Write-Host "== where.exe on the runner (PATH)"
+          foreach ($n in 'libcrypto-3.dll', 'libssl-3.dll', 'libcrypto-3-x64.dll', 'libssl-3-x64.dll') {
+            $found = @(where.exe $n 2>$null)
+            if (-not $found) { Write-Host "$n : not on PATH"; continue }
+            foreach ($p in $found) {
+              $v = (Get-Item $p).VersionInfo
+              Write-Host ("{0} | {1} B | sha256 {2} | {3} {4} '{5}'" -f $p, (Get-Item $p).Length, (Get-FileHash $p).Hash.ToLower(), $v.ProductName, $v.FileVersion, $v.CompanyName)
+            }
+          }
+          Write-Host "== build\ files mentioning the DLLs (TOC files record the source path)"
+          Get-ChildItem build -Recurse -File -ErrorAction SilentlyContinue |
+            Select-String -Pattern 'libcrypto-3\.dll|libssl-3\.dll' |
+            Select-Object -First 30 | ForEach-Object {
+              $line = $_.Line.Trim()
+              Write-Host ("{0}:{1}: {2}" -f $_.Filename, $_.LineNumber, $line.Substring(0, [math]::Min(300, $line.Length)))
+            }
+          Write-Host "== which bundled binaries import the DLLs (pefile, shipped with PyInstaller)"
+          @'
+          import sys, pathlib, pefile
+          root = pathlib.Path(sys.argv[1])
+          targets = {"libcrypto-3.dll", "libssl-3.dll", "libcrypto-3-x64.dll", "libssl-3-x64.dll"}
+          for p in sorted(root.rglob("*")):
+              if p.suffix.lower() not in (".dll", ".pyd", ".exe"):
+                  continue
+              try:
+                  pe = pefile.PE(str(p), fast_load=True)
+                  pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"], pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"]])
+              except Exception:
+                  continue
+              names = []
+              for attr in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT"):
+                  for e in getattr(pe, attr, []):
+                      names.append(e.dll.decode("ascii", "replace").lower())
+              hit = sorted(set(names) & targets)
+              if hit:
+                  print(f"{p.relative_to(root)} imports {', '.join(hit)}")
+          '@ | Set-Content "$env:RUNNER_TEMP\pe_imports.py"
+          uv run --no-sync python "$env:RUNNER_TEMP\pe_imports.py" $int
+
       - name: Check the third-party license notices in the bundle
         run: |
           # The spec generates dist\mrfoundry\licenses\ with tools/third_party_licenses.py.
