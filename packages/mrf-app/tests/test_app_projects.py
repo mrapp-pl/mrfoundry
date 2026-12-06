@@ -37,6 +37,7 @@ _BOX_MM = (100.0, 80.0, 50.0)
 @pytest.fixture
 def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.main import create_main_window
 
@@ -54,11 +55,15 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
-    for window in windows:
-        # Translators are installed application-wide: leave the next test in English.
-        window.set_language("en")
-        window.close()
-    qapp.processEvents()
+    # A test may leave unsaved changes: closing would then open the modal "Unsaved changes"
+    # question and block the run (headless CI included). Answer it with Discard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            # Translators are installed application-wide: leave the next test in English.
+            window.set_language("en")
+            window.close()
+        qapp.processEvents()
 
 
 @pytest.fixture
@@ -986,6 +991,267 @@ def test_polish_mold_top_texts(
     _finish_job(window)
 
 
+# -- parting plane (workflow step 3) ------------------------------------------------------
+
+
+def test_parting_plane_needs_a_mold_top(window: "MainWindow", tmp_path: Path) -> None:
+    panel = window.parting_plane_panel
+    _stl_project(window, tmp_path)
+
+    assert not panel.isHidden()
+    assert not panel.enabled_check.isEnabled()
+    assert panel.hint_text() == "Choose the mold top first (Orientation menu)."
+    assert window.parting_plane_range_m() is None
+    assert not window.set_parting_plane(0.0)
+    assert window.parting_plane is None
+    assert not window.is_modified
+    assert "Parting plane: not set" in window.project_panel.info_text()
+
+
+def test_parting_plane_is_kept_marked_as_modified_and_saved(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.project import load_project
+
+    window = make_window()
+    panel = window.parting_plane_panel
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.save_current_project()
+    _finish_job(window)
+    half_height_m = 0.5e-3 * _BOX_MM[2]  # the box is centered on the origin
+    assert window.parting_plane_range_m() == pytest.approx((-half_height_m, half_height_m))
+    assert panel.enabled_check.isEnabled()
+    assert not panel.enabled_check.isChecked()
+    assert not panel.offset_spin.isEnabled()
+
+    panel.enabled_check.setChecked(True)  # starts at mid-height
+
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.0)
+    assert window.is_modified
+    assert panel.offset_spin.isEnabled()
+    assert "Parting plane: 0 mm along the mold top" in window.project_panel.info_text()
+    if window.plotter is not None and sys.platform != "win32":
+        assert window.parting_plane_actor is not None
+
+    panel.offset_spin.setValue(10.0)
+
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.010)
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.parting_plane is None  # not saved yet
+
+    window.save_project_action.trigger()
+    _finish_job(window)
+
+    assert not window.is_modified
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.parting_plane == plane
+
+    reopened = make_window()
+    assert reopened.open_project(project)
+    _finish_job(reopened)
+    assert reopened.parting_plane == plane
+    assert not reopened.is_modified
+    assert reopened.parting_plane_panel.enabled_check.isChecked()
+    assert reopened.parting_plane_panel.offset_spin.value() == pytest.approx(10.0)
+
+
+def test_slider_and_mid_height_move_the_parting_plane(window: "MainWindow", tmp_path: Path) -> None:
+    panel = window.parting_plane_panel
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    half_length_m = 0.5e-3 * _BOX_MM[0]
+    panel.enabled_check.setChecked(True)
+
+    panel.offset_slider.setValue(panel.offset_slider.maximum())
+
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(half_length_m)
+
+    panel.mid_height_button.click()
+
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.0)
+    assert window.save_current_project()
+    _finish_job(window)
+
+
+def test_unchecking_removes_the_parting_plane(window: "MainWindow", tmp_path: Path) -> None:
+    panel = window.parting_plane_panel
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    panel.enabled_check.setChecked(True)
+    assert window.parting_plane is not None
+
+    panel.enabled_check.setChecked(False)
+
+    assert window.parting_plane is None
+    assert window.parting_plane_actor is None
+    assert not panel.offset_spin.isEnabled()
+    assert window.save_current_project()
+    _finish_job(window)
+
+
+def test_another_mold_top_removes_the_parting_plane(window: "MainWindow", tmp_path: Path) -> None:
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.01)
+
+    assert window.set_mold_top("+y")
+
+    assert window.parting_plane is None
+    assert window.parting_plane_actor is None
+    assert not window.parting_plane_panel.enabled_check.isChecked()
+    assert window.statusBar().currentMessage() == (
+        "The parting plane was removed: place it again for the new mold top."
+    )
+
+    assert window.set_parting_plane(0.02)
+    assert window.set_mold_top("+y")  # the same mold top keeps the plane
+    assert window.parting_plane is not None
+    assert window.save_current_project()
+    _finish_job(window)
+
+
+def test_stored_parting_plane_outside_the_model_opens_unchanged(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    from mrfoundry.project import MoldOrientation, PartingPlane, load_project, save_project
+
+    project = _stl_project(window, tmp_path)
+    loaded = load_project(project)
+    reference = loaded.project.casting_model
+    assert reference is not None
+    offset_m = 0.123456789  # above the 50 mm high box, and finer than the spin box shows
+    parted = reference.model_copy(
+        update={
+            "mold_orientation": MoldOrientation.from_axis("+z"),
+            "parting_plane": PartingPlane(offset_m=offset_m),
+        }
+    )
+    save_project(
+        loaded.project.model_copy(update={"casting_model": parted}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+
+    assert window.open_project(project)
+    _finish_job(window)
+
+    panel = window.parting_plane_panel
+    assert not window.is_modified
+    assert window.parting_plane == PartingPlane(offset_m=offset_m)
+    assert panel.offset_m == offset_m
+    assert panel.offset_spin.maximum() >= 123.45
+    assert panel.offset_spin.value() == pytest.approx(123.46)
+
+
+def test_parting_plane_is_read_only_during_an_analysis(
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil
+) -> None:
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.005)
+    assert window.save_current_project()
+    _finish_job(window)  # the plane is stored: the analysis below starts without a save
+    assert not window.is_modified
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+
+    assert not window.parting_plane_panel.isEnabled()
+    assert not window.set_parting_plane(0.01)
+
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [True]
+    assert window.parting_plane_panel.isEnabled()
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.005)
+    assert not window.is_modified
+
+
+def test_parting_plane_follows_a_model_away_from_the_origin(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    import trimesh
+
+    # The box spans x 40..140, y 10..90, z 200..250 mm: nowhere near the origin.
+    box = trimesh.creation.box(extents=list(_BOX_MM))
+    box.apply_translation([90.0, 50.0, 225.0])
+    path = tmp_path / "away.stl"
+    box.export(path, file_type="stl")
+    assert window.create_project(path, "mm", tmp_path / "away.mrcast")
+    _finish_job(window)
+    panel = window.parting_plane_panel
+
+    assert window.set_mold_top("+z")
+    assert window.parting_plane_range_m() == pytest.approx((0.200, 0.250))
+    panel.enabled_check.setChecked(True)  # mid-height of the model, not the origin
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.225)
+    panel.offset_slider.setValue(panel.offset_slider.maximum())
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.250)
+    panel.mid_height_button.click()
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.225)
+
+    # The opposite direction measures along -z: the range is mirrored and negative.
+    assert window.set_mold_top("-z")
+    assert window.parting_plane is None  # another mold top removes the plane
+    assert window.parting_plane_range_m() == pytest.approx((-0.250, -0.200))
+    panel.enabled_check.setChecked(True)
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(-0.225)
+
+    assert window.set_mold_top("+x")
+    assert window.parting_plane_range_m() == pytest.approx((0.040, 0.140))
+
+
+def test_mid_height_is_halfway_between_the_lowest_and_highest_point() -> None:
+    from mrfoundry.app.parting_plane_panel import mid_height_m
+
+    assert mid_height_m((-0.02, 0.06)) == pytest.approx(0.02)
+
+
+def test_polish_parting_plane_texts(
+    window: "MainWindow", tmp_path: Path, ui_translation: Translate
+) -> None:
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    window.language_actions["pl"].trigger()
+
+    def pl(context: str, source: str) -> str:
+        return ui_translation("pl", context, source)
+
+    panel = window.parting_plane_panel
+    assert panel.windowTitle() == pl("PartingPlanePanel", "Parting plane")
+    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
+    assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
+    panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
+        offset="12,5"
+    )
+    assert "12,5" in panel_line  # the Polish decimal comma, not a point
+    assert panel_line in window.project_panel.info_text()
+    assert window.save_current_project()
+    _finish_job(window)
+
+
 def test_save_then_open_opens_the_chosen_project_after_the_save(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1110,3 +1376,20 @@ def test_mold_top_is_refused_while_a_job_runs(window: "MainWindow", tmp_path: Pa
     stored = load_project(project).project.casting_model
     assert stored is not None
     assert stored.mold_orientation == MoldOrientation.from_axis("+z")
+
+
+def test_parting_plane_is_refused_while_a_job_runs(window: "MainWindow", tmp_path: Path) -> None:
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0)
+    assert window.save_current_project()
+    assert window.is_busy
+
+    assert not window.set_parting_plane(0.01)
+    assert not window.parting_plane_panel.isEnabled()
+    _finish_job(window)
+
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.0)
+    assert not window.is_modified

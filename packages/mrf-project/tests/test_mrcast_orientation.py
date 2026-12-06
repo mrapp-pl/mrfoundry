@@ -139,6 +139,7 @@ def test_migrate_v2_to_v3_sets_the_orientation_to_not_set() -> None:
     expected = _v2_project()
     expected["schema_version"] = 3
     expected["casting_model"]["mold_orientation"] = None
+    expected["casting_model"]["parting_plane"] = None
     assert migrated.project == expected
     assert migrated.provenance == {"steps": []}
     assert "mold_orientation" not in original.project["casting_model"]
