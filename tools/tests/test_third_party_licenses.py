@@ -953,3 +953,13 @@ def test_license_override_is_used_only_without_own_files_and_for_the_exact_versi
     monkeypatch.setattr(tool, "PACKAGE_LICENSE_OVERRIDES", {("bare", "2.0"): text})
     found, _ = tool.collect_notices("root-pkg")
     assert {n.name: n for n in found}["bare"].license_files == []
+
+
+def test_openssl_notice_names_the_cpython_dlls_not_the_x64_pair(tool: ModuleType) -> None:
+    # PR #164 (CI runs 47696240829, 47697757220): the bundle's libcrypto-3.dll / libssl-3.dll
+    # come from CPython's DLLs folder; the -x64 pair is MySQL's, not CPython's, and not covered.
+    doc = tool.openssl_notice.__doc__ or ""
+    assert "libcrypto-3.dll" in doc
+    assert "libssl-3.dll" in doc
+    assert "-x64" not in doc
+    assert "libcrypto-3*" not in (tool.__doc__ or "")

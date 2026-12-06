@@ -16,7 +16,7 @@ project's own code and are not covered here.
 The PyInstaller bundle also contains runtime components that are not Python distributions:
 the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visual C++ runtime
 DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), the Microsoft Universal C Runtime
-(``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3*.dll``, ``libssl-3*.dll``),
+(``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3.dll``, ``libssl-3.dll``),
 libffi (``libffi-8.dll``) and the libraries linked statically into CPython's binaries that its
 LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma, bzip2), plus the third-party
 components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
@@ -1068,8 +1068,15 @@ UCRT_NOTE = (
 #
 # The CPython LICENSE.txt does not contain the OpenSSL or libffi license texts (checked on
 # the python.org/uv 3.13 Windows interpreter: no mention of either), so they are embedded
-# here, copied verbatim from the upstream projects. The bundle contains libcrypto-3*.dll and
-# libssl-3*.dll (OpenSSL) and libffi-8.dll (libffi), copied from the interpreter's DLLs.
+# here, copied verbatim from the upstream projects. The bundle contains libcrypto-3.dll and
+# libssl-3.dll (OpenSSL 3.5.9) and libffi-8.dll (libffi), copied from the interpreter's DLLs
+# folder (C:\hostedtoolcache\windows\Python\3.13.17\x64\DLLs, Analysis/COLLECT toc source;
+# libcrypto-3.dll 6,021,880 bytes, libssl-3.dll 1,308,920 bytes; imported by _ssl.pyd and
+# _hashlib.pyd). Source: CI diagnostics of draft PR #164, runs 47696240829 and 47697757220.
+# The -x64 pair (libcrypto-3-x64.dll, libssl-3-x64.dll) is NOT CPython's: PyInstaller's
+# QtNetwork hook copies it from the MySQL Server on the CI runner. It must not be in the
+# bundle; a pending PR (branch fix/bundle-no-stray-openssl) removes it, and it is not covered
+# by this notice.
 
 # OpenSSL 3.x is licensed under the Apache License 2.0. The text is the file LICENSE.txt of
 # the tag openssl-3.5.9 of https://github.com/openssl/openssl (also published at
@@ -1304,13 +1311,6 @@ LIBFFI_VERSION = "3.4.4"
 #     (python313.dll) compiles zlib (_Py_HAVE_ZLIB).
 # bzip2 (PCbuild/_bz2.vcxproj compiles the library sources into _bz2.pyd) has its own entry
 # although CPython's LICENSE.txt also quotes its text: the entry names the file it covers.
-# TODO(source): the bundle also holds libcrypto-3.dll and libssl-3.dll (no -x64 suffix, other
-# sizes than CPython's libcrypto-3-x64.dll / libssl-3-x64.dll) in _internal/ with no owning
-# distribution (inventory of CI run 47693388696). Their OpenSSL version and origin are not
-# established, so the OpenSSL entry may not describe them (it states the version of the build
-# interpreter's ssl module). No locked dependency ships them; the PyInstaller Qt hook only
-# looks for such non-x64 names on a 32-bit build. Do not add text for them until the source
-# of those two files is known.
 # The bundle has no _sqlite3.pyd and no _tkinter.pyd, so SQLite and Tcl/Tk are not shipped.
 # The versions are read from the interpreter where it reports them (pyexpat, zlib, decimal);
 # liblzma reports none, so its version is the CPython pin above.
@@ -2085,7 +2085,10 @@ def openssl_version(version_string: str | None = None) -> str:
 
 
 def openssl_notice(version_string: str | None = None) -> PackageNotice:
-    """The notice for the bundled OpenSSL (libcrypto-3*.dll, libssl-3*.dll)."""
+    """The notice for the bundled OpenSSL (libcrypto-3.dll, libssl-3.dll).
+
+    Both files come from the CPython DLLs folder (PR #164, CI runs 47696240829, 47697757220).
+    """
     return PackageNotice(
         name="OpenSSL",
         version=openssl_version(version_string),
