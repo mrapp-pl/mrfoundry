@@ -83,15 +83,6 @@ def _assert_visible_texts(window: "MainWindow", translate: Callable[[str], str])
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def translated() -> Translate:
     """Look up main window translations in the app's compiled translation files.
 

@@ -34,15 +34,6 @@ _NOT_SAVED = "Without a project, analysis results are not saved."
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 

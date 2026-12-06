@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
-from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import analysis_worker
 from mrfoundry.app.analysis_resolution import AUTOMATIC
@@ -159,7 +158,6 @@ def test_analysis_jobs_store_and_return_an_analysis(
 
 def _run(job: Job) -> tuple[list[str], list[object], list[BaseException]]:
     """Run the worker's ``run`` in this thread; return its stages, results and errors."""
-    QCoreApplication.instance() or QCoreApplication([])
     stages: list[str] = []
     results: list[object] = []
     errors: list[BaseException] = []
