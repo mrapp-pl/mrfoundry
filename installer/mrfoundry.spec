@@ -91,8 +91,9 @@ def without_stray_openssl(toc):
 # system. Microsoft, "Universal CRT deployment"
 # (https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment): "On Windows 10
 # and Windows 11, the Universal CRT in the system directory is always used, even if an
-# application includes an application-local copy of the Universal CRT." So the copies
-# would never be loaded.
+# application includes an application-local copy of the Universal CRT." The page adds: "It's
+# true even when the local copy is newer, because the Universal CRT is a core operating
+# system component on Windows 10 and later." So the copies would never be loaded.
 def is_ucrt_file(name):
     base = name.lower().replace("\\", "/").rsplit("/", 1)[-1]
     return base == "ucrtbase.dll" or (base.startswith("api-ms-win-") and base.endswith(".dll"))
