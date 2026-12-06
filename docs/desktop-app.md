@@ -63,7 +63,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
 | **Export report...** | Writes an HTML report of the open project. Enabled with a project open. See [Report](#report). |
-| **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-is-working)). |
+| **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
 New, Open project and Save use the standard keyboard shortcuts of the platform (the code binds
 them to the standard New, Open and Save keys).
@@ -211,7 +211,7 @@ casting model, or cannot be written.
 
 ## Report
 
-**File > Export report...** asks for an HTML file (suggested name: the project name with
+**File > Export report...** asks for an HTML file (suggested name: the project file name with
 `.html`) and writes the report of the project **as saved in its file**; the status bar says
 "Report written: <file>". The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
