@@ -21,6 +21,7 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from PySide6.QtCore import QThread, Signal
 
@@ -51,6 +52,7 @@ __all__ = [
     "OpenedProject",
     "RegistrySource",
     "SolidNotStored",
+    "StepSchema",
     "create_project",
     "export_report",
     "export_step",
@@ -70,6 +72,10 @@ RegistrySource = Callable[[], ReaderRegistry]
 
 The window passes its ``mrfoundry.app.model_readers.ReaderRegistryProvider``.
 """
+
+StepSchema = Literal["AP214", "AP242"]
+"""STEP protocol of an export (the same values as ``mrfoundry.cad.StepSchema``, declared here
+so that the window does not import ``mrfoundry.cad``, which loads OCP)."""
 
 STAGE_PROJECT_FILE = "project_file"
 """Stage of :func:`create_project`: the model is imported, the project file is written."""
@@ -223,17 +229,19 @@ def render_report_pdf_source(
     return output, render_report_html(project, output, overwrite=True, fmt="pdf")
 
 
-def export_step(project: Path, output: Path, report_stage: StageReporter) -> Path:
+def export_step(
+    project: Path, output: Path, schema: StepSchema, report_stage: StageReporter
+) -> Path:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
     This is ``mrf export-step`` (``mrfoundry.app.step_export.export_project_solid``, schema
-    AP214); an existing ``output`` is replaced.
+    ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced.
     """
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
     from mrfoundry.app.step_export import export_project_solid
 
     report_stage(STAGE_PROJECT_FILE)
-    export_project_solid(project, output, overwrite=True)
+    export_project_solid(project, output, schema, overwrite=True)
     return output
 
 

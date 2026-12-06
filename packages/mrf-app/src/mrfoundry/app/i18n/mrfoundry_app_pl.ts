@@ -609,6 +609,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP AP214 (*.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
+        <source>STEP AP242 (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP AP242 (*.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
         <source>Export STEP</source>
         <translation>Eksport STEP</translation>
     </message>

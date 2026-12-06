@@ -211,6 +211,53 @@ def test_export_step_writes_a_readable_step_file(
     assert window.export_step_action.isEnabled()
 
 
+def _file_schema(path: Path) -> str:
+    text = path.read_text(encoding="ascii", errors="replace")
+    start = text.find("FILE_SCHEMA")
+    assert start >= 0
+    return text[start : text.index(";", start)]
+
+
+@pytest.mark.parametrize(
+    ("filter_index", "expected"),
+    [(0, "AUTOMOTIVE_DESIGN"), (1, "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING")],
+)
+def test_export_step_dialog_filter_chooses_the_schema(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filter_index: int,
+    expected: str,
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    output = tmp_path / "out.step"
+    filters = window.step_file_filters()
+    assert filters[0].startswith("STEP AP214")
+    assert filters[1].startswith("STEP AP242")
+    offered: list[str] = []
+
+    def save_dialog(_parent: object, _title: str, _start: str, joined: str) -> tuple[str, str]:
+        offered.append(joined)
+        return str(output), filters[filter_index]
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
+
+    assert window.export_step_dialog()
+    _finish_job(window)
+
+    assert offered == [";;".join(filters)]
+    assert expected in _file_schema(output)
+
+
+def test_export_step_defaults_to_ap214(window: "MainWindow", tmp_path: Path) -> None:
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    assert window.export_step(tmp_path / "default.step")
+    _finish_job(window)
+    assert "AUTOMOTIVE_DESIGN" in _file_schema(tmp_path / "default.step")
+
+
 def test_export_step_adds_the_suffix_and_cancel_writes_nothing(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
