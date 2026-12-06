@@ -1125,13 +1125,25 @@ class MainWindow(QMainWindow):
         """Ask for an HTML or PDF file and write the report of the open project to it.
 
         The report is rendered from the project file as saved (analyses are stored when they
-        finish, so the file matches the window). The format follows the suffix of the chosen
-        name, or the selected filter when the name has none. Returns whether the export job
-        started.
+        finish, so the file matches the window). Edits that are not saved yet (mold top,
+        parting plane) would be missing from it, so with unsaved changes the user is asked
+        first: save and export, export the saved version, or cancel (see
+        :meth:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
+        export starts once it has succeeded (``then`` of :meth:`save_current_project`);
+        when the save fails, its error dialog shows and nothing is exported. The file is
+        asked for after that question, so a cancelled file dialog saves nothing. The format
+        follows the suffix of the chosen name, or the selected filter when the name has
+        none. Returns whether the export job (or the save before it) started.
         """
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
+        save_first = False
+        if self._modified:
+            answer = self._ask_export_with_unsaved_changes(path)
+            if answer is None:
+                return False
+            save_first = answer
         suggested = path.with_suffix(REPORT_SUFFIX)
         output = self._ask_save_path(
             self.tr("Export report"),
@@ -1141,7 +1153,40 @@ class MainWindow(QMainWindow):
                 chosen, selected_filter, suggested.name
             ),
         )
-        return output is not None and self.export_report(output)
+        if output is None:
+            return False
+        if save_first:
+            return self.save_current_project(then=partial(self.export_report, output))
+        return self.export_report(output)
+
+    def _ask_export_with_unsaved_changes(self, path: Path) -> bool | None:
+        """Ask what to do with the unsaved changes of ``path`` before a report export.
+
+        Returns ``True`` to save and export, ``False`` to export the saved version, ``None``
+        to cancel.
+        """
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(self.tr("Unsaved changes"))
+        box.setText(
+            self.tr(
+                "The project {name} has unsaved changes that the report would not show. "
+                "Save them before exporting?"
+            ).format(name=path.name)
+        )
+        save_button = box.addButton(self.tr("Save and export"), QMessageBox.ButtonRole.AcceptRole)
+        saved_button = box.addButton(
+            self.tr("Export saved version"), QMessageBox.ButtonRole.DestructiveRole
+        )
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(save_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save_button:
+            return True
+        if clicked is saved_button:
+            return False
+        return None
 
     def _ask_save_path(
         self,

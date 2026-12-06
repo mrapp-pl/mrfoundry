@@ -589,6 +589,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Eksport raportu</translation>
     </message>
     <message>
+        <source>The project {name} has unsaved changes that the report would not show. Save them before exporting?</source>
+        <translation>Projekt {name} ma niezapisane zmiany, których raport nie pokaże. Czy zapisać je przed eksportem?</translation>
+    </message>
+    <message>
+        <source>Save and export</source>
+        <translation>Zapisz i wyeksportuj</translation>
+    </message>
+    <message>
+        <source>Export saved version</source>
+        <translation>Wyeksportuj wersję zapisaną</translation>
+    </message>
+    <message>
         <source>Replace file</source>
         <translation>Zastąp plik</translation>
     </message>
