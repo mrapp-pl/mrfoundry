@@ -6,6 +6,7 @@ shown in millimeters; they come in meters and are converted here, for display on
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, Qt
@@ -17,7 +18,7 @@ from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
 
-__all__ = ["ModelPanel"]
+__all__ = ["ModelPanel", "format_quantity"]
 
 _PANEL_MIN_WIDTH_PX = 260
 _CM2_PER_M2 = 1.0e4  # display only (rule 1)
@@ -25,9 +26,23 @@ _CM3_PER_M3 = 1.0e6  # display only (rule 1)
 _DISPLAY_DIGITS = 4
 
 
-def _format_cm(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
-    """Format a number for display with a few significant digits and ``decimal_point``."""
-    return localize_number(f"{value:.{_DISPLAY_DIGITS}g}", decimal_point)
+def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Format a surface area or volume for display, never in exponent notation.
+
+    Small values keep four significant digits (``0.5``, ``12.34``, ``1235`` for 1234.56);
+    the integer part is always shown in full (12345.6 is ``12346``, 1234567 is
+    ``1234567``), so an ordinary casting does not show ``1.235e+04``. Trailing zeros are
+    dropped. ``decimal_point`` is the decimal separator of the UI language.
+    """
+    if not math.isfinite(value):
+        return str(value)
+    if value == 0.0:
+        return "0"
+    decimals = max(0, _DISPLAY_DIGITS - 1 - math.floor(math.log10(abs(value))))
+    text = f"{value:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return localize_number(text, decimal_point)
 
 
 class ModelPanel(QDockWidget):
@@ -107,7 +122,7 @@ class ModelPanel(QDockWidget):
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
             self.tr("Surface area: {area} cm²").format(
-                area=_format_cm(mesh.area_m2 * _CM2_PER_M2, point)
+                area=format_quantity(mesh.area_m2 * _CM2_PER_M2, point)
             ),
             self.volume_line(),
             # TODO(source): show the mass (volume x density) once the data/ package holds
@@ -128,7 +143,7 @@ class ModelPanel(QDockWidget):
         if volume_m3 <= 0.0:
             return self.tr("Volume: not available (see the import warnings)")
         return self.tr("Volume: {volume} cm³").format(
-            volume=_format_cm(volume_m3 * _CM3_PER_M3, self.decimal_point())
+            volume=format_quantity(volume_m3 * _CM3_PER_M3, self.decimal_point())
         )
 
     def warnings_text(self) -> str:
