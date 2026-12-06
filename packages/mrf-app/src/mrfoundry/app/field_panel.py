@@ -34,6 +34,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
+from mrfoundry.core.units import format_significant
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
@@ -266,7 +267,7 @@ class FieldPanel(QDockWidget):
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
                     count=self.number(f"{analysis.voxels_across_thinnest_wall:.1f}"),
-                    minimum=self.number(f"{analysis.min_voxels_across_wall:g}"),
+                    minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
                 )
             )
         lines.append(
@@ -373,7 +374,7 @@ class FieldPanel(QDockWidget):
                 "needed); the distance field may be inaccurate."
             ).format(
                 count=self.number(f"{warning.value:.2f}"),
-                minimum=self.number(f"{minimum:g}") if minimum is not None else "?",
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
@@ -413,7 +414,7 @@ class FieldPanel(QDockWidget):
                 "modulus carries this error. Give a finer voxel spacing."
             ).format(
                 deviation=self.number(f"{100.0 * warning.value:+.1f}"),
-                limit=self.number(f"{100.0 * limit:g}") if limit is not None else "?",
+                limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(

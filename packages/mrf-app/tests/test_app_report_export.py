@@ -19,15 +19,6 @@ _POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
@@ -120,7 +111,7 @@ def test_export_error_shows_a_message(
     project = _project(window, tmp_path)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
 
     for output in (tmp_path / "missing_dir" / "r.html", project):
@@ -229,7 +220,7 @@ def test_pdf_export_error_shows_a_message(
     project = _project(window, tmp_path)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     assert window.export_report(tmp_path / "missing_dir" / "r.pdf")
     _finish_job(window)
@@ -352,7 +343,7 @@ def test_pdf_write_failure_reports_a_failed_job(
 
     _project(window, tmp_path)
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
 
     def broken(_html: str) -> bytes:
         raise RuntimeError("no fonts")
@@ -389,7 +380,7 @@ def test_export_refuses_a_project_file_replaced_after_loading(
 
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     for name in ("r.html", "r.pdf"):
         assert window.export_report(tmp_path / name)
@@ -525,7 +516,16 @@ def test_unsaved_changes_save_failure_exports_nothing(
 
     monkeypatch.setattr(background_jobs, "save_project", failing_save)
     warned: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _p, title, _t: warned.append(title))
+    question_exec = QMessageBox.exec
+
+    def exec_box(box: QMessageBox) -> int:
+        # The error dialog of the failed save is run with exec like the question before it.
+        if box.windowTitle() == "Cannot save project":
+            warned.append(box.windowTitle())
+            return 0
+        return question_exec(box)
+
+    monkeypatch.setattr(QMessageBox, "exec", exec_box)
 
     assert window.export_report_dialog()
     _finish_job(window)
