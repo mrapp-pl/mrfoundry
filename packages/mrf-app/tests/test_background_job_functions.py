@@ -7,6 +7,7 @@ each one stores, which stage it reports and how the worker reports a failure.
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -34,7 +35,7 @@ from mrfoundry.app.report_export import (
     render_report_html,
     write_project_report,
 )
-from mrfoundry.project import ProjectFileError, load_project
+from mrfoundry.project import LoadedProject, ProjectFileError, load_project
 from mrfoundry.workflow import STAGE_MODEL_IMPORT, StageReporter
 
 BLOCK_M = (0.12, 0.08, 0.04)
@@ -347,3 +348,47 @@ def test_export_step_accepts_a_project_file_with_added_analyses(
 
     assert export_step(opened.path, opened.loaded, output, "AP242", _Stages()) == output
     assert output.is_file()
+
+
+def test_export_step_reads_the_project_file_exactly_once(
+    tmp_path: Path, registry_source: ReaderRegistryProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = _step_project(tmp_path, registry_source)
+    before = tmp_path / "before.step"
+    assert export_step(opened.path, opened.loaded, before, "AP214", _Stages()) == before
+
+    from mrfoundry.app import background_jobs, step_export
+    from mrfoundry.project import load_project_bytes
+
+    reads: list[Path] = []
+    original = Path.read_bytes
+
+    def counting_read_bytes(self: Path) -> bytes:
+        if self == opened.path:
+            reads.append(self)
+        return original(self)
+
+    def no_second_load(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("the project file was loaded a second time")
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
+    monkeypatch.setattr(background_jobs, "load_project", no_second_load)
+    monkeypatch.setattr(step_export, "load_project", no_second_load)
+    loads: list[object] = []
+    original_load = load_project_bytes
+
+    def counting_load(*args: Any, **kwargs: Any) -> LoadedProject:
+        loads.append(args[0])
+        return original_load(*args, **kwargs)
+
+    monkeypatch.setattr("mrfoundry.app.report_export.load_project_bytes", counting_load)
+
+    after = tmp_path / "after.step"
+    assert export_step(opened.path, opened.loaded, after, "AP214", _Stages()) == after
+
+    assert len(reads) == 1
+    assert len(loads) == 1
+    # An unchanged project gives the same solid as before (the file header carries a time).
+    from mrfoundry.cad import read_step, shape_signature
+
+    assert shape_signature(read_step(after)) == shape_signature(read_step(before))
