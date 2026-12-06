@@ -58,6 +58,7 @@ from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
     AnalysisResolutionDialog,
+    last_resolution,
 )
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
@@ -1173,7 +1174,9 @@ class MainWindow(QMainWindow):
 
     def _ask_analysis_resolution(self) -> AnalysisResolution | None:
         """Ask for the analysis resolution; ``None`` when the user cancels."""
-        dialog = AnalysisResolutionDialog(self)
+        loaded = self._loaded_project
+        initial = AUTOMATIC if loaded is None else last_resolution(loaded.provenance)
+        dialog = AnalysisResolutionDialog(self, initial)
         if dialog.exec() != AnalysisResolutionDialog.DialogCode.Accepted:
             return None
         return dialog.resolution
