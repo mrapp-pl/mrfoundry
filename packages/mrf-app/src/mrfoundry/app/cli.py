@@ -470,7 +470,12 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     print(f"solid: {exported.solid}", file=out)
     print(f"schema: {exported.schema}", file=out)
     print("validity check: passed", file=out)
+<<<<<<< HEAD
     print(f"volume: {format_significant(exported.volume_m3)} m3", file=out)
+=======
+    print("read-back check: passed", file=out)
+    print(f"volume: {exported.volume_m3:.6g} m3", file=out)
+>>>>>>> origin/main
     return EXIT_OK
 
 
