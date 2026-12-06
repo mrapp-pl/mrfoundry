@@ -6,7 +6,7 @@ that point's value exactly. It never extrapolates: outside ``[x_0, x_n]`` :meth:
 returns ``None``, and :meth:`evaluate_result` returns a :class:`~mrfoundry.core.validity.Result`
 without a value and with an ``out_of_range`` warning (rule 11 in AGENTS.md).
 
-This is the reference evaluation for material tables (ADR 0009). Vectorized lookups elsewhere
+This is the reference evaluation for material tables (ADR 0010). Vectorized lookups elsewhere
 (for example in a solver) must give the same values on the same points.
 """
 

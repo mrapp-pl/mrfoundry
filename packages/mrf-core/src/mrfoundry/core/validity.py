@@ -33,7 +33,7 @@ class WarningCode(StrEnum):
     MISSING_SOURCE = "missing_source"
     """The value depends on a constant whose source is still ``TODO(source)``."""
     LOW_CONFIDENCE = "low_confidence"
-    """The value depends on data of low confidence or on a default value (ADR 0009)."""
+    """The value depends on data of low confidence or on a default value (ADR 0010)."""
 
 
 class ValidityRange(BaseModel):

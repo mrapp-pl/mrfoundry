@@ -1,6 +1,6 @@
 """Material and thermophysical data: the schema of ``data/materials/*.toml`` and a layered loader.
 
-The format follows the proposed ADR 0009 and is described for users in
+The format follows the proposed ADR 0010 and is described for users in
 ``data/materials/README.md``. In short, one file holds one material (an alloy, a mold material or
 a metal-mold interface). Each property is either a scalar (``[[properties]]``) or a table over
 temperature in K (``[[tables]]``), and each entry records its origin, confidence and source.
@@ -64,7 +64,7 @@ class MaterialKind(StrEnum):
 
 
 class AlloyFamily(StrEnum):
-    """Alloy family. Rules and rule sets are keyed by family (ADR 0009, section 1)."""
+    """Alloy family. Rules and rule sets are keyed by family (ADR 0010, section 1)."""
 
     CAST_STEEL = "cast_steel"
     GRAY_IRON = "gray_iron"
@@ -127,7 +127,7 @@ _INTERFACE: Final = frozenset({MaterialKind.INTERFACE})
 CARBON_EQUIVALENT_DEFINITIONS: Final[frozenset[str]] = frozenset()
 """Allowed carbon equivalent definitions, each tied to a sourced equation in docs/theory.
 
-Empty until the definitions are added with their sources (TODO(source), ADR 0009): until then a
+Empty until the definitions are added with their sources (TODO(source), ADR 0010): until then a
 carbon equivalent cannot be entered, because a value without its definition is ambiguous.
 """
 
@@ -175,7 +175,7 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
         "W/(m2*K)", PropertyForm.EITHER, _INTERFACE, {}
     ),
 }
-"""Every property the format accepts (ADR 0009, section 1). New properties are added by PR."""
+"""Every property the format accepts (ADR 0010, section 1). New properties are added by PR."""
 
 _THERMAL_CP_LATENT: Final = frozenset(
     {"specific_heat_j_per_kg_k", "latent_heat_j_per_kg", "solid_fraction"}
@@ -206,7 +206,7 @@ CONFIDENCE_CEILINGS: Final[Mapping[Origin, Confidence]] = {
     Origin.LITERATURE: Confidence.HIGH,
     Origin.DEFAULT: Confidence.LOW,
 }
-"""Highest confidence an origin allows (ADR 0009, section 3). A reviewer judges within it."""
+"""Highest confidence an origin allows (ADR 0010, section 3). A reviewer judges within it."""
 
 _CALPHAD_LOW_FAMILIES: Final = frozenset({AlloyFamily.GRAY_IRON, AlloyFamily.DUCTILE_IRON})
 
@@ -242,7 +242,7 @@ class _Entry(BaseModel):
     origin: Origin
     source: SourceRef | Literal["TODO(source)"] | None = None
 
-    # Qualifiers (ADR 0009, section 2). Which ones are required depends on the property.
+    # Qualifiers (ADR 0010, section 2). Which ones are required depends on the property.
     element: str | None = None
     definition: str | None = None
     basis: str | None = None
@@ -250,7 +250,7 @@ class _Entry(BaseModel):
     feeding_mode: str | None = None
     at_temperature_k: float | None = None
 
-    # Provenance metadata (ADR 0009, section 3).
+    # Provenance metadata (ADR 0010, section 3).
     method: str | None = None
     instrument: str | None = None
     laboratory: str | None = None

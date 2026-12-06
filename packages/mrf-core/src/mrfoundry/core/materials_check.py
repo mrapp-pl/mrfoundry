@@ -15,7 +15,7 @@ The check fails (exit code 1) when:
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
 - in the public layer: an entry has no source, or declares a data license. Values derived from
   licensed databases (for example ODbL) stay out of the public repo until the license question
-  is settled (ADR 0002, ADR 0009).
+  is settled (ADR 0002, ADR 0010).
 
 Exit code 0 means every material passed. Exit code 2 means wrong command-line arguments.
 """
