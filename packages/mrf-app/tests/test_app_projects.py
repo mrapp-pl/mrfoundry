@@ -1146,20 +1146,66 @@ def test_parting_plane_is_read_only_during_an_analysis(
 ) -> None:
     _stl_project(window, tmp_path)
     assert window.set_mold_top("+z")
-    assert window.set_parting_plane(0.0)
+    assert window.set_parting_plane(0.005)
+    assert window.save_current_project()
+    _finish_job(window)  # the plane is stored: the analysis below starts without a save
+    assert not window.is_modified
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    assert window.start_analysis()  # saves the plane first
+    assert window.start_analysis()
 
     assert not window.parting_plane_panel.isEnabled()
     assert not window.set_parting_plane(0.01)
 
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [True]
     assert window.parting_plane_panel.isEnabled()
     plane = window.parting_plane
     assert plane is not None
-    assert plane.offset_m == 0.0
+    assert plane.offset_m == pytest.approx(0.005)
     assert not window.is_modified
+
+
+def test_parting_plane_follows_a_model_away_from_the_origin(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    import trimesh
+
+    # The box spans x 40..140, y 10..90, z 200..250 mm: nowhere near the origin.
+    box = trimesh.creation.box(extents=list(_BOX_MM))
+    box.apply_translation([90.0, 50.0, 225.0])
+    path = tmp_path / "away.stl"
+    box.export(path, file_type="stl")
+    assert window.create_project(path, "mm", tmp_path / "away.mrcast")
+    _finish_job(window)
+    panel = window.parting_plane_panel
+
+    assert window.set_mold_top("+z")
+    assert window.parting_plane_range_m() == pytest.approx((0.200, 0.250))
+    panel.enabled_check.setChecked(True)  # mid-height of the model, not the origin
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.225)
+    panel.offset_slider.setValue(panel.offset_slider.maximum())
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.250)
+    panel.mid_height_button.click()
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.225)
+
+    # The opposite direction measures along -z: the range is mirrored and negative.
+    assert window.set_mold_top("-z")
+    assert window.parting_plane is None  # another mold top removes the plane
+    assert window.parting_plane_range_m() == pytest.approx((-0.250, -0.200))
+    panel.enabled_check.setChecked(True)
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(-0.225)
+
+    assert window.set_mold_top("+x")
+    assert window.parting_plane_range_m() == pytest.approx((0.040, 0.140))
 
 
 def test_mid_height_is_halfway_between_the_lowest_and_highest_point() -> None:
@@ -1184,8 +1230,9 @@ def test_polish_parting_plane_texts(
     assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
     assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
     panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
-        offset="12.5"
+        offset="12,5"
     )
+    assert "12,5" in panel_line  # the Polish decimal comma, not a point
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
     _finish_job(window)

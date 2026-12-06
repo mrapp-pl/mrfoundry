@@ -247,7 +247,7 @@ class ProjectPanel(QDockWidget):
             else:
                 lines.append(
                     self.tr("Parting plane: {offset} mm along the mold top").format(
-                        offset=format_mm(plane.offset_m)
+                        offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
                     )
                 )
         if not self._project.analyses:
