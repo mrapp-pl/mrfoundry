@@ -4,6 +4,7 @@ Projects are built in ``tmp_path`` from a generated STEP model; no CAD files are
 """
 
 import math
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -181,3 +182,28 @@ def test_export_step_with_a_bad_schema_is_a_usage_error(tmp_path: Path) -> None:
             ]
         )
     assert exit_info.value.code == 2
+
+
+def test_info_lists_the_cad_file_with_the_hash_of_the_stored_bytes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _step_project(tmp_path)
+    stored = load_project(project).cad_files["cad/casting.step"]
+    capsys.readouterr()
+
+    assert main(["info", str(project)]) == 0
+
+    digest = sha256(stored).hexdigest()
+    expected = f"cad file: cad/casting.step ({len(stored)} bytes, SHA-256 {digest})"
+    assert expected in capsys.readouterr().out
+
+
+def test_info_of_an_stl_project_has_no_cad_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _stl_project(tmp_path)
+    capsys.readouterr()
+
+    assert main(["info", str(project)]) == 0
+
+    assert "cad file" not in capsys.readouterr().out
