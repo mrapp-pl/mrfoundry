@@ -19,6 +19,8 @@ from pathlib import Path, PurePosixPath
 
 from mrfoundry.cad import (
     STEP_SUFFIXES,
+    InvalidShapeError,
+    NotClosedSolidError,
     StepError,
     StepSchema,
     casting_model_to_cad,
@@ -29,7 +31,14 @@ from mrfoundry.cad import (
 )
 from mrfoundry.project import CAD_DIR, load_project, save_project
 
-__all__ = ["ExportedSolid", "StepError", "export_project_solid", "store_casting_solid"]
+__all__ = [
+    "ExportedSolid",
+    "InvalidShapeError",
+    "NotClosedSolidError",
+    "StepError",
+    "export_project_solid",
+    "store_casting_solid",
+]
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,7 @@ def _no_solid_reason(model_path: str | None) -> str:
         f"the solid of its STEP model {model_path!r} was not stored: either the model is not a "
         "closed solid (an open shell or a surface) or it could not be stored for another reason "
         "when the project was imported (mrf import printed a warning then), or the project was "
-        "made by the desktop app, which does not store one yet"
+        "made by an app version that did not store one yet"
     )
 
 
@@ -103,10 +112,12 @@ def export_project_solid(
     Raises:
         FileNotFoundError: ``project`` does not exist.
         FileExistsError: ``output`` exists and ``overwrite`` is false.
-        ValueError: ``output`` is the project file, the project has no (or no such, or
-            several) solid, or the solid fails the OCCT validity check.
+        ValueError: ``output`` is the project file, or the project has no (or no such, or
+            several) solid.
         ProjectFileError: ``project`` cannot be read.
-        StepError: the stored solid cannot be read or written.
+        InvalidShapeError: the solid fails the OCCT validity check (nothing is written).
+        StepError: the stored solid cannot be read or written (a subclass such as
+            :class:`NotClosedSolidError` is kept, with the solid's name in the message).
     """
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
@@ -124,9 +135,10 @@ def export_project_solid(
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
-        raise ValueError(f"cannot read the solid {name!r}: {exc}") from exc
+        # The same type with the solid's name in the message: the window picks its text by type.
+        raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
     if not is_valid(shape):
-        raise ValueError(
+        raise InvalidShapeError(
             f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
             "nothing was written"
         )

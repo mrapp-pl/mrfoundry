@@ -29,8 +29,8 @@ _BLOCK_TIMEOUT_S = 30.0
 _TIMER_INTERVAL_MS = 1
 _MIN_TICKS = 3
 """Timer ticks that must pass while a job blocks (a test limit, not a physical value)."""
-_RELEASE_DELAY_S = 0.2
-"""How long the closing window waits before the blocked save is released (a test value)."""
+# describe_error of an OSError in the English UI.
+_OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in use)."
 
 
 @pytest.fixture
@@ -293,8 +293,10 @@ def test_a_failing_job_shows_the_warning_and_enables_the_actions(
     assert _wait_until(lambda: not window.is_busy)
 
     assert finished == [(operation.kind, False)]
-    expected = operation.error_text.format(name=operation.error_file) + reason
+    # The dialog shows the translated text of the exception, not its English message.
+    expected = operation.error_text.format(name=operation.error_file) + _OS_ERROR_TEXT
     assert shown == [(operation.error_title, expected)]
+    assert reason not in shown[0][1]
     assert _conflicting_actions_enabled(window) == before
     assert window.progress_bar.isHidden()
 
@@ -319,12 +321,12 @@ def test_a_project_that_cannot_be_written_shows_the_project_warning(
     assert _wait_until(lambda: not window.is_busy)
 
     assert shown == [
-        ("Cannot open project", "The project new.mrcast could not be opened:\nthe disk is full")
+        ("Cannot save project", "The project new.mrcast could not be saved:\n" + _OS_ERROR_TEXT)
     ]
     assert window.project_path is None
 
 
-def test_closing_the_window_waits_for_a_running_save(
+def test_closing_is_refused_while_a_save_runs(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mrfoundry.app import background_jobs
@@ -334,65 +336,103 @@ def test_closing_the_window_waits_for_a_running_save(
     project = _new_project(window, tmp_path)
     project.unlink()
     released = threading.Event()
-    written: list[bool] = []
 
     def slow_write(*args: object, **kwargs: object) -> None:
         assert released.wait(_BLOCK_TIMEOUT_S)
         real_write(*args, **kwargs)  # type: ignore[arg-type]
-        written.append(True)
 
     monkeypatch.setattr(background_jobs, "write_project", slow_write)
-    window.save_project_action.trigger()
-    assert window.is_busy
-    # close() waits for the job; release the write from another thread meanwhile.
-    threading.Timer(_RELEASE_DELAY_S, released.set).start()
     try:
-        window.close()
+        window.save_project_action.trigger()
+        assert window.is_busy
+        assert not window.close()
+        assert window.isVisible()
+        assert window.statusBar().currentMessage() == window.close_refused_text()
     finally:
         released.set()
-    assert written == [True]
-    assert not window.is_busy
+    assert _wait_until(lambda: not window.is_busy)
     assert load_project(project).project.casting_model is not None
+    assert window.close()
 
 
-@pytest.mark.parametrize("save_fails", [False, True])
-def test_a_save_result_queued_before_closing_is_dropped(
-    qapp: "QApplication",
-    window: "MainWindow",
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    save_fails: bool,
+def test_closing_during_a_failing_save_keeps_the_window_and_the_changes(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app import background_jobs
 
     _new_project(window, tmp_path)
-    if save_fails:
+    window._set_modified(True)
+    released = threading.Event()
 
-        def failing_write(*_args: object, **_kwargs: object) -> None:
-            raise OSError("the disk is full")
+    def slow_failing_write(*_args: object, **_kwargs: object) -> None:
+        assert released.wait(_BLOCK_TIMEOUT_S)
+        raise PermissionError("the file is locked")
 
-        monkeypatch.setattr(background_jobs, "write_project", failing_write)
+    monkeypatch.setattr(background_jobs, "write_project", slow_failing_write)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
+    try:
+        # X, answer "Save": the save starts and the window waits for it.
+        assert not window.close()
+        assert window.is_busy
+        # X again while the save is still running: refused.
+        assert not window.close()
+        assert window.statusBar().currentMessage() == window.close_refused_text()
+    finally:
+        released.set()
+    assert _wait_until(lambda: not window.is_busy)
+
+    assert len(shown) == 1
+    assert "Access to the file was denied." in shown[0][1]
+    assert window.isVisible()
+    assert window.is_modified
+    # Leave the window the way the fixture's teardown expects (it would ask again).
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+    assert window.close()
+
+
+def test_a_save_that_failed_quickly_still_keeps_the_window_open(
+    qapp: "QApplication",
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import background_jobs
+
+    _new_project(window, tmp_path)
+    window._set_modified(True)
+
+    def failing_write(*_args: object, **_kwargs: object) -> None:
+        raise OSError("the disk is full")
+
+    monkeypatch.setattr(background_jobs, "write_project", failing_write)
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
     finished: list[tuple[str, bool]] = []
     window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
 
     window.save_project_action.trigger()
-    worker = window._worker  # the job's thread, to let it end before the window closes
+    worker = window._worker
     assert worker is not None
     assert worker.wait(int(_WAIT_TIMEOUT_S * 1000))
-    # The result (or error) is now queued for the GUI thread; Qt delivers it even after
-    # closeEvent disconnected the worker, and the window must drop it.
-    assert window.close()
-    for _ in range(_MIN_TICKS * 10):
-        qapp.processEvents()
-        time.sleep(_POLL_INTERVAL_S)
+    # The thread has ended but its error is still queued for the GUI thread: the window
+    # refuses to close, so the error dialog is shown and the changes are not lost.
+    assert not window.close()
+    assert _wait_until(lambda: not window.is_busy)
 
-    assert shown == []
-    assert finished == []
-    assert window.statusBar().currentMessage() != "Project saved: block.mrcast"
+    assert len(shown) == 1
+    assert finished == [("save_project", False)]
+    assert window.isVisible()
+    assert window.is_modified
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+    assert window.close()
 
 
 def test_closing_is_refused_while_another_job_runs(

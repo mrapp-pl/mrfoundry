@@ -1,0 +1,151 @@
+"""User-facing, translatable texts for the errors that reach the dialogs of the window.
+
+The libraries and the CLI raise exceptions with English technical messages. The window
+must not show them in a translated UI: it shows :func:`describe_error` instead and writes
+the technical detail to the log (:func:`log_error`).
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import zipfile
+
+from PySide6.QtCore import QCoreApplication
+
+from mrfoundry.app.report_export import OutputIsProjectFileError
+from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
+from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+from mrfoundry.project import (
+    ArchiveTooLargeError,
+    CorruptedProjectError,
+    NewerSchemaVersionError,
+    ProjectFileError,
+    UnsafeArchiveError,
+    UnsupportedSchemaVersionError,
+)
+from mrfoundry.workflow import ProjectMismatchError
+
+__all__ = ["describe_error", "log_error"]
+
+
+def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> str:
+    """Return a short description of ``error`` in the current UI language.
+
+    The text never contains the exception's own (English) message. The more specific
+    classes are checked first. ``automatic_spacing`` tells that the failed analysis ran
+    without a voxel spacing entered by the user: a :class:`CellLimitError` then comes from
+    the automatic spacing search, so advice to enter a larger spacing would not fit.
+    """
+    if isinstance(error, MemoryError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "Not enough memory. Try a coarser resolution or close other programs."
+        )
+    step_text = _describe_step_error(error)
+    if step_text is not None:
+        return step_text
+    if isinstance(error, NewerSchemaVersionError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.",
+        )
+    if isinstance(error, UnsupportedSchemaVersionError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The project was created by an unsupported version of mrFOUNDRY."
+        )
+    if isinstance(error, UnsafeArchiveError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The project file contains unsafe paths and was not opened."
+        )
+    if isinstance(error, ArchiveTooLargeError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The project would be too large when unpacked."
+        )
+    if isinstance(error, CorruptedProjectError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The file is damaged or is not a valid mrFOUNDRY project."
+        )
+    if isinstance(error, ProjectFileError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The project file could not be read or written."
+        )
+    if isinstance(error, UnsupportedFormatError):
+        return QCoreApplication.translate("ErrorTexts", "This file format is not supported.")
+    if isinstance(error, ModelImportError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The file is damaged or is not a valid casting model."
+        )
+    if isinstance(error, ProjectMismatchError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The file on disk now holds another casting model, so it was not overwritten.",
+        )
+    if isinstance(error, OpenSurfaceError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.",
+        )
+    if isinstance(error, CellLimitError) and automatic_spacing:
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The model is too thin or too large for the voxel grid cell limit, so the automatic "
+            "voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.",
+        )
+    if isinstance(error, CellLimitError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The voxel grid would exceed the cell limit at this resolution. Enter a coarser "
+            "voxel spacing.",
+        )
+    if isinstance(error, OutputIsProjectFileError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The output file must differ from the project file."
+        )
+    if isinstance(error, (zipfile.BadZipFile, EOFError)):
+        return QCoreApplication.translate("ErrorTexts", "The file is damaged or incomplete.")
+    if isinstance(error, FileExistsError):
+        return QCoreApplication.translate("ErrorTexts", "The file already exists.")
+    if isinstance(error, FileNotFoundError):
+        return QCoreApplication.translate("ErrorTexts", "The file was not found.")
+    if isinstance(error, PermissionError):
+        return QCoreApplication.translate("ErrorTexts", "Access to the file was denied.")
+    if isinstance(error, OSError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "A file operation failed (disk, permissions, or the file is in use)."
+        )
+    if isinstance(error, KeyError):
+        return QCoreApplication.translate("ErrorTexts", "The stored data is incomplete.")
+    if isinstance(error, ValueError):
+        return QCoreApplication.translate("ErrorTexts", "The data is not valid for this operation.")
+    if isinstance(error, RuntimeError):
+        return QCoreApplication.translate("ErrorTexts", "An internal error occurred.")
+    return QCoreApplication.translate("ErrorTexts", "An unexpected error occurred.")
+
+
+def _describe_step_error(error: BaseException) -> str | None:
+    """Return the text of an error of the STEP solid code, or ``None`` for any other error.
+
+    ``mrfoundry.app.step_export`` loads OCP, so it is not imported here: when it was never
+    imported, no error can come from it.
+    """
+    step_export = sys.modules.get("mrfoundry.app.step_export")
+    if step_export is None:
+        return None
+    if isinstance(error, step_export.NotClosedSolidError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The model is not a closed solid (an open shell or a surface)."
+        )
+    if isinstance(error, step_export.InvalidShapeError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The solid fails the geometry validity check."
+        )
+    if isinstance(error, step_export.StepError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The STEP solid could not be read or written."
+        )
+    return None
+
+
+def log_error(logger: logging.Logger, what: str, error: BaseException) -> None:
+    """Log that ``what`` failed, with the technical (English) detail and the traceback."""
+    logger.error("%s: %s: %s", what, type(error).__name__, error, exc_info=error)

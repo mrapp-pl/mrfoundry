@@ -1,0 +1,330 @@
+"""The desktop app stores the solid of a STEP import in ``cad/`` and exports it (#133, #137).
+
+File > New project from model does what ``mrf import`` does for a STEP model; File > Export
+STEP does what ``mrf export-step`` does. The models are generated in ``tmp_path``.
+"""
+
+import math
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+REL_TOL = 1e-3
+
+
+@pytest.fixture
+def qapp() -> "QApplication":
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture
+def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    created = create_main_window(qapp, settings, language="en", view_3d=False)
+    qapp.processEvents()
+    yield created
+    created.set_language("en")
+    created.close()
+    qapp.processEvents()
+
+
+@pytest.fixture
+def warnings_shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    return shown
+
+
+def _finish_job(window: "MainWindow") -> None:
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
+def _step_model(tmp_path: Path) -> Path:
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    return model
+
+
+def _open_shell_step(tmp_path: Path) -> Path:
+    """A STEP file of five faces of a box sewn into an open shell (as in test_cli_import_step)."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+
+    from mrfoundry.cad import write_step
+
+    sewing = BRepBuilderAPI_Sewing(1.0e-6)
+    faces = TopExp_Explorer(BRepPrimAPI_MakeBox(0.12, 0.08, 0.04).Shape(), TopAbs_FACE)
+    faces.Next()  # leave the first face out
+    while faces.More():
+        sewing.Add(faces.Current())
+        faces.Next()
+    sewing.Perform()
+    model = tmp_path / "shell.step"
+    write_step(sewing.SewedShape(), model)
+    return model
+
+
+def _create(window: "MainWindow", model: Path, project: Path) -> None:
+    assert window.create_project(model, None, project)
+    _finish_job(window)
+    assert window.project_path == project
+
+
+def test_step_import_stores_the_solid_like_the_cli(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+
+    assert warnings_shown == []
+    assert list(load_project(project).cad_files) == ["cad/casting.step"]
+    held = window.loaded_project
+    assert held is not None
+    assert list(held.cad_files) == ["cad/casting.step"]
+    assert window.export_step_action.isEnabled()
+
+
+def test_saving_after_a_change_keeps_the_solid_and_export_step(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+    assert window.set_mold_top("+z")
+    assert window.is_modified
+
+    assert window.save_current_project()
+    _finish_job(window)
+
+    assert warnings_shown == []
+    assert not window.is_modified
+    saved = load_project(project)
+    assert list(saved.cad_files) == ["cad/casting.step"]
+    assert saved.project.casting_model is not None
+    assert saved.project.casting_model.mold_orientation is not None
+    assert window.export_step_action.isEnabled()
+    held = window.loaded_project
+    assert held is not None
+    assert list(held.cad_files) == ["cad/casting.step"]
+
+
+def test_open_shell_import_succeeds_with_a_warning_and_no_solid(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = tmp_path / "shell.mrcast"
+    _create(window, _open_shell_step(tmp_path), project)
+
+    assert [title for title, _text in warnings_shown] == ["Solid not stored"]
+    assert "not a closed solid" in warnings_shown[0][1]
+    assert "shell.mrcast" in warnings_shown[0][1]
+    assert not load_project(project).cad_files
+    assert not window.export_step_action.isEnabled()
+    assert not window.export_step(tmp_path / "out.step")
+
+
+def test_stl_import_stores_no_solid_and_does_not_warn(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    import trimesh
+
+    model = tmp_path / "block.stl"
+    trimesh.creation.box(extents=[100.0, 80.0, 50.0]).export(model, file_type="stl")
+    assert window.create_project(model, "mm", tmp_path / "block.mrcast")
+    _finish_job(window)
+
+    assert warnings_shown == []
+    assert not window.export_step_action.isEnabled()
+
+
+def test_export_step_is_disabled_without_a_project(window: "MainWindow", tmp_path: Path) -> None:
+    assert not window.export_step_action.isEnabled()
+    assert not window.export_step(tmp_path / "out.step")
+    assert not window.export_step_dialog()
+
+
+def test_export_step_writes_a_readable_step_file(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    from mrfoundry.cad import make_box_with_cylinder, read_step, volume_m3
+
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+    output = tmp_path / "out.step"
+    asked: list[str] = []
+
+    def save_dialog(_parent: object, _title: str, start: str, _filters: str) -> tuple[str, str]:
+        asked.append(start)
+        return str(output), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
+
+    assert window.export_step_dialog()
+    assert window.is_busy
+    assert not window.export_step_action.isEnabled()
+    _finish_job(window)
+
+    assert asked == [str(tmp_path / "casting-export.step")]
+    expected = volume_m3(make_box_with_cylinder())
+    assert math.isclose(volume_m3(read_step(output)), expected, rel_tol=REL_TOL)
+    assert window.statusBar().currentMessage() == "STEP file written: out.step"
+    assert window.export_step_action.isEnabled()
+
+
+def test_export_step_adds_the_suffix_and_cancel_writes_nothing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: ("", ""))
+    assert not window.export_step_dialog()
+
+    assert window.export_step(tmp_path / "plain")
+    _finish_job(window)
+    assert (tmp_path / "plain.step").is_file()
+    assert not (tmp_path / "plain").exists()
+
+
+def test_export_step_error_shows_a_message(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+
+    assert window.export_step(tmp_path / "missing_dir" / "out.step")
+    _finish_job(window)
+
+    assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
+    assert "out.step" in warnings_shown[0][1]
+    assert window.export_step_action.isEnabled()
+
+
+def test_polish_texts(window: "MainWindow") -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    window.language_actions["pl"].trigger()
+    text = translator.translate("MainWindow", "Export S&TEP...")
+    assert text
+    assert text != "Export S&TEP..."
+    assert window.export_step_action.text() == text
+
+
+def test_export_step_typed_name_without_suffix_asks_before_replacing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    existing = tmp_path / "out.step"
+    existing.write_bytes(b"old")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(tmp_path / "out"), ""))
+    asked: list[str] = []
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+
+    assert not window.export_step_dialog()
+    assert asked == ["out.step already exists. Do you want to replace it?"]
+    assert existing.read_bytes() == b"old"
+    assert not window.is_busy
+
+    assert window.export_step_dialog()
+    _finish_job(window)
+    assert existing.read_bytes() != b"old"
+
+
+def test_export_step_suggests_a_name_that_is_not_the_source_model(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+    suggested = window.step_suggested_path(project)
+    assert suggested == tmp_path / "casting-export.step"
+    assert suggested != tmp_path / "casting.step"  # the model next to the project
+
+
+def test_unexpected_error_while_storing_the_solid_keeps_the_project(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    warnings_shown: list[tuple[str, str]],
+) -> None:
+    from mrfoundry.app import step_export
+
+    def broken(_project: Path) -> None:
+        raise RuntimeError("OCCT failure")
+
+    monkeypatch.setattr(step_export, "store_casting_solid", broken)
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+
+    assert project.is_file()
+    assert [title for title, _text in warnings_shown] == ["Solid not stored"]
+    assert not window.export_step_action.isEnabled()
+
+
+def test_export_step_of_an_invalid_solid_shows_the_specific_text(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    warnings_shown: list[tuple[str, str]],
+) -> None:
+    from mrfoundry.app import step_export
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    monkeypatch.setattr(step_export, "is_valid", lambda _shape: False)
+
+    assert window.export_step(tmp_path / "out.step")
+    _finish_job(window)
+
+    assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
+    assert "The solid fails the geometry validity check." in warnings_shown[0][1]
+    assert not (tmp_path / "out.step").exists()

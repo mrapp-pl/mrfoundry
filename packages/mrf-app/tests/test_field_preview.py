@@ -109,7 +109,7 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
 def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis":
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    window.analyze_action.trigger()
+    assert window.start_analysis()
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
     assert finished == [True]
     result = window.shown_analysis
@@ -329,9 +329,10 @@ def test_failed_analysis_shows_a_warning(
     from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app import analysis_worker
+    from mrfoundry.mesh import OpenSurfaceError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
-        raise ValueError("voxelization needs a non-empty watertight surface mesh")
+        raise OpenSurfaceError("voxelization needs a watertight surface mesh")
 
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
@@ -347,8 +348,8 @@ def test_failed_analysis_shows_a_warning(
     assert shown == [
         (
             "Analysis failed",
-            "The distance field could not be computed:\n"
-            "voxelization needs a non-empty watertight surface mesh",
+            "The distance field could not be computed:\nThe model is not a closed solid, so "
+            "it cannot be analyzed. Repair it in CAD first.",
         )
     ]
     assert window.slice_actor is None

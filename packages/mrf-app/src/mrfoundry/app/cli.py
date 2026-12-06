@@ -5,7 +5,7 @@ Commands::
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
-    mrf report <project.mrcast> -o <report.html> [--force]
+    mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -60,7 +60,7 @@ from typing import Final, TextIO
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
-from mrfoundry.app.report_export import write_project_report
+from mrfoundry.app.report_export import REPORT_FORMATS, write_project_report
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -72,7 +72,13 @@ from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.project import AnalysisRecord, ProjectFileError, load_project
+from mrfoundry.project import (
+    AnalysisRecord,
+    MoldOrientation,
+    PartingPlane,
+    ProjectFileError,
+    load_project,
+)
 from mrfoundry.workflow import (
     ImportResult,
     create_project_from_import,
@@ -171,13 +177,13 @@ def _parser() -> argparse.ArgumentParser:
     analyze.add_argument("project", help="the .mrcast project file (updated in place)")
     analyze.add_argument(
         "--spacing-mm",
-        type=_positive_length,
+        type=positive_length,
         metavar="X",
         help="voxel edge length in mm (default: chosen from the thinnest wall)",
     )
     analyze.add_argument(
         "--thinnest-wall-mm",
-        type=_positive_length,
+        type=positive_length,
         metavar="T",
         help=(
             "thickness of the thinnest relevant wall in mm, used as given instead of the "
@@ -195,15 +201,24 @@ def _parser() -> argparse.ArgumentParser:
 
     report = commands.add_parser(
         "report",
-        help="write a self-contained HTML report of a .mrcast project",
+        help="write a report of a .mrcast project (HTML; PDF is a draft)",
         description=(
             "Write an HTML report of the project and its stored analyses. The report only "
-            "shows values stored in the project; nothing is recomputed."
+            "shows values stored in the project; nothing is recomputed. The format follows "
+            "the suffix of the output file (.pdf writes a draft PDF, anything else HTML) "
+            "unless --format is given."
         ),
     )
     report.add_argument("project", help="the .mrcast project file")
-    report.add_argument("-o", "--output", required=True, help="the HTML file to create")
-    report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
+    report.add_argument("-o", "--output", required=True, help="the report file to create")
+    report.add_argument(
+        "--format",
+        choices=REPORT_FORMATS,
+        help="html (the default) or pdf (draft); by default taken from the suffix of the output",
+    )
+    report.add_argument(
+        "--force", action="store_true", help="overwrite the report file if it exists"
+    )
 
     export_step = commands.add_parser(
         "export-step",
@@ -277,7 +292,12 @@ def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
         print(f"solid: {solid}", file=out)
 
 
-def _positive_length(text: str) -> float:
+def positive_length(text: str) -> float:
+    """Parse a length in mm for ``--spacing-mm`` and ``--thinnest-wall-mm`` (also used by the app).
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is not a positive, finite number.
+    """
     try:
         value = float(text)
     except ValueError:
@@ -433,6 +453,8 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"casting model: {reference.path}", file=out)
         print(f"original unit: {reference.original_units}", file=out)
         print(f"scale to m: {reference.scale_to_m:.12g}", file=out)
+        print(f"mold top: {_mold_top_text(reference.mold_orientation)}", file=out)
+        print(f"parting plane: {_parting_plane_text(reference.parting_plane)}", file=out)
         result = import_casting_model_from_project(loaded, build_registry())
         _print_warnings(result, err)
         _print_model(result, out)
@@ -450,9 +472,25 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
-    write_project_report(project, output, overwrite=args.force)
+    write_project_report(project, output, overwrite=args.force, fmt=args.format)
     print(f"wrote {output}", file=out)
     return EXIT_OK
+
+
+def _mold_top_text(orientation: MoldOrientation | None) -> str:
+    """Return the mold-top direction: the axis (e.g. ``+z``), the vector, or ``not set``."""
+    if orientation is None:
+        return "not set"
+    if orientation.axis is not None:
+        return orientation.axis
+    return "({:.6g}, {:.6g}, {:.6g})".format(*orientation.up)
+
+
+def _parting_plane_text(plane: PartingPlane | None) -> str:
+    """Return the offset of the flat parting plane along the mold top, or ``not set``."""
+    if plane is None:
+        return "not set"
+    return f"{plane.offset_m:.6g} m along the mold top (flat)"
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:

@@ -2,6 +2,136 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AnalysisResolutionDialog</name>
+    <message>
+        <source>Invalid length: enter a positive number of millimeters, e.g. 2.5.</source>
+        <translation>Nieprawidłowa długość: podaj dodatnią liczbę milimetrów, np. 2,5.</translation>
+    </message>
+    <message>
+        <source>Analysis resolution</source>
+        <translation>Rozdzielczość analizy</translation>
+    </message>
+    <message>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, rozmiar woksela jest podanym, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+    </message>
+    <message>
+        <source>Given &amp;thinnest wall thickness (mm):</source>
+        <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
+    </message>
+    <message>
+        <source>Explicit &amp;voxel spacing (mm):</source>
+        <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
+    <name>ErrorTexts</name>
+    <message>
+        <source>Not enough memory. Try a coarser resolution or close other programs.</source>
+        <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>The project was created by an unsupported version of mrFOUNDRY.</source>
+        <translation>Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file contains unsafe paths and was not opened.</source>
+        <translation>Plik projektu zawiera niebezpieczne ścieżki i nie został otwarty.</translation>
+    </message>
+    <message>
+        <source>The project would be too large when unpacked.</source>
+        <translation>Projekt byłby zbyt duży po rozpakowaniu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid mrFOUNDRY project.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file could not be read or written.</source>
+        <translation>Nie można odczytać ani zapisać pliku projektu.</translation>
+    </message>
+    <message>
+        <source>This file format is not supported.</source>
+        <translation>Ten format pliku nie jest obsługiwany.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid casting model.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+    </message>
+    <message>
+        <source>The file on disk now holds another casting model, so it was not overwritten.</source>
+        <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
+        <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
+        <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.</source>
+        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać rozmiar woksela ręcznie.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the project file.</source>
+        <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or incomplete.</source>
+        <translation>Plik jest uszkodzony lub niekompletny.</translation>
+    </message>
+    <message>
+        <source>The file already exists.</source>
+        <translation>Plik już istnieje.</translation>
+    </message>
+    <message>
+        <source>The file was not found.</source>
+        <translation>Nie znaleziono pliku.</translation>
+    </message>
+    <message>
+        <source>Access to the file was denied.</source>
+        <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>A file operation failed (disk, permissions, or the file is in use).</source>
+        <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
+    </message>
+    <message>
+        <source>The stored data is incomplete.</source>
+        <translation>Zapisane dane są niekompletne.</translation>
+    </message>
+    <message>
+        <source>The data is not valid for this operation.</source>
+        <translation>Dane są nieprawidłowe dla tej operacji.</translation>
+    </message>
+    <message>
+        <source>An internal error occurred.</source>
+        <translation>Wystąpił błąd wewnętrzny.</translation>
+    </message>
+    <message>
+        <source>An unexpected error occurred.</source>
+        <translation>Wystąpił nieoczekiwany błąd.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid (an open shell or a surface).</source>
+        <translation>Model nie jest zamkniętą bryłą (jest otwartą powłoką lub powierzchnią).</translation>
+    </message>
+    <message>
+        <source>The solid fails the geometry validity check.</source>
+        <translation>Bryła nie przechodzi kontroli poprawności geometrii.</translation>
+    </message>
+    <message>
+        <source>The STEP solid could not be read or written.</source>
+        <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
@@ -269,12 +399,32 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
     </message>
     <message>
+        <source>Export S&amp;TEP...</source>
+        <translation>Eksportuj S&amp;TEP...</translation>
+    </message>
+    <message>
+        <source>Write the solid stored in the open project to a STEP file (available when the project holds a solid)</source>
+        <translation>Zapisuje bryłę przechowywaną w otwartym projekcie do pliku STEP (dostępne, gdy projekt zawiera bryłę)</translation>
+    </message>
+    <message>
         <source>Open &amp;model...</source>
         <translation>Otwórz &amp;model...</translation>
     </message>
     <message>
         <source>Open a casting model in STL or STEP format without a project; analysis results are not saved</source>
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
+    </message>
+    <message>
+        <source>&amp;Orientation</source>
+        <translation>&amp;Orientacja</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>The mold top is in the {direction} direction of the model</source>
+        <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
         <source>Analyzing: reading the casting model of the project...</source>
@@ -311,6 +461,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Exporting the report...</source>
         <translation>Eksportowanie raportu...</translation>
+    </message>
+    <message>
+        <source>Exporting the STEP file...</source>
+        <translation>Eksport pliku STEP...</translation>
     </message>
     <message>
         <source>Working...</source>
@@ -393,16 +547,68 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Jednostka długości współrzędnych w pliku {name}:</translation>
     </message>
     <message>
+        <source>Solid not stored</source>
+        <translation>Bryła nie została zapisana</translation>
+    </message>
+    <message>
+        <source>The project {name} was created, but the solid of the STEP model could not be stored in it, so the project cannot be exported to a STEP file:
+{reason}</source>
+        <translation>Projekt {name} został utworzony, ale nie udało się zapisać w nim bryły modelu STEP, więc projektu nie można wyeksportować do pliku STEP:
+{reason}</translation>
+    </message>
+    <message>
         <source>Project saved: {file}</source>
         <translation>Zapisano projekt: {file}</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes. Save them?</source>
+        <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The parting plane was removed: place it again for the new mold top.</source>
+        <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
     </message>
     <message>
         <source>HTML reports (*.html)</source>
         <translation>Raporty HTML (*.html)</translation>
     </message>
     <message>
+        <source>PDF files (*.pdf)</source>
+        <translation>Pliki PDF (*.pdf)</translation>
+    </message>
+    <message>
         <source>Export report</source>
         <translation>Eksport raportu</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Export STEP</source>
+        <translation>Eksport STEP</translation>
+    </message>
+    <message>
+        <source>STEP file written: {file}</source>
+        <translation>Zapisano plik STEP: {file}</translation>
+    </message>
+    <message>
+        <source>Cannot export STEP</source>
+        <translation>Nie można wyeksportować STEP</translation>
+    </message>
+    <message>
+        <source>The STEP file {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać pliku STEP {name}:
+{reason}</translation>
     </message>
     <message>
         <source>Cannot export report</source>
@@ -469,6 +675,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Open a project to choose the mold top.</source>
+        <translation>Otwórz projekt, aby wybrać górę formy.</translation>
     </message>
 </context>
 <context>
@@ -547,6 +757,49 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     </message>
 </context>
 <context>
+    <name>PartingPlanePanel</name>
+    <message>
+        <source>Parting plane</source>
+        <translation>Płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Flat parting plane</source>
+        <translation>Płaska płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>A flat parting plane perpendicular to the mold-top direction</source>
+        <translation>Płaska płaszczyzna podziału prostopadła do kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Height along the mold top:</source>
+        <translation>&amp;Wysokość w kierunku góry formy:</translation>
+    </message>
+    <message>
+        <source> mm</source>
+        <translation> mm</translation>
+    </message>
+    <message>
+        <source>Distance from the model origin to the plane, along the mold-top direction</source>
+        <translation>Odległość płaszczyzny od początku układu współrzędnych modelu, w kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Mid-height</source>
+        <translation>W &amp;połowie wysokości</translation>
+    </message>
+    <message>
+        <source>Move the plane halfway between the lowest and highest point of the model</source>
+        <translation>Przesuń płaszczyznę w połowę odległości między najniższym a najwyższym punktem modelu</translation>
+    </message>
+    <message>
+        <source>Choose the mold top first (Orientation menu).</source>
+        <translation>Najpierw wybierz górę formy (menu Orientacja).</translation>
+    </message>
+    <message>
+        <source>Undercuts are not checked yet.</source>
+        <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectPanel</name>
     <message>
         <source>Project</source>
@@ -601,6 +854,22 @@ wall [mm]</source>
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Mold top: not set</source>
+        <translation>Góra formy: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>Parting plane: not set</source>
+        <translation>Płaszczyzna podziału: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Parting plane: {offset} mm along the mold top</source>
+        <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>

@@ -174,10 +174,33 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
 
+## PDF (draft)
+
+`mrf report block.mrcast -o block.pdf` (or `--format pdf`) renders the same report content to an
+A4 PDF. This is a **draft**: Qt's `QTextDocument` lays it out (no new dependency), and it
+understands only a small subset of HTML and CSS. The numbers and sections are the same as in the
+HTML report; the look is plainer. Known limitations:
+
+- The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
+  not from the HTML file: the intro note says so, the exact stored SI value of every converted
+  number is printed inline after it (for example "10.9091 mm (0.0109091 m)"), the grid
+  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
+  a label column width that `QTextDocument` honors, so labels do not touch their values.
+- `max-width`, `word-break` and the report font are ignored; the default system font is used.
+  Very long hashes and file names wrap at fixed points, not at a chosen one.
+- The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
+  the inline SI values above replace them. The default HTML output is not affected.
+- Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
+  report. The warning block was not checked in this draft.
+- Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
+  `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
+  writing a PDF that shows boxes.
+
 ## Not yet
 
 - **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
-- **PDF** output: not yet, a later milestone. The report is HTML only.
+- **A finished PDF**: `mrf report -o report.pdf` writes a draft, see [PDF (draft)](#pdf-draft).
+  The desktop app (File > Export report...) still writes HTML only.
 - **A source key and validity range for every number**, and a recorded **constants hash**: not
   yet; they come with the rules and the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.
