@@ -193,12 +193,13 @@ def test_unsupported_file_is_refused_without_building_the_registry(
     getattr(window, dialog)()
 
     assert not window.is_busy
-    with pytest.raises(UnsupportedFormatError) as expected:
+    with pytest.raises(UnsupportedFormatError):
         build_reader_registry().reader_for(model)
     assert warnings == [
         (
             "Cannot open model",
-            "The file part.igs could not be opened as a casting model:\n" + str(expected.value),
+            "The file part.igs could not be opened as a casting model:\n"
+            "This file format is not supported.",
         )
     ]
     assert builds == [True]  # only the build of this test, above

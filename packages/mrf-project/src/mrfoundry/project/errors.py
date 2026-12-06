@@ -19,3 +19,7 @@ class ArchiveTooLargeError(ProjectFileError):
 
 class UnsupportedSchemaVersionError(ProjectFileError):
     """The project schema version is unknown or has no migration path."""
+
+
+class NewerSchemaVersionError(UnsupportedSchemaVersionError):
+    """The project was written by a newer mrFOUNDRY: its schema version is not known yet."""

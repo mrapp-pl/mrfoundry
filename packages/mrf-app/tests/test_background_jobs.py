@@ -29,6 +29,8 @@ _BLOCK_TIMEOUT_S = 30.0
 _TIMER_INTERVAL_MS = 1
 _MIN_TICKS = 3
 """Timer ticks that must pass while a job blocks (a test limit, not a physical value)."""
+# describe_error of an OSError in the English UI.
+_OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in use)."
 
 
 @pytest.fixture
@@ -291,8 +293,10 @@ def test_a_failing_job_shows_the_warning_and_enables_the_actions(
     assert _wait_until(lambda: not window.is_busy)
 
     assert finished == [(operation.kind, False)]
-    expected = operation.error_text.format(name=operation.error_file) + reason
+    # The dialog shows the translated text of the exception, not its English message.
+    expected = operation.error_text.format(name=operation.error_file) + _OS_ERROR_TEXT
     assert shown == [(operation.error_title, expected)]
+    assert reason not in shown[0][1]
     assert _conflicting_actions_enabled(window) == before
     assert window.progress_bar.isHidden()
 
@@ -317,7 +321,7 @@ def test_a_project_that_cannot_be_written_shows_the_project_warning(
     assert _wait_until(lambda: not window.is_busy)
 
     assert shown == [
-        ("Cannot open project", "The project new.mrcast could not be opened:\nthe disk is full")
+        ("Cannot open project", "The project new.mrcast could not be opened:\n" + _OS_ERROR_TEXT)
     ]
     assert window.project_path is None
 
@@ -384,7 +388,7 @@ def test_closing_during_a_failing_save_keeps_the_window_and_the_changes(
     assert _wait_until(lambda: not window.is_busy)
 
     assert len(shown) == 1
-    assert "the file is locked" in shown[0][1]
+    assert "Access to the file was denied." in shown[0][1]
     assert window.isVisible()
     assert window.is_modified
     # Leave the window the way the fixture's teardown expects (it would ask again).
