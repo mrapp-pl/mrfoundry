@@ -31,12 +31,15 @@ from mrfoundry.cad.solids import (
     volume_m3,
 )
 from mrfoundry.cad.step_io import (
+    STEP_VERIFY_RTOL,
     InvalidShapeError,
     StepError,
     StepLengthUnit,
     StepSchema,
+    StepVerificationError,
     read_step,
     read_step_with_unit,
+    verify_step_file,
     write_step,
 )
 from mrfoundry.cad.step_reader import StepReader, register_step_reader
@@ -45,6 +48,7 @@ from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessella
 
 __all__ = [
     "STEP_SUFFIXES",
+    "STEP_VERIFY_RTOL",
     "T0_SOLID_NAMES",
     "InvalidShapeError",
     "NotClosedSolidError",
@@ -53,6 +57,7 @@ __all__ = [
     "StepLengthUnit",
     "StepReader",
     "StepSchema",
+    "StepVerificationError",
     "Tessellation",
     "TessellationError",
     "Vector3",
@@ -74,6 +79,7 @@ __all__ = [
     "shape_signature",
     "shape_to_step_bytes",
     "tessellate",
+    "verify_step_file",
     "volume_m3",
     "write_step",
 ]
