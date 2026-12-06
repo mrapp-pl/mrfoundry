@@ -218,37 +218,62 @@ def _file_schema(path: Path) -> str:
     return text[start : text.index(";", start)]
 
 
-@pytest.mark.parametrize(
-    ("filter_index", "expected"),
-    [(0, "AUTOMOTIVE_DESIGN"), (1, "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING")],
-)
+_AP214_MARK = "AUTOMOTIVE_DESIGN"
+_AP242_MARK = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"
+
+
 def test_export_step_dialog_filter_chooses_the_schema(
-    window: "MainWindow",
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    filter_index: int,
-    expected: str,
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QFileDialog
 
     _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
-    output = tmp_path / "out.step"
     filters = window.step_file_filters()
     assert filters[0].startswith("STEP AP214")
     assert filters[1].startswith("STEP AP242")
     offered: list[str] = []
+    chosen: list[tuple[str, str]] = []
 
     def save_dialog(_parent: object, _title: str, _start: str, joined: str) -> tuple[str, str]:
         offered.append(joined)
-        return str(output), filters[filter_index]
+        return chosen[-1]
 
     monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
+
+    # AP242 first, then AP214 in the same window: AP214 is also the default, so a mapping that
+    # ignored the filter would fail the first export or the second one.
+    for name, filter_index, expected, other in [
+        ("first.step", 1, _AP242_MARK, _AP214_MARK),
+        ("second.step", 0, _AP214_MARK, _AP242_MARK),
+        ("third.step", 1, _AP242_MARK, _AP214_MARK),
+    ]:
+        chosen.append((str(tmp_path / name), filters[filter_index]))
+        assert window.export_step_dialog()
+        _finish_job(window)
+        header = _file_schema(tmp_path / name)
+        assert expected in header
+        assert other not in header
+
+    assert offered == [";;".join(filters)] * 3
+
+
+def test_export_step_typed_stp_name_with_the_ap242_filter_writes_ap242(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    ap242_filter = window.step_file_filters()[1]
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_args: (str(tmp_path / "x.stp"), ap242_filter)
+    )
 
     assert window.export_step_dialog()
     _finish_job(window)
 
-    assert offered == [";;".join(filters)]
-    assert expected in _file_schema(output)
+    assert _AP242_MARK in _file_schema(tmp_path / "x.stp")
+    assert not (tmp_path / "x.stp.step").exists()
+    assert not (tmp_path / "x.step").exists()
 
 
 def test_export_step_defaults_to_ap214(window: "MainWindow", tmp_path: Path) -> None:
