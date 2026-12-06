@@ -637,14 +637,34 @@ class MainWindow(QMainWindow):
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
-        target, _selected_filter = QFileDialog.getSaveFileName(
-            self,
-            self.tr("Save the new project"),
-            str(model.with_suffix(PROJECT_SUFFIX)),
-            ";;".join(self.project_file_filters()),
+        target = self.ask_project_target(model)
+        if target is None:
+            return
+        # The dialog confirmed an overwrite only for the name it returned. With the default
+        # suffix that name already ends in ``.mrcast``; a name that still lacks it (a dialog
+        # that ignored the default suffix) was not confirmed in its final form.
+        overwrite = target.suffix.lower() == PROJECT_SUFFIX
+        self.maybe_save_changes(
+            partial(self.create_project, model, unit, target, overwrite=overwrite)
         )
-        if target:
-            self.maybe_save_changes(partial(self.create_project, model, unit, Path(target)))
+
+    def ask_project_target(self, model: Path) -> Path | None:
+        """Ask where to save the new project of ``model``; return the path or ``None``.
+
+        A non-static :class:`~PySide6.QtWidgets.QFileDialog` in save mode is used with
+        ``defaultSuffix`` ``mrcast``, so Qt appends the suffix before its own overwrite
+        confirmation and the question is about the file that will really be written.
+        """
+        dialog = QFileDialog(self, self.tr("Save the new project"))
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setDefaultSuffix(PROJECT_SUFFIX.removeprefix("."))
+        dialog.setNameFilters(self.project_file_filters())
+        dialog.selectFile(str(model.with_suffix(PROJECT_SUFFIX)))
+        if not dialog.exec():
+            return None
+        files = dialog.selectedFiles()
+        return Path(files[0]) if files else None
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -750,26 +770,36 @@ class MainWindow(QMainWindow):
         self._set_project(None, None)
         self._show_import(result)
 
-    def create_project(self, model: Path, source_unit: str | None, project: Path) -> bool:
+    def create_project(
+        self, model: Path, source_unit: str | None, project: Path, *, overwrite: bool = False
+    ) -> bool:
         """Import the casting model ``model`` and create the project ``project`` from it.
 
         The model is imported as by :meth:`load_model` and stored in a new ``.mrcast`` file
-        by ``mrfoundry.workflow.create_project_from_import`` (an existing file is replaced:
-        the save dialog asked first). The suffix ``.mrcast`` is added when missing. The new
-        project is then open.
+        by ``mrfoundry.workflow.create_project_from_import``. The suffix ``.mrcast`` is added
+        when missing. An existing file is replaced only when ``overwrite`` is true, which the
+        caller may set only for a path the user confirmed (the save dialog's own overwrite
+        question). Adding the suffix drops that confirmation, as it was given for another
+        name, so then an existing file is never replaced. The new project is then open.
 
         Both steps run as one background job. A warning dialog tells when the model cannot
-        be imported or the project cannot be written. Returns whether the job started:
-        ``False`` while another job runs.
+        be imported or the project cannot be written (also when the file exists and is not
+        to be replaced). Returns whether the job started: ``False`` while another job runs.
         """
         if self.is_busy:
             return False
         if project.suffix.lower() != PROJECT_SUFFIX:
             project = project.with_name(project.name + PROJECT_SUFFIX)
+            overwrite = False
         return self._start_job(
             JOB_CREATE_PROJECT,
             partial(
-                background_jobs.create_project, model, source_unit, project, self._reader_registry
+                background_jobs.create_project,
+                model,
+                source_unit,
+                project,
+                self._reader_registry,
+                overwrite=overwrite,
             ),
             on_success=self._on_project_created,
             on_failure=partial(self._on_create_project_failed, model, project),
@@ -794,9 +824,10 @@ class MainWindow(QMainWindow):
             )
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
-        # The last stage the job reported tells which step failed.
+        # The last stage the job reported tells which step failed: writing the new project
+        # is a save (for example the file exists and was not to be replaced).
         if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
-            self._show_project_error(project, error)
+            self._show_project_error(project, error, saving=True)
         else:
             self._show_import_error(model, error)
 
@@ -1326,7 +1357,9 @@ class MainWindow(QMainWindow):
             JOB_ANALYSIS,
             job,
             on_success=self._on_analysis_succeeded,
-            on_failure=self._on_analysis_failed,
+            on_failure=partial(
+                self._on_analysis_failed, automatic_spacing=resolution.spacing_mm is None
+            ),
             first_stage=first_stage,
         )
 
@@ -1376,8 +1409,8 @@ class MainWindow(QMainWindow):
     def _job_is_current(self) -> bool:
         """Whether a signal of the job worker should still be handled.
 
-        Not after the window has closed: Qt still delivers a call that was queued before
-        :meth:`closeEvent` disconnected the worker, and the 3D view is gone by then.
+        Not after the window has closed (the 3D view is gone by then). A window never
+        closes while a job runs, so this is only a guard.
         """
         return not self._closed and self._worker is not None
 
@@ -1528,7 +1561,7 @@ class MainWindow(QMainWindow):
             Qt.Orientation.Vertical,
         )
 
-    def _on_analysis_failed(self, error: BaseException) -> None:
+    def _on_analysis_failed(self, error: BaseException, *, automatic_spacing: bool) -> None:
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
@@ -1536,7 +1569,7 @@ class MainWindow(QMainWindow):
             self,
             self.tr("Analysis failed"),
             self.tr("The distance field could not be computed:\n{reason}").format(
-                reason=describe_error(error)
+                reason=describe_error(error, automatic_spacing=automatic_spacing)
             ),
         )
 
@@ -1711,19 +1744,23 @@ class MainWindow(QMainWindow):
         return self.tr("Please wait until the current operation has finished, then close.")
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Close the window, but not while a job other than Save runs.
+        """Close the window, but not while any job runs (Save included).
 
         A job cannot be interrupted. Quit is disabled while one runs; closing the window
         otherwise (its close button) is refused with a message in the status bar, so the
-        window does not freeze until the job ends. A running save is waited for, so the
-        project file is complete; its result is dropped, as the 3D view is closed.
+        window does not freeze until the job ends. A running save is not waited for
+        either: it may still fail, and the window must stay open then so the unsaved
+        changes are not lost.
 
         Without a job, unsaved changes of the project are offered for saving first. When
         the user saves, the window closes once the save has succeeded; when it fails, the
         window stays open.
         """
-        worker = self._worker
-        if worker is None and self._modified and self._project_path is not None:
+        if self._worker is not None:
+            event.ignore()
+            self.statusBar().showMessage(self.close_refused_text())
+            return
+        if self._modified and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:
                 event.ignore()
@@ -1732,21 +1769,10 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Discard:
                 event.ignore()
                 return
-        if worker is not None and self._worker_kind != JOB_SAVE_PROJECT:
-            event.ignore()
-            self.statusBar().showMessage(self.close_refused_text())
-            return
         self._closed = True
         self._job_success_handler = None
         self._job_failure_handler = None
         self._after_save = None
-        if worker is not None:
-            for signal in (worker.stage_changed, worker.succeeded, worker.failed):
-                signal.disconnect()
-            worker.finished.disconnect()
-            worker.wait()
-            self._worker = None
-            self._worker_kind = None
         if self.plotter is not None:
             self.plotter.close()
         super().closeEvent(event)
