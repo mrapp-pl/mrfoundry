@@ -71,3 +71,31 @@ def test_mode_is_666_masked_by_the_umask(tmp_path: Path, mask: int) -> None:
         os.umask(old)
     os.close(fd)
     assert stat.S_IMODE(Path(name).stat().st_mode) == 0o666 & ~mask
+
+
+def test_file_is_created_inside_the_given_directory_and_is_writable_binary(
+    tmp_path: Path,
+) -> None:
+    fd, path = create_temp_file(tmp_path, "a-", ".bin")
+    try:
+        assert os.write(fd, b"\x00\xff\r\n") == 4
+    finally:
+        os.close(fd)
+    created = Path(path)
+    assert created.parent == tmp_path
+    # Binary mode: no newline translation on any platform.
+    assert created.read_bytes() == b"\x00\xff\r\n"
+
+
+def test_empty_prefix_and_suffix_are_allowed(tmp_path: Path) -> None:
+    fd, path = create_temp_file(tmp_path, "", "")
+    os.close(fd)
+    assert Path(path).parent == tmp_path
+    assert Path(path).is_file()
+
+
+def test_accepts_a_str_directory(tmp_path: Path) -> None:
+    fd, path = create_temp_file(str(tmp_path), "s-", ".txt")
+    os.close(fd)
+    assert Path(path).name.startswith("s-")
+    assert path.endswith(".txt")
