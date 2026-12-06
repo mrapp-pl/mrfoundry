@@ -64,9 +64,11 @@ length unit is read as millimeters, and a `warning:` on stderr reads
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
 name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
 command prints `solid: cad/casting.step`. That solid is what `mrf export-step` writes; there
-is no option for it, because an STEP import always has one. An STL file has only a surface
-mesh, so no solid is stored. If the solid cannot be stored, the project is still created and a
-`warning:` on stderr says so. `--force` replaces the whole project, `cad/` included.
+is no option for it, because a STEP import has one. An STL file has only a surface mesh, so
+no solid is stored. If the solid cannot be stored (for example, it fails the OCCT validity
+check, or the project with the solid cannot be saved), the project is still created without
+it, the exit code is 0 and a `warning:` on stderr says so. `--force` replaces the whole
+project, `cad/` included.
 
 ```text
 $ mrf import block.stl -o block.mrcast
@@ -222,7 +224,8 @@ usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). A project imported from an STL file has no
-solid. AP242 is written as AP242DIS, the Draft International Standard version
+solid, nor has a STEP import whose solid could not be stored (mrf import warns
+then). AP242 is written as AP242DIS, the Draft International Standard version
 of AP242.
 
 positional arguments:
@@ -253,13 +256,14 @@ validity check: passed
 volume: 0.000384 m3
 
 $ mrf export-step block.mrcast out.step          # imported from an STL file
-error: the project has no STEP solid in 'cad/' (a project imported from an STL file has none, only the surface mesh)
+error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```
 
 Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
-one (see above); a project imported from an STL file, or a STEP project made by the desktop
-app (which does not store a solid yet), has none and is an error.
+one (see above); a project imported from an STL file, a STEP import whose solid could not be
+stored (`mrf import` printed a warning), or a STEP project made by the desktop app (which
+does not store a solid yet) has none and is an error. The error says which case applies.
 
 ## Exit codes and errors
 

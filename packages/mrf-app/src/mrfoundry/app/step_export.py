@@ -46,12 +46,24 @@ def _step_solids(cad_files: dict[str, bytes]) -> list[str]:
     return [n for n in cad_files if PurePosixPath(n).suffix.lower() in STEP_SUFFIXES]
 
 
-def _select_solid(names: list[str], requested: str | None) -> str:
+def _no_solid_reason(model_path: str | None) -> str:
+    """Why a project has no STEP solid in ``cad/``, from its casting model."""
+    if model_path is None:
+        return "the project has no casting model"
+    if PurePosixPath(model_path).suffix.lower() not in STEP_SUFFIXES:
+        return f"its model {model_path!r} is not a STEP file, so it has only a surface mesh"
+    return (
+        f"the solid of its STEP model {model_path!r} was not stored: either it could not be "
+        "stored when the project was imported (mrf import printed a warning then), or the "
+        "project was made by the desktop app, which does not store one yet"
+    )
+
+
+def _select_solid(names: list[str], requested: str | None, model_path: str | None) -> str:
     if requested is None:
         if not names:
             raise ValueError(
-                f"the project has no STEP solid in '{CAD_DIR}' (a project imported from an "
-                "STL file has none, only the surface mesh)"
+                f"the project has no STEP solid in '{CAD_DIR}': {_no_solid_reason(model_path)}"
             )
         if len(names) > 1:
             raise ValueError(
@@ -104,7 +116,10 @@ def export_project_solid(
     if output.exists() and not overwrite:
         raise FileExistsError(f"STEP file already exists: {output} (use --force)")
     loaded = load_project(project)
-    name = _select_solid(_step_solids(loaded.cad_files), solid)
+    model = loaded.project.casting_model
+    name = _select_solid(
+        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
+    )
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
@@ -131,9 +146,18 @@ def store_casting_solid(project: Path) -> str | None:
         The archive path of the new solid, or ``None`` when the casting model is not a
         STEP file (an STL import has no solid, only the surface mesh).
 
+    The project is saved through a temporary file, so if any of the errors below is raised
+    the project file is unchanged (it has no solid). ``mrf import`` reports them as a
+    warning: the project it created is still usable.
+
     Raises:
         ValueError: the solid file name is taken (see :func:`mrfoundry.cad.add_cad_solid`).
-        StepError: the model cannot be read or the solid cannot be written.
+        StepError: the model cannot be read or the solid cannot be written; this includes
+            :class:`~mrfoundry.cad.InvalidShapeError` for a solid that fails the OCCT
+            validity check.
+        ProjectFileError: the project cannot be read again, or saved (e.g.
+            :class:`~mrfoundry.project.ArchiveTooLargeError` with the solid added).
+        OSError: the project cannot be read or written.
     """
     loaded = load_project(project)
     model = loaded.project.casting_model
