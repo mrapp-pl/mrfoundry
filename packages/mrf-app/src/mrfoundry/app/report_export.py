@@ -49,7 +49,7 @@ def write_project_report(
         raise ValueError(f"the report file must differ from the project file: {output}")
     if output.exists() and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
-    html = render_project_file(project)
+    html = render_project_file(project, for_print=kind == "pdf")
     content = html.encode("utf-8")
     if kind == "pdf":
         from mrfoundry.app.report_pdf import html_to_pdf_bytes

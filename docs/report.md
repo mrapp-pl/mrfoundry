@@ -178,12 +178,15 @@ A4 PDF. This is a **draft**: Qt's `QTextDocument` lays it out (no new dependency
 understands only a small subset of HTML and CSS. The numbers and sections are the same as in the
 HTML report; the look is plainer. Known limitations:
 
-- The grid provenance (`<details>`) is always expanded, and its heading is plain text.
-- Table column widths are not honored: a long row label can touch the value next to it.
+- The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
+  not from the HTML file: the intro note says so, the exact stored SI value of every converted
+  number is printed inline after it (for example "10.9091 mm (0.0109091 m)"), the grid
+  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
+  a label column width that `QTextDocument` honors, so labels do not touch their values.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
-- The page background, the sticky layout and the tooltips (`title`, `data-si`) of the HTML do not
-  exist in a PDF. Exact SI values are therefore not in the PDF; use the HTML report for them.
+- The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
+  the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
   report. The warning block was not checked in this draft.
 - Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the

@@ -85,3 +85,20 @@ def test_report_format_rules() -> None:
     assert report_format(Path("a.html")) == "html"
     assert report_format(Path("a")) == "html"
     assert report_format(Path("a.pdf"), "html") == "html"
+
+
+def test_pdf_separates_labels_from_values_and_prints_exact_si(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    if QFontDatabase.families():
+        text = " ".join(document.getAllText(page).text() for page in range(document.pageCount()))
+        assert "Warnings in all analyses" in text
+        index = text.index("Warnings in all analyses") + len("Warnings in all analyses")
+        assert text[index] in " \t\r\n"
+        assert "(0.04 m)" in text
+        assert "data-si" not in text
+        assert "Grid provenance (stored, SI)" in text
+    buffer.close()

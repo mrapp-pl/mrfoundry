@@ -175,3 +175,31 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
     import html as html_module
 
     assert html_module.escape(name) in report
+
+
+# SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
+# version of mrf-report and the project file hash are masked; everything else is pinned.
+_DEFAULT_REPORT_SHA256 = "ab8089176c30e56630ceed4b21ba351eb68c926baa28f51e509c15bcf7f9b2b9"
+
+
+def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
+    from mrfoundry.report.html import _own_version
+
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
+    masked = report.replace(_own_version(), "VERSION")
+    assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
+
+
+def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "data-si" not in report
+    assert "<details" not in report
+    assert "<summary" not in report
+    assert "<h4>Grid provenance (stored, SI)</h4>" in report
+    assert "4 mm (0.004 m)" in report
+    assert "40 mm (0.04 m)" in report
+    assert "printed in parentheses" in report
+    assert 'cellpadding="4"' in report
