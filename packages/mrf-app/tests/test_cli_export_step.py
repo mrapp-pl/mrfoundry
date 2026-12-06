@@ -6,6 +6,7 @@ Projects are built in ``tmp_path`` from a generated STEP model; no CAD files are
 import math
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -14,9 +15,11 @@ import trimesh
 from mrfoundry.app import step_export
 from mrfoundry.app.cli import build_registry, main
 from mrfoundry.cad import (
+    StepVerificationError,
     add_cad_solid,
     make_box_with_cylinder,
     read_step,
+    step_io,
     volume_m3,
     write_step,
 )
@@ -25,6 +28,13 @@ from mrfoundry.workflow import create_project_from_import, import_casting_model
 
 REL_TOL = 1e-3
 SOLID = make_box_with_cylinder()
+
+
+def _smaller_solid() -> Any:
+    """A valid solid with 1/8 of the volume and 1/4 of the area of SOLID."""
+    return make_box_with_cylinder(
+        box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02, cylinder_h_m=0.02
+    )
 
 
 def _step_project(tmp_path: Path) -> Path:
@@ -62,6 +72,7 @@ def test_export_step_writes_a_valid_file_of_the_same_volume(
     assert "solid: cad/casting.step" in out
     assert f"schema: {schema}" in out
     assert "validity check: passed" in out
+    assert "read-back check: passed" in out
     text = output.read_text(encoding="latin-1")
     assert text.startswith("ISO-10303-21;")
     assert ("AP242_MANAGED_MODEL_BASED" in text) == (schema == "AP242")
@@ -207,3 +218,32 @@ def test_info_of_an_stl_project_has_no_cad_lines(
     assert main(["info", str(project)]) == 0
 
     assert "cad file" not in capsys.readouterr().out
+
+
+def test_export_step_read_back_mismatch_is_an_error_and_keeps_the_target(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _step_project(tmp_path)
+    output = tmp_path / "out.step"
+    output.write_bytes(b"keep me")
+    # The file read back has 1/8 of the volume (and 1/4 of the area) of the solid written.
+    monkeypatch.setattr(step_io, "read_step", lambda path: _smaller_solid())
+
+    assert main(["export-step", str(project), str(output), "--force"]) == 1
+
+    err = capsys.readouterr().err
+    assert err.startswith("error: the STEP file written does not match the solid")
+    assert "volume" in err
+    assert output.read_bytes() == b"keep me"
+    assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []
+
+
+def test_export_step_read_back_mismatch_creates_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _step_project(tmp_path)
+    output = tmp_path / "out.step"
+    monkeypatch.setattr(step_io, "read_step", lambda path: _smaller_solid())
+    with pytest.raises(StepVerificationError):
+        step_export.export_project_solid(project, output, "AP242")
+    assert not output.exists()
