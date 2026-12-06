@@ -189,7 +189,7 @@ def test_unsupported_file_is_refused_without_building_the_registry(
     _patch_dialogs(monkeypatch, model, tmp_path / "part.mrcast", [])
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text, *_args: warnings.append((title, text))
+        QMessageBox, "exec", lambda box: warnings.append((box.windowTitle(), box.text()))
     )
 
     getattr(window, dialog)()

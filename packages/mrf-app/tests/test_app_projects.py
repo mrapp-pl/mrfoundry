@@ -396,7 +396,7 @@ def test_create_project_does_not_replace_an_unconfirmed_existing_file(
 
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     existing = tmp_path / "x.mrcast"
     existing.write_bytes(b"precious")
@@ -476,7 +476,7 @@ def test_unreadable_project_shows_a_warning(
     broken = tmp_path / "broken.mrcast"
     broken.write_bytes(b"not a zip archive")
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
 
     assert window.open_project(broken)
     _finish_job(window)
@@ -584,7 +584,7 @@ def test_save_refuses_a_file_with_another_casting_model(
     create_project_from_import(other, project, overwrite=True)
     before = project.read_bytes()
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
 
     assert window.save_current_project()
     _finish_job(window)
@@ -614,7 +614,7 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
         raise ValueError("the voxel grid would need too many cells")
 
     monkeypatch.setattr(analysis_worker, "run_distance_analysis", failing_analysis)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *_args: None)
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
     assert window.start_analysis()
@@ -1313,7 +1313,7 @@ def test_failed_save_goes_on_with_nothing(
     with monkeypatch.context() as patch:
         patch.setattr(background_jobs, "save_project", failing_save)
         shown: list[str] = []
-        patch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+        patch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
         went_on: list[bool] = []
         analyses: list[bool] = []

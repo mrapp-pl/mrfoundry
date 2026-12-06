@@ -2,8 +2,10 @@
 
 The solid is read from the project with :func:`mrfoundry.cad.read_cad_solid`, checked with
 OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
-:func:`mrfoundry.cad.write_step`. The solid is not changed: it is read in meters and
-written in millimeters, as every STEP file of mrFOUNDRY.
+:func:`mrfoundry.cad.write_step`, which reads the new file back and compares it with the solid
+(validity, face count, volume, area; see :func:`mrfoundry.cad.verify_step_file`).
+The solid is not changed: it is read in meters and written in millimeters, as every
+STEP file of mrFOUNDRY.
 
 This is the only module of ``mrf-app`` besides :mod:`mrfoundry.app.model_readers` and the
 bundle smoke test that imports ``mrfoundry.cad`` (an allowed edge of the contract "Only
@@ -115,7 +117,10 @@ def export_project_solid(
         ValueError: ``output`` is the project file, the project has no (or no such, or
             several) solid, or the solid fails the OCCT validity check.
         ProjectFileError: ``project`` cannot be read.
-        StepError: the stored solid cannot be read or written.
+        StepError: the stored solid cannot be read or written, or the file written differs
+            from the solid when read back (:class:`~mrfoundry.cad.StepVerificationError`). The
+            file is checked before it is moved into place, so ``output`` is then not created
+            and an existing ``output`` (``overwrite``) is left unchanged.
     """
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
@@ -139,7 +144,7 @@ def export_project_solid(
             f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
             "nothing was written"
         )
-    write_step(shape, output, schema)
+    write_step(shape, output, schema, verify=True)
     return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
 
 
