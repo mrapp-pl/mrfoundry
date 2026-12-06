@@ -120,6 +120,31 @@ def test_step_import_stores_the_solid_like_the_cli(
     assert window.export_step_action.isEnabled()
 
 
+def test_saving_after_a_change_keeps_the_solid_and_export_step(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+    assert window.set_mold_top("+z")
+    assert window.is_modified
+
+    assert window.save_current_project()
+    _finish_job(window)
+
+    assert warnings_shown == []
+    assert not window.is_modified
+    saved = load_project(project)
+    assert list(saved.cad_files) == ["cad/casting.step"]
+    assert saved.project.casting_model is not None
+    assert saved.project.casting_model.mold_orientation is not None
+    assert window.export_step_action.isEnabled()
+    held = window.loaded_project
+    assert held is not None
+    assert list(held.cad_files) == ["cad/casting.step"]
+
+
 def test_open_shell_import_succeeds_with_a_warning_and_no_solid(
     window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
 ) -> None:
