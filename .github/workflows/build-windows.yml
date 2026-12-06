@@ -218,13 +218,7 @@ jobs:
 
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
-<<<<<<< HEAD
           uv run --no-sync python tools/check_qt_gpl_only.py dist\mrfoundry
-=======
-          # Warning only for now: the first run found such modules; excluding them is a separate
-          # decision. Drop --warn-only once the bundle is clean.
-          uv run --no-sync python tools/check_qt_gpl_only.py dist\mrfoundry --warn-only
->>>>>>> origin/main
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory
