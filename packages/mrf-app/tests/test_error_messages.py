@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.gui
 
 _WAIT_TIMEOUT_S = 120.0
-_ENGLISH_REASON = "voxelization needs a non-empty watertight surface mesh"
+_ENGLISH_REASON = "the grid would have 2000000000 cells, more than max_cells=100000000"
 
 
 @pytest.fixture
@@ -77,9 +77,10 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app import analysis_worker
+    from mrfoundry.mesh import CellLimitError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
-        raise ValueError(_ENGLISH_REASON)
+        raise CellLimitError(_ENGLISH_REASON)
 
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
@@ -98,19 +99,38 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     assert finished == [False]
     ((title, text),) = shown
     assert title == "Analiza nie powiodła się"
-    assert "Dane są nieprawidłowe dla tej operacji." in text
+    assert "Siatka wokselowa przekroczyłaby limit liczby komórek" in text
     assert _ENGLISH_REASON not in text
     assert "could not be computed" not in text
     assert _ENGLISH_REASON in caplog.text
 
 
 def test_describe_error_is_polish_without_the_english_message(window: "MainWindow") -> None:
-    from mrfoundry.app.error_texts import describe_error
-    from mrfoundry.geometry.model_readers import ModelImportError
-    from mrfoundry.project import CorruptedProjectError
+    import zipfile
 
+    from mrfoundry.app.error_texts import describe_error
+    from mrfoundry.app.report_export import OutputIsProjectFileError
+    from mrfoundry.geometry.model_readers import ModelImportError
+    from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+    from mrfoundry.project import (
+        CorruptedProjectError,
+        NewerSchemaVersionError,
+        UnsupportedSchemaVersionError,
+    )
+    from mrfoundry.workflow import ProjectMismatchError
+
+    # The subclasses come first in describe_error: each gets its own text, not its base's.
     expected = [
         (MemoryError("English detail"), "Za mało pamięci."),
+        (NewerSchemaVersionError("English detail"), "Projekt został utworzony w nowszej"),
+        (UnsupportedSchemaVersionError("English detail"), "Projekt został utworzony w "),
+        (ProjectMismatchError("English detail"), "Plik na dysku zawiera teraz inny model"),
+        (OpenSurfaceError("English detail"), "Model nie jest zamkniętą bryłą"),
+        (CellLimitError("English detail"), "Siatka wokselowa przekroczyłaby limit"),
+        (OutputIsProjectFileError("English detail"), "Plik wynikowy musi być inny"),
+        (zipfile.BadZipFile("English detail"), "Plik jest uszkodzony lub niekompletny."),
+        (EOFError("English detail"), "Plik jest uszkodzony lub niekompletny."),
+        (FileExistsError(17, "English detail"), "Plik już istnieje."),
         (PermissionError(13, "English detail"), "Odmowa dostępu do pliku."),
         (FileNotFoundError("English detail"), "Nie znaleziono pliku."),
         (OSError("English detail"), "Operacja na pliku nie powiodła się"),
@@ -126,8 +146,17 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         assert "English" not in text
 
 
+def _finish_job(window: "MainWindow", qapp: "QApplication") -> None:
+    """Process events until the window's background job has ended."""
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        qapp.processEvents()
+        time.sleep(0.001)
+
+
 def test_unreadable_project_and_model_show_polish_text(
-    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    window: "MainWindow", qapp: "QApplication", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
@@ -140,8 +169,11 @@ def test_unreadable_project_and_model_show_polish_text(
     corrupt = tmp_path / "corrupt.stl"
     corrupt.write_bytes(b"this is not an STL file\x00\x01")
 
-    assert not window.open_project(broken)
-    assert not window.load_model(corrupt, "mm")
+    # Both run as background jobs: wait for each to end before starting the next.
+    assert window.open_project(broken)
+    _finish_job(window, qapp)
+    assert window.load_model(corrupt, "mm")
+    _finish_job(window, qapp)
 
     assert [title for title, _text in shown] == [
         "Nie można otworzyć projektu",

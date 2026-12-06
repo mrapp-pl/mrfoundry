@@ -31,6 +31,10 @@
         <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
     </message>
     <message>
+        <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
         <source>The project was created by an unsupported version of mrFOUNDRY.</source>
         <translation>Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.</translation>
     </message>
@@ -57,6 +61,30 @@
     <message>
         <source>The file is damaged or is not a valid casting model.</source>
         <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+    </message>
+    <message>
+        <source>The file on disk now holds another casting model, so it was not overwritten.</source>
+        <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
+        <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
+        <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the project file.</source>
+        <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or incomplete.</source>
+        <translation>Plik jest uszkodzony lub niekompletny.</translation>
+    </message>
+    <message>
+        <source>The file already exists.</source>
+        <translation>Plik już istnieje.</translation>
     </message>
     <message>
         <source>The file was not found.</source>
@@ -391,6 +419,30 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza...</translation>
     </message>
     <message>
+        <source>Opening the casting model...</source>
+        <translation>Otwieranie modelu odlewu...</translation>
+    </message>
+    <message>
+        <source>Creating the project...</source>
+        <translation>Tworzenie projektu...</translation>
+    </message>
+    <message>
+        <source>Opening the project...</source>
+        <translation>Otwieranie projektu...</translation>
+    </message>
+    <message>
+        <source>Saving the project...</source>
+        <translation>Zapisywanie projektu...</translation>
+    </message>
+    <message>
+        <source>Exporting the report...</source>
+        <translation>Eksportowanie raportu...</translation>
+    </message>
+    <message>
+        <source>Working...</source>
+        <translation>Przetwarzanie...</translation>
+    </message>
+    <message>
         <source>The analysis failed.</source>
         <translation>Analiza nie powiodła się.</translation>
     </message>
@@ -455,6 +507,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>metry (m)</translation>
     </message>
     <message>
+        <source>inches (in)</source>
+        <translation>cale (in)</translation>
+    </message>
+    <message>
         <source>STL unit</source>
         <translation>Jednostka STL</translation>
     </message>
@@ -495,6 +551,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie można zapisać raportu {name}:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then close.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem zamknij okno.</translation>
     </message>
     <message>
         <source>Report written: {file}</source>

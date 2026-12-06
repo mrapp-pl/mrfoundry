@@ -27,7 +27,7 @@ def test_worker_emits_failed_for_an_unexpected_exception(
     def job(report_stage: StageReporter) -> object:
         raise TypeError("bad operand")
 
-    with caplog.at_level(logging.ERROR, logger="mrfoundry.app.analysis_worker"):
+    with caplog.at_level(logging.ERROR, logger="mrfoundry.app.background_jobs"):
         failed, succeeded = _run_worker(job)
     assert len(failed) == 1
     assert isinstance(failed[0], TypeError)

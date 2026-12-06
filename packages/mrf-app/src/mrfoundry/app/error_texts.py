@@ -8,17 +8,22 @@ the technical detail to the log (:func:`log_error`).
 from __future__ import annotations
 
 import logging
+import zipfile
 
 from PySide6.QtCore import QCoreApplication
 
+from mrfoundry.app.report_export import OutputIsProjectFileError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
+from mrfoundry.mesh import CellLimitError, OpenSurfaceError
 from mrfoundry.project import (
     ArchiveTooLargeError,
     CorruptedProjectError,
+    NewerSchemaVersionError,
     ProjectFileError,
     UnsafeArchiveError,
     UnsupportedSchemaVersionError,
 )
+from mrfoundry.workflow import ProjectMismatchError
 
 __all__ = ["describe_error", "log_error"]
 
@@ -32,6 +37,11 @@ def describe_error(error: BaseException) -> str:
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
             "ErrorTexts", "Not enough memory. Try a coarser resolution or close other programs."
+        )
+    if isinstance(error, NewerSchemaVersionError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.",
         )
     if isinstance(error, UnsupportedSchemaVersionError):
         return QCoreApplication.translate(
@@ -59,6 +69,30 @@ def describe_error(error: BaseException) -> str:
         return QCoreApplication.translate(
             "ErrorTexts", "The file is damaged or is not a valid casting model."
         )
+    if isinstance(error, ProjectMismatchError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The file on disk now holds another casting model, so it was not overwritten.",
+        )
+    if isinstance(error, OpenSurfaceError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.",
+        )
+    if isinstance(error, CellLimitError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The voxel grid would exceed the cell limit at this resolution. Enter a coarser "
+            "voxel spacing.",
+        )
+    if isinstance(error, OutputIsProjectFileError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The output file must differ from the project file."
+        )
+    if isinstance(error, (zipfile.BadZipFile, EOFError)):
+        return QCoreApplication.translate("ErrorTexts", "The file is damaged or incomplete.")
+    if isinstance(error, FileExistsError):
+        return QCoreApplication.translate("ErrorTexts", "The file already exists.")
     if isinstance(error, FileNotFoundError):
         return QCoreApplication.translate("ErrorTexts", "The file was not found.")
     if isinstance(error, PermissionError):

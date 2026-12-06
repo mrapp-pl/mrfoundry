@@ -1,27 +1,23 @@
-"""Background thread that runs the distance-field analysis of ``mrfoundry.workflow``.
+"""Jobs that run the distance-field analysis of ``mrfoundry.workflow`` in the background.
 
 The window never computes an analysis itself. With a project open it runs
 :func:`mrfoundry.workflow.run_distance_analysis`, the function behind ``mrf analyze``, which
 stores the entry and the results file in the project; for a model without a project it runs
 :func:`mrfoundry.workflow.analyze_casting_model`, the same analysis without persistence.
-The thread keeps the window responsive; its signals are delivered to the GUI thread
-through queued connections.
+The jobs run in :class:`mrfoundry.app.background_jobs.JobWorker`, the window's background
+thread, which keeps the window responsive; :data:`AnalysisWorker` is that worker.
 """
 
 from __future__ import annotations
 
-import logging
 import os
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QThread, Signal
-
 from mrfoundry.app.analysis_resolution import AnalysisResolution
+from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
 from mrfoundry.geometry import SurfaceMesh
-from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
-from mrfoundry.project import LoadedProject, ProjectFileError, load_project
+from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
     CastingModelAnalysis,
     DistanceAnalysisRun,
@@ -38,10 +34,11 @@ __all__ = [
     "analyze_project",
 ]
 
-_log = logging.getLogger(__name__)
+AnalysisJob = Job
+"""An analysis job: takes the stage reporter, returns the result."""
 
-AnalysisJob = Callable[[StageReporter], object]
-"""A job of :class:`AnalysisWorker`: takes the stage reporter, returns the result."""
+AnalysisWorker = JobWorker
+"""The background thread that runs an analysis job (the window's shared job worker)."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -63,7 +60,7 @@ def _threads() -> int:
 
 def analyze_project(
     project: Path,
-    registry: ReaderRegistry,
+    registry: RegistrySource,
     resolution: AnalysisResolution,
     report_stage: StageReporter,
 ) -> ProjectAnalysis:
@@ -71,12 +68,12 @@ def analyze_project(
 
     ``resolution`` carries ``--spacing-mm`` and ``--thinnest-wall-mm`` of ``mrf analyze``;
     :data:`~mrfoundry.app.analysis_resolution.AUTOMATIC` is the call without options. The
-    distance field is stored.
+    distance field is stored. ``registry`` is called here, in the background thread.
     """
     run = run_distance_analysis(
         project,
         resolution.spacing_m,
-        registry=registry,
+        registry=registry(),
         thinnest_wall_m=resolution.thinnest_wall_m,
         parallel=_threads(),
         report_stage=report_stage,
@@ -95,40 +92,3 @@ def analyze_model(
         parallel=_threads(),
         report_stage=report_stage,
     )
-
-
-class AnalysisWorker(QThread):
-    """Run one analysis job in a background thread."""
-
-    stage_changed = Signal(str)
-    """The analysis entered a new stage (a ``mrfoundry.workflow`` ``STAGE_*`` key)."""
-    succeeded = Signal(object)
-    """The analysis finished; the argument is the job's result."""
-    failed = Signal(object)
-    """The analysis failed; the argument is the exception (its message is English)."""
-
-    def __init__(self, job: AnalysisJob) -> None:
-        super().__init__()
-        self._job = job
-
-    def run(self) -> None:
-        try:
-            result = self._job(self.stage_changed.emit)
-        except (
-            OSError,
-            ValueError,
-            RuntimeError,
-            MemoryError,
-            KeyError,
-            ModelImportError,
-            ProjectFileError,
-        ) as error:
-            self.failed.emit(error)
-            return
-        except Exception as error:
-            # Anything else must not escape QThread.run: the window would never learn that
-            # the analysis ended, and a windowed build would show no traceback.
-            _log.exception("analysis job failed unexpectedly")
-            self.failed.emit(error)
-            return
-        self.succeeded.emit(result)
