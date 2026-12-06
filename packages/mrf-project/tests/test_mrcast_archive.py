@@ -189,6 +189,18 @@ def test_saved_file_mode_follows_the_umask(
     assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
 
 
+def test_save_never_touches_the_process_umask(
+    tmp_path: Path, project: Project, files: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(_mask: int) -> int:
+        raise AssertionError("os.umask is process-wide; saving a project must not call it")
+
+    monkeypatch.setattr(os, "umask", forbidden)
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    assert path.is_file()
+
+
 def test_timestamps_must_be_timezone_aware() -> None:
     with pytest.raises(ValueError, match="timezone"):
         Project(name="Naive", created_at=datetime(2027, 1, 1), modified_at=MODIFIED_AT)

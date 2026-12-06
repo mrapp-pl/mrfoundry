@@ -146,9 +146,22 @@ def _analyze(window: "MainWindow", wait_until: WaitUntil) -> None:
     assert finished == [True]
 
 
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job (import, open, save...) has ended."""
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
 def _new_project(window: "MainWindow", step_file: Path, tmp_path: Path) -> Path:
     project = tmp_path / "housing.mrcast"
     assert window.create_project(step_file, None, project)
+    _finish_job(window)
+    assert window.project_path == project
     return project
 
 
@@ -239,6 +252,7 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", no_recomputing)
     window = make_window()
     assert window.open_project(project)
+    _finish_job(window)
 
     panel = window.project_panel
     assert not panel.isHidden()
@@ -332,6 +346,7 @@ def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
 
     monkeypatch.setattr(QInputDialog, "getItem", ask_unit)
     window.new_project_action.trigger()
+    _finish_job(window)
 
     created = target.with_name("block.mrcast")
     assert asked == ["STL unit"]
@@ -353,6 +368,7 @@ def test_save_writes_the_open_project(
     project.unlink()
 
     window.save_project_action.trigger()
+    _finish_job(window)
 
     assert window.statusBar().currentMessage() == "Project saved: housing.mrcast"
     after = load_project(project)
@@ -366,6 +382,7 @@ def test_open_model_without_a_project_says_results_are_not_saved(
 ) -> None:
     project = _new_project(window, step_file, tmp_path)
     assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+    _finish_job(window)
 
     assert window.project_path is None
     assert window.project_panel.isHidden()
@@ -394,7 +411,8 @@ def test_unreadable_project_shows_a_warning(
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
 
-    assert not window.open_project(broken)
+    assert window.open_project(broken)
+    _finish_job(window)
     assert shown == ["Cannot open project"]
     assert window.project_path is None
 
@@ -464,6 +482,7 @@ def test_save_keeps_analyses_stored_by_the_command(
     assert len(stored) == 3
 
     window.save_project_action.trigger()
+    _finish_job(window)
 
     assert window.statusBar().currentMessage() == "Project saved: housing.mrcast"
     assert load_project(project).project.analyses == stored
@@ -500,7 +519,8 @@ def test_save_refuses_a_file_with_another_casting_model(
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
 
-    assert not window.save_current_project()
+    assert window.save_current_project()
+    _finish_job(window)
 
     assert shown == ["Cannot save project"]
     assert project.read_bytes() == before
@@ -681,6 +701,7 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
 def _stl_project(window: "MainWindow", tmp_path: Path) -> Path:
     project = tmp_path / "block.mrcast"
     assert window.create_project(_stl_file(tmp_path / "block.stl"), "mm", project)
+    _finish_job(window)
     return project
 
 
@@ -717,6 +738,7 @@ def test_mold_top_is_kept_marked_as_modified_and_saved(
         assert float(np.dot(window.plotter.camera.up, orientation.up)) > 0.0
 
     window.save_project_action.trigger()
+    _finish_job(window)
 
     assert not window.is_modified
     assert window.windowTitle() == "block.mrcast - mrFOUNDRY Cast Design"
@@ -726,6 +748,7 @@ def test_mold_top_is_kept_marked_as_modified_and_saved(
 
     reopened = make_window()
     assert reopened.open_project(project)
+    _finish_job(reopened)
     assert reopened.mold_orientation == orientation
     assert _checked_mold_top(reopened) == ["+y"]
     assert not reopened.is_modified
@@ -767,9 +790,15 @@ def test_unsaved_mold_top_asks_before_going_on(
 
     monkeypatch.setattr(QMessageBox, "question", answer)
 
-    assert not window.maybe_save_changes()  # canceled
+    went_on: list[bool] = []
+
+    assert not window.maybe_save_changes(lambda: went_on.append(True))  # canceled
     assert window.is_modified
-    assert window.maybe_save_changes()  # saved
+    assert went_on == []
+    assert window.maybe_save_changes(lambda: went_on.append(True))  # saved
+    assert went_on == []  # not before the save job has succeeded
+    _finish_job(window)
+    assert went_on == [True]
     assert asked == ["Unsaved changes", "Unsaved changes"]
     assert not window.is_modified
     stored = load_project(project).project.casting_model
@@ -817,6 +846,7 @@ def test_canceled_file_dialog_asks_nothing_and_keeps_the_change(
     assert _checked_mold_top(window) == ["+x"]
     # Save, so that closing the window in the fixture teardown asks nothing.
     assert window.save_current_project()
+    _finish_job(window)
     assert not window.is_modified
 
 
@@ -836,6 +866,7 @@ def test_discard_opens_the_chosen_project_without_the_change(
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
 
     window.open_project_action.trigger()
+    _finish_job(window)
 
     assert window.project_path == second
     assert not window.is_modified
@@ -860,6 +891,7 @@ def test_save_after_own_analysis_does_not_ask(
     assert window.set_mold_top("+z")
 
     assert window.save_current_project()
+    _finish_job(window)
 
     stored = load_project(project).project
     assert len(stored.analyses) == 1
@@ -895,6 +927,7 @@ def test_mold_top_round_trip_through_a_save_that_merges_analyses(
     monkeypatch.setattr(QMessageBox, "question", _no_question)
 
     window.save_project_action.trigger()
+    _finish_job(window)
 
     assert not window.is_modified
     assert window.statusBar().currentMessage() == "Project saved: block.mrcast"
@@ -907,6 +940,7 @@ def test_mold_top_round_trip_through_a_save_that_merges_analyses(
 
     reopened = make_window()
     assert reopened.open_project(project)
+    _finish_job(reopened)
     assert reopened.mold_orientation == MoldOrientation.from_axis("-y")
     assert _checked_mold_top(reopened) == ["-y"]
     assert reopened.project_panel.analyses_list.topLevelItemCount() == 2
@@ -949,3 +983,130 @@ def test_polish_mold_top_texts(
     panel_line = pl("ProjectPanel", "Mold top: {direction}").format(direction=minus_x)
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
+    _finish_job(window)
+
+
+def test_save_then_open_opens_the_chosen_project_after_the_save(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from mrfoundry.project import MoldOrientation, load_project
+
+    other = tmp_path / "other"
+    other.mkdir()
+    second = _stl_project(window, other)
+    first = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(second), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
+    kinds: list[str] = []
+    window.job_finished.connect(lambda kind, _succeeded: kinds.append(kind))
+
+    window.open_project_action.trigger()
+    _finish_job(window)  # the save; the open starts when it has succeeded
+    _finish_job(window)
+
+    assert len(kinds) == 2
+    stored = load_project(first).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == MoldOrientation.from_axis("+x")
+    assert window.project_path == second
+    assert not window.is_modified
+
+
+def test_failed_save_goes_on_with_nothing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import background_jobs
+    from mrfoundry.app.main_window import MainWindow
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+x")
+
+    def failing_save(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(background_jobs, "save_project", failing_save)
+        shown: list[str] = []
+        patch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
+        went_on: list[bool] = []
+        analyses: list[bool] = []
+        window.analysis_finished.connect(analyses.append)
+        closes: list[bool] = []
+
+        def close_spy() -> bool:
+            closes.append(True)
+            return MainWindow.close(window)
+
+        patch.setattr(window, "close", close_spy)
+
+        assert window.maybe_save_changes(lambda: went_on.append(True))
+        _finish_job(window)
+        assert window.start_analysis()  # saves first: the save fails, no analysis starts
+        _finish_job(window)
+        assert not window.close()  # Save on closing: the save fails, the window stays
+        _finish_job(window)
+
+        assert shown == ["Cannot save project"] * 3
+        assert went_on == []
+        assert analyses == []
+        assert closes == [True]  # the close was not repeated after the failed save
+        assert window.is_modified
+        assert window.project_path == project
+    assert window.save_current_project()  # so that the fixture teardown asks nothing
+    _finish_job(window)
+    assert not window.is_modified
+
+
+def test_close_with_save_closes_after_the_save(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.project import MoldOrientation, load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("-y")
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
+    closes: list[bool] = []
+
+    def close_spy() -> bool:
+        closed = MainWindow.close(window)
+        closes.append(closed)
+        return closed
+
+    monkeypatch.setattr(window, "close", close_spy)
+
+    assert not window.close()  # the window closes when the save has succeeded
+    _finish_job(window)
+
+    assert closes == [False, True]
+    assert not window.is_modified
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == MoldOrientation.from_axis("-y")
+
+
+def test_mold_top_is_refused_while_a_job_runs(window: "MainWindow", tmp_path: Path) -> None:
+    from mrfoundry.project import MoldOrientation, load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.save_current_project()
+    assert window.is_busy
+
+    assert not window.set_mold_top("-x")
+    assert not any(action.isEnabled() for action in window.mold_top_actions.values())
+    _finish_job(window)
+
+    assert window.mold_orientation == MoldOrientation.from_axis("+z")
+    assert not window.is_modified
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == MoldOrientation.from_axis("+z")
