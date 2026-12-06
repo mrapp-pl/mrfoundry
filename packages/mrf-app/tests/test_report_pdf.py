@@ -1,0 +1,87 @@
+"""The draft PDF report (``mrf report`` with a ``.pdf`` output, Qt ``QTextDocument``)."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtPdf import QPdfDocument
+
+from mrfoundry.app import cli
+from mrfoundry.app.report_export import report_format
+
+BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("pdf")
+    block = trimesh.creation.box(extents=BLOCK_M)
+    vertices = np.asarray(block.vertices) + BLOCK_M / 2
+    stl = folder / "block.stl"
+    trimesh.Trimesh(vertices, block.faces, process=False).export(stl, file_type="stl")
+    path = folder / "block.mrcast"
+    args = ["import", str(stl), "--unit", "m", "--name", "PDF test block", "-o", str(path)]
+    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(["analyze", str(path), "--thinnest-wall-mm", "40"]) == cli.EXIT_OK
+    return path
+
+
+def _open_pdf(path: Path) -> tuple[QPdfDocument, QBuffer]:
+    data = QByteArray(path.read_bytes())
+    buffer = QBuffer()
+    buffer.setData(data)
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    document = QPdfDocument()
+    document.load(buffer)
+    return document, buffer
+
+
+def test_pdf_suffix_writes_a_pdf_with_pages_and_the_project_name(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    assert output.read_bytes().startswith(b"%PDF")
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    assert document.pageCount() >= 1
+    if QFontDatabase.families():
+        text = document.getAllText(0).text()
+        assert "PDF test block" in text
+    buffer.close()
+    assert QGuiApplication.instance() is not None
+
+
+def test_pdf_follows_the_overwrite_convention_of_the_html_report(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_ERROR
+    assert cli.main(["report", str(project), "-o", str(output), "--force"]) == cli.EXIT_OK
+    assert [p.name for p in tmp_path.iterdir()] == ["report.pdf"]
+
+
+def test_explicit_format_overrides_the_suffix_and_html_stays_the_default(
+    project: Path, tmp_path: Path
+) -> None:
+    odd = tmp_path / "report.dat"
+    assert cli.main(["report", str(project), "-o", str(odd), "--format", "pdf"]) == cli.EXIT_OK
+    assert odd.read_bytes().startswith(b"%PDF")
+    plain = tmp_path / "report.html"
+    assert cli.main(["report", str(project), "-o", str(plain)]) == cli.EXIT_OK
+    assert plain.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+    as_html = tmp_path / "forced.pdf"
+    args = ["report", str(project), "-o", str(as_html), "--format", "html"]
+    assert cli.main(args) == cli.EXIT_OK
+    assert as_html.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+
+
+def test_report_format_rules() -> None:
+    assert report_format(Path("a.PDF")) == "pdf"
+    assert report_format(Path("a.html")) == "html"
+    assert report_format(Path("a")) == "html"
+    assert report_format(Path("a.pdf"), "html") == "html"
