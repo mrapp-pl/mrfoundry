@@ -1095,7 +1095,28 @@ class MainWindow(QMainWindow):
         )
         if not target:
             return False
-        return self.export_report(self.report_output_path(Path(target), selected_filter))
+        output = self.report_output_path(Path(target), selected_filter)
+        if not self._confirm_added_suffix_overwrite(Path(target), output):
+            return False
+        return self.export_report(output)
+
+    def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
+        """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
+
+        The dialog confirms overwriting only the name the user typed. When a suffix was added
+        afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
+        here; a name that was not changed needs no second question.
+        """
+        if final == chosen or not final.exists():
+            return True
+        answer = QMessageBox.question(
+            self,
+            self.tr("Replace file"),
+            self.tr("{name} already exists. Do you want to replace it?").format(name=final.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def export_report(self, output: Path) -> bool:
         """Write the report of the open project to ``output`` in a background job.
@@ -1177,7 +1198,17 @@ class MainWindow(QMainWindow):
         )
         if not target:
             return False
-        return self.export_step(Path(target))
+        output = self.step_output_path(Path(target))
+        if not self._confirm_added_suffix_overwrite(Path(target), output):
+            return False
+        return self.export_step(output)
+
+    @staticmethod
+    def step_output_path(target: Path) -> Path:
+        """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
+        if target.suffix.lower() in STEP_SUFFIXES:
+            return target
+        return target.with_name(target.name + STEP_EXPORT_SUFFIX)
 
     def export_step(self, output: Path) -> bool:
         """Write the solid of the open project to the STEP file ``output`` in a background job.
@@ -1191,8 +1222,7 @@ class MainWindow(QMainWindow):
         path = self._project_path
         if path is None or not self.has_step_solid or self.is_busy:
             return False
-        if output.suffix.lower() not in STEP_SUFFIXES:
-            output = output.with_name(output.name + STEP_EXPORT_SUFFIX)
+        output = self.step_output_path(output)
         return self._start_job(
             JOB_EXPORT_STEP,
             partial(background_jobs.export_step, path, output),

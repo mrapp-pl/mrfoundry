@@ -226,3 +226,31 @@ def test_polish_texts(window: "MainWindow") -> None:
     assert text
     assert text != "Export S&TEP..."
     assert window.export_step_action.text() == text
+
+
+def test_export_step_typed_name_without_suffix_asks_before_replacing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    existing = tmp_path / "out.step"
+    existing.write_bytes(b"old")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(tmp_path / "out"), ""))
+    asked: list[str] = []
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+
+    assert not window.export_step_dialog()
+    assert asked == ["out.step already exists. Do you want to replace it?"]
+    assert existing.read_bytes() == b"old"
+    assert not window.is_busy
+
+    assert window.export_step_dialog()
+    _finish_job(window)
+    assert existing.read_bytes() != b"old"

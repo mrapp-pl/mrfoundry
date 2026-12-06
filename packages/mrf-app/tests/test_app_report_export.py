@@ -247,3 +247,55 @@ def test_polish_pdf_filter_text(window: "MainWindow") -> None:
     text = translator.translate("MainWindow", "PDF files (*.pdf)")
     assert text
     assert text != "PDF files (*.pdf)"
+    question = translator.translate(
+        "MainWindow", "{name} already exists. Do you want to replace it?"
+    )
+    assert question
+    assert "{name}" in question
+
+
+def _answer_overwrite(monkeypatch: pytest.MonkeyPatch, answer: object) -> list[str]:
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[str] = []
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answer
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    return asked
+
+
+def test_typed_name_without_suffix_asks_before_replacing_an_existing_file(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _project(window, tmp_path)
+    existing = tmp_path / "out.pdf"
+    existing.write_bytes(b"old")
+    _choose(monkeypatch, tmp_path / "out", "PDF files (*.pdf)")
+
+    asked = _answer_overwrite(monkeypatch, QMessageBox.StandardButton.No)
+    assert not window.export_report_dialog()
+    assert asked == ["out.pdf already exists. Do you want to replace it?"]
+    assert existing.read_bytes() == b"old"
+    assert not window.is_busy
+
+    _answer_overwrite(monkeypatch, QMessageBox.StandardButton.Yes)
+    assert window.export_report_dialog()
+    _finish_job(window)
+    assert existing.read_bytes().startswith(b"%PDF")
+
+
+def test_typed_name_with_suffix_is_not_asked_again(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project(window, tmp_path)
+    (tmp_path / "out.html").write_text("old", encoding="utf-8")
+    _choose(monkeypatch, tmp_path / "out.html", "HTML reports (*.html)")
+    asked = _answer_overwrite(monkeypatch, None)
+    assert window.export_report_dialog()
+    _finish_job(window)
+    assert asked == []
