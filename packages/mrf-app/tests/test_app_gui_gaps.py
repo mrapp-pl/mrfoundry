@@ -85,13 +85,14 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
     return wait
 
 
-def _stl_project(window: "MainWindow", tmp_path: Path) -> Path:
+def _stl_project(window: "MainWindow", tmp_path: Path, wait_until: WaitUntil) -> Path:
     import trimesh
 
     stl = tmp_path / "block.stl"
     trimesh.creation.box(extents=list(_BOX_MM)).export(stl, file_type="stl")
     project = tmp_path / "block.mrcast"
     assert window.create_project(stl, "mm", project)
+    assert wait_until(lambda: not window.is_busy), "the project was not created"
     return project
 
 
@@ -107,7 +108,7 @@ def _window_with_stored_analysis(
     window: "MainWindow", tmp_path: Path, wait_until: WaitUntil
 ) -> "MainWindow":
     """Analyze a new project, so that its stored analysis 0 can be selected."""
-    _stl_project(window, tmp_path)
+    _stl_project(window, tmp_path, wait_until)
     _analyze(window, wait_until)
     window.project_panel.analyses_list.clearSelection()
     return window
@@ -211,7 +212,7 @@ def test_stored_distance_field_that_cannot_be_read_shows_a_warning(
 
 
 def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
-    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    window: "MainWindow", tmp_path: Path, wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import trimesh
 
@@ -219,7 +220,7 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
     from mrfoundry.workflow import create_project_from_import, import_casting_model
 
-    project = _stl_project(window, tmp_path)
+    project = _stl_project(window, tmp_path, wait_until)
     assert window.set_mold_top("-y")  # a modified project
     ours = project.read_bytes()
     # Another program writes a project of another casting model to the file, so the save
@@ -247,6 +248,7 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     )
 
     window.analyze_action.trigger()  # asks the resolution, then saves first
+    assert wait_until(lambda: not window.is_busy), "the save did not finish"
 
     assert [title for title, _text in messages.warnings] == ["Cannot save project"]
     assert started == []
@@ -258,69 +260,74 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
     # teardown asks nothing.
     project.write_bytes(ours)
     assert window.save_current_project()
+    assert wait_until(lambda: not window.is_busy), "the save did not finish"
     assert not window.is_modified
 
 
-def test_closing_during_an_analysis_waits_for_the_worker_and_drops_its_result(
-    window: "MainWindow", tmp_path: Path, qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
+    window: "MainWindow",
+    tmp_path: Path,
+    qapp: "QApplication",
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from mrfoundry.app import analysis_worker
     from mrfoundry.app.analysis_worker import ProjectAnalysis
 
-    project = _stl_project(window, tmp_path)
+    project = _stl_project(window, tmp_path, wait_until)
     real_job = analysis_worker.analyze_project
     in_job = threading.Event()
     release = threading.Event()
-    result: list[ProjectAnalysis] = []
 
     def gated(*args: Any) -> ProjectAnalysis:
         in_job.set()
         assert release.wait(timeout=_WAIT_TIMEOUT_S)
-        result.append(real_job(*args))
-        return result[0]
+        return real_job(*args)
 
     # ``start_analysis`` builds the job with ``partial(analyze_project, ...)``: gate it.
     monkeypatch.setattr("mrfoundry.app.main_window.analyze_project", gated)
-    shown: list[object] = []
+    shown: list[bool] = []
     window.analysis_finished.connect(shown.append)
     assert window.start_analysis()
     assert in_job.wait(timeout=_WAIT_TIMEOUT_S)
-    worker = window._worker
-    assert worker is not None
     assert window.is_analysis_running
-    threading.Timer(_RELEASE_AFTER_S, release.set).start()
 
-    started = time.monotonic()
-    assert window.close()  # blocks until the worker is done
+    try:
+        assert not window.close()  # refused: a job cannot be interrupted
+        assert window.statusBar().currentMessage() == window.close_refused_text()
+        assert window.is_analysis_running  # the job goes on
+        assert window.project_path == project
+    finally:
+        release.set()
+    assert wait_until(lambda: bool(shown)), "the analysis did not finish"
+    assert shown == [True]
+    assert wait_until(lambda: not window.is_busy)
 
-    assert time.monotonic() - started >= _RELEASE_AFTER_S * 0.5
-    assert worker.isFinished()
-    assert result, "the worker ran to the end"
-    assert not window.is_analysis_running
+    assert window.close()  # nothing runs now
     qapp.processEvents()
-    assert shown == []  # the result was dropped: no slot ran after the close
-    assert window.shown_analysis is None
-    assert window.project_path == project
+    assert shown == [True]  # no result was delivered after the close
 
 
-def test_closing_during_a_real_analysis_finishes_cleanly(
-    window: "MainWindow", tmp_path: Path, qapp: "QApplication"
+def test_closing_after_a_real_analysis_finishes_cleanly(
+    window: "MainWindow", tmp_path: Path, qapp: "QApplication", wait_until: WaitUntil
 ) -> None:
     from mrfoundry.project import load_project
 
-    project = _stl_project(window, tmp_path)
+    project = _stl_project(window, tmp_path, wait_until)
     assert window.start_analysis()
     worker = window._worker
     assert worker is not None
 
+    assert not window.close()  # refused while the analysis runs
+    assert window.is_analysis_running
+
+    assert wait_until(lambda: not window.is_busy), "the analysis did not finish"
+    assert worker.isFinished()
+    assert len(load_project(project).project.analyses) == 1
+
     assert window.close()
     qapp.processEvents()
-
-    assert worker.isFinished()
     assert not window.is_analysis_running
-    # The job ran to its end and stored its analysis; the window did not show it.
-    assert len(load_project(project).project.analyses) == 1
-    assert window.shown_analysis is None
 
 
 @pytest.fixture
