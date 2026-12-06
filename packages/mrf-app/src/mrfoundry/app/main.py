@@ -17,6 +17,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths
 from PySide6.QtWidgets import QApplication
 
+from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
 from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow, app_version
@@ -68,6 +69,8 @@ def create_main_window(
 ) -> MainWindow:
     """Create the main window with the stored (or the given) UI language.
 
+    Also sets the application icon (:func:`mrfoundry.app.app_icon.app_icon`) on ``app``.
+
     Args:
         app: The running application; translators are installed on it.
         settings: Settings store; the default per-user store when ``None``.
@@ -78,6 +81,7 @@ def create_main_window(
     """
     if settings is None:
         settings = QSettings()
+    app.setWindowIcon(app_icon())
     switcher = LanguageSwitcher(app)
     switcher.set_language(language if language is not None else load_language(settings))
     return MainWindow(switcher, settings, view_3d=view_3d)
