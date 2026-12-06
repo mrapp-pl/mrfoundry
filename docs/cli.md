@@ -68,9 +68,11 @@ is no option for it, because a STEP import has one. An STL file has only a surfa
 no solid is stored. Only a closed solid is stored: a STEP model that is an open shell or a
 surface (OCCT accepts it as valid, but it has no volume) is imported with its mesh as usual,
 but nothing goes to `cad/` and a `warning:` on stderr ends with `the STEP model is not a
-closed solid`. In every such case (also when the solid fails the OCCT validity check, or the
-project with the solid cannot be saved) the project is still created without
-it, the exit code is 0 and a `warning:` on stderr says so. `--force` replaces the whole
+closed solid`. The solid is also read back after it is written, with the same check as
+`mrf export-step` (see below); a solid that comes back different fails it. In every such case
+(also when the solid fails the OCCT validity check, or the project with the solid cannot be
+saved) the project is still created without it, the exit code is 0 and a `warning:` on stderr
+says so. `--force` replaces the whole
 project, `cad/` included.
 
 ```text
@@ -241,10 +243,12 @@ usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
                        project output
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
-OCCT validity check (BRepCheck). A project imported from an STL file has no
-solid, nor has a STEP import whose solid could not be stored (mrf import warns
-then). AP242 is written as AP242DIS, the Draft International Standard version
-of AP242.
+OCCT validity check (BRepCheck). The new file is read back and compared with
+the solid (validity, numbers of solids, shells and faces, volume, area, centre
+of mass, inertia); on a mismatch nothing is written. A project imported from
+an STL file has no solid, nor has a STEP import whose solid could not be
+stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
+International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
