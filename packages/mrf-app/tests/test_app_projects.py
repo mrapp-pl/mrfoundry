@@ -803,7 +803,9 @@ def test_mold_top_needs_a_project(window: "MainWindow", tmp_path: Path) -> None:
     assert not window.set_mold_top("+z")
 
     assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+    _finish_job(window)
 
+    assert not window.is_busy
     assert not any(action.isEnabled() for action in window.mold_top_actions.values())
     assert not window.set_mold_top("+z")
     assert window.mold_orientation is None
@@ -815,6 +817,18 @@ def test_mold_top_needs_a_project(window: "MainWindow", tmp_path: Path) -> None:
 
 def _no_question(*_args: object) -> object:
     raise AssertionError("no question was expected")
+
+
+def _expect_no_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any message box the window would open fail the test instead of blocking it.
+
+    The window uses the static ``QMessageBox.question``/``warning``/``information``;
+    patching ``QMessageBox.exec`` would not intercept them.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    for name in ("question", "warning", "information", "critical"):
+        monkeypatch.setattr(QMessageBox, name, _no_question)
 
 
 @pytest.mark.parametrize(
@@ -872,12 +886,10 @@ def test_discard_opens_the_chosen_project_without_the_change(
 def test_save_after_own_analysis_does_not_ask(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_until: WaitUntil
 ) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
     from mrfoundry.project import load_project
 
     project = _stl_project(window, tmp_path)
-    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    _expect_no_dialog(monkeypatch)
     _analyze(window, wait_until)
     assert window.set_mold_top("+z")
 
@@ -896,8 +908,6 @@ def test_mold_top_round_trip_through_a_save_that_merges_analyses(
     monkeypatch: pytest.MonkeyPatch,
     wait_until: WaitUntil,
 ) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
     from mrfoundry.app.cli import main as mrf
     from mrfoundry.project import MoldOrientation, load_project
 
@@ -914,8 +924,7 @@ def test_mold_top_round_trip_through_a_save_that_merges_analyses(
     assert len(on_disk.analyses) == 2
     assert on_disk.casting_model is not None
     assert on_disk.casting_model.mold_orientation is None
-    monkeypatch.setattr(QMessageBox, "exec", _no_question)
-    monkeypatch.setattr(QMessageBox, "question", _no_question)
+    _expect_no_dialog(monkeypatch)
 
     window.save_project_action.trigger()
     _finish_job(window)

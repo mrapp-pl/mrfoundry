@@ -253,3 +253,33 @@ def test_format_significant_never_uses_an_exponent(
 def test_format_significant_default_is_six_digits() -> None:
     assert units.format_significant(1234.56789) == "1234.57"
     assert units.format_significant(2.0e-5) == "0.00002"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1e300, "1e+300"),
+        (-1.5e20, "-1.5e+20"),
+        (1e15, "1e+15"),
+        (1e-300, "1e-300"),
+        (1e-16, "1e-16"),
+        # Just inside the guard the text stays plain (this one rounds up to 1e15 at 6 digits).
+        (999999999999999.0, "1000000000000000"),
+        (1e-15, "0.000000000000001"),
+        (0.0, "0"),
+        (float("inf"), "inf"),
+        (float("nan"), "nan"),
+    ],
+)
+def test_format_significant_keeps_the_text_short_at_absurd_magnitudes(
+    value: float, expected: str
+) -> None:
+    text = units.format_significant(value)
+
+    assert text == expected
+    assert len(text) < 40
+
+
+def test_format_significant_rounds_large_values_to_its_digits() -> None:
+    # format_length_mm in mrf-app keeps all integer digits instead; each is pinned.
+    assert units.format_significant(12345.6, 4) == "12350"

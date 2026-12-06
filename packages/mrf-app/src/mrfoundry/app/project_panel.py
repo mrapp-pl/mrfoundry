@@ -36,6 +36,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
+from mrfoundry.core.units import format_significant
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
@@ -62,7 +63,7 @@ def mold_top_label(orientation: MoldOrientation) -> str:
     axis = orientation.axis
     if axis is not None:
         return MOLD_TOP_LABELS[axis]
-    return "({:.3g}, {:.3g}, {:.3g})".format(*orientation.up)
+    return "({}, {}, {})".format(*(format_significant(value, 3) for value in orientation.up))
 
 
 _PANEL_MIN_WIDTH_PX = 370
