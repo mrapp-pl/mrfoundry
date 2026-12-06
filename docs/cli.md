@@ -222,7 +222,13 @@ wrote block.html
 
 Writes a solid stored in the `cad/` folder of a project to a STEP file. The solid is checked
 with OCCT's `BRepCheck_Analyzer` first; an invalid solid is not written. The solid is read in
-meters and written in millimeters, like every STEP file of mrFOUNDRY.
+meters and written in millimeters, like every STEP file of mrFOUNDRY. After writing, the new
+file is read back and compared with the solid: it must pass the same validity check, have the
+same number of faces, and agree in volume and area within a relative tolerance of 1e-6 (the
+repository's existing bound for OCCT's numerical volume and area, `STEP_VERIFY_RTOL`). The check
+runs on a temporary file before it is moved into place, so if it fails the command prints an
+error and exits with status 1, and no output file is created (an existing file that `--force`
+would have replaced is left unchanged).
 
 ```text
 $ mrf export-step --help
@@ -260,6 +266,7 @@ wrote out.step
 solid: cad/casting.step
 schema: AP242
 validity check: passed
+read-back check: passed
 volume: 0.000384 m3
 
 $ mrf export-step block.mrcast out.step          # imported from an STL file
