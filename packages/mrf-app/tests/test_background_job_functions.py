@@ -29,7 +29,11 @@ from mrfoundry.app.background_jobs import (
     save_project,
 )
 from mrfoundry.app.model_readers import ReaderRegistryProvider
-from mrfoundry.app.report_export import ProjectReplacedError
+from mrfoundry.app.report_export import (
+    ProjectReplacedError,
+    render_report_html,
+    write_project_report,
+)
 from mrfoundry.project import ProjectFileError, load_project
 from mrfoundry.workflow import STAGE_MODEL_IMPORT, StageReporter
 
@@ -186,6 +190,48 @@ def test_report_jobs_accept_a_project_file_with_added_analyses(
         opened.path, opened.loaded, tmp_path / "report.pdf", _Stages()
     )
     assert source.lstrip().lower().startswith("<!doctype html")
+
+
+def test_report_jobs_write_the_bytes_of_the_command_line_report(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    expected = tmp_path / "expected.html"
+    write_project_report(opened.path, expected, overwrite=False)
+    output = tmp_path / "report.html"
+    export_report(opened.path, opened.loaded, output, _Stages())
+    assert output.read_bytes() == expected.read_bytes()  # includes the project SHA-256
+    pdf = tmp_path / "report.pdf"
+    _, source = render_report_pdf_source(opened.path, opened.loaded, pdf, _Stages())
+    assert source == render_report_html(opened.path, pdf, overwrite=True, fmt="pdf")
+
+
+def test_report_jobs_read_the_project_file_once(
+    tmp_path: Path, registry_source: ReaderRegistryProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    original_read_bytes = Path.read_bytes
+    reads: list[Path] = []
+
+    def counting_read_bytes(self: Path) -> bytes:
+        reads.append(self)
+        return original_read_bytes(self)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the project file must not be loaded a second time")
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
+    monkeypatch.setattr("mrfoundry.project.archive.load_project", fail)
+    monkeypatch.setattr("mrfoundry.report.html.load_project", fail)
+    monkeypatch.setattr("mrfoundry.report.html._sha256_file", fail)
+    export_report(opened.path, opened.loaded, tmp_path / "r.html", _Stages())
+    render_report_pdf_source(opened.path, opened.loaded, tmp_path / "r.pdf", _Stages())
+    assert reads == [opened.path, opened.path]  # once per job
 
 
 def test_analysis_jobs_store_and_return_an_analysis(
