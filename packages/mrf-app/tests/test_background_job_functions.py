@@ -7,6 +7,7 @@ each one stores, which stage it reports and how the worker reports a failure.
 
 import shutil
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from mrfoundry.app.background_jobs import (
     STAGE_PROJECT_FILE,
     Job,
     JobWorker,
+    StepSchema,
     create_project,
     export_report,
     import_model,
@@ -307,3 +309,10 @@ def test_worker_reports_an_unexpected_error_instead_of_letting_it_escape(
     assert len(errors) == 1
     assert errors[0] is error
     assert any(record.exc_info for record in caplog.records)
+
+
+def test_step_schema_matches_the_cad_package() -> None:
+    # background_jobs repeats the Literal so the app does not import OCP at import time.
+    from mrfoundry.cad import StepSchema as CadStepSchema
+
+    assert get_args(StepSchema) == get_args(CadStepSchema)
