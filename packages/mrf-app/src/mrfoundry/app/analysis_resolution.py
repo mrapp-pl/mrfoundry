@@ -22,6 +22,7 @@ The dialog starts with the last choice of the project, read from the provenance 
 from __future__ import annotations
 
 import argparse
+import logging
 from dataclasses import dataclass
 from typing import Final
 
@@ -40,6 +41,8 @@ from mrfoundry.app.cli import positive_length
 from mrfoundry.core.units import m_to_mm, mm_to_m
 from mrfoundry.project import Provenance
 from mrfoundry.workflow import ANALYSIS_STEP_NAME
+
+_log = logging.getLogger(__name__)
 
 __all__ = [
     "AUTOMATIC",
@@ -177,7 +180,11 @@ class AnalysisResolutionDialog(QDialog):
                 else None
             )
         except ValueError as error:
-            self.error_label.setText(self.tr("Invalid length: {reason}").format(reason=error))
+            # The reason is the CLI's English text: it goes to the log, not to the dialog.
+            _log.info("invalid analysis resolution input: %s", error)
+            self.error_label.setText(
+                self.tr("Invalid length: enter a positive number of millimeters, e.g. 2.5.")
+            )
             self.error_label.show()
             return
         self._resolution = AnalysisResolution(spacing_mm=spacing, thinnest_wall_mm=wall)
