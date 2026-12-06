@@ -190,6 +190,15 @@ The code does not validate that `outputs` are existing archive paths.
 
 Migration is applied in memory on load. `load_project` does not write the file back; `save_project` accepts only projects whose `schema_version` equals `CURRENT_SCHEMA_VERSION`, so saving after loading writes the current version.
 
+### 5.1 Schema versions and planned changes
+
+- Schema 3 (this document) is the current version. It is one v2-to-v3 migration that adds `mold_orientation` (PR #80) and `parting_plane` (PR #59).
+- Schema 4 is planned for the end of the Milestone 1 sprint. It will contain all remaining Milestone 1 additions in one bump: hot spots, feeding zones, per-number `source_keys` and `valid_range` (#134), and later a material reference under ADR 0010.
+- From then on, there is at most one schema version bump per milestone.
+- A schema version is frozen from the first release that writes it.
+
+The agreement is recorded in [this comment on PR #80](https://github.com/mrapp-pl/mrfoundry/pull/80#issuecomment-7465218592). Until schema 4 is released, `CURRENT_SCHEMA_VERSION` in `models.py` is the authoritative version.
+
 ## 6. Reading: how problems are reported
 
 All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archive.py`) reports:
