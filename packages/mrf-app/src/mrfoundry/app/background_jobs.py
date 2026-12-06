@@ -193,7 +193,7 @@ def _check_file_is_open_project(path: Path, held: LoadedProject) -> None:
     """Raise :class:`ProjectReplacedError` when ``path`` holds another model than ``held``.
 
     Analyses another program added to the same model are not a mismatch: the report shows
-    them, as the project file is the source of the report.
+    them, as the project file is the source of the report (and of the exported solid).
     """
     try:
         check_same_model(load_project(path), held)
@@ -230,17 +230,24 @@ def render_report_pdf_source(
 
 
 def export_step(
-    project: Path, output: Path, schema: StepSchema, report_stage: StageReporter
+    project: Path,
+    held: LoadedProject,
+    output: Path,
+    schema: StepSchema,
+    report_stage: StageReporter,
 ) -> Path:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
     This is ``mrf export-step`` (``mrfoundry.app.step_export.export_project_solid``, schema
-    ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced.
+    ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced. ``held`` is the
+    project the window shows; the file must hold the same casting model
+    (:class:`ProjectReplacedError` otherwise, nothing is written).
     """
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
     from mrfoundry.app.step_export import export_project_solid
 
     report_stage(STAGE_PROJECT_FILE)
+    _check_file_is_open_project(project, held)
     export_project_solid(project, output, schema, overwrite=True)
     return output
 

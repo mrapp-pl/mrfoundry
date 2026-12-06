@@ -83,7 +83,7 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
     if isinstance(error, ProjectReplacedError):
         return QCoreApplication.translate(
             "ErrorTexts",
-            "The project file was replaced by another program. Reopen it, then export the report.",
+            "The project file was replaced by another program. Reopen it, then export again.",
         )
     if isinstance(error, OpenSurfaceError):
         return QCoreApplication.translate(

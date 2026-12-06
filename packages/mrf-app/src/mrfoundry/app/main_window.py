@@ -442,7 +442,7 @@ class MainWindow(QMainWindow):
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
         self.export_report_action.setText(self.tr("&Export report..."))
         self.export_report_action.setStatusTip(
-            self.tr("Write an HTML report of the open project as saved in its file")
+            self.tr("Write an HTML or PDF report of the open project as saved in its file")
         )
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
@@ -1344,16 +1344,18 @@ class MainWindow(QMainWindow):
         This is ``mrf export-step`` with ``schema`` (``"AP214"`` or ``"AP242"``): the solid is
         read from the project file as saved, checked and written. The suffix ``.step`` is
         added when ``output`` has none of the STEP suffixes. The file dialog has already
-        confirmed overwriting an existing file. Errors are shown in a message box. Returns
-        whether the job started: ``False`` without a solid or while another job runs.
+        confirmed overwriting an existing file. Errors are shown in a message box; so is a
+        project file replaced by another program after it was loaded (nothing is written).
+        Returns whether the job started: ``False`` without a solid or while another job runs.
         """
         path = self._project_path
-        if path is None or not self.has_step_solid or self.is_busy:
+        held = self._loaded_project
+        if path is None or held is None or not self.has_step_solid or self.is_busy:
             return False
         output = self.step_output_path(output)
         return self._start_job(
             JOB_EXPORT_STEP,
-            partial(background_jobs.export_step, path, output, schema),
+            partial(background_jobs.export_step, path, held, output, schema),
             on_success=self._on_step_written,
             on_failure=partial(self._show_step_export_error, output),
         )

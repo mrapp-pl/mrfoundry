@@ -67,8 +67,8 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
-        <source>The project file was replaced by another program. Reopen it, then export the report.</source>
-        <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj raport.</translation>
+        <source>The project file was replaced by another program. Reopen it, then export again.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
     <message>
         <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
@@ -399,8 +399,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Eksportuj raport...</translation>
     </message>
     <message>
-        <source>Write an HTML report of the open project as saved in its file</source>
-        <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
+        <source>Write an HTML or PDF report of the open project as saved in its file</source>
+        <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku</translation>
     </message>
     <message>
         <source>Export S&amp;TEP...</source>

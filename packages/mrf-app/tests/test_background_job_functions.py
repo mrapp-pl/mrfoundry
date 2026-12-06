@@ -19,8 +19,10 @@ from mrfoundry.app.background_jobs import (
     STAGE_PROJECT_FILE,
     Job,
     JobWorker,
+    OpenedProject,
     create_project,
     export_report,
+    export_step,
     import_model,
     open_project,
     render_report_pdf_source,
@@ -261,3 +263,41 @@ def test_worker_reports_an_unexpected_error_instead_of_letting_it_escape(
     assert len(errors) == 1
     assert errors[0] is error
     assert any(record.exc_info for record in caplog.records)
+
+
+def _step_project(tmp_path: Path, registry_source: ReaderRegistryProvider) -> OpenedProject:
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    return create_project(model, None, tmp_path / "a.mrcast", registry_source, _Stages())
+
+
+def test_export_step_refuses_a_project_file_replaced_after_loading(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = _step_project(tmp_path, registry_source)
+    other = create_project(
+        _block_stl(tmp_path / "other.stl", (0.03, 0.02, 0.01)),
+        "m",
+        tmp_path / "b.mrcast",
+        registry_source,
+        _Stages(),
+    )
+    shutil.copyfile(other.path, opened.path)  # another program replaces the file after loading
+    output = tmp_path / "out.step"
+
+    with pytest.raises(ProjectReplacedError):
+        export_step(opened.path, opened.loaded, output, "AP214", _Stages())
+    assert not output.exists()
+
+
+def test_export_step_accepts_a_project_file_with_added_analyses(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = _step_project(tmp_path, registry_source)
+    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    output = tmp_path / "out.step"
+
+    assert export_step(opened.path, opened.loaded, output, "AP242", _Stages()) == output
+    assert output.is_file()
