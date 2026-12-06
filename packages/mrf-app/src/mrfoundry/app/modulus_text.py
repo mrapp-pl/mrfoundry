@@ -29,7 +29,7 @@ from mrfoundry.analysis.modulus import (
     Shape,
     shape_factor_modulus_m,
 )
-from mrfoundry.core.units import m2_to_cm2, m3_to_cm3, m_to_mm
+from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 from mrfoundry.project import ModulusRecord
 
 __all__ = [
@@ -46,7 +46,7 @@ _SIGNIFICANT_DIGITS: Final = 4
 _DEVIATION_DECIMALS: Final = 1
 """Decimals of the voxel volume deviation in percent."""
 
-DEVIATION_LIMIT_PERCENT: Final = f"{100.0 * MODULUS_VOLUME_DEVIATION_RTOL:g}"
+DEVIATION_LIMIT_PERCENT: Final = format_significant(100.0 * MODULUS_VOLUME_DEVIATION_RTOL)
 """The modulus tolerance on the voxel volume deviation, in percent, as shown next to it."""
 
 COMPARISON_SHAPES: Final[tuple[Shape, ...]] = get_args(Shape)
@@ -72,7 +72,7 @@ class ModulusTexts:
 
 
 def _number(value: float) -> str:
-    return f"{value:.{_SIGNIFICANT_DIGITS}g}"
+    return format_significant(value, _SIGNIFICANT_DIGITS)
 
 
 def _percent(fraction: float) -> str:
