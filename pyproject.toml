@@ -247,4 +247,6 @@ ignore_imports = [
     "mrfoundry.app.model_readers -> mrfoundry.cad",
     # Bundle smoke test: writes and reads a STEP solid with mrf-cad.
     "mrfoundry.app.smoke_test -> mrfoundry.cad",
+    # STEP export of a project solid (mrf export-step); the CLI imports only this module.
+    "mrfoundry.app.step_export -> mrfoundry.cad",
 ]

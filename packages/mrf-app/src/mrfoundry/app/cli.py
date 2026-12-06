@@ -6,6 +6,7 @@ Commands::
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
     mrf report <project.mrcast> -o <report.html> [--force]
+    mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -20,6 +21,10 @@ estimate refined until it settles, with its stated uncertainty when it has at le
 voxels across it, or "not determined" when the grid does not resolve the whole solid); the
 desktop app shows the same value from the same stored record, formatted by
 :mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
+
+``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
+STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
+has no such solid (an STL import) is an error.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -105,6 +110,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _analyze(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
+        if args.command == "export-step":
+            return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -192,6 +199,33 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("project", help="the .mrcast project file")
     report.add_argument("-o", "--output", required=True, help="the HTML file to create")
     report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
+
+    export_step = commands.add_parser(
+        "export-step",
+        help="write a solid stored in a .mrcast project to a STEP file",
+        description=(
+            "Write a solid from the cad/ folder of the project to a STEP file, after the "
+            "OCCT validity check (BRepCheck). A project imported from an STL file has no "
+            "solid. AP242 is written as AP242DIS, the Draft International Standard "
+            "version of AP242."
+        ),
+    )
+    export_step.add_argument("project", help="the .mrcast project file")
+    export_step.add_argument("output", help="the STEP file to create")
+    export_step.add_argument(
+        "--schema",
+        choices=("AP214", "AP242"),
+        default="AP214",
+        help="STEP application protocol (default: AP214)",
+    )
+    export_step.add_argument(
+        "--solid",
+        metavar="NAME",
+        help="the solid in cad/, e.g. casting.step (default: the only solid of the project)",
+    )
+    export_step.add_argument(
+        "--force", action="store_true", help="overwrite the STEP file if it exists"
+    )
     return parser
 
 
@@ -390,6 +424,25 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
     write_project_report(project, output, overwrite=args.force)
     print(f"wrote {output}", file=out)
+    return EXIT_OK
+
+
+def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    # Imported here: step_export loads OCP (about a second), which the other commands do not need.
+    from mrfoundry.app.step_export import StepError, export_project_solid
+
+    output = Path(args.output)
+    try:
+        exported = export_project_solid(
+            Path(args.project), output, args.schema, args.solid, overwrite=args.force
+        )
+    except StepError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
+    print(f"wrote {output}", file=out)
+    print(f"solid: {exported.solid}", file=out)
+    print(f"schema: {exported.schema}", file=out)
+    print("validity check: passed", file=out)
+    print(f"volume: {exported.volume_m3:.6g} m3", file=out)
     return EXIT_OK
 
 

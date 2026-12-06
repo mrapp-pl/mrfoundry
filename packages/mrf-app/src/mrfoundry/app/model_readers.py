@@ -8,8 +8,9 @@ Readers are not discovered through package entry points.
 ``mrfoundry.cad`` is imported statically, so import-linter sees this path to OCP. The contract
 "Only mrfoundry.cad imports OCP" names this module as an allowed exception (``ignore_imports``
 in ``pyproject.toml``); no other module of ``mrf-app`` may import ``mrfoundry.cad``, except the
-bundle smoke test. The import sits inside :func:`build_reader_registry`, so importing the CLI
-does not load OCP. The module does not import Qt, so the CLI can use it without a display.
+bundle smoke test and :mod:`mrfoundry.app.step_export`. The import sits inside
+:func:`build_reader_registry`, so importing this module does not load OCP. The module does not
+import Qt, so the CLI can use it without a display.
 
 Loading OCP takes about a second, so the desktop app does not build the registry on its GUI
 thread: its file dialogs ask :func:`model_format_for` (which reader a file needs and whether
