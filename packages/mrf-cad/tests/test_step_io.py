@@ -310,3 +310,37 @@ def test_normalize_product_index_keeps_non_ascii_bytes(tmp_path: Path) -> None:
     path.write_bytes(original)
     _normalize_product_index(path)
     assert path.read_bytes() == original.replace(f"{base} 5".encode(), f"{base} 1".encode())
+
+
+def test_write_step_verify_accepts_a_faithful_file_in_both_schemas(tmp_path: Path) -> None:
+    schemas: tuple[StepSchema, ...] = ("AP214", "AP242")
+    for schema in schemas:
+        path = tmp_path / f"{schema}.step"
+        write_step(make_box_with_cylinder(), path, schema, verify=True)
+        assert path.is_file()
+
+
+def test_write_step_verify_failure_raises_and_leaves_the_target_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    target = tmp_path / "out.step"
+    target.write_bytes(b"keep me")
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    with pytest.raises(StepVerificationError, match="volume"):
+        write_step(make_box_with_cylinder(), target, verify=True)
+
+    assert target.read_bytes() == b"keep me"
+    assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+def test_verify_step_file_reports_unreadable_file(tmp_path: Path) -> None:
+    from mrfoundry.cad import StepVerificationError, verify_step_file
+
+    path = tmp_path / "bad.step"
+    path.write_text("not a step file")
+    with pytest.raises(StepVerificationError, match="cannot be read back"):
+        verify_step_file(make_box_with_cylinder(), path)

@@ -32,17 +32,20 @@ from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertai
 from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad.solids import is_valid
+from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
 
 __all__ = [
+    "STEP_VERIFY_RTOL",
     "InvalidShapeError",
     "StepError",
     "StepLengthUnit",
     "StepSchema",
+    "StepVerificationError",
     "read_step",
     "read_step_with_unit",
+    "verify_step_file",
     "write_step",
 ]
 
@@ -78,6 +81,18 @@ class StepError(RuntimeError):
 
 class InvalidShapeError(StepError):
     """The shape failed OCCT's validity check and was not exported."""
+
+
+class StepVerificationError(StepError):
+    """The STEP file just written, read back, differs from the shape that was written."""
+
+
+STEP_VERIFY_RTOL = 1e-6
+"""Relative tolerance of the read-back check of :func:`write_step` (``verify=True``) for volume
+and area. B-rep volumes and areas are numerical integrals in OCCT. This is the repository's
+existing bound for them: ``PROPERTY_RTOL`` in ``mrf-cad/tests/test_t0_solids.py`` and
+``ROUND_TRIP_RTOL`` in ``mrf-cad/tests/test_step_roundtrip.py`` (measured round-trip change
+there: at most 5e-14 relative). A numerical tolerance, not a physical constant."""
 
 
 # The OCCT writer is configured through process-wide parameters; one writer at a time.
@@ -208,6 +223,8 @@ def write_step(
     path: str | Path,
     schema: StepSchema = "AP214",
     timestamp: str = STEP_DEFAULT_TIMESTAMP,
+    *,
+    verify: bool = False,
 ) -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
@@ -221,6 +238,10 @@ def write_step(
         timestamp: the FILE_NAME time stamp, ``YYYY-MM-DDThh:mm:ss`` (ISO 8601, no time
             zone, as STEP Part 21 requires). The default is a fixed value, not the current
             time, so exporting the same shape twice gives identical bytes.
+        verify: read the written file back (before it is moved into place) and compare it
+            with ``shape`` with :func:`verify_step_file`: valid, same number of faces, volume
+            and area within :data:`STEP_VERIFY_RTOL`. On a mismatch
+            :class:`StepVerificationError` is raised and the target is left untouched.
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
     in FILE_NAME is the final name of ``path`` (not the temporary file), and the
@@ -246,6 +267,7 @@ def write_step(
         ValueError: unsupported schema, malformed time stamp or empty shape.
         InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
+        StepVerificationError: ``verify`` is true and the file read back differs from ``shape``.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -264,11 +286,52 @@ def write_step(
     os.close(fd)
     try:
         _write_step_file(shape, Path(temp_name), schema, timestamp, file_path.name)
+        if verify:
+            verify_step_file(shape, temp_name)
         os.replace(temp_name, file_path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
+    """Read the STEP file ``path`` back and check that it holds ``shape`` (in meters).
+
+    The file must be readable, pass :func:`mrfoundry.cad.solids.is_valid`, have the same
+    number of faces as ``shape``, and agree in volume and area within
+    :data:`STEP_VERIFY_RTOL`.
+
+    Returns:
+        The signature of the shape read back.
+
+    Raises:
+        StepVerificationError: the file differs from ``shape``; the message lists every
+            difference.
+    """
+    try:
+        restored = read_step(path)
+    except StepError as exc:
+        raise StepVerificationError(f"the STEP file written cannot be read back: {exc}") from exc
+    problems: list[str] = []
+    if not is_valid(restored):
+        problems.append("the shape read back fails the OCCT validity check (BRepCheck_Analyzer)")
+    expected, actual = shape_signature(shape), shape_signature(restored)
+    if actual.faces != expected.faces:
+        problems.append(f"face count {actual.faces}, expected {expected.faces}")
+    for label, got, want, unit in (
+        ("volume", actual.volume_m3, expected.volume_m3, "m3"),
+        ("area", actual.area_m2, expected.area_m2, "m2"),
+    ):
+        if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL):
+            problems.append(f"{label} {got:.9g} {unit}, expected {want:.9g} {unit}")
+    if problems:
+        raise StepVerificationError(
+            "the STEP file written does not match the solid: "
+            + "; ".join(problems)
+            + f" (relative tolerance {STEP_VERIFY_RTOL:g})"
+        )
+    return actual
 
 
 def _set_writer_parameter(name: str, value: str) -> None:
