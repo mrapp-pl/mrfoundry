@@ -56,6 +56,10 @@ def warnings_shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     monkeypatch.setattr(
         QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
     )
+    # Error dialogs shown with show_error_dialog are QMessageBox instances run with exec.
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
     return shown
 
 

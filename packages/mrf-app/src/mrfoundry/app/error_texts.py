@@ -1,8 +1,9 @@
 """User-facing, translatable texts for the errors that reach the dialogs of the window.
 
 The libraries and the CLI raise exceptions with English technical messages. The window
-must not show them in a translated UI: it shows :func:`describe_error` instead and writes
-the technical detail to the log (:func:`log_error`).
+must not show them in the main text of a translated UI: it shows :func:`describe_error`
+there. The technical detail goes to the log (:func:`log_error`) and into the collapsed
+"Show Details..." part of the dialog (:func:`show_error_dialog`).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import sys
 import zipfile
 
 from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QMessageBox, QWidget
 
 from mrfoundry.app.report_export import OutputIsProjectFileError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
@@ -26,7 +28,7 @@ from mrfoundry.project import (
 )
 from mrfoundry.workflow import ProjectMismatchError
 
-__all__ = ["describe_error", "log_error"]
+__all__ = ["describe_error", "log_error", "show_error_dialog", "technical_detail"]
 
 
 def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> str:
@@ -146,6 +148,27 @@ def _describe_step_error(error: BaseException) -> str | None:
     return None
 
 
+def technical_detail(error: BaseException) -> str:
+    """Return the English technical description of ``error`` (class name and message)."""
+    return f"{type(error).__name__}: {error}"
+
+
 def log_error(logger: logging.Logger, what: str, error: BaseException) -> None:
-    """Log that ``what`` failed, with the technical (English) detail and the traceback."""
+    """Log that ``what`` failed, with the technical (English) detail and the traceback.
+
+    The traceback is released afterwards: it keeps every frame of the failed job (and its
+    arrays) alive for as long as the window holds the exception.
+    """
     logger.error("%s: %s: %s", what, type(error).__name__, error, exc_info=error)
+    error.__traceback__ = None
+
+
+def show_error_dialog(parent: QWidget | None, title: str, text: str, error: BaseException) -> None:
+    """Show a warning box with ``text`` and the technical detail under "Show Details...".
+
+    ``text`` is the translated message; the English detail of ``error`` is never part of it.
+    """
+    box = QMessageBox(QMessageBox.Icon.Warning, title, text, QMessageBox.StandardButton.Ok, parent)
+    box.setDetailedText(technical_detail(error))
+    box.exec()
+    box.deleteLater()

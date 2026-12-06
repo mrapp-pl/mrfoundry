@@ -34,15 +34,6 @@ _OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in 
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
@@ -284,7 +275,7 @@ def test_a_failing_job_shows_the_warning_and_enables_the_actions(
     monkeypatch.setattr(background_jobs, operation.slow_step, failing_step)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     finished: list[tuple[str, bool]] = []
     window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
@@ -314,7 +305,7 @@ def test_a_project_that_cannot_be_written_shows_the_project_warning(
     monkeypatch.setattr(background_jobs, "create_project_from_import", failing_write)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
 
     assert _start_create(window, tmp_path)
@@ -373,7 +364,7 @@ def test_closing_during_a_failing_save_keeps_the_window_and_the_changes(
     monkeypatch.setattr(background_jobs, "write_project", slow_failing_write)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
     try:
@@ -414,7 +405,7 @@ def test_a_save_that_failed_quickly_still_keeps_the_window_open(
 
     monkeypatch.setattr(background_jobs, "write_project", failing_write)
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
     finished: list[tuple[str, bool]] = []
     window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
 
@@ -485,7 +476,7 @@ def test_actions_stay_disabled_while_the_error_dialog_is_open(
     window.analysis_finished.connect(analyses.append)
     during: list[tuple[bool, bool, list[tuple[str, bool]], list[bool]]] = []
 
-    def modal_warning(_parent: object, _title: str, _text: str) -> None:
+    def modal_warning(_box: object) -> None:
         # As a real modal dialog does: run a nested event loop while it is open, here until
         # the job's thread has ended and its "finished" signal had time to arrive.
         worker = window._worker
@@ -508,7 +499,7 @@ def test_actions_stay_disabled_while_the_error_dialog_is_open(
         enabled = window.open_model_action.isEnabled()
         during.append((window.is_busy, enabled, list(finished), list(analyses)))
 
-    monkeypatch.setattr(QMessageBox, "warning", modal_warning)
+    monkeypatch.setattr(QMessageBox, "exec", modal_warning)
 
     if kind == "import":
         assert _start_import(window, tmp_path)
