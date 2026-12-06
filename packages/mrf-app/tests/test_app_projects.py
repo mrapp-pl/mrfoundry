@@ -37,6 +37,7 @@ _BOX_MM = (100.0, 80.0, 50.0)
 @pytest.fixture
 def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.main import create_main_window
 
@@ -54,11 +55,15 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
-    for window in windows:
-        # Translators are installed application-wide: leave the next test in English.
-        window.set_language("en")
-        window.close()
-    qapp.processEvents()
+    # A test may leave unsaved changes: closing would then open the modal "Unsaved changes"
+    # question and block the run (headless CI included). Answer it with Discard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            # Translators are installed application-wide: leave the next test in English.
+            window.set_language("en")
+            window.close()
+        qapp.processEvents()
 
 
 @pytest.fixture
