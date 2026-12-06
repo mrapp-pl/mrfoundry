@@ -57,10 +57,9 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.report_export import write_project_report
-from mrfoundry.app.step_export import StepError, export_project_solid, store_casting_solid
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -118,7 +117,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
-    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError, StepError) as exc:
+    except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except Exception as exc:
@@ -255,12 +254,16 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"created {output}", file=out)
     print(f"project: {project.name}", file=out)
     _print_model(result, out)
-    _store_solid(output, out, err)
+    if model_format_for(model).name == "step":  # an STL import has no solid (and needs no OCP)
+        _store_solid(output, out, err)
     return EXIT_OK
 
 
 def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
     """Store the solid of a STEP import in ``cad/``; a failure is a warning, not an error."""
+    # Imported here: step_export loads OCP (about a second), see _export_step.
+    from mrfoundry.app.step_export import StepError, store_casting_solid
+
     try:
         solid = store_casting_solid(project)
     except (StepError, ValueError, ProjectFileError, OSError) as exc:
@@ -449,10 +452,16 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    # Imported here: step_export loads OCP (about a second), which the other commands do not need.
+    from mrfoundry.app.step_export import StepError, export_project_solid
+
     output = Path(args.output)
-    exported = export_project_solid(
-        Path(args.project), output, args.schema, args.solid, overwrite=args.force
-    )
+    try:
+        exported = export_project_solid(
+            Path(args.project), output, args.schema, args.solid, overwrite=args.force
+        )
+    except StepError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     print(f"solid: {exported.solid}", file=out)
     print(f"schema: {exported.schema}", file=out)
