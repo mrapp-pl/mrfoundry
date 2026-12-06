@@ -13,17 +13,20 @@ from pathlib import Path
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.report import render_project_file
 
-<<<<<<< HEAD
-__all__ = ["OutputIsProjectFileError", "write_project_report"]
+__all__ = [
+    "REPORT_FORMATS",
+    "OutputIsProjectFileError",
+    "render_report_html",
+    "report_format",
+    "write_project_report",
+    "write_report_bytes",
+]
+
+REPORT_FORMATS = ("html", "pdf")
 
 
 class OutputIsProjectFileError(ValueError):
     """The output file chosen for the report is the project file itself."""
-=======
-__all__ = ["REPORT_FORMATS", "report_format", "write_project_report"]
-
-REPORT_FORMATS = ("html", "pdf")
->>>>>>> origin/feat/report-pdf
 
 
 def report_format(output: Path, requested: str | None = None) -> str:
@@ -48,6 +51,25 @@ def write_project_report(
     default it follows the suffix of ``output`` (see :func:`report_format`).
     """
     kind = report_format(output, fmt)
+    html = render_report_html(project, output, overwrite=overwrite, fmt=fmt)
+    content = html.encode("utf-8")
+    if kind == "pdf":
+        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+
+        content = html_to_pdf_bytes(html)
+    write_report_bytes(output, content)
+
+
+def render_report_html(
+    project: Path, output: Path, *, overwrite: bool, fmt: str | None = None
+) -> str:
+    """Check the arguments of :func:`write_project_report` and return the report HTML.
+
+    Qt-free, so the desktop app can run it in a background thread and then convert the HTML
+    to PDF on the GUI thread (see :func:`write_report_bytes`). Raises what
+    :func:`write_project_report` raises before it writes anything.
+    """
+    kind = report_format(output, fmt)
     if kind not in REPORT_FORMATS:
         raise ValueError(f"unknown report format: {kind!r}")
     if not project.is_file():
@@ -60,12 +82,11 @@ def write_project_report(
         )
     if output.exists() and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
-    html = render_project_file(project, for_print=kind == "pdf")
-    content = html.encode("utf-8")
-    if kind == "pdf":
-        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+    return render_project_file(project, for_print=kind == "pdf")
 
-        content = html_to_pdf_bytes(html)
+
+def write_report_bytes(output: Path, content: bytes) -> None:
+    """Write ``content`` to ``output`` through a temporary file in the same directory."""
     handle, temporary = create_temp_file(output.parent, prefix=f".{output.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:

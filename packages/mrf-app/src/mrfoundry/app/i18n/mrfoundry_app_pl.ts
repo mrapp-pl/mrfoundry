@@ -573,6 +573,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Raporty HTML (*.html)</translation>
     </message>
     <message>
+        <source>PDF files (*.pdf)</source>
+        <translation>Pliki PDF (*.pdf)</translation>
+    </message>
+    <message>
         <source>Export report</source>
         <translation>Eksport raportu</translation>
     </message>

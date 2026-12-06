@@ -97,6 +97,7 @@ from mrfoundry.app.model_readers import STEP_SUFFIXES, ReaderRegistryProvider, m
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.report_export import report_format, write_report_bytes
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
@@ -130,6 +131,7 @@ preselected."""
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
 REPORT_SUFFIX: Final = ".html"
+REPORT_PDF_SUFFIX: Final = ".pdf"
 """File name suffix of a report."""
 STEP_EXPORT_SUFFIX: Final = ".step"
 """File name suffix added to an exported STEP file that has none of the STEP suffixes."""
@@ -1061,30 +1063,44 @@ class MainWindow(QMainWindow):
 
     def report_file_filters(self) -> list[str]:
         """Return the file dialog filters of report files."""
-        return [self.tr("HTML reports (*.html)")]
+        return [self.tr("HTML reports (*.html)"), self.tr("PDF files (*.pdf)")]
+
+    def report_output_path(self, target: Path, selected_filter: str) -> Path:
+        """Return ``target`` with the suffix of the selected filter when it has no suffix.
+
+        A name with a suffix is kept: its format follows the suffix (``report_format``).
+        """
+        if target.suffix:
+            return target
+        pdf = selected_filter == self.report_file_filters()[1]
+        return target.with_name(target.name + (REPORT_PDF_SUFFIX if pdf else REPORT_SUFFIX))
 
     def export_report_dialog(self) -> bool:
-        """Ask for an HTML file and write the report of the open project to it.
+        """Ask for an HTML or PDF file and write the report of the open project to it.
 
         The report is rendered from the project file as saved (analyses are stored when they
-        finish, so the file matches the window). Returns whether the export job started.
+        finish, so the file matches the window). The format follows the suffix of the chosen
+        name, or the selected filter when the name has none. Returns whether the export job
+        started.
         """
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
-        target, _selected_filter = QFileDialog.getSaveFileName(
+        filters = self.report_file_filters()
+        target, selected_filter = QFileDialog.getSaveFileName(
             self,
             self.tr("Export report"),
             str(path.with_suffix(REPORT_SUFFIX)),
-            ";;".join(self.report_file_filters()),
+            ";;".join(filters),
         )
         if not target:
             return False
-        return self.export_report(Path(target))
+        return self.export_report(self.report_output_path(Path(target), selected_filter))
 
     def export_report(self, output: Path) -> bool:
         """Write the report of the open project to ``output`` in a background job.
 
+        The format follows the suffix of ``output`` (``.pdf`` is PDF, anything else HTML).
         The file dialog has already confirmed overwriting an existing file. Errors are shown
         in a message box. Returns whether the job started: ``False`` without a project or
         while another job runs.
@@ -1092,12 +1108,45 @@ class MainWindow(QMainWindow):
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
+        if report_format(output) == "pdf":
+            return self._start_job(
+                JOB_EXPORT_REPORT,
+                partial(background_jobs.render_report_pdf_source, path, output),
+                on_success=self._write_report_pdf,
+                on_failure=partial(self._show_export_error, output),
+            )
         return self._start_job(
             JOB_EXPORT_REPORT,
             partial(background_jobs.export_report, path, output),
             on_success=self._on_report_written,
             on_failure=partial(self._show_export_error, output),
         )
+
+    def _write_report_pdf(self, result: object) -> None:
+        """Convert the report HTML from the background job to a PDF, on the GUI thread.
+
+        The job (a QThread) only reads the project and renders the HTML, which needs no Qt.
+        The PDF itself is written here, not in the thread: the Qt documentation states that
+        all functions of QTextDocument and QPainter are reentrant
+        (https://doc.qt.io/qt-6/qtextdocument.html, https://doc.qt.io/qt-6/qpainter.html),
+        but the pages of QPdfWriter and QPagedPaintDevice
+        (https://doc.qt.io/qt-6/qpdfwriter.html) say nothing about threads, and the font
+        database behind the text layout belongs to the GUI application. Without a documented
+        guarantee the PDF is made on the GUI thread (a short, bounded step after the slow
+        project read).
+        """
+        assert isinstance(result, tuple)
+        output, html = result
+        assert isinstance(output, Path)
+        assert isinstance(html, str)
+        try:
+            from mrfoundry.app.report_pdf import html_to_pdf_bytes
+
+            write_report_bytes(output, html_to_pdf_bytes(html))
+        except Exception as error:
+            self._show_export_error(output, error)
+            return
+        self._on_report_written(output)
 
     def step_file_filters(self) -> list[str]:
         """Return the file dialog filters of exported STEP files."""

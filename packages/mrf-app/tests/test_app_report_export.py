@@ -144,3 +144,106 @@ def test_polish_texts(window: "MainWindow") -> None:
     assert text
     assert text != "&Export report..."
     assert window.export_report_action.text() == text
+
+
+def _choose(monkeypatch: pytest.MonkeyPatch, target: Path, selected_filter: str) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        lambda _parent, _title, _start, _filters: (str(target), selected_filter),
+    )
+
+
+def test_dialog_offers_html_and_pdf_filters(window: "MainWindow") -> None:
+    assert window.report_file_filters() == ["HTML reports (*.html)", "PDF files (*.pdf)"]
+
+
+def test_pdf_filter_writes_a_valid_pdf(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from PySide6.QtPdf import QPdfDocument
+
+    _project(window, tmp_path)
+    _choose(monkeypatch, tmp_path / "out", "PDF files (*.pdf)")
+
+    assert window.export_report_dialog()
+    _finish_job(window)
+
+    output = tmp_path / "out.pdf"
+    assert output.read_bytes().startswith(b"%PDF")
+    assert not (tmp_path / "out.html").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []
+    buffer = QBuffer()
+    buffer.setData(QByteArray(output.read_bytes()))
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    document = QPdfDocument()
+    document.load(buffer)
+    assert document.status() == QPdfDocument.Status.Ready
+    assert document.pageCount() >= 1
+    buffer.close()
+    assert window.statusBar().currentMessage() == "Report written: out.pdf"
+
+
+def test_pdf_suffix_wins_over_the_html_filter(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project(window, tmp_path)
+    _choose(monkeypatch, tmp_path / "typed.pdf", "HTML reports (*.html)")
+    assert window.export_report_dialog()
+    _finish_job(window)
+    assert (tmp_path / "typed.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_html_filter_appends_html_and_keeps_the_html_report(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.report import render_project_file
+
+    project = _project(window, tmp_path)
+    _choose(monkeypatch, tmp_path / "plain", "HTML reports (*.html)")
+    assert window.export_report_dialog()
+    _finish_job(window)
+    assert (tmp_path / "plain.html").read_text(encoding="utf-8") == render_project_file(project)
+
+
+def test_report_output_path_appends_the_filter_suffix(window: "MainWindow") -> None:
+    html, pdf = window.report_file_filters()
+    assert window.report_output_path(Path("a"), html) == Path("a.html")
+    assert window.report_output_path(Path("a"), pdf) == Path("a.pdf")
+    assert window.report_output_path(Path("a.name"), pdf) == Path("a.name")
+    assert window.report_output_path(Path("a.PDF"), html) == Path("a.PDF")
+
+
+def test_pdf_export_error_shows_a_message(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    project = _project(window, tmp_path)
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    assert window.export_report(tmp_path / "missing_dir" / "r.pdf")
+    _finish_job(window)
+    project.write_bytes(b"not a zip archive")
+    assert window.export_report(tmp_path / "r.pdf")
+    _finish_job(window)
+    assert [title for title, _text in shown] == ["Cannot export report"] * 2
+    assert not (tmp_path / "missing_dir").exists()
+    assert not (tmp_path / "r.pdf").exists()
+
+
+def test_polish_pdf_filter_text(window: "MainWindow") -> None:
+    from PySide6.QtCore import QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    text = translator.translate("MainWindow", "PDF files (*.pdf)")
+    assert text
+    assert text != "PDF files (*.pdf)"

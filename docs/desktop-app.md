@@ -62,7 +62,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
-| **Export report...** | Writes an HTML report of the open project. Enabled with a project open. See [Report](#report). |
+| **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
@@ -212,8 +212,11 @@ casting model, or cannot be written.
 
 ## Report
 
-**File > Export report...** asks for an HTML file (suggested name: the project file name with
-`.html`) and writes the report of the project **as saved in its file**; the status bar says
+**File > Export report...** asks for an HTML or PDF file (filters "HTML reports" and "PDF files";
+suggested name: the project file name with `.html`; the format follows the file suffix, or the
+selected filter when the name has none, which then gets `.html` or `.pdf`). The PDF is a draft
+rendering through Qt (see [report.md](report.md)); the project is read and the report rendered
+in the background job, the PDF page layout runs on the GUI thread right after it. It writes the report of the project **as saved in its file**; the status bar says
 "Report written: <file>". The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
 report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
