@@ -1,0 +1,287 @@
+"""Tick labels of the color legend: VTK's values, the UI language's decimal separator."""
+
+import itertools
+import os
+import sys
+
+import numpy as np
+import pytest
+import pyvista as pv
+from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
+from vtkmodules.vtkRenderingCore import vtkRenderer, vtkRenderWindow, vtkTextActor
+
+from mrfoundry.app.legend_labels import (
+    LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_COUNTS,
+    LEGEND_LABEL_FORMAT,
+    LEGEND_LABEL_GAP_PX,
+    LEGEND_LABEL_MIN_SPACING_PX,
+    LEGEND_POSITION,
+    LEGEND_SIZE,
+    legend_tick_actors,
+    legend_tick_actors_fitted,
+    legend_tick_texts,
+)
+
+_FORMAT = "%.1f"
+_POSITION = (0.25, 0.04)
+_SIZE = (0.5, 0.07)
+_LABEL_FONT_SIZE = 18
+
+
+def test_tick_texts_in_english_and_polish() -> None:
+    assert legend_tick_texts(0.0, 50.0, 5, _FORMAT) == ["0.0", "12.5", "25.0", "37.5", "50.0"]
+    assert legend_tick_texts(0.0, 50.0, 5, _FORMAT, ".") == ["0.0", "12.5", "25.0", "37.5", "50.0"]
+    assert legend_tick_texts(0.0, 50.0, 5, _FORMAT, ",") == ["0,0", "12,5", "25,0", "37,5", "50,0"]
+
+
+def test_tick_texts_round_as_vtk_printed_them() -> None:
+    # The labels VTK 9.7 drew with LabelFormat "%.1f" and 5 labels over 0 to 23.45 mm.
+    assert legend_tick_texts(0.0, 23.45, 5, _FORMAT) == ["0.0", "5.9", "11.7", "17.6", "23.4"]
+    assert legend_tick_texts(0.0, 23.45, 5, _FORMAT, ",") == [
+        "0,0",
+        "5,9",
+        "11,7",
+        "17,6",
+        "23,4",
+    ]
+
+
+def test_tick_texts_need_two_labels() -> None:
+    with pytest.raises(ValueError, match="at least 2"):
+        legend_tick_texts(0.0, 1.0, 1, _FORMAT)
+
+
+def _bar() -> vtkScalarBarActor:
+    bar = vtkScalarBarActor()
+    bar.SetOrientationToHorizontal()
+    bar.GetLabelTextProperty().SetFontSize(_LABEL_FONT_SIZE)
+    return bar
+
+
+def _anchor(actor: vtkTextActor) -> tuple[float, float]:
+    """Return the tick a label hangs from, in fractions of the view."""
+    tick = actor.GetPositionCoordinate().GetReferenceCoordinate()
+    assert tick.GetCoordinateSystemAsString() == "Normalized Viewport"
+    x, y, _z = tick.GetValue()
+    return x, y
+
+
+def test_tick_actors_replace_the_bar_labels() -> None:
+    bar = _bar()
+    assert bar.GetDrawTickLabels()
+    texts = ["0,0", "12,5", "25,0", "37,5", "50,0"]
+
+    actors = legend_tick_actors(bar, texts, _POSITION, _SIZE)
+
+    assert not bar.GetDrawTickLabels()
+    assert [actor.GetInput() for actor in actors] == texts
+    for index, actor in enumerate(actors):
+        x, y = _anchor(actor)
+        assert x == pytest.approx(_POSITION[0] + _SIZE[0] * index / 4)
+        assert y == pytest.approx(_POSITION[1])
+        offset = actor.GetPositionCoordinate()
+        assert offset.GetCoordinateSystemAsString() == "Display"
+        assert offset.GetValue() == (0.0, -LEGEND_LABEL_GAP_PX, 0.0)
+        prop = actor.GetTextProperty()
+        assert prop.GetFontSize() == _LABEL_FONT_SIZE
+        assert prop.GetVerticalJustificationAsString() == "Top"
+        assert actor.GetTextScaleMode() == vtkTextActor.TEXT_SCALE_MODE_NONE
+    justifications = [actor.GetTextProperty().GetJustificationAsString() for actor in actors]
+    assert justifications == ["Left", "Centered", "Centered", "Centered", "Right"]
+
+
+def test_tick_actors_need_two_labels() -> None:
+    with pytest.raises(ValueError, match="at least 2"):
+        legend_tick_actors(_bar(), ["1,0"], _POSITION, _SIZE)
+
+
+# 3D view sizes in pixels: about the smallest usable window, the default window and a
+# large one; and the DPI of a 100 % and a 125 % to 150 % display (pyvistaqt sets 72 dpi
+# times the device pixel ratio).
+_VIEW_SIZES_PX = [(600, 400), (1015, 818), (1350, 900)]
+_DPIS = [72, 108]
+_MIN_MARGIN_PX = 4
+_MIN_GAP_PX = 3
+_TITLES = ["Distance to the surface [mm]", "Odległość od powierzchni [mm]"]
+_DECIMAL_POINTS = [".", ","]
+_LONGEST_RANGE_MM = (0.0, 123.45)
+
+Box = tuple[float, float, float, float]
+"""A box in display pixels: (x_min, x_max, y_min, y_max), y growing upward."""
+
+
+def _label_boxes(actors: list[vtkTextActor], renderer: vtkRenderer) -> list[Box]:
+    boxes: list[Box] = []
+    for actor in actors:
+        box = [0.0] * 4
+        actor.GetBoundingBox(renderer, box)
+        x, y = actor.GetPositionCoordinate().GetComputedDisplayValue(renderer)
+        boxes.append((box[0] + x, box[1] + x, box[2] + y, box[3] + y))
+    return boxes
+
+
+def _rendered_image(plotter: pv.Plotter) -> np.ndarray:
+    plotter.render()
+    image = plotter.screenshot(None, return_img=True)
+    assert image is not None
+    return np.asarray(image, dtype=int)
+
+
+def _overlap(first: Box, second: Box) -> bool:
+    return (
+        first[0] < second[1]
+        and second[0] < first[1]
+        and first[2] < second[3]
+        and second[2] < first[3]
+    )
+
+
+@pytest.mark.parametrize("dpi", _DPIS)
+@pytest.mark.parametrize("view_size", _VIEW_SIZES_PX)
+def test_tick_labels_sit_below_the_color_strip_inside_the_view(
+    view_size: tuple[int, int], dpi: int
+) -> None:
+    # VTK draws the title above the strip of a horizontal bar, so labels below the strip
+    # can never touch it. Text sizes need a window but no rendering (no OpenGL context).
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(True)
+    window.SetSize(*view_size)
+    window.SetDPI(dpi)
+    renderer = vtkRenderer()
+    window.AddRenderer(renderer)
+    bar = _bar()
+    bar.GetLabelTextProperty().SetFontSize(pv.global_theme.font.label_size)
+    assert bar.GetTextPosition() == vtkScalarBarActor.SucceedScalarBar
+    texts = legend_tick_texts(*_LONGEST_RANGE_MM, LEGEND_LABEL_COUNT, LEGEND_LABEL_FORMAT)
+
+    actors = legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE)
+
+    strip_bottom_px = LEGEND_POSITION[1] * view_size[1]
+    for text, box in zip(texts, _label_boxes(actors, renderer), strict=True):
+        assert box[3] <= strip_bottom_px - 1, f"label {text} touches the color strip"
+        assert box[2] >= _MIN_MARGIN_PX, f"label {text} leaves the bottom of the view"
+        assert box[0] >= 0, f"label {text} leaves the left of the view"
+        assert box[1] <= view_size[0], f"label {text} leaves the right of the view"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+@pytest.mark.parametrize("dpi", _DPIS)
+@pytest.mark.parametrize("view_size", _VIEW_SIZES_PX)
+def test_rendered_legend_title_does_not_touch_the_tick_labels(
+    view_size: tuple[int, int], dpi: int
+) -> None:
+    for legend_title, decimal_point in zip(_TITLES, _DECIMAL_POINTS, strict=True):
+        plotter = pv.Plotter(off_screen=True, window_size=list(view_size))
+        try:
+            render_window = plotter.render_window
+            assert render_window is not None
+            render_window.SetDPI(dpi)
+            image = pv.ImageData(dimensions=(4, 4, 1))
+            image["distance_mm"] = np.linspace(*_LONGEST_RANGE_MM, image.n_points)
+            # The legend as the main window draws it.
+            plotter.add_mesh(
+                image,
+                scalar_bar_args={
+                    "title": legend_title,
+                    "n_labels": LEGEND_LABEL_COUNT,
+                    "fmt": LEGEND_LABEL_FORMAT,
+                    "vertical": False,
+                    "position_x": LEGEND_POSITION[0],
+                    "position_y": LEGEND_POSITION[1],
+                    "width": LEGEND_SIZE[0],
+                    "height": LEGEND_SIZE[1],
+                },
+            )
+            bar = next(iter(plotter.scalar_bars.values()))
+            texts = legend_tick_texts(
+                *_LONGEST_RANGE_MM, LEGEND_LABEL_COUNT, LEGEND_LABEL_FORMAT, decimal_point
+            )
+            actors = legend_tick_actors(bar, texts, LEGEND_POSITION, LEGEND_SIZE)
+            for actor in actors:
+                plotter.renderer.add_actor(actor, reset_camera=False, render=False)
+            # The title actor of a scalar bar is not public: find its pixels as the
+            # difference between renders with and without the title.
+            with_title = _rendered_image(plotter)
+            bar.GetTitleTextProperty().SetOpacity(0.0)
+            without_title = _rendered_image(plotter)
+            rows, columns = np.nonzero(np.abs(with_title - without_title).sum(axis=2))
+            assert rows.size > 0, "the legend title is not drawn"
+            height = with_title.shape[0]
+            # Image rows grow downward, display y upward; a pixel spans [y, y + 1).
+            # The title's ink, widened by the least gap wanted between title and labels.
+            title: Box = (
+                float(columns.min() - _MIN_GAP_PX),
+                float(columns.max() + 1 + _MIN_GAP_PX),
+                float(height - 1 - rows.max() - _MIN_GAP_PX),
+                float(height - rows.min() + _MIN_GAP_PX),
+            )
+            assert title[3] <= view_size[1], "the title leaves the view"
+            for text, box in zip(texts, _label_boxes(actors, plotter.renderer), strict=True):
+                assert not _overlap(title, box), f"the title touches the label {text}"
+        finally:
+            plotter.close()
+
+
+def _fitted_labels(
+    view_size: tuple[int, int], dpi: int, decimal_point: str = "."
+) -> tuple[list[str], list[Box]]:
+    window = vtkRenderWindow()
+    window.SetOffScreenRendering(True)
+    window.SetSize(*view_size)
+    window.SetDPI(dpi)
+    renderer = vtkRenderer()
+    window.AddRenderer(renderer)
+    bar = _bar()
+    bar.GetLabelTextProperty().SetFontSize(pv.global_theme.font.label_size)
+    actors = legend_tick_actors_fitted(
+        bar,
+        *_LONGEST_RANGE_MM,
+        LEGEND_LABEL_FORMAT,
+        decimal_point,
+        LEGEND_POSITION,
+        LEGEND_SIZE,
+        renderer,
+    )
+    return [str(actor.GetInput()) for actor in actors], _label_boxes(actors, renderer)
+
+
+@pytest.mark.parametrize("decimal_point", _DECIMAL_POINTS)
+@pytest.mark.parametrize("dpi", [72, 82, 108])
+@pytest.mark.parametrize("view_size", [(450, 400), (300, 300)])
+def test_narrow_view_drops_labels_so_none_overlap(
+    view_size: tuple[int, int], dpi: int, decimal_point: str
+) -> None:
+    texts, boxes = _fitted_labels(view_size, dpi, decimal_point)
+
+    low, high = _LONGEST_RANGE_MM
+    ends = legend_tick_texts(low, high, 2, LEGEND_LABEL_FORMAT, decimal_point)
+    assert texts[0] == ends[0]
+    assert texts[-1] == ends[-1]
+    assert len(texts) in LEGEND_LABEL_COUNTS
+    for first, second in itertools.combinations(boxes, 2):
+        assert not _overlap(first, second)
+    for (_x0, right, _y0, _y1), (left, _x1, _y2, _y3) in itertools.pairwise(boxes):
+        assert left - right >= LEGEND_LABEL_MIN_SPACING_PX
+
+
+def test_narrow_view_keeps_fewer_labels_than_a_wide_one() -> None:
+    narrow, _ = _fitted_labels((450, 400), 108)
+    wide, _ = _fitted_labels((1350, 900), 72)
+
+    assert len(wide) == LEGEND_LABEL_COUNT
+    assert len(narrow) < LEGEND_LABEL_COUNT
+    # The labels keep their values: both ends are still there.
+    ends = legend_tick_texts(*_LONGEST_RANGE_MM, 2, LEGEND_LABEL_FORMAT)
+    assert narrow[0] == ends[0]
+    assert narrow[-1] == ends[-1]
+
+
+def test_fitted_labels_need_a_count() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        legend_tick_actors_fitted(
+            _bar(), 0.0, 1.0, _FORMAT, ".", _POSITION, _SIZE, vtkRenderer(), counts=()
+        )

@@ -72,12 +72,13 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
 
 
 @pytest.fixture
-def project_window(window: "MainWindow", tmp_path: Path) -> "MainWindow":
+def project_window(window: "MainWindow", tmp_path: Path, wait_until: WaitUntil) -> "MainWindow":
     from mrfoundry.cad import make_box_with_cylinder, write_step
 
     step = tmp_path / "housing.step"
     write_step(make_box_with_cylinder(), step)
     assert window.create_project(step, None, tmp_path / "housing.mrcast")
+    assert wait_until(lambda: not window.is_busy), "the project was not created"
     return window
 
 
@@ -345,3 +346,20 @@ def test_parse_length_uses_the_cli_check() -> None:
     for bad in ("0", "-2", "nan", "x"):
         with pytest.raises(ValueError, match=r"positive|number"):
             parse_length_mm(bad)
+
+
+def test_chosen_values_survive_saving_unsaved_changes_first(
+    project_window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    calls = _record_calls(monkeypatch, "run_distance_analysis")
+    assert project_window.set_mold_top("+z")
+    assert project_window.is_modified
+
+    # The unsaved change is saved first; the analysis starts when the save has succeeded.
+    _analyze(project_window, wait_until, AnalysisResolution(spacing_mm=_SPACING_MM))
+
+    assert not project_window.is_modified
+    assert len(calls) == 1
+    assert calls[0]["args"][1] == pytest.approx(_SPACING_MM / _MM_PER_M)

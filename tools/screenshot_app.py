@@ -94,6 +94,7 @@ def _take_screenshot(args: argparse.Namespace) -> int:
     from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.main import create_main_window
+    from mrfoundry.app.main_window import JOB_ANALYSIS
 
     app = QApplication([sys.argv[0]])
     with tempfile.TemporaryDirectory() as settings_dir:
@@ -132,21 +133,39 @@ def _take_screenshot(args: argparse.Namespace) -> int:
             window.close()
             app.quit()
 
-        if args.analyze:
+        def opened_and_shown() -> None:
+            if args.analyze:
 
-            def analysis_finished(succeeded: bool) -> None:
+                def analysis_finished(succeeded: bool) -> None:
+                    if not succeeded:
+                        print("error: the analysis failed", file=sys.stderr)
+                        result.append(1)
+                        window.close()
+                        app.quit()
+                        return
+                    QTimer.singleShot(args.wait_ms, grab)
+
+                window.analysis_finished.connect(analysis_finished)
+                QTimer.singleShot(0, window.start_analysis)
+            else:
+                QTimer.singleShot(args.wait_ms, grab)
+
+        if window.is_busy:
+            # The model import or project open runs as a background job: go on when it ends.
+            def open_finished(kind: str, succeeded: bool) -> None:
+                if kind == JOB_ANALYSIS:
+                    return  # the analysis started below reports through analysis_finished
                 if not succeeded:
-                    print("error: the analysis failed", file=sys.stderr)
+                    print(f"error: cannot open {args.project or args.model}", file=sys.stderr)
                     result.append(1)
                     window.close()
                     app.quit()
                     return
-                QTimer.singleShot(args.wait_ms, grab)
+                opened_and_shown()
 
-            window.analysis_finished.connect(analysis_finished)
-            QTimer.singleShot(0, window.start_analysis)
+            window.job_finished.connect(open_finished)
         else:
-            QTimer.singleShot(args.wait_ms, grab)
+            opened_and_shown()
         app.exec()
     return result[0] if result else 1
 

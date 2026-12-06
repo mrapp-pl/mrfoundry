@@ -1,0 +1,280 @@
+"""Further tests for model import: units, errors, overwrite semantics and provenance."""
+
+import hashlib
+from datetime import UTC, datetime
+from importlib import metadata
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.core.units import length_unit_scale_to_m
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry, StlReader
+from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.workflow import (
+    IMPORT_STEP_NAME,
+    ImportResult,
+    create_project_from_import,
+    import_casting_model,
+    import_casting_model_from_project,
+)
+from mrfoundry.workflow.model_import import tool_versions
+
+EXTENT_M = np.array([0.2, 0.1, 0.05])
+STL_RTOL = 1e-6  # binary STL stores float32 coordinates
+NOW = datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
+STL_ONLY = ReaderRegistry([StlReader()])
+UNITS = ["mm", "cm", "m", "in"]
+
+
+def _write_block_stl(path: Path, unit: str) -> Path:
+    block = trimesh.creation.box(extents=EXTENT_M)
+    vertices = (np.asarray(block.vertices) + EXTENT_M / 2) / length_unit_scale_to_m(unit)
+    trimesh.Trimesh(vertices, block.faces, process=False).export(path, file_type="stl")
+    return path
+
+
+def _import(tmp_path: Path, unit: str = "mm", name: str = "block.stl") -> ImportResult:
+    return import_casting_model(
+        _write_block_stl(tmp_path / name, unit), unit, registry=STL_ONLY, now=NOW
+    )
+
+
+def test_inch_is_exactly_25_4_mm() -> None:
+    assert length_unit_scale_to_m("in") == 0.0254
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_every_unit_gives_the_same_si_geometry(tmp_path: Path, unit: str) -> None:
+    result = _import(tmp_path, unit)
+    assert result.source_unit == unit
+    assert result.scale_to_m == length_unit_scale_to_m(unit)
+    assert result.warnings == ()
+    np.testing.assert_allclose(result.mesh.extent_m, EXTENT_M, rtol=STL_RTOL)
+
+
+def test_inch_stl_vertices_are_scaled_by_0_0254(tmp_path: Path) -> None:
+    path = tmp_path / "one_inch.stl"
+    trimesh.creation.box(extents=[1.0, 1.0, 1.0]).export(path, file_type="stl")  # 1 in cube
+    result = import_casting_model(path, "in", registry=STL_ONLY, now=NOW)
+    np.testing.assert_allclose(result.mesh.extent_m, [0.0254] * 3, rtol=STL_RTOL)
+    assert result.scale_to_m == 0.0254
+
+
+def test_unknown_unit_is_a_model_import_error(tmp_path: Path) -> None:
+    path = _write_block_stl(tmp_path / "block.stl", "mm")
+    with pytest.raises(ModelImportError):
+        import_casting_model(path, "furlong", registry=STL_ONLY)
+
+
+def test_missing_file_is_file_not_found(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="not found"):
+        import_casting_model(tmp_path / "nope.stl", "mm", registry=STL_ONLY)
+
+
+def test_directory_is_not_a_model_file(tmp_path: Path) -> None:
+    (tmp_path / "dir.stl").mkdir()
+    with pytest.raises(FileNotFoundError):
+        import_casting_model(tmp_path / "dir.stl", "mm", registry=STL_ONLY)
+
+
+@pytest.mark.parametrize(
+    "content", [b"", b"this is not an stl file at all\n", b"solid x\nendsolid"]
+)
+def test_corrupt_or_empty_stl_is_a_model_import_error(tmp_path: Path, content: bytes) -> None:
+    path = tmp_path / "bad.stl"
+    path.write_bytes(content)
+    with pytest.raises(ModelImportError):
+        import_casting_model(path, "mm", registry=STL_ONLY)
+
+
+def test_suffix_match_is_case_insensitive(tmp_path: Path) -> None:
+    path = _write_block_stl(tmp_path / "BLOCK.STL", "mm")
+    result = import_casting_model(path, "mm", registry=STL_ONLY, now=NOW)
+    assert result.reader == "stl"
+
+
+def test_str_path_is_accepted(tmp_path: Path) -> None:
+    path = _write_block_stl(tmp_path / "block.stl", "mm")
+    result = import_casting_model(str(path), "mm", registry=STL_ONLY, now=NOW)
+    assert result.source_path == path
+
+
+def test_provenance_records_input_hash_and_settings(tmp_path: Path) -> None:
+    source = _write_block_stl(tmp_path / "block.stl", "cm")
+    result = import_casting_model(source, "cm", registry=STL_ONLY, now=NOW)
+    parameters = result.provenance.parameters
+    assert result.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
+    assert parameters["source_sha256"] == result.sha256
+    assert parameters["source_file"] == "block.stl"
+    assert parameters["reader"] == "stl"
+    assert parameters["requested_unit"] == "cm"
+    assert parameters["scale_to_m"] == 0.01
+    assert parameters["vertex_count"] == len(result.mesh.vertices_m)
+    assert parameters["triangle_count"] == 12
+    assert parameters["warnings"] == ""
+    for axis, expected in zip("xyz", EXTENT_M, strict=True):
+        assert parameters[f"extent_{axis}_m"] == pytest.approx(expected, rel=STL_RTOL)
+
+
+def test_import_timestamp_defaults_to_current_utc_time(tmp_path: Path) -> None:
+    path = _write_block_stl(tmp_path / "block.stl", "mm")
+    before = datetime.now(UTC)
+    result = import_casting_model(path, "mm", registry=STL_ONLY)
+    assert before <= result.provenance.timestamp <= datetime.now(UTC)
+
+
+def test_saved_provenance_has_tool_versions_and_step(tmp_path: Path) -> None:
+    result = _import(tmp_path, "mm")
+    project_path = tmp_path / "p.mrcast"
+    create_project_from_import(result, project_path, now=NOW)
+    loaded = load_project(project_path)
+    versions = loaded.provenance.tool_versions
+    for dist in ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workflow", "trimesh"):
+        assert versions[dist] == metadata.version(dist)
+    (step,) = loaded.provenance.steps
+    assert step.name == IMPORT_STEP_NAME
+    assert step.timestamp == NOW
+    assert step.parameters["source_sha256"] == result.sha256
+    assert step.outputs == ["input/block.stl"]
+    # the in-memory result keeps its own step without outputs
+    assert result.provenance.outputs == []
+
+
+def test_tool_versions_skips_missing_distributions() -> None:
+    versions = tool_versions(["trimesh", "mrf-no-such-distribution"])
+    assert set(versions) == {"trimesh"}
+    assert tool_versions([]) == {}
+
+
+@pytest.mark.parametrize(
+    ("file_name", "expected_name"),
+    [("pump housing.stl", "pump housing"), ("a.b.stl", "a.b"), ("PART.STL", "PART")],
+)
+def test_project_name_defaults_to_the_file_stem(
+    tmp_path: Path, file_name: str, expected_name: str
+) -> None:
+    result = _import(tmp_path, "mm", file_name)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert project.name == expected_name
+    assert load_project(tmp_path / "p.mrcast").project.name == expected_name
+
+
+def test_explicit_project_name_wins(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", name="Custom", now=NOW)
+    assert project.name == "Custom"
+
+
+def test_project_timestamps_are_the_given_time(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    project = create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert project.created_at == project.modified_at == NOW
+
+
+def test_project_timestamps_default_to_current_utc_time(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    before = datetime.now(UTC)
+    project = create_project_from_import(result, tmp_path / "p.mrcast")
+    assert before <= project.created_at <= datetime.now(UTC)
+    assert project.created_at == project.modified_at
+
+
+def test_unsafe_file_names_are_sanitized_inside_the_archive(tmp_path: Path) -> None:
+    result = _import(tmp_path, "mm", "we!rd #name (1).stl")
+    create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    reference = load_project(tmp_path / "p.mrcast").project.casting_model
+    assert reference is not None
+    assert reference.path == "input/we_rd_name_1.stl"
+
+
+def test_file_name_without_safe_characters_keeps_its_suffix(tmp_path: Path) -> None:
+    # Regression: the whole name used to be stripped of leading "._", turning
+    # "###.STL" into "STL", which has no suffix and so could never be re-imported.
+    result = _import(tmp_path, "mm", "###.STL")
+    project_path = tmp_path / "p.mrcast"
+    create_project_from_import(result, project_path, now=NOW)
+    loaded = load_project(project_path)
+    reference = loaded.project.casting_model
+    assert reference is not None
+    assert reference.path == "input/casting_model.STL"
+    again = import_casting_model_from_project(loaded, STL_ONLY)
+    assert again.sha256 == result.sha256
+
+
+def test_existing_project_is_untouched_without_overwrite(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    project_path = tmp_path / "p.mrcast"
+    project_path.write_bytes(b"precious")
+    with pytest.raises(FileExistsError, match="already exists"):
+        create_project_from_import(result, project_path, now=NOW)
+    assert project_path.read_bytes() == b"precious"
+
+
+def test_overwrite_replaces_a_non_project_file(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    project_path = tmp_path / "p.mrcast"
+    project_path.write_bytes(b"junk")
+    create_project_from_import(result, project_path, now=NOW, overwrite=True)
+    assert load_project(project_path).project.casting_model is not None
+
+
+def test_overwrite_true_on_a_new_path_just_creates(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    create_project_from_import(result, tmp_path / "new.mrcast", now=NOW, overwrite=True)
+    assert (tmp_path / "new.mrcast").is_file()
+
+
+def test_changed_source_does_not_clobber_an_existing_project(tmp_path: Path) -> None:
+    source = _write_block_stl(tmp_path / "a.stl", "mm")
+    result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    project_path = tmp_path / "p.mrcast"
+    create_project_from_import(result, project_path, now=NOW)
+    before = project_path.read_bytes()
+    _write_block_stl(source, "cm")
+    with pytest.raises(ValueError, match="changed after it was imported"):
+        create_project_from_import(result, project_path, now=NOW, overwrite=True)
+    assert project_path.read_bytes() == before
+
+
+def test_deleted_source_is_file_not_found(tmp_path: Path) -> None:
+    source = _write_block_stl(tmp_path / "a.stl", "mm")
+    result = import_casting_model(source, "mm", registry=STL_ONLY, now=NOW)
+    source.unlink()
+    with pytest.raises(FileNotFoundError):
+        create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    assert not (tmp_path / "p.mrcast").exists()
+
+
+def test_project_file_bytes_are_reproducible(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    create_project_from_import(result, tmp_path / "1.mrcast", now=NOW)
+    create_project_from_import(result, tmp_path / "2.mrcast", now=NOW)
+    assert (tmp_path / "1.mrcast").read_bytes() == (tmp_path / "2.mrcast").read_bytes()
+
+
+def test_reimport_from_project_without_casting_model_is_a_value_error(tmp_path: Path) -> None:
+    project = Project(name="empty", created_at=NOW, modified_at=NOW)
+    save_project(project, tmp_path / "e.mrcast", {})
+    loaded = load_project(tmp_path / "e.mrcast")
+    with pytest.raises(ValueError, match="no casting model"):
+        import_casting_model_from_project(loaded, STL_ONLY)
+
+
+@pytest.mark.parametrize("unit", UNITS)
+def test_reimport_from_project_uses_the_recorded_unit(tmp_path: Path, unit: str) -> None:
+    result = _import(tmp_path, unit)
+    create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    again = import_casting_model_from_project(load_project(tmp_path / "p.mrcast"), STL_ONLY)
+    assert again.source_unit == unit
+    assert again.sha256 == result.sha256
+    np.testing.assert_array_equal(again.mesh.vertices_m, result.mesh.vertices_m)
+
+
+def test_reimport_from_project_with_empty_registry_fails_clearly(tmp_path: Path) -> None:
+    result = _import(tmp_path)
+    create_project_from_import(result, tmp_path / "p.mrcast", now=NOW)
+    loaded = load_project(tmp_path / "p.mrcast")
+    with pytest.raises(ModelImportError, match="no reader"):
+        import_casting_model_from_project(loaded, ReaderRegistry())

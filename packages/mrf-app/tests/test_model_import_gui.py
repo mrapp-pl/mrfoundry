@@ -5,6 +5,7 @@ built without the 3D view (as with ``MRF_APP_DISABLE_3D_VIEW=1``), so the tests 
 OpenGL; the import path is the same with the view.
 """
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,6 +20,8 @@ pytestmark = pytest.mark.gui
 BOX_M = (0.1, 0.08, 0.05)
 CYLINDER_D_M = 0.04
 CYLINDER_H_M = 0.04
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
@@ -54,12 +57,18 @@ def _stl_file(path: Path) -> Path:
 def _open_through_the_dialog(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, path: Path, unit_choice: int = 0
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog, QInputDialog
+    from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
     names = window.stl_unit_names()
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: (names[unit_choice], True))
     window.open_model_dialog()
+    # The import runs as a background job: wait for it as the other GUI tests do.
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the model import did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
 
 
 def test_step_file_opens_through_the_workflow_import(
@@ -101,6 +110,33 @@ def test_stl_file_opens_in_the_chosen_unit(
     assert result.warnings == ()
     assert window.surface_mesh is not None
     assert window.surface_mesh.extent_m == pytest.approx(BOX_M, rel=1e-6)
+
+
+def test_stl_in_inches_matches_the_same_part_in_millimeters(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    from mrfoundry.core.units import LENGTH_UNITS
+
+    millimeters = _stl_file(tmp_path / "block_mm.stl")
+    _open_through_the_dialog(window, monkeypatch, millimeters, unit_choice=0)
+    reference = window.surface_mesh
+    assert reference is not None
+    reference_vertices = reference.vertices_m.copy()
+
+    inches = tmp_path / "block_in.stl"
+    block = trimesh.creation.box(extents=[1e3 * size_m / 25.4 for size_m in BOX_M])
+    block.export(inches, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, inches, unit_choice=LENGTH_UNITS.index("in"))
+    result = window.import_result
+    assert result is not None
+    assert result.source_unit == "in"
+    mesh = window.surface_mesh
+    assert mesh is not None
+    assert mesh is not reference
+    assert mesh.extent_m == pytest.approx(BOX_M, rel=1e-5)
+    assert mesh.vertices_m == pytest.approx(reference_vertices, abs=1e-6)
 
 
 def _overlapping_boxes_stl_file(path: Path) -> Path:

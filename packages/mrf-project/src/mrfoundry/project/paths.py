@@ -49,3 +49,19 @@ def validate_data_file_name(name: str) -> None:
     if name.endswith("/") or not name.startswith(DATA_DIRS):
         msg = f"project file {name!r} must be a file under one of: {', '.join(DATA_DIRS)}"
         raise ValueError(msg)
+
+
+def validate_cad_file_name(name: str) -> None:
+    """Check that ``name`` is a safe file path under ``cad/``.
+
+    ``mrf-project`` treats the content of ``cad/`` as opaque bytes; it does not check
+    the file format.
+
+    Raises:
+        UnsafeArchiveError: The name is unsafe (see :func:`validate_member_name`).
+        ValueError: The name is not a file under ``cad/``.
+    """
+    validate_member_name(name)
+    if name.endswith("/") or not name.startswith(CAD_DIR):
+        msg = f"CAD file {name!r} must be a file under '{CAD_DIR}'"
+        raise ValueError(msg)
