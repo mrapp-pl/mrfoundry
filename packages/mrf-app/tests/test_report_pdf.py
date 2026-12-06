@@ -100,7 +100,9 @@ def test_pdf_separates_labels_from_values_and_prints_exact_si(
     assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
     document, buffer = _open_pdf(output)
     if QFontDatabase.families():
-        text = " ".join(document.getAllText(page).text() for page in range(document.pageCount()))
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        # A label may wrap onto two lines with the wider fonts of Linux: compare words only.
+        text = " ".join(" ".join(pages).split())
         assert "Warnings in all analyses" in text
         index = text.index("Warnings in all analyses") + len("Warnings in all analyses")
         assert text[index] in " \t\r\n"
