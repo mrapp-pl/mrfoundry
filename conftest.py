@@ -8,6 +8,7 @@ for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY``
 import importlib.util
 import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -51,6 +52,14 @@ def _qt_application() -> "QCoreApplication | None":
     return app
 
 
+def _in_app_package(path: Path, rootpath: Path) -> bool:
+    """Whether a test file lives in ``packages/mrf-app`` (by its workspace-relative path)."""
+    try:
+        return path.relative_to(rootpath).parts[:2] == ("packages", "mrf-app")
+    except ValueError:
+        return False
+
+
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
     """The session-wide ``QApplication`` shared by all Qt tests."""
@@ -69,7 +78,7 @@ def _qt_application_first(request: pytest.FixtureRequest) -> None:
     once, makes the result independent of the order and the selection of the test files (a
     test that needed a ``QCoreApplication`` used to make a later ``qapp`` fail).
     """
-    if any("mrf-app" in item.path.parts for item in request.session.items):
+    if any(_in_app_package(item.path, request.config.rootpath) for item in request.session.items):
         _qt_application()
 
 
