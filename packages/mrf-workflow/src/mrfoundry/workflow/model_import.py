@@ -230,11 +230,10 @@ def _sha256(path: Path) -> str:
 
 def _safe_file_name(name: str) -> str:
     """Reduce ``name`` to characters that are safe in an archive entry on every system."""
-    cleaned = _UNSAFE_FILE_NAME_CHARS.sub("_", name).strip("._")
-    suffix = Path(name).suffix.lower()
-    if not cleaned:
-        cleaned = "casting_model" + suffix
-    return cleaned
+    original = Path(name)
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The suffix selects the reader on re-import, so it must survive sanitizing.
+    return stem + _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)
 
 
 def tool_versions(distributions: Iterable[str]) -> dict[str, str]:
