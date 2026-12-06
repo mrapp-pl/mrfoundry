@@ -115,11 +115,28 @@ reproducing a result, not for reading line by line.
 
 ### Sources and validity ranges
 
-This section is a statement, not a table. The plan is that every number in a report names its
-source key (from `refs.bib`) and the range where it is valid. No rule produces a number yet, so
-the report says that no source key or validity range applies to it. The values above are
-**measured from the stored geometry and grid**; the only validity ranges stored are those
-attached to the warnings. Source keys per number arrive with the rules (not yet).
+A table with one row for every number that comes from a method: the analysis it belongs to, the
+quantity (largest distance, thinnest wall and its uncertainty, solidification modulus), and
+two separate notions:
+
+- **Literature source**: an entry of `docs/theory/refs.bib` (source key), or
+  `TODO(source): no source recorded` where there is none. `refs.bib` has no entries yet, so the
+  largest distance and the solidification modulus show `TODO(source)`; a key is never invented.
+- **Method and validation**: the method name and version, as stored in the record, so a
+  measured method does not look like a missing citation.
+
+The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
+numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
+`mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
+documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+looked up by quantity and a stable method identifier (name and version), not by the displayed
+label.
+
+A validity range is shown only where one is stored, and the only stored ranges are those
+attached to the warnings. Per-number source keys and validity ranges are planned for records
+with schema 4 (M1). Volume, area, grid size, spacings and hashes are **measured from the stored
+geometry and grid** and are not method results. Not covered yet: the required number of voxels
+across the wall.
 
 ### Software and schema versions
 
@@ -178,6 +195,7 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 - **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
 - **PDF** output: not yet, a later milestone. The report is HTML only.
-- **A source key and validity range for every number**, and a recorded **constants hash**: not
-  yet; they come with the rules and the constants registry.
+- **Real source keys and validity ranges**: the sources table exists but every key is still
+  `TODO(source)`; keys come with the entries of `refs.bib`. A recorded **constants hash**: not
+  yet; it comes with the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.

@@ -10,8 +10,8 @@ All text that comes from the project file goes through :func:`html.escape`.
 
 This first version covers what exists today: the project, the import provenance and the
 distance analyses. The plan also asks for the source key and validity range of every
-number; no rule produces a number yet, so the report says so instead of inventing a
-source.
+number; where no source key is known the report says so (``TODO(source)``) instead of
+inventing one.
 """
 
 import hashlib
@@ -31,7 +31,15 @@ from mrfoundry.project import (
     load_project,
 )
 
-__all__ = ["render_html", "render_project_file"]
+__all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
+
+# Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
+# ``(quantity, method id)``. The method id is the stable identifier of the method and its
+# version (``"<analysis name>@<version>"`` or ``"<modulus method>@<version>"``), never the
+# display label, so a new method or version does not inherit the key of an older one.
+# Empty: refs.bib has no entry yet, and a key is never invented. A test checks that every
+# key listed here exists in refs.bib.
+SOURCE_KEYS: dict[tuple[str, str], str] = {}
 
 _CSS = """
 body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b}
@@ -90,7 +98,11 @@ def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
     else:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
     parts.extend(
-        [_sources_section(), _versions_section(loaded), _hash_section(loaded, project_sha256)]
+        [
+            _sources_section(project.analyses),
+            _versions_section(loaded),
+            _hash_section(loaded, project_sha256),
+        ]
     )
     parts.append("</body></html>\n")
     return "\n".join(parts)
@@ -209,15 +221,86 @@ def _warning_values(warning: AnalysisWarning) -> str:
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
 
 
-def _sources_section() -> str:
-    return (
-        "<h2>Sources and validity ranges</h2>"
-        "<p>This report contains no number computed by a rule, so no source key "
-        "(<code>refs.bib</code>) or validity range applies to it yet. The values above "
-        "are measured from the stored geometry and grid; the only validity ranges stored "
-        "are those attached to the warnings. Rules, and with them a source key and a "
-        "validity range for every number, are not part of this version of the report.</p>"
-    )
+_OWN_METHOD = (
+    "Our own method, not taken from the literature; no literature source applies "
+    "(documented in the <code>mrfoundry.mesh.resolution</code> module docstring)"
+)
+
+
+def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
+    """Literature source and method with validation of every method-derived number.
+
+    Two separate notions: the *literature source* (an entry of ``refs.bib``, or
+    ``TODO(source)`` where none is recorded) and the *method and validation* (method name and
+    version, as stored in the record). The thinnest-wall estimate and its uncertainty are our
+    own numerical method, so they have no literature source and are not ``TODO(source)``. A
+    source key comes only from :data:`SOURCE_KEYS`; no key or range is derived or guessed.
+    """
+    rows: list[str] = []
+    for number, record in enumerate(analyses, start=1):
+        for quantity, method_id, method, own in _method_quantities(record):
+            if own:
+                source = _OWN_METHOD
+            elif key := SOURCE_KEYS.get((quantity, method_id)):
+                source = f"<code>{_e(key)}</code>"
+            else:
+                source = "TODO(source): no source recorded"
+            rows.append(
+                f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{source}</td>"
+                f"<td>{_e(method)}</td><td>none recorded</td></tr>"
+            )
+    out = [
+        "<h2>Sources and validity ranges</h2>",
+        "<p>Volume, area, grid size, spacings and hashes are measured from the stored "
+        "geometry and are not method results. The numbers below come from a method. The "
+        "literature source is an entry of <code>docs/theory/refs.bib</code> "
+        "(<code>TODO(source)</code> where none is recorded); the method and "
+        "validation is the method name and version stored in the record. A validity "
+        "range is shown only where one is stored; the only stored ranges are those "
+        "attached to the warnings above.</p>",
+    ]
+    if rows:
+        out.append(
+            "<table><tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
+            "<th>Method and validation</th><th>Validity range</th></tr>"
+            + "".join(rows)
+            + "</table>"
+        )
+    else:
+        out.append("<p>No method-derived number is stored in this project.</p>")
+    return "".join(out)
+
+
+def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool]]:
+    """``(quantity, method id, method label, own method)`` of the numbers in ``record``.
+
+    A thinnest wall given by the user is an input, not a method result, so it has no row.
+    An estimated thinnest wall and its stated uncertainty are our own numerical method
+    (``own method`` is true): they have no literature source to look up.
+    """
+    analysis_id = f"{record.name}@{record.version}"
+    analysis_label = f"{record.name} v{record.version}"
+    found = [("Largest distance", analysis_id, analysis_label, False)]
+    if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
+        label = record.thinnest_wall_source or "method not recorded"
+        own = record.thinnest_wall_source == "estimated"
+        method = f"{analysis_label}, thinnest wall {label}"
+        found.append(("Thinnest wall", f"{analysis_id}:{label}", method, own))
+        if own and record.thinnest_wall_uncertainty_m is not None:
+            found.append(
+                ("Thinnest wall uncertainty", f"{analysis_id}:{label}:uncertainty", method, own)
+            )
+    if record.modulus is not None:
+        modulus = record.modulus
+        found.append(
+            (
+                "Solidification modulus",
+                f"{modulus.method}@{modulus.version}",
+                f"{modulus.method} v{modulus.version}",
+                False,
+            )
+        )
+    return found
 
 
 def _versions_section(loaded: LoadedProject) -> str:
