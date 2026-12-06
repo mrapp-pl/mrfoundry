@@ -120,15 +120,6 @@ def _shown(record: AnalysisRecord) -> ShownAnalysis:
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def polish(qapp: "QApplication") -> Iterator[None]:
     """Install the Polish translation for the duration of a test."""
     from PySide6.QtCore import QTranslator
