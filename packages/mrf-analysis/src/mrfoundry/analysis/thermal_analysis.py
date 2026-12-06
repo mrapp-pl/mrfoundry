@@ -1,6 +1,6 @@
 """Thermal analysis (ATD) cooling curves: data model, CSV import and the first derivative.
 
-This is the skeleton from the proposed ADR 0009, section 6. It reads a cooling curve recorded in
+This is the skeleton from the proposed ADR 0010, section 6. It reads a cooling curve recorded in
 a thermal analysis cup, converts it to SI (time in s, temperature in K; rule 1 in AGENTS.md) and
 computes the cooling rate dT/dt.
 
@@ -17,7 +17,7 @@ Implemented:
   odd window. The default is no smoothing, and the window used is recorded in the result,
   because smoothing distorts narrow peaks and shifts extrema.
 
-Not implemented, TODO(source) (ADR 0009, section 6): detection of characteristic points
+Not implemented, TODO(source) (ADR 0010, section 6): detection of characteristic points
 (liquidus arrest, eutectic undercooling and recalescence, solidus, dendrite coherency) from the
 derivatives; validity checks of a measurement; Newtonian and Fourier zero curves; the solid
 fraction and latent heat with an uncertainty interval; carbon equivalent, C and Si regressions.
