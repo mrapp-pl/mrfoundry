@@ -13,7 +13,11 @@ import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.app.field_analysis import ShownAnalysis
-from mrfoundry.app.wall_text import format_with_uncertainty_mm, wall_not_determined
+from mrfoundry.app.wall_text import (
+    format_length_mm,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
@@ -54,6 +58,24 @@ def test_an_estimate_is_rounded_to_its_uncertainty(
 def test_an_invalid_uncertainty_is_rejected(uncertainty_m: float) -> None:
     with pytest.raises(ValueError, match="uncertainty"):
         format_with_uncertainty_mm(0.04, uncertainty_m)
+
+
+@pytest.mark.parametrize(
+    ("length_m", "expected"),
+    [
+        (0.01234, "12.34"),
+        (0.001234, "1.234"),
+        # 9999.5 mm rounds to 10000 with four digits: a whole number, not 1e+04.
+        (9.9995, "10000"),
+        (12.345, "12345"),
+        (1000.0, "1000000"),
+        (1.234e-8, "0.00001234"),
+    ],
+)
+def test_a_length_is_never_shown_in_exponent_notation(length_m: float, expected: str) -> None:
+    text = format_length_mm(length_m)
+    assert "e" not in text
+    assert text == expected
 
 
 def _warning(quantity: str) -> AnalysisWarning:
