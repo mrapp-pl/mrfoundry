@@ -117,7 +117,7 @@ def test_export_error_shows_a_message(
     project = _project(window, tmp_path)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
 
     for output in (tmp_path / "missing_dir" / "r.html", project):

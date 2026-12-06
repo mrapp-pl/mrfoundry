@@ -337,7 +337,7 @@ def test_failed_analysis_shows_a_warning(
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
