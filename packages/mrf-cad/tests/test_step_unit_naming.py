@@ -5,6 +5,7 @@ Every STEP file is generated in ``tmp_path``: a box written by :func:`write_step
 adding entities where needed. No CAD files are committed.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -144,3 +145,25 @@ def test_step_reader_warns_and_scales_a_file_without_length_unit(tmp_path: Path)
     assert result.source_unit == "mm"
     assert ImportWarningCode.UNIT_UNKNOWN in {w.code for w in result.warnings}
     assert tuple(result.mesh.extent_m) == pytest.approx(BOX_M, rel=1e-6)
+
+
+def test_unknown_unit_is_named_by_its_scale_when_the_file_names_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Older OCP builds lack the sequence type; the unit is then named by its scale.
+    monkeypatch.setitem(sys.modules, "OCP.collections", None)
+    path = _step_with_unit(
+        tmp_path, "kilo.step", "#346 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.METRE.) );"
+    )
+    _, unit = read_step_with_unit(path)
+    assert unit.name == "1000 m"
+    assert unit.scale_to_m == pytest.approx(1000.0)
+
+
+def test_step_reader_warns_about_different_units_in_different_parts(tmp_path: Path) -> None:
+    path = _step_with_unit(tmp_path, "mixed.step", _MM_UNIT, _INCH_CONTEXT)
+    result = StepReader().read(path, None)
+    assert result.source_unit == "mm"
+    messages = [w.message for w in result.warnings if w.code is ImportWarningCode.UNIT_UNKNOWN]
+    assert len(messages) == 1
+    assert "different length units in different parts" in messages[0]
