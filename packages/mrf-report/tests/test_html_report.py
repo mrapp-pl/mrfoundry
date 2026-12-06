@@ -12,6 +12,8 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    MoldOrientation,
+    PartingPlane,
     Project,
     Provenance,
     ProvenanceStep,
@@ -55,11 +57,22 @@ def _record(
 
 
 def _save(
-    tmp_path: Path, analyses: list[AnalysisRecord], *, name: str = "Bracket"
+    tmp_path: Path,
+    analyses: list[AnalysisRecord],
+    *,
+    name: str = "Bracket",
+    orientation: MoldOrientation | None = None,
+    plane: PartingPlane | None = None,
 ) -> tuple[Path, str]:
     project = Project(
         name=name,
-        casting_model=CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001),
+        casting_model=CastingModelRef(
+            path="input/part.stl",
+            original_units="mm",
+            scale_to_m=0.001,
+            mold_orientation=orientation,
+            parting_plane=plane,
+        ),
         created_at=NOW,
         modified_at=NOW,
         analyses=analyses,
@@ -179,7 +192,10 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
 
 # SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
 # version of mrf-report and the project file hash are masked; everything else is pinned.
-_DEFAULT_REPORT_SHA256 = "6ede171dc3baacffa4928c780a52cb5f034a12fc50786b1e09cbb086669d54ab"
+# Integration of #114: the report gained the "Mold top direction" and "Parting plane" rows
+# ("not set" here). Without those two rows the report still hashes to the value taken before
+# ``for_print`` (6ede171dc3baacffa4928c780a52cb5f034a12fc50786b1e09cbb086669d54ab).
+_DEFAULT_REPORT_SHA256 = "3b3d3eea0fd4ff5f10ff4973ebe81dba7b2af2cd14afa6391ab0cb272fa870b6"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -206,6 +222,45 @@ def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path
     assert "40 mm (0.04 m)" in report
     assert "printed in parentheses" in report
     assert 'cellpadding="4"' in report
+
+
+def _row(report: str, label: str) -> str:
+    match = re.search(rf"<tr><th>{label}</th><td>(.*?)</td></tr>", report)
+    assert match is not None, label
+    return match.group(1)
+
+
+def test_casting_setup_is_shown(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation.from_axis("+z"),
+        plane=PartingPlane(offset_m=0.0125),
+    )
+    report = render_project_file(path)
+    assert "+z axis, unit vector (0, 0, 1) in model coordinates" in _row(
+        report, "Mold top direction"
+    )
+    plane = _row(report, "Parting plane")
+    assert "12.5 mm" in plane
+    assert 'data-si="0.0125 m"' in plane
+    assert report == render_project_file(path)
+    assert "http://" not in report
+    assert "https://" not in report
+
+
+def test_casting_setup_not_set(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path)
+    assert _row(report, "Mold top direction") == "not set"
+    assert _row(report, "Parting plane") == "not set"
+
+
+def test_only_orientation_set(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [], orientation=MoldOrientation.from_axis("-x"))
+    report = render_project_file(path)
+    assert "-x axis, unit vector (-1, 0, 0)" in _row(report, "Mold top direction")
+    assert _row(report, "Parting plane") == "not set"
 
 
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
