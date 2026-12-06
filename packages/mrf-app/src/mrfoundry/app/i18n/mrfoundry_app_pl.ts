@@ -12,8 +12,8 @@
         <translation>Rozdzielczość analizy</translation>
     </message>
     <message>
-        <source>&amp;Automatic: voxel spacing chosen from the estimated thinnest wall</source>
-        <translation>&amp;Automatycznie: rozmiar woksela dobrany z szacowanej najcieńszej ścianki</translation>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, rozmiar woksela jest podanym, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
     </message>
     <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
