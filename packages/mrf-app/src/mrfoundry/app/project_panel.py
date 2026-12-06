@@ -1,15 +1,19 @@
 """Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
 
 Each stored analysis is one row: when it ran (local time), the voxel spacing (one number,
-or its range with the three edges in the tool tip) and the thinnest wall in millimeters, and
-the number of warnings. The columns are as wide as their headers and contents, and the
-panel as wide as the columns. The values come in meters from the
-stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
+or its range with the three edges in the tool tip), the thinnest wall in millimeters (an
+estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
+:mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
+millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
+:mod:`mrfoundry.app.modulus_text`), and the number of warnings. The columns are as wide as
+their headers and contents, and the panel as wide as the columns. The values come in meters
+from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
 (rule 1). Selecting a row asks the window to show that analysis's stored distance field.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -24,7 +28,14 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
+from mrfoundry.app.modulus_text import modulus_texts
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.wall_text import (
+    PLUS_MINUS,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
@@ -55,8 +66,10 @@ def mold_top_label(orientation: MoldOrientation) -> str:
 
 
 _PANEL_MIN_WIDTH_PX = 370
-_COLUMN_COUNT = 4
+_COLUMN_COUNT = 5
 _SPACING_COLUMN = 1
+_MODULUS_COLUMN = 3
+_EN_DASH = "\u2013"
 
 
 class ProjectPanel(QDockWidget):
@@ -76,6 +89,8 @@ class ProjectPanel(QDockWidget):
         )
         self._project: Project | None = None
         self._path: Path | None = None
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        """Decimal separator of the UI language (set by the window); a dot by default."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -171,6 +186,7 @@ class ProjectPanel(QDockWidget):
                 self.tr("Date"),
                 self.tr("Spacing\n[mm]"),
                 self.tr("Thinnest\nwall [mm]"),
+                self.tr("Modulus\n[mm]"),
                 self.tr("Warnings"),
             ]
         )
@@ -188,9 +204,10 @@ class ProjectPanel(QDockWidget):
             item.setToolTip(
                 _SPACING_COLUMN,
                 self.tr("Voxel spacing: {spacing} mm").format(
-                    spacing=format_spacing_mm(record.spacing_m)
+                    spacing=format_spacing_mm(record.spacing_m, decimal_point=self.decimal_point())
                 ),
             )
+            item.setToolTip(_MODULUS_COLUMN, self.modulus_tool_tip(record))
         self._fit_columns()
 
     def _fit_columns(self) -> None:
@@ -203,6 +220,10 @@ class ProjectPanel(QDockWidget):
             width += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
         tree.setMinimumWidth(width)
         fit_width_to_body(self.scroll_area)
+
+    def number(self, text: str) -> str:
+        """Return the number ``text`` with the decimal separator of the UI language."""
+        return localize_number(text, self.decimal_point())
 
     def info_text(self) -> str:
         """Return the project name and file, one item per line."""
@@ -233,15 +254,52 @@ class ProjectPanel(QDockWidget):
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)
 
+    def wall_cell_text(self, record: AnalysisRecord) -> str:
+        """Thinnest wall of a stored analysis for the table, in millimeters (no unit).
+
+        An estimate with its uncertainty, ``38 ± 6``; a given wall, an estimate without a
+        stated uncertainty (fewer than four voxels) or one stored before the uncertainty
+        was recorded, as the value alone.
+        """
+        if wall_not_determined(
+            record.thinnest_wall_m, record.thinnest_wall_source, record.warnings
+        ):
+            return self.tr("not determined")
+        if record.thinnest_wall_m is None:
+            return self.tr("not found")
+        uncertainty = record.thinnest_wall_uncertainty_m
+        if record.thinnest_wall_source != "estimated" or uncertainty is None or uncertainty <= 0:
+            return format_mm(record.thinnest_wall_m, decimal_point=self.decimal_point())
+        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+        return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
+
+    def modulus_cell_text(self, record: AnalysisRecord) -> str:
+        """Solidification modulus of a stored analysis for the table, in millimeters.
+
+        An en dash for an analysis stored before the modulus was computed.
+        """
+        if record.modulus is None:
+            return _EN_DASH
+        texts = modulus_texts(record.modulus)
+        if texts.modulus_mm is None:
+            return self.tr("undefined")
+        return self.number(texts.modulus_mm)
+
+    def modulus_tool_tip(self, record: AnalysisRecord) -> str:
+        """Tool tip of the modulus cell: what the modulus is and its V and A."""
+        if record.modulus is None:
+            return self.tr("Not computed: this analysis was stored before the modulus was added")
+        texts = modulus_texts(record.modulus)
+        return self.tr(
+            "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
+        ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+
     def _row(self, record: AnalysisRecord) -> list[str]:
-        wall = (
-            format_mm(record.thinnest_wall_m)
-            if record.thinnest_wall_m is not None
-            else self.tr("not found")
-        )
+        wall = self.wall_cell_text(record)
         return [
             record.created_at.astimezone().strftime(DATE_FORMAT),
-            format_spacing_range_mm(record.spacing_m),
+            format_spacing_range_mm(record.spacing_m, decimal_point=self.decimal_point()),
             wall,
+            self.modulus_cell_text(record),
             str(len(record.warnings)),
         ]

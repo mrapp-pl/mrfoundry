@@ -71,13 +71,16 @@ from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
     LanguageSwitcher,
+    language_decimal_point,
     save_language,
 )
+from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.report_export import write_project_report
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
@@ -95,6 +98,7 @@ from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
     STAGE_MODEL_IMPORT,
+    STAGE_MODULUS,
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
     ImportResult,
@@ -114,6 +118,7 @@ STL files carry no unit, so the user states it when opening one; the first, mill
 is preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
+REPORT_SUFFIX: Final = ".html"
 """File name suffix of a project."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
@@ -129,6 +134,9 @@ _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
 _FIELD_COLORMAP: Final = "viridis"
 _LEGEND_LABEL_COUNT = 5
+# TODO(F3.5): VTK formats the tick labels with this printf format, always with a dot; a
+# Polish UI would need the labels drawn another way (vtkScalarBarActor annotations clip
+# below the bar and move the title in the current layout).
 _LEGEND_LABEL_FORMAT = "%.1f"
 # Horizontal legend along the bottom of the 3D view, in fractions of the view size.
 _LEGEND_POSITION = (0.25, 0.04)
@@ -240,6 +248,9 @@ class MainWindow(QMainWindow):
         self.field_panel.hide()
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
+        # The panels show numbers with the decimal separator of the current UI language.
+        for panel in (self.project_panel, self.model_panel, self.field_panel):
+            panel.decimal_point = self.decimal_point
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
@@ -276,6 +287,9 @@ class MainWindow(QMainWindow):
         self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
         self.save_project_action.triggered.connect(self.save_current_project)
         self.file_menu.addAction(self.save_project_action)
+        self.export_report_action = QAction(self)
+        self.export_report_action.triggered.connect(self.export_report_dialog)
+        self.file_menu.addAction(self.export_report_action)
         self.file_menu.addSeparator()
         self.open_model_action = QAction(self)
         self.open_model_action.triggered.connect(self.open_model_dialog)
@@ -347,6 +361,10 @@ class MainWindow(QMainWindow):
         self.field_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
 
+    def decimal_point(self) -> str:
+        """Return the decimal separator of the current UI language (``","`` for Polish)."""
+        return language_decimal_point(self._switcher.language)
+
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
@@ -364,6 +382,10 @@ class MainWindow(QMainWindow):
         self.open_project_action.setStatusTip(self.tr("Open a project (.mrcast)"))
         self.save_project_action.setText(self.tr("&Save"))
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
+        self.export_report_action.setText(self.tr("&Export report..."))
+        self.export_report_action.setStatusTip(
+            self.tr("Write an HTML report of the open project as saved in its file")
+        )
         self.open_model_action.setText(self.tr("Open &model..."))
         self.open_model_action.setStatusTip(
             self.tr(
@@ -414,6 +436,7 @@ class MainWindow(QMainWindow):
             STAGE_MODEL_IMPORT: self.tr("Analyzing: reading the casting model of the project..."),
             STAGE_GRID_GENERATION: self.tr("Analyzing: generating the voxel grid..."),
             STAGE_DISTANCE_FIELD: self.tr("Analyzing: computing the distance field..."),
+            STAGE_MODULUS: self.tr("Analyzing: computing the solidification modulus..."),
             STAGE_RESULTS_FILE: self.tr("Analyzing: saving the results in the project..."),
         }
         return texts.get(stage, self.tr("Analyzing..."))
@@ -428,7 +451,8 @@ class MainWindow(QMainWindow):
         if self._analysis_failed:
             parts.append(self.tr("The analysis failed."))
         if shown is not None:
-            spacing, count = format_spacing_mm(shown.spacing_m), len(shown.warnings)
+            spacing = format_spacing_mm(shown.spacing_m, decimal_point=self.decimal_point())
+            count = len(shown.warnings)
             created_at = shown.created_at
             if self._shown_is_stored and created_at is not None:
                 parts.append(
@@ -484,11 +508,15 @@ class MainWindow(QMainWindow):
 
     def about_text(self) -> str:
         """Return the text of the About dialog."""
-        return self.tr(
+        text = self.tr(
             "{app}, version {version}.\n\n"
             "Design of risers and gating systems for castings, "
             "with a source for every number."
         ).format(app=APP_NAME, version=app_version())
+        log_file = current_log_file()
+        if log_file is not None:
+            text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
+        return text
 
     def show_about(self) -> None:
         """Show the About dialog."""
@@ -907,6 +935,52 @@ class MainWindow(QMainWindow):
             self.plotter.renderer.view_vector(oblique_view_vector(up), viewup=up, render=False)
         self.plotter.render()
 
+    def report_file_filters(self) -> list[str]:
+        """Return the file dialog filters of report files."""
+        return [self.tr("HTML reports (*.html)")]
+
+    def export_report_dialog(self) -> bool:
+        """Ask for an HTML file and write the report of the open project to it.
+
+        The report is rendered from the project file as saved (analyses are stored when they
+        finish, so the file matches the window). Returns whether the report was written.
+        """
+        path = self._project_path
+        if path is None or self._loaded_project is None or self.is_analysis_running:
+            return False
+        target, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Export report"),
+            str(path.with_suffix(REPORT_SUFFIX)),
+            ";;".join(self.report_file_filters()),
+        )
+        if not target:
+            return False
+        return self.export_report(Path(target))
+
+    def export_report(self, output: Path) -> bool:
+        """Write the report of the open project to ``output``; return whether it was written.
+
+        The file dialog has already confirmed overwriting an existing file. Errors are shown
+        in a message box.
+        """
+        path = self._project_path
+        if path is None or self._loaded_project is None or self.is_analysis_running:
+            return False
+        try:
+            write_project_report(path, output, overwrite=True)
+        except (OSError, ValueError, ProjectFileError) as error:
+            QMessageBox.warning(
+                self,
+                self.tr("Cannot export report"),
+                self.tr("The report {name} could not be written:\n{reason}").format(
+                    name=output.name, reason=error
+                ),
+            )
+            return False
+        self.statusBar().showMessage(self.tr("Report written: {file}").format(file=output.name))
+        return True
+
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
         self._loaded_project = loaded
@@ -1162,6 +1236,7 @@ class MainWindow(QMainWindow):
         for action in (self.new_project_action, self.open_project_action, self.open_model_action):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
+        self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

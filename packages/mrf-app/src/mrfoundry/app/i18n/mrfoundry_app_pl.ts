@@ -71,6 +71,10 @@
         <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
+        <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
+        <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
+    </message>
+    <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
     </message>
@@ -85,6 +89,30 @@
     <message>
         <source>Stored in the project.</source>
         <translation>Zapisano w projekcie.</translation>
+    </message>
+    <message>
+        <source>Solidification modulus: not computed (stored before it was added)</source>
+        <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
+    </message>
+    <message>
+        <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
+        <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
+    </message>
+    <message>
+        <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)</source>
+        <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
+    </message>
+    <message>
+        <source>Voxel volume vs model volume: {deviation} % (the modulus carries this error; tolerance {limit} %)</source>
+        <translation>Objętość wokseli względem objętości modelu: {deviation} % (moduł ma ten sam błąd; tolerancja {limit} %)</translation>
+    </message>
+    <message>
+        <source>For comparison only, r/k with r = maximum distance: plate {plate} mm, cylinder {cylinder} mm, sphere {sphere} mm</source>
+        <translation>Tylko dla porównania, r/k, gdzie r = największa odległość: płyta {plate} mm, walec {cylinder} mm, kula {sphere} mm</translation>
+    </message>
+    <message>
+        <source>Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm</source>
+        <translation>Najcieńsza ścianka (szacunek): {thickness} mm ± {uncertainty} mm</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -121,6 +149,18 @@
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is unreliable: the voxel volume differs from the volume of the model by {deviation} % (at most {limit} % allowed), and the modulus carries this error. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
+        <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is undefined: the region touches no casting surface.</source>
+        <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
     </message>
 </context>
 <context>
@@ -244,6 +284,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz otwarty projekt</translation>
     </message>
     <message>
+        <source>&amp;Export report...</source>
+        <translation>&amp;Eksportuj raport...</translation>
+    </message>
+    <message>
+        <source>Write an HTML report of the open project as saved in its file</source>
+        <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
+    </message>
+    <message>
         <source>Open &amp;model...</source>
         <translation>Otwórz &amp;model...</translation>
     </message>
@@ -266,6 +314,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
+    </message>
+    <message>
+        <source>Analyzing: computing the solidification modulus...</source>
+        <translation>Analiza: obliczanie modułu krzepnięcia...</translation>
     </message>
     <message>
         <source>Analyzing: saving the results in the project...</source>
@@ -302,6 +354,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Without a project, analysis results are not saved.</source>
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
+    </message>
+    <message>
+        <source>Log file: {path}</source>
+        <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
@@ -358,6 +414,28 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The parting plane was removed: place it again for the new mold top.</source>
         <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
+    </message>
+    <message>
+        <source>HTML reports (*.html)</source>
+        <translation>Raporty HTML (*.html)</translation>
+    </message>
+    <message>
+        <source>Export report</source>
+        <translation>Eksport raportu</translation>
+    </message>
+    <message>
+        <source>Cannot export report</source>
+        <translation>Nie można wyeksportować raportu</translation>
+    </message>
+    <message>
+        <source>The report {name} could not be written:
+{reason}</source>
+        <translation>Nie można zapisać raportu {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Report written: {file}</source>
+        <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
         <source>Cannot save project</source>
@@ -573,6 +651,12 @@ wall [mm]</source>
 ścianka [mm]</translation>
     </message>
     <message>
+        <source>Modulus
+[mm]</source>
+        <translation>Moduł
+[mm]</translation>
+    </message>
+    <message>
         <source>Warnings</source>
         <translation>Ostrzeżenia</translation>
     </message>
@@ -617,8 +701,24 @@ wall [mm]</source>
         <translation>Brak analiz. Użyj polecenia Analizuj, aby ją wykonać.</translation>
     </message>
     <message>
+        <source>not determined</source>
+        <translation>nie wyznaczono</translation>
+    </message>
+    <message>
         <source>not found</source>
         <translation>nie znaleziono</translation>
+    </message>
+    <message>
+        <source>undefined</source>
+        <translation>nieokreślony</translation>
+    </message>
+    <message>
+        <source>Not computed: this analysis was stored before the modulus was added</source>
+        <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
+    </message>
+    <message>
+        <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
+        <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
     </message>
 </context>
 </TS>

@@ -2,11 +2,14 @@
 #
 # Build from the repository root:
 #     uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
-# Output: dist/mrfoundry/ (mrfoundry.exe on Windows, mrfoundry on Linux).
+# Output: dist/mrfoundry/ (on Windows mrfoundry.exe, the GUI, and mrf.exe, the command-line
+# tool; on Linux mrfoundry and mrf).
 #
 # PyInstaller runs this file with SPECPATH, Analysis, PYZ, EXE and COLLECT predefined.
 # ruff: noqa: F821
 
+import importlib.util
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import copy_metadata
@@ -78,11 +81,59 @@ exe = EXE(
     disable_windowed_traceback=False,
 )
 
+# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
+# It is a console program, so `mrf --help` prints to the terminal. Both executables go into
+# one COLLECT ("Multipackaging with One-Folder Apps" in the PyInstaller manual, Spec Files:
+# "use a shared COLLECT statement"), so they share one _internal folder.
+cli_a = Analysis(
+    [str(Path(SPECPATH) / "mrf_cli.py")],
+    pathex=[],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    noarchive=False,
+)
+cli_pyz = PYZ(cli_a.pure)
+
+cli_exe = EXE(
+    cli_pyz,
+    cli_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="mrf",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,  # a command-line tool: keeps the console of the calling terminal
+)
+
 coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    cli_exe,
+    cli_a.binaries,
+    cli_a.datas,
     strip=False,
     upx=False,
     name="mrfoundry",
 )
+
+# Third-party license notices, generated from the metadata of the installed dependencies
+# (tools/third_party_licenses.py) and written next to the executable as licenses/ (not into
+# _internal/), where the installer picks them up. COLLECT above has already built the folder.
+_spec = importlib.util.spec_from_file_location(
+    "third_party_licenses", REPO_ROOT / "tools" / "third_party_licenses.py"
+)
+_licenses_tool = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _licenses_tool  # dataclasses looks the module up
+_spec.loader.exec_module(_licenses_tool)
+_notices, _problems = _licenses_tool.collect_notices()
+if _problems:
+    raise SystemExit("third-party licenses: " + "; ".join(_problems))
+_licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")

@@ -1,8 +1,8 @@
 name: Nightly
 
-# Slow tests and the mesh convergence study of the T0 solids, once a day and on demand.
-# The convergence report (Markdown) is appended to the job summary; its JSON provenance is
-# kept as an artifact.
+# Slow tests, the M0 acceptance report and the mesh convergence study of the T0 solids,
+# once a day and on demand. Both reports (Markdown) are appended to the job summary; the
+# JSON provenance of the convergence study is kept as an artifact.
 #
 # It also runs on a pull request that changes this file, so that a change to the job is
 # tested before it lands (scheduled runs use the default branch only). That run also
@@ -32,7 +32,7 @@ jobs:
     env:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Qt runtime libraries
         run: |
@@ -45,7 +45,7 @@ jobs:
           echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -56,7 +56,24 @@ jobs:
       - name: pytest (slow)
         run: uv run pytest -m slow
 
+      # The M0 acceptance suite also runs in the default check (ci); here its report goes to
+      # the job summary. The job fails on a real failure, not on a pending decision.
+      - name: M0 acceptance report
+        run: |
+          status=0
+          uv run python tools/m0_acceptance_report.py --threads 2 \
+            --out "$RUNNER_TEMP/m0-acceptance.md" || status=$?
+          {
+            echo "Commit ${GITHUB_SHA}, \`tools/m0_acceptance_report.py\`."
+            echo
+            cat "$RUNNER_TEMP/m0-acceptance.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # Runs even when an earlier step (the M0 report, the slow tests) failed, so a failure
+      # there does not hide the convergence report; it is skipped only on cancellation.
       - name: Convergence report of the T0 solids
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
           {
@@ -70,7 +87,7 @@ jobs:
 
       - name: Upload the convergence provenance
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: convergence-t0
           path: ${{ runner.temp }}/convergence-t0.json

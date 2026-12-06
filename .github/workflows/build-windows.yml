@@ -6,12 +6,23 @@ name: Build Windows
 on:
   pull_request:
   workflow_dispatch:
+  # Reused by release.yml. The artifacts below are what the caller downloads.
+  workflow_call:
+    outputs:
+      onedir-artifact:
+        description: Name of the artifact with the onedir bundle (contents of dist/mrfoundry/)
+        value: ${{ jobs.build.outputs.onedir-artifact }}
+      setup-artifact:
+        description: Name of the artifact with the Inno Setup installer (*-setup.exe)
+        value: ${{ jobs.build.outputs.setup-artifact }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-windows-${{ github.ref }}
+  # github.workflow is the caller's name in a workflow_call run, so a called run does not
+  # cancel the standalone run of the same ref (and the other way round).
+  group: build-windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,17 +30,28 @@ jobs:
     name: onedir + installer (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      onedir-artifact: mrfoundry-onedir-windows
+      setup-artifact: mrfoundry-setup-windows
     defaults:
       run:
         shell: pwsh
     env:
       UV_PYTHON_DOWNLOADS: automatic
       SMOKE_TIMEOUT_MS: "300000"
+      # Pinned third-party build inputs (issue #32). To update Mesa: pick a release tag of
+      # pal1000/mesa-dist-win, run `gh release download <tag> -R pal1000/mesa-dist-win
+      # --pattern "mesa3d-*-release-msvc.7z"`, compute `sha256sum` of the archive, and
+      # change both values together. To update Inno Setup: pick a version listed at
+      # https://community.chocolatey.org/packages/innosetup and change the version.
+      MESA_TAG: "26.3.1"
+      MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
+      INNOSETUP_VERSION: "6.7.1"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -43,6 +65,26 @@ jobs:
           uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+
+      - name: Check the third-party license notices in the bundle
+        run: |
+          # The spec generates dist\mrfoundry\licenses\ with tools/third_party_licenses.py.
+          # Regenerate to a temporary folder with --check, then require the bundle to have
+          # the same notices file and the license files of the key libraries.
+          uv run --no-sync python tools/third_party_licenses.py "$env:RUNNER_TEMP\licenses" --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundled = "dist\mrfoundry\licenses"
+          $notices = "$bundled\THIRD-PARTY-NOTICES.txt"
+          if (-not (Test-Path $notices)) { throw "$notices is missing from the bundle" }
+          if ((Get-FileHash $notices).Hash -ne (Get-FileHash "$env:RUNNER_TEMP\licenses\THIRD-PARTY-NOTICES.txt").Hash) {
+            throw "bundled notices differ from the regenerated ones"
+          }
+          $text = Get-Content $notices -Raw
+          foreach ($name in 'PySide6', 'shiboken6', 'edt', 'cadquery-ocp-novtk', 'vtk', 'numpy', 'scipy') {
+            if ($text -notmatch "(?m)^$([regex]::Escape($name)) \d") { throw "$name is not in the notices" }
+          }
+          if (-not (Get-ChildItem "$bundled\packages" -Recurse -File)) { throw "no license files copied" }
+          Write-Host "notices: $((Get-Item $notices).Length) bytes, $((Get-ChildItem "$bundled\packages" -Recurse -File).Count) license files"
 
       - name: Write the smoke test script
         run: |
@@ -101,9 +143,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $dir = "$env:RUNNER_TEMP\mesa"
-          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --dir $dir
+          gh release download $env:MESA_TAG --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --dir $dir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $archive = Get-ChildItem "$dir\*.7z" | Select-Object -First 1
+          $actual = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Mesa archive SHA-256: $actual"
+          if ($actual -ne $env:MESA_SHA256) {
+            throw "SHA-256 mismatch for $($archive.Name): expected $env:MESA_SHA256, got $actual"
+          }
           Write-Host "Mesa archive: $($archive.Name)"
           "MESA_ARCHIVE=$($archive.Name)" >> $env:GITHUB_ENV
           7z x $archive.FullName "-o$dir\x" x64\*.dll -y | Out-Null
@@ -118,7 +165,6 @@ jobs:
             }
           }
           if (-not ($copied -contains 'opengl32.dll')) { throw "opengl32.dll not in the archive" }
-          "MESA_DLLS=$($copied -join ',')" >> $env:GITHUB_ENV
 
       - name: Smoke test of the bundle (Mesa llvmpipe OpenGL)
         if: steps.mesa.outcome == 'success'
@@ -129,9 +175,25 @@ jobs:
             -Log "$env:RUNNER_TEMP\smoke-mesa.log" -Name MESA
 
       - name: Remove the Mesa DLLs from the bundle
-        if: always() && env.MESA_DLLS != ''
+        # Independent of MESA_DLLS: the Mesa step may fail after copying some DLLs.
+        if: always()
         run: |
-          foreach ($name in $env:MESA_DLLS.Split(',')) { Remove-Item "dist\mrfoundry\$name" }
+          $mesa = @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll')
+          if (Test-Path dist\mrfoundry) {
+            foreach ($name in $mesa) {
+              if (Test-Path "dist\mrfoundry\$name") {
+                Remove-Item "dist\mrfoundry\$name" -Force
+                Write-Host "Removed $name from the bundle"
+              }
+            }
+          }
+
+      - name: Check that no Mesa DLL remains in the bundle
+        run: |
+          $mesa = @('opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll')
+          $left = @($mesa | Where-Object { Test-Path "dist\mrfoundry\$_" })
+          if ($left.Count -gt 0) { throw "Mesa DLLs still in the bundle: $($left -join ', ')" }
+          Write-Host "OK: none of the Mesa DLLs ($($mesa -join ', ')) is in dist\mrfoundry"
 
       - name: Measure the onedir bundle
         run: |
@@ -147,11 +209,17 @@ jobs:
       - name: Install Inno Setup
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+          # ISCC.exe has no file version and its banner omits it, so install the pin and read the
+          # version back from the Chocolatey package metadata.
+          choco install innosetup --version=$env:INNOSETUP_VERSION --allow-downgrade --force -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
+          $nuspec = "$env:ChocolateyInstall\lib\innosetup\innosetup.nuspec"
+          $installed = ([xml](Get-Content $nuspec)).package.metadata.version
+          Write-Host "Inno Setup installed by Chocolatey: $installed"
+          if ($installed -ne $env:INNOSETUP_VERSION) {
+            throw "Inno Setup $env:INNOSETUP_VERSION expected, Chocolatey package is $installed"
+          }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the setup .exe (Inno Setup)
@@ -174,8 +242,89 @@ jobs:
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
           if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
           "INSTALL_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+          if (-not (Test-Path "$dir\licenses\THIRD-PARTY-NOTICES.txt")) {
+            throw "the installer did not install licenses\THIRD-PARTY-NOTICES.txt"
+          }
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe "$dir\mrfoundry.exe" `
             -Log "$env:RUNNER_TEMP\smoke-installed.log" -Name INSTALLED
+
+      # ---- Installer upgrade, .mrcast association and mrf.exe checks --------------------
+      # (kept together in this block on purpose: it is the only part of this file that
+      # these checks touch)
+
+      - name: "[installer checks] mrf.exe --help (bundle)"
+        run: |
+          $out = & dist\mrfoundry\mrf.exe --help
+          $code = $LASTEXITCODE
+          $out | Select-Object -First 5 | ForEach-Object { Write-Host "mrf --help: $_" }
+          Write-Host "mrf.exe --help (bundle): exit code $code"
+          if ($code -ne 0) { throw "mrf.exe --help exited with $code" }
+          if (-not ($out -match 'mrFOUNDRY Cast Design')) { throw "unexpected mrf.exe --help output" }
+
+      - name: "[installer checks] mrf.exe --help (installed)"
+        run: |
+          $out = & "$env:RUNNER_TEMP\installed\mrf.exe" --help
+          $code = $LASTEXITCODE
+          Write-Host "mrf.exe --help (installed): exit code $code"
+          if ($code -ne 0) { throw "installed mrf.exe --help exited with $code" }
+
+      - name: "[installer checks] upgrade removes stale files from _internal"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          function Install-Setup {
+            $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+            if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          }
+          # $dir is the folder of the silent install above: this install is the upgrade.
+          if (-not (Test-Path "$dir\_internal")) { throw "no _internal folder after the first install" }
+          $sentinel = "$dir\_internal\stale-sentinel.txt"
+          $sentinelDir = "$dir\_internal\stale-dir"
+          "from the previous version" | Set-Content $sentinel
+          New-Item -ItemType Directory $sentinelDir | Out-Null
+          "x" | Set-Content "$sentinelDir\file.txt"
+          $userFile = "$dir\user-file.txt"
+          "kept" | Set-Content $userFile
+          Write-Host "sentinels present before the upgrade: $((Test-Path $sentinel) -and (Test-Path $sentinelDir))"
+          Install-Setup
+          Write-Host "stale file present after the upgrade: $(Test-Path $sentinel)"
+          Write-Host "stale folder present after the upgrade: $(Test-Path $sentinelDir)"
+          if (Test-Path $sentinel) { throw "the upgrade left the stale file in _internal" }
+          if (Test-Path $sentinelDir) { throw "the upgrade left the stale folder in _internal" }
+          if (-not (Test-Path $userFile)) { throw "the upgrade removed a file outside _internal" }
+          $out = & "$dir\mrf.exe" --help
+          if ($LASTEXITCODE -ne 0) { throw "mrf.exe does not work after the upgrade" }
+          Write-Host "upgrade check passed: stale files removed, user file kept, mrf.exe works"
+
+      - name: "[installer checks] .mrcast file association (per-user)"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast'
+          Write-Host "HKCU\Software\Classes\.mrcast = '$($ext.'(default)')'"
+          if ($ext.'(default)' -ne 'mrFOUNDRY.Project') { throw ".mrcast is not associated with mrFOUNDRY.Project" }
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\mrFOUNDRY.Project\shell\open\command').'(default)'
+          Write-Host "open command: $cmd"
+          $expected = "`"$dir\mrfoundry.exe`" `"%1`""
+          if ($cmd -ne $expected) { throw "open command differs, expected: $expected" }
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "the executable in the command does not exist" }
+          if (Test-Path 'HKLM:\Software\Classes\.mrcast') { throw "unexpected machine-wide association" }
+          Write-Host "association check passed (HKCU only, no administrator rights used)"
+
+      - name: "[installer checks] uninstall removes the association"
+        run: |
+          $dir = "$env:RUNNER_TEMP\installed"
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          $prog = Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project'
+          Write-Host "ProgID key present after uninstall: $prog"
+          if ($prog) { throw "uninstall left the ProgID key" }
+          $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
+          if ($ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project') { throw "uninstall left the .mrcast default value" }
+          Write-Host "uninstall check passed"
+
+      # ---- end of the installer checks ----------------------------------------------
 
       - name: Job summary
         if: always()
@@ -219,7 +368,7 @@ jobs:
 
       - name: Upload the smoke test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-test-logs
           path: ${{ runner.temp }}/smoke-*.log
@@ -227,14 +376,14 @@ jobs:
           retention-days: 14
 
       - name: Upload the onedir bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mrfoundry-onedir-windows
           path: dist/mrfoundry/
           retention-days: 7
 
       - name: Upload the setup .exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mrfoundry-setup-windows
           path: dist/installer/*-setup.exe

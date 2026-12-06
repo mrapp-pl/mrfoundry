@@ -55,6 +55,16 @@ def translation_binary(language: str) -> Path:
     return TRANSLATIONS_DIR / f"{_APP_CATALOG_PREFIX}{language}.qm"
 
 
+def language_decimal_point(language: str) -> str:
+    """Return the decimal separator of ``language``: ``","`` for Polish, ``"."`` for English.
+
+    The desktop app shows its numbers with it (:mod:`mrfoundry.app.number_text`); the
+    ``mrf`` command always prints a dot.
+    """
+    _check_supported(language)
+    return QLocale(language).decimalPoint()
+
+
 def default_language() -> str:
     """Return the language to use when the user has not chosen one yet.
 

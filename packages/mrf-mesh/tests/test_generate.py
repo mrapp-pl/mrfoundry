@@ -26,6 +26,10 @@ from mrfoundry.mesh.generate import (
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
+    WALL_ESTIMATE_UNCERTAINTY_VOXELS,
+    WallEstimate,
 )
 
 PLATE_THICKNESS_M = 0.02
@@ -387,11 +391,18 @@ def test_a_tall_boss_is_found_by_the_refinement() -> None:
     assert abs(generated.thinnest_wall_m - BOSS_THICKNESS_M) <= 1.5 * h
 
 
+# Height of a boss lower than its width (BOSS_THICKNESS_M) that the refinement does not
+# separate from the block. A boss exactly as tall as it is wide is found since the layout
+# ignores rounding noise in the spacing (issue #48): its second pass then gets 15 cells
+# over the 90 mm height instead of 16, and the refinement goes another way.
+HIDDEN_BOSS_HEIGHT_M = 0.035
+
+
 def test_a_boss_that_stays_hidden_is_warned_about() -> None:
-    # A boss no taller than its width: the refined grid resolves its ridge but the ridge
+    # A boss lower than its width: the refined grid resolves its ridge but the ridge
     # test still counts it as part of the block. The estimate is the block, with a warning
     # that names the thinner section.
-    generated = generate_voxel_grid(_block_with_square_boss(BOSS_THICKNESS_M))
+    generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
     (warning,) = generated.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
     assert warning.value is not None
@@ -425,14 +436,16 @@ def test_a_given_thickness_is_used_as_given() -> None:
     assert not generated.warnings
 
 
-def _box_with_cylinder(sections: int = 128) -> SurfaceMesh:
-    """A 100 x 80 x 50 mm box with a cylinder of 40 mm diameter and height on its top face.
+def _box_with_cylinder(sections: int = 128, height_m: float = 0.04) -> SurfaceMesh:
+    """A 100 x 80 x 50 mm box with a cylinder of 40 mm diameter on its top face.
+
+    The cylinder is ``height_m`` tall (by default 40 mm, as its diameter).
 
     The demo solid of the STEP import, tessellated here: the cylinder is a prism over a
     regular polygon inscribed in its circle, and the top face of the box around it is a
     Delaunay triangulation.
     """
-    lx, ly, lz, radius, height = 0.1, 0.08, 0.05, 0.02, 0.04
+    lx, ly, lz, radius, height = 0.1, 0.08, 0.05, 0.02, height_m
     angles = 2.0 * math.pi * np.arange(sections) / sections
     ring = np.column_stack([lx / 2 + radius * np.cos(angles), ly / 2 + radius * np.sin(angles)])
     corners = np.array([[0.0, 0.0], [lx, 0.0], [lx, ly], [0.0, ly]])
@@ -481,3 +494,156 @@ def test_the_cylinder_on_a_box_is_found_by_the_refinement() -> None:
     assert generated.thinnest_wall_m is not None
     assert generated.thinnest_wall_m == pytest.approx(0.0385, abs=0.00005)
     assert (generated.thinnest_wall_m - BOSS_THICKNESS_M) / h == pytest.approx(-1.0, abs=0.05)
+
+
+def test_a_tall_cylinder_on_a_box_is_not_taken_from_a_coarser_grid() -> None:
+    # Wave-5 finding F1: with a 60 mm tall cylinder the passes settled on 2.9 mm voxels at
+    # 38.3 mm, then the coarser try on 6.9 mm voxels gave 32.2 mm (1.14 voxels below the
+    # 40 mm diameter) and was kept, since it differed by less than one of its own voxels.
+    # It must now reproduce the finer estimate to one voxel of the finer grid.
+    generated = generate_voxel_grid(_box_with_cylinder(height_m=0.06))
+    assert generated.estimate_stable is True
+    assert not generated.warnings
+    h = generated.grid.max_spacing_m
+    assert generated.thinnest_wall_m is not None
+    error_m = generated.thinnest_wall_m - BOSS_THICKNESS_M
+    assert abs(error_m) <= h
+    assert generated.thinnest_wall_uncertainty_m is not None
+    assert abs(error_m) <= generated.thinnest_wall_uncertainty_m
+    # The numbers stated in the module docstring of mrfoundry.mesh.generate.
+    assert h == pytest.approx(0.0029, abs=0.00005)
+    assert generated.thinnest_wall_m == pytest.approx(0.0383, abs=0.00005)
+    passes = generated.estimate_passes
+    coarser_try = passes[-1]
+    assert not coarser_try.selected
+    assert coarser_try.spacing_m > h
+    assert coarser_try.thinnest_wall_m is not None
+    # The rejected coarser estimate, more than one voxel of the finer grid away.
+    assert abs(coarser_try.thinnest_wall_m - generated.thinnest_wall_m) > h
+
+
+@pytest.mark.parametrize("height_m", [0.04, 0.05, 0.06, 0.08])
+def test_a_cylinder_on_a_box_is_estimated_within_one_voxel(height_m: float) -> None:
+    generated = generate_voxel_grid(_box_with_cylinder(height_m=height_m))
+    assert not generated.warnings
+    assert generated.thinnest_wall_m is not None
+    h = generated.grid.max_spacing_m
+    assert abs(generated.thinnest_wall_m - BOSS_THICKNESS_M) <= h
+
+
+def test_an_estimate_carries_its_stated_uncertainty() -> None:
+    plate = t0.plate(PLATE_THICKNESS_M, 0.2, 0.15)
+    auto = generate_voxel_grid(plate.mesh)
+    assert auto.wall_estimate is not None
+    h = auto.grid.max_spacing_m
+    assert auto.wall_estimate.uncertainty_m == WALL_ESTIMATE_UNCERTAINTY_VOXELS * h
+    assert auto.thinnest_wall_uncertainty_m == auto.wall_estimate.uncertainty_m
+    assert auto.to_provenance()["generation"]["thinnest_wall_uncertainty_m"] == (
+        auto.thinnest_wall_uncertainty_m
+    )
+    explicit = generate_voxel_grid(plate.mesh, PLATE_THICKNESS_M / 6)
+    assert explicit.thinnest_wall_uncertainty_m == pytest.approx(
+        WALL_ESTIMATE_UNCERTAINTY_VOXELS * explicit.grid.max_spacing_m
+    )
+    # A given thickness is used as given: no uncertainty.
+    given = generate_voxel_grid(plate.mesh, thinnest_wall_m=PLATE_THICKNESS_M)
+    assert given.thinnest_wall_uncertainty_m is None
+    assert given.to_provenance()["generation"]["thinnest_wall_uncertainty_m"] is None
+
+
+UNCERTAINTY_SWEEP_VOXELS_ACROSS = np.arange(3.0, 12.01, 0.25)
+"""Explicit grids of 3 to 12 voxels across the wall, as in the resolution module docstring."""
+
+T_JUNCTION_X15 = _rotated(t0.t_junction(0.02, 0.12, 0.08, 0.1).mesh, math.radians(15.0), (1, 0, 0))
+"""The T junction rotated by 15 degrees about x (review on #55): on a grid of exactly 4
+voxels across its wall a step of its oblique end face passes the ridge test."""
+
+L_JUNCTION_XY30 = _rotated(t0.l_junction(0.02, 0.1, 0.08).mesh, math.radians(30.0), (1, 1, 0))
+"""The L junction rotated by 30 degrees about the diagonal of x and y (review on #55):
+2.6 voxels too small on a grid of 3.5 voxels across its wall."""
+
+# The largest errors of an estimate with a stated uncertainty, from the resolution module
+# docstring: 1.2 voxels on the walls, 1.6 on the unrotated sphere.
+SWEEP_WORST_ERROR_VOXELS = 1.65
+
+
+@pytest.mark.parametrize(
+    ("mesh", "thickness_m"),
+    [
+        (t0.sphere(0.05).mesh, 0.1),
+        (t0.cylinder(0.05, 0.2).mesh, 0.1),
+        (_rotated(t0.plate(PLATE_THICKNESS_M, 0.2, 0.15).mesh, *ROTATIONS[2]), PLATE_THICKNESS_M),
+        (_rotated(t0.t_junction(0.02, 0.12, 0.08, 0.1).mesh, *ROTATIONS[3]), PLATE_THICKNESS_M),
+        (T_JUNCTION_X15, PLATE_THICKNESS_M),
+        (L_JUNCTION_XY30, PLATE_THICKNESS_M),
+    ],
+    ids=[
+        "sphere",
+        "cylinder",
+        "rotated_plate",
+        "rotated_t_junction",
+        "t_junction_x15",
+        "l_junction_xy30",
+    ],
+)
+def test_the_estimate_is_within_its_stated_uncertainty_on_any_grid(
+    mesh: SurfaceMesh, thickness_m: float
+) -> None:
+    worst = 0.0
+    for across in UNCERTAINTY_SWEEP_VOXELS_ACROSS:
+        generated = generate_voxel_grid(mesh, thickness_m / across)
+        h = generated.grid.max_spacing_m
+        uncertainty = generated.thinnest_wall_uncertainty_m
+        if generated.thinnest_wall_m is None:
+            # Not determined: the grid does not resolve the whole solid (fill check).
+            assert generated.fill_check is not None
+            assert not generated.fill_check.resolved
+            assert uncertainty is None
+            continue
+        estimate_voxels = generated.thinnest_wall_m / h
+        if uncertainty is None:
+            # No bound is claimed below four voxels, and the estimate is flagged (rule 11).
+            assert estimate_voxels < WALL_ESTIMATE_BOUNDED_MIN_VOXELS
+            assert any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in generated.warnings)
+            continue
+        assert estimate_voxels >= WALL_ESTIMATE_BOUNDED_MIN_VOXELS * (1.0 - EXACT_RTOL)
+        error = abs(generated.thinnest_wall_m - thickness_m)
+        assert error <= uncertainty
+        worst = max(worst, error / h)
+    assert worst <= SWEEP_WORST_ERROR_VOXELS
+
+
+def test_a_step_of_the_surface_taken_for_a_wall_has_no_stated_uncertainty() -> None:
+    # Review on #55: on exactly 4 voxels across (5.0 / 4.899 / 4.899 mm) a one-voxel step of
+    # the oblique end face passes the ridge test and gives 4.899 mm, 3.02 voxels too small.
+    generated = generate_voxel_grid(T_JUNCTION_X15, PLATE_THICKNESS_M / 4.0)
+    h = generated.grid.max_spacing_m
+    assert generated.grid.spacing_m == pytest.approx((0.005, 0.004899, 0.004899), abs=1e-6)
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_m == pytest.approx(0.004899, abs=1e-6)
+    assert (generated.thinnest_wall_m - PLATE_THICKNESS_M) / h == pytest.approx(-3.02, abs=0.01)
+    # No bound is claimed for it, and the warning says that the estimate is unreliable.
+    assert generated.wall_estimate is not None
+    assert generated.wall_estimate.uncertainty_m is None
+    assert generated.thinnest_wall_uncertainty_m is None
+    assert generated.to_provenance()["generation"]["thinnest_wall_uncertainty_m"] is None
+    resolution = [w for w in generated.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    assert len(resolution) == 1
+    assert resolution[0].code is WarningCode.OUT_OF_RANGE
+    assert "unreliable" in resolution[0].message
+    # Just above 4 voxels across, the wall is found again, within its stated uncertainty.
+    finer = generate_voxel_grid(T_JUNCTION_X15, PLATE_THICKNESS_M / 4.25)
+    assert finer.thinnest_wall_m is not None
+    assert finer.thinnest_wall_uncertainty_m is not None
+    assert abs(finer.thinnest_wall_m - PLATE_THICKNESS_M) <= finer.thinnest_wall_uncertainty_m
+
+
+def test_the_uncertainty_is_stated_from_four_voxels_across_the_estimate() -> None:
+    def estimate(voxels: float) -> WallEstimate:
+        return WallEstimate(max_distance_m=0.005, spacing_m=0.005, thickness_m=voxels * 0.005)
+
+    assert estimate(WALL_ESTIMATE_BOUNDED_MIN_VOXELS).uncertainty_m == pytest.approx(
+        WALL_ESTIMATE_UNCERTAINTY_VOXELS * 0.005
+    )
+    assert estimate(3.99).uncertainty_m is None
+    assert estimate(1.0).uncertainty_m is None

@@ -1,6 +1,10 @@
 """Tests for saving and loading ``.mrcast`` project files."""
 
+import hashlib
 import json
+import os
+import stat
+import sys
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +22,7 @@ from mrfoundry.project import (
     Provenance,
     ProvenanceStep,
     UnsafeArchiveError,
+    UnsupportedSchemaVersionError,
     load_project,
     save_project,
 )
@@ -143,6 +148,23 @@ def test_save_is_reproducible(tmp_path: Path, project: Project, files: dict[str,
     assert first.read_bytes() == second.read_bytes()
 
 
+def test_save_is_identical_on_every_platform(
+    tmp_path: Path,
+    project: Project,
+    files: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # zipfile.ZipInfo picks create_system from sys.platform when it is constructed.
+    digests: dict[str, str] = {}
+    for platform in ("win32", "linux"):
+        monkeypatch.setattr(sys, "platform", platform)
+        target = tmp_path / f"{platform}.mrcast"
+        save_project(project, target, files)
+        digests[platform] = hashlib.sha256(target.read_bytes()).hexdigest()
+
+    assert digests["win32"] == digests["linux"]
+
+
 def test_save_overwrites_and_leaves_no_temporary_files(
     tmp_path: Path, project: Project, files: dict[str, bytes]
 ) -> None:
@@ -153,6 +175,18 @@ def test_save_overwrites_and_leaves_no_temporary_files(
 
     assert load_project(path).project.name == "Bracket T0 rev B"
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_saved_file_mode_follows_the_umask(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
 
 
 def test_timestamps_must_be_timezone_aware() -> None:
@@ -349,6 +383,41 @@ def test_load_rejects_unexpected_entries(tmp_path: Path) -> None:
     path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"secrets.txt": b"x"}))
 
     with pytest.raises(CorruptedProjectError, match=r"unexpected archive entry 'secrets\.txt'"):
+        load_project(path)
+
+
+def test_load_reports_a_newer_schema_even_with_unknown_entries(tmp_path: Path) -> None:
+    entries = _valid_entries(
+        **{
+            "project.json": _project_json(schema_version=CURRENT_SCHEMA_VERSION + 1),
+            "extra.bin": b"x",
+        }
+    )
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(
+        UnsupportedSchemaVersionError, match=f"supports up to version {CURRENT_SCHEMA_VERSION}"
+    ):
+        load_project(path)
+
+
+def test_load_still_rejects_unknown_entries_for_the_current_schema(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "p.mrcast", _valid_entries(**{"extra.bin": b"x"}))
+
+    with pytest.raises(CorruptedProjectError, match=r"unexpected archive entry 'extra\.bin'"):
+        load_project(path)
+
+
+def test_load_rejects_unsafe_names_for_a_newer_schema(tmp_path: Path) -> None:
+    entries = _valid_entries(
+        **{
+            "project.json": _project_json(schema_version=CURRENT_SCHEMA_VERSION + 1),
+            "../evil": b"x",
+        }
+    )
+    path = _write_zip(tmp_path / "p.mrcast", entries)
+
+    with pytest.raises(UnsafeArchiveError, match="archive entry"):
         load_project(path)
 
 

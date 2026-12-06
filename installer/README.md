@@ -8,6 +8,7 @@ The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle 
 | --- | --- |
 | `mrfoundry.spec` | PyInstaller spec: onedir bundle `dist/mrfoundry/` with `mrfoundry.exe` (GUI, no console) |
 | `mrfoundry_app.py` | Entry script of the bundle (same as the `mrf-app` command) |
+| `mrf_cli.py` | Entry script of `mrf.exe`, the console tool in the same bundle (same as the `mrf` command; shares `_internal\` with the GUI) |
 | `mrfoundry.iss` | Inno Setup 6 script: `dist/installer/mrfoundry-cast-design-<version>-setup.exe` |
 
 ## Build
@@ -46,10 +47,38 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
 - SciPy: `mrfoundry.mesh` (ADR 0007) needs it.
+- `licenses/` next to the executable (installed to `{app}\licenses\`): `THIRD-PARTY-NOTICES.txt`
+  and the license files of the bundled Python packages. The spec generates them with
+  `tools/third_party_licenses.py` from the metadata of the installed dependencies of `mrf-app`
+  (name, version, declared license, home page, and the license files inside each
+  package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
+  listed with the note "license file not found in package metadata". When a package ships only `LicenseRef-*` files that its declared license does not name (the Qt wheels ship only `LicenseRef-Qt-Commercial.txt`), the entry says so plainly. CI regenerates the
+  notices, compares them with the bundle and checks the installed copy. To list them without
+  a build: `uv run python tools/third_party_licenses.py build/licenses --check`.
+
+Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
+In the install folder they are separate files (Qt's DLLs and the Python extension modules
+under `_internal\`), not linked into `mrfoundry.exe`, so they can be replaced by files of
+the same name. This is a statement of how the bundle is laid out, not a statement of license
+terms; the project's own license decision is still open (ADR 0002).
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
 VTK-m (Viskores) accelerated filters (about 90 MB).
+
+## Upgrade, file association and command line
+
+- **Upgrade:** `[InstallDelete]` removes `{app}\_internal` as the first step of every
+  installation, so files of a previous version do not stay behind. Nothing else in the install
+  folder is deleted.
+- **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
+  default per-user install (no administrator rights), `HKLM` when the user picks an all-users
+  install. `ChangesAssociations=yes` refreshes Explorer. The open command is
+  `mrfoundry.exe "%1"`; the app opens a `.mrcast` path given on its command line.
+- **`mrf.exe`:** the command-line tool (`mrf --help`), a console executable in the same folder.
+  It is not added to `PATH`.
+
+CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
 ## Smoke test
 
