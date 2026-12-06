@@ -132,6 +132,12 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
         loop.exec()
         log("main window shown")
 
+        # Checks that the icon images are bundled (create_main_window sets the icon).
+        icon_sizes = sorted(size.width() for size in app.windowIcon().availableSizes())
+        if not icon_sizes:
+            raise RuntimeError("application icon missing")
+        log(f"application icon: {', '.join(str(size) for size in icon_sizes)} px")
+
         # Builds the STL and STEP readers: checks that mrfoundry.cad and OCP are bundled.
         suffixes = window.reader_registry.suffixes
         if not {".stl", ".step", ".stp"} <= suffixes:

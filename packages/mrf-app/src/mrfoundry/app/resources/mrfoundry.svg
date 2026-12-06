@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="mrFOUNDRY">
+<title>mrFOUNDRY</title>
+<!-- Master artwork of the application icon. The PNG and ICO files next to it are built
+     from this file by tools/build_app_icon.py. -->
+<defs>
+  <linearGradient id="mrf_bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#2A2C30"/><stop offset="1" stop-color="#0E0F11"/>
+  </linearGradient>
+  <linearGradient id="mrf_stem" x1="0" y1="112" x2="0" y2="400" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#FF5A1F"/><stop offset="1" stop-color="#9E1420"/>
+  </linearGradient>
+  <linearGradient id="mrf_arm" x1="136" y1="0" x2="376" y2="0" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#E8401C"/><stop offset="1" stop-color="#FFC93C"/>
+  </linearGradient>
+  <linearGradient id="mrf_mid" x1="214" y1="0" x2="334" y2="0" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#D8321C"/><stop offset="1" stop-color="#FF9A2E"/>
+  </linearGradient>
+  <linearGradient id="mrf_fold" x1="178" y1="236" x2="148" y2="400" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#5A0A12" stop-opacity="0"/><stop offset="1" stop-color="#5A0A12" stop-opacity="0.75"/>
+  </linearGradient>
+  <linearGradient id="mrf_chev" x1="214" y1="286" x2="258" y2="232" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#5A0A12"/><stop offset="1" stop-color="#5A0A12" stop-opacity="0.55"/>
+  </linearGradient>
+</defs>
+<rect width="512" height="512" rx="114" fill="url(#mrf_bg)"/>
+<!-- Stem: a slab whose top is cut along the seam with the top arm. -->
+<path d="M136 112 L214 170 L214 400 L136 400 Z" fill="url(#mrf_stem)"/>
+<!-- Fold: the darkened lower-left facet of the stem. -->
+<path d="M136 236 L202 400 L136 400 Z" fill="url(#mrf_fold)"/>
+<!-- Top arm, chamfered at the right end. -->
+<path d="M136 112 L338 112 A10 10 0 0 1 345.07 114.93 L373.07 142.93 A10 10 0 0 1 376 150 L376 170 L214 170 Z" fill="url(#mrf_arm)"/>
+<!-- Middle arm, chamfered at the right end, with a shadow where it meets the stem. -->
+<path d="M214 232 L304 232 A10 10 0 0 1 311.07 234.93 L331.07 254.93 A10 10 0 0 1 334 262 L334 286 L214 286 Z" fill="url(#mrf_mid)"/>
+<path d="M214 232 L250 232 L214 268 Z" fill="url(#mrf_chev)"/>
+</svg>
