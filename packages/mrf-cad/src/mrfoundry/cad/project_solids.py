@@ -51,11 +51,12 @@ def shape_to_step_bytes(shape: TopoDS_Shape, schema: StepSchema = "AP214") -> by
 
     Raises:
         ValueError: unsupported schema or empty shape.
-        StepError: OCCT fails to translate or write the shape.
+        StepError: OCCT fails to translate or write the shape, or the file read back differs
+            from ``shape`` (:class:`~mrfoundry.cad.StepVerificationError`).
     """
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / _TEMP_STEP_NAME
-        write_step(shape, path, schema)
+        write_step(shape, path, schema, verify=True)
         return path.read_bytes()
 
 
