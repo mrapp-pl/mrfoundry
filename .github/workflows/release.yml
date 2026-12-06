@@ -22,8 +22,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Tags only (the steps are skipped in the pull request dry run): the tag version must equal
+  # the version of mrf-app, which the build stamps on the app and the installer.
+  check-version:
+    name: Tag version matches the app version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/check_release_version.py
+            packages/mrf-app/pyproject.toml
+
+      - name: Check the tag against packages/mrf-app/pyproject.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 tools/check_release_version.py "$TAG"
+
   build:
     name: Windows build (onedir + installer)
+    needs: check-version
     permissions:
       contents: read
     uses: ./.github/workflows/build-windows.yml

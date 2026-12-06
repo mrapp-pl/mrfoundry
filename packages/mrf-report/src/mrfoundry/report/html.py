@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from importlib import metadata
 from pathlib import Path
 
-from mrfoundry.core.units import m2_to_cm2, m3_to_cm3, m_to_mm
+from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
@@ -124,7 +124,10 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Model file", f"<code>{_e(reference.path)}</code>"),
         ("Model file SHA-256", _sha(loaded.files.get(reference.path))),
         ("Original length unit", _e(reference.original_units)),
-        ("Scale to meters", f"{_e(f'{reference.scale_to_m:.12g}')} m per original unit"),
+        (
+            "Scale to meters",
+            f"{_e(format_significant(reference.scale_to_m, 12))} m per original unit",
+        ),
         ("Mold top direction", _orientation(reference)),
         ("Parting plane", _parting_plane(reference)),
     ]
@@ -156,14 +159,14 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         (
             "Input length unit",
             f"{_e(record.input_model.source_unit)} "
-            f"(scale to meters {_e(f'{record.input_model.scale_to_m:.12g}')})",
+            f"(scale to meters {_e(format_significant(record.input_model.scale_to_m, 12))})",
         ),
         ("Grid", f"{_e(_grid_shape(record))} voxels"),
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
         *_modulus_rows(record.modulus),
-        ("Voxels required across the wall", _e(f"{record.min_voxels_across_wall:g}")),
+        ("Voxels required across the wall", _e(format_significant(record.min_voxels_across_wall))),
         ("Timings", _e(_timings(record))),
         ("Results file", _results_file(record, loaded)),
     ]
@@ -199,10 +202,10 @@ def _warning_values(warning: AnalysisWarning) -> str:
     if warning.quantity is not None:
         bits.append(f"quantity {warning.quantity}")
     if warning.value is not None:
-        bits.append(f"value {warning.value:.6g}{unit}")
+        bits.append(f"value {format_significant(warning.value)}{unit}")
     if warning.valid_min is not None or warning.valid_max is not None:
-        low = "-inf" if warning.valid_min is None else f"{warning.valid_min:.6g}"
-        high = "+inf" if warning.valid_max is None else f"{warning.valid_max:.6g}"
+        low = "-inf" if warning.valid_min is None else format_significant(warning.valid_min)
+        high = "+inf" if warning.valid_max is None else format_significant(warning.valid_max)
         bits.append(f"valid range [{low}, {high}]{unit}")
     if not bits:
         return ""
@@ -266,7 +269,9 @@ def _table(rows: list[tuple[str, str]]) -> str:
 
 def _mm(length_m: float) -> str:
     si = _e(f"{length_m!r} m")
-    return f'<span data-si="{si}" title="{si}">{_e(f"{m_to_mm(length_m):.6g}")} mm</span>'
+    return (
+        f'<span data-si="{si}" title="{si}">{_e(format_significant(m_to_mm(length_m)))} mm</span>'
+    )
 
 
 def _without_negative_zero(value: float) -> float:
@@ -298,7 +303,7 @@ def _wall(record: AnalysisRecord) -> str:
     if record.thinnest_wall_m is None:
         return "not found"
     voxels = record.voxels_across_thinnest_wall
-    across = "" if voxels is None else f", {voxels:.3g} voxels across"
+    across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
     value = _mm(record.thinnest_wall_m)
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
@@ -309,7 +314,7 @@ def _wall(record: AnalysisRecord) -> str:
 def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
     """A converted value with its exact stored SI value in ``data-si`` and the tooltip."""
     si = _e(f"{value_si!r} {unit_si}")
-    return f'<span data-si="{si}" title="{si}">{_e(f"{shown:.6g}")} {unit}</span>'
+    return f'<span data-si="{si}" title="{si}">{_e(format_significant(shown))} {unit}</span>'
 
 
 def _volume(volume_m3: float) -> str:
