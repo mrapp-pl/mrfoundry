@@ -24,7 +24,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from mrfoundry.app.report_export import write_project_report
+from mrfoundry.app.report_export import render_report_html, write_project_report
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
 from mrfoundry.project import save_project as write_project
@@ -50,6 +50,7 @@ __all__ = [
     "export_step",
     "import_model",
     "open_project",
+    "render_report_pdf_source",
     "save_project",
 ]
 
@@ -140,11 +141,14 @@ def create_project(
 def _store_solid(project: Path) -> SolidNotStored | None:
     """Store the solid of the STEP model of ``project``; return why that failed, if it did."""
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
-    from mrfoundry.app.step_export import StepError, store_casting_solid
+    from mrfoundry.app.step_export import store_casting_solid
 
     try:
         store_casting_solid(project)
-    except (StepError, ValueError, ProjectFileError, OSError) as error:
+    except Exception as error:  # the solid is optional: whatever fails, the project stays
+        # A warning without a traceback, like the one ``mrf import`` prints: the reason goes
+        # to the window's message, and the project is usable.
+        _log.warning("Solid of %s not stored: %s: %s", project.name, type(error).__name__, error)
         return SolidNotStored(error)
     return None
 
@@ -178,6 +182,19 @@ def export_report(project: Path, output: Path, report_stage: StageReporter) -> P
     report_stage(STAGE_PROJECT_FILE)
     write_project_report(project, output, overwrite=True)
     return output
+
+
+def render_report_pdf_source(
+    project: Path, output: Path, report_stage: StageReporter
+) -> tuple[Path, str]:
+    """Render the print HTML of the report for a PDF at ``output`` (no Qt, no file written).
+
+    The checks are those of ``write_project_report``. The window converts the returned HTML
+    to PDF on the GUI thread, because ``QPdfWriter`` is not documented as usable outside it
+    (see ``MainWindow._write_report_pdf``).
+    """
+    report_stage(STAGE_PROJECT_FILE)
+    return output, render_report_html(project, output, overwrite=True, fmt="pdf")
 
 
 def export_step(project: Path, output: Path, report_stage: StageReporter) -> Path:

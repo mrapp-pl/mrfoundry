@@ -112,10 +112,12 @@ def export_project_solid(
     Raises:
         FileNotFoundError: ``project`` does not exist.
         FileExistsError: ``output`` exists and ``overwrite`` is false.
-        ValueError: ``output`` is the project file, the project has no (or no such, or
-            several) solid, or the solid fails the OCCT validity check.
+        ValueError: ``output`` is the project file, or the project has no (or no such, or
+            several) solid.
         ProjectFileError: ``project`` cannot be read.
-        StepError: the stored solid cannot be read or written.
+        InvalidShapeError: the solid fails the OCCT validity check (nothing is written).
+        StepError: the stored solid cannot be read or written (a subclass such as
+            :class:`NotClosedSolidError` is kept, with the solid's name in the message).
     """
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
@@ -133,9 +135,10 @@ def export_project_solid(
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
-        raise ValueError(f"cannot read the solid {name!r}: {exc}") from exc
+        # The same type with the solid's name in the message: the window picks its text by type.
+        raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
     if not is_valid(shape):
-        raise ValueError(
+        raise InvalidShapeError(
             f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
             "nothing was written"
         )
