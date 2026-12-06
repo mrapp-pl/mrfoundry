@@ -148,7 +148,11 @@ exit code.
 ### `mrf info`
 
 Prints the project: name, schema version, units, dates, the casting model reference and its
-properties, the provenance steps and every stored analysis (same block as above, indented).
+properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
+every stored analysis (same block as above, indented). A `cad file:` line has the archive path,
+the size of the stored bytes and their SHA-256, for example
+`cad file: cad/casting.step (4096 bytes, SHA-256 <64 hex digits>)`. A project without solids
+(an STL import) has no such line.
 
 ```text
 $ mrf info --help
