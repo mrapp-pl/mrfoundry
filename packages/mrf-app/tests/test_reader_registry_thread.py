@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
     from mrfoundry.app.main_window import MainWindow
 
 _WAIT_TIMEOUT_S = 120.0
@@ -91,16 +93,13 @@ def builds(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
 
 
 @pytest.fixture
-def window(tmp_path: Path) -> Iterator["MainWindow"]:
+def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.main import create_main_window
 
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    main_window = create_main_window(app, settings, language="en", view_3d=False)
+    main_window = create_main_window(qapp, settings, language="en", view_3d=False)
     yield main_window
     main_window.close()
 
