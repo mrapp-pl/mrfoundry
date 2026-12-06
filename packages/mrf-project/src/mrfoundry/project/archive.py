@@ -15,7 +15,6 @@ the files out later cannot be tricked into writing outside its directory.
 
 import json
 import os
-import tempfile
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -25,6 +24,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
@@ -33,6 +33,7 @@ from mrfoundry.project.errors import (
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
 from mrfoundry.project.paths import (
+    CAD_DIR,
     DATA_DIRS,
     PROJECT_JSON,
     PROVENANCE_JSON,
@@ -68,6 +69,11 @@ class LoadedProject:
     provenance: Provenance
     files: Mapping[str, bytes] = field(default_factory=dict)
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
+
+    @property
+    def cad_files(self) -> dict[str, bytes]:
+        """The files under ``cad/`` by archive path, sorted by path."""
+        return {name: self.files[name] for name in sorted(self.files) if name.startswith(CAD_DIR)}
 
 
 def save_project(
@@ -124,7 +130,7 @@ def save_project(
         raise ArchiveTooLargeError(msg)
 
     target = Path(path)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
             for name, content in entries.items():

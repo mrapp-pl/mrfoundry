@@ -985,14 +985,16 @@ dependencies = [
     { name = "cadquery-ocp-novtk" },
     { name = "mrf-core" },
     { name = "mrf-geometry" },
+    { name = "mrf-project" },
     { name = "numpy" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "cadquery-ocp-novtk", specifier = ">=7.8" },
+    { name = "cadquery-ocp-novtk", specifier = ">=8.0.1.0.0" },
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "numpy", specifier = ">=2.2" },
 ]
 

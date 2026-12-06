@@ -6,10 +6,13 @@ shown in millimeters; they come in meters and are converted here, for display on
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
@@ -32,6 +35,8 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        """Decimal separator of the UI language (set by the window); a dot by default."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -81,14 +86,15 @@ class ModelPanel(QDockWidget):
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
         extent_m = mesh.extent_m
+        point = self.decimal_point()
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
             self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
-                x=format_mm(float(extent_m[0])),
-                y=format_mm(float(extent_m[1])),
-                z=format_mm(float(extent_m[2])),
+                x=format_mm(float(extent_m[0]), decimal_point=point),
+                y=format_mm(float(extent_m[1]), decimal_point=point),
+                z=format_mm(float(extent_m[2]), decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),

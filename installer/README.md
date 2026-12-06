@@ -8,6 +8,7 @@ The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle 
 | --- | --- |
 | `mrfoundry.spec` | PyInstaller spec: onedir bundle `dist/mrfoundry/` with `mrfoundry.exe` (GUI, no console) |
 | `mrfoundry_app.py` | Entry script of the bundle (same as the `mrf-app` command) |
+| `mrf_cli.py` | Entry script of `mrf.exe`, the console tool in the same bundle (same as the `mrf` command; shares `_internal\` with the GUI) |
 | `mrfoundry.iss` | Inno Setup 6 script: `dist/installer/mrfoundry-cast-design-<version>-setup.exe` |
 
 ## Build
@@ -64,6 +65,20 @@ terms; the project's own license decision is still open (ADR 0002).
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
 VTK-m (Viskores) accelerated filters (about 90 MB).
+
+## Upgrade, file association and command line
+
+- **Upgrade:** `[InstallDelete]` removes `{app}\_internal` and `{app}\licenses` as the first
+  step of every installation, so files of a previous version do not stay behind. Nothing else
+  in the install folder is deleted.
+- **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
+  default per-user install (no administrator rights), `HKLM` when the user picks an all-users
+  install. `ChangesAssociations=yes` refreshes Explorer. The open command is
+  `mrfoundry.exe "%1"`; the app opens a `.mrcast` path given on its command line.
+- **`mrf.exe`:** the command-line tool (`mrf --help`), a console executable in the same folder.
+  It is not added to `PATH`.
+
+CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
 ## Smoke test
 

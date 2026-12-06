@@ -261,6 +261,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz otwarty projekt</translation>
     </message>
     <message>
+        <source>&amp;Export report...</source>
+        <translation>&amp;Eksportuj raport...</translation>
+    </message>
+    <message>
+        <source>Write an HTML report of the open project as saved in its file</source>
+        <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
+    </message>
+    <message>
         <source>Open &amp;model...</source>
         <translation>Otwórz &amp;model...</translation>
     </message>
@@ -295,6 +303,30 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Analyzing...</source>
         <translation>Analiza...</translation>
+    </message>
+    <message>
+        <source>Opening the casting model...</source>
+        <translation>Otwieranie modelu odlewu...</translation>
+    </message>
+    <message>
+        <source>Creating the project...</source>
+        <translation>Tworzenie projektu...</translation>
+    </message>
+    <message>
+        <source>Opening the project...</source>
+        <translation>Otwieranie projektu...</translation>
+    </message>
+    <message>
+        <source>Saving the project...</source>
+        <translation>Zapisywanie projektu...</translation>
+    </message>
+    <message>
+        <source>Exporting the report...</source>
+        <translation>Eksportowanie raportu...</translation>
+    </message>
+    <message>
+        <source>Working...</source>
+        <translation>Przetwarzanie...</translation>
     </message>
     <message>
         <source>The analysis failed.</source>
@@ -361,6 +393,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>metry (m)</translation>
     </message>
     <message>
+        <source>inches (in)</source>
+        <translation>cale (in)</translation>
+    </message>
+    <message>
         <source>STL unit</source>
         <translation>Jednostka STL</translation>
     </message>
@@ -383,6 +419,32 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The parting plane was removed: place it again for the new mold top.</source>
         <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
+    </message>
+    <message>
+        <source>HTML reports (*.html)</source>
+        <translation>Raporty HTML (*.html)</translation>
+    </message>
+    <message>
+        <source>Export report</source>
+        <translation>Eksport raportu</translation>
+    </message>
+    <message>
+        <source>Cannot export report</source>
+        <translation>Nie można wyeksportować raportu</translation>
+    </message>
+    <message>
+        <source>The report {name} could not be written:
+{reason}</source>
+        <translation>Nie można zapisać raportu {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then close.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem zamknij okno.</translation>
+    </message>
+    <message>
+        <source>Report written: {file}</source>
+        <translation>Zapisano raport: {file}</translation>
     </message>
     <message>
         <source>Cannot save project</source>
