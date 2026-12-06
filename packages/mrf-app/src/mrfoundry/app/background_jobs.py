@@ -141,11 +141,14 @@ def create_project(
 def _store_solid(project: Path) -> SolidNotStored | None:
     """Store the solid of the STEP model of ``project``; return why that failed, if it did."""
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
-    from mrfoundry.app.step_export import StepError, store_casting_solid
+    from mrfoundry.app.step_export import store_casting_solid
 
     try:
         store_casting_solid(project)
-    except (StepError, ValueError, ProjectFileError, OSError) as error:
+    except Exception as error:  # the solid is optional: whatever fails, the project stays
+        # A warning without a traceback, like the one ``mrf import`` prints: the reason goes
+        # to the window's message, and the project is usable.
+        _log.warning("Solid of %s not stored: %s: %s", project.name, type(error).__name__, error)
         return SolidNotStored(error)
     return None
 

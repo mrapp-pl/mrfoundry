@@ -213,7 +213,8 @@ def test_report_output_path_appends_the_filter_suffix(window: "MainWindow") -> N
     html, pdf = window.report_file_filters()
     assert window.report_output_path(Path("a"), html) == Path("a.html")
     assert window.report_output_path(Path("a"), pdf) == Path("a.pdf")
-    assert window.report_output_path(Path("a.name"), pdf) == Path("a.name")
+    # a name with a suffix that is not a report suffix gets the filter's suffix appended
+    assert window.report_output_path(Path("a.name"), pdf) == Path("a.name.pdf")
     assert window.report_output_path(Path("a.PDF"), html) == Path("a.PDF")
 
 
@@ -299,3 +300,67 @@ def test_typed_name_with_suffix_is_not_asked_again(
     assert window.export_report_dialog()
     _finish_job(window)
     assert asked == []
+
+
+def test_pdf_filter_replaces_the_suggested_html_suffix(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _project(window, tmp_path)
+    _choose(monkeypatch, tmp_path / "block.html", "PDF files (*.pdf)")
+    assert window.export_report_dialog()
+    _finish_job(window)
+    assert (tmp_path / "block.pdf").read_bytes().startswith(b"%PDF")
+    assert not (tmp_path / "block.html").exists()
+
+
+def test_pdf_filter_asks_before_replacing_the_file_it_changed_the_name_to(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _project(window, tmp_path)
+    (tmp_path / "block.pdf").write_bytes(b"old")
+    _choose(monkeypatch, tmp_path / "block.html", "PDF files (*.pdf)")
+    asked = _answer_overwrite(monkeypatch, QMessageBox.StandardButton.No)
+    assert not window.export_report_dialog()
+    assert asked == ["block.pdf already exists. Do you want to replace it?"]
+    assert (tmp_path / "block.pdf").read_bytes() == b"old"
+
+
+def test_report_output_path_follows_the_filter_for_the_suggested_name(
+    window: "MainWindow",
+) -> None:
+    html, pdf = window.report_file_filters()
+    suggested = "a.html"
+    assert window.report_output_path(Path("d/a.html"), pdf, suggested) == Path("d/a.pdf")
+    assert window.report_output_path(Path("a.html"), html, suggested) == Path("a.html")
+    # a suffix the user typed is kept, another one gets the filter's appended
+    assert window.report_output_path(Path("b.html"), pdf, suggested) == Path("b.html")
+    assert window.report_output_path(Path("raport.v2"), pdf, suggested) == Path("raport.v2.pdf")
+    assert window.report_output_path(Path("raport.v2"), html, suggested) == Path("raport.v2.html")
+
+
+def test_pdf_write_failure_reports_a_failed_job(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import report_pdf
+
+    _project(window, tmp_path)
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+
+    def broken(_html: str) -> bytes:
+        raise RuntimeError("no fonts")
+
+    monkeypatch.setattr(report_pdf, "html_to_pdf_bytes", broken)
+    finished: list[tuple[str, bool]] = []
+    window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
+
+    assert window.export_report(tmp_path / "r.pdf")
+    _finish_job(window)
+
+    assert shown == ["Cannot export report"]
+    assert finished == [("export_report", False)]
+    assert not (tmp_path / "r.pdf").exists()

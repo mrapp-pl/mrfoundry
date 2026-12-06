@@ -131,10 +131,16 @@ preselected."""
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
 REPORT_SUFFIX: Final = ".html"
+"""File name suffix of an HTML report."""
+REPORT_HTM_SUFFIX: Final = ".htm"
+"""The other file name suffix of an HTML report."""
 REPORT_PDF_SUFFIX: Final = ".pdf"
-"""File name suffix of a report."""
+"""File name suffix of a PDF report."""
 STEP_EXPORT_SUFFIX: Final = ".step"
 """File name suffix added to an exported STEP file that has none of the STEP suffixes."""
+STEP_EXPORT_NAME_SUFFIX: Final = "-export"
+"""Added to the project name in the suggested STEP file name, so that the suggestion is not
+the source CAD model, which often sits next to the project under the same stem."""
 
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
@@ -260,6 +266,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
         self._job_succeeded = False
+        self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
         self._job_failure_handler: Callable[[BaseException], None] | None = None
         # A success message the status bar shows when the job has ended (Save, Export).
@@ -812,7 +819,6 @@ class MainWindow(QMainWindow):
         if not_stored is not None:
             # The project is usable; only STEP export is missing. Tell the user, as
             # ``mrf import`` prints a warning.
-            log_error(_log, f"solid of {opened.path.name}", not_stored.error)
             QMessageBox.warning(
                 self,
                 self.tr("Solid not stored"),
@@ -1094,15 +1100,26 @@ class MainWindow(QMainWindow):
         """Return the file dialog filters of report files."""
         return [self.tr("HTML reports (*.html)"), self.tr("PDF files (*.pdf)")]
 
-    def report_output_path(self, target: Path, selected_filter: str) -> Path:
-        """Return ``target`` with the suffix of the selected filter when it has no suffix.
+    def report_output_path(
+        self, target: Path, selected_filter: str, suggested_name: str | None = None
+    ) -> Path:
+        """Return the path to write for ``target`` and the filter the user selected.
 
-        A name with a suffix is kept: its format follows the suffix (``report_format``).
+        The format follows the suffix of the name (``report_format``), except that the
+        selected filter decides in two cases: a name without a report suffix (none, or
+        another one such as ``raport.v2``) gets the suffix of the filter appended, and the
+        suggested name (``suggested_name``, which carries the HTML suffix) left unchanged
+        while the PDF filter is selected gets ``.pdf`` in place of ``.html``. A suffix the
+        user typed is kept: typing ``a.pdf`` under the HTML filter writes a PDF.
         """
-        if target.suffix:
-            return target
         pdf = selected_filter == self.report_file_filters()[1]
-        return target.with_name(target.name + (REPORT_PDF_SUFFIX if pdf else REPORT_SUFFIX))
+        wanted = REPORT_PDF_SUFFIX if pdf else REPORT_SUFFIX
+        suffix = target.suffix.lower()
+        if suffix in (REPORT_SUFFIX, REPORT_HTM_SUFFIX, REPORT_PDF_SUFFIX):
+            if pdf and suffix == REPORT_SUFFIX and target.name == suggested_name:
+                return target.with_suffix(wanted)
+            return target
+        return target.with_name(target.name + wanted)
 
     def export_report_dialog(self) -> bool:
         """Ask for an HTML or PDF file and write the report of the open project to it.
@@ -1115,11 +1132,14 @@ class MainWindow(QMainWindow):
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
+        suggested = path.with_suffix(REPORT_SUFFIX)
         output = self._ask_save_path(
             self.tr("Export report"),
-            path.with_suffix(REPORT_SUFFIX),
+            suggested,
             self.report_file_filters(),
-            self.report_output_path,
+            lambda chosen, selected_filter: self.report_output_path(
+                chosen, selected_filter, suggested.name
+            ),
         )
         return output is not None and self.export_report(output)
 
@@ -1212,6 +1232,8 @@ class MainWindow(QMainWindow):
 
             write_report_bytes(output, html_to_pdf_bytes(html))
         except Exception as error:
+            # The thread's part succeeded, the job as a whole did not: job_finished says so.
+            self._job_handler_failed = True
             self._show_export_error(output, error)
             return
         self._on_report_written(output)
@@ -1239,11 +1261,16 @@ class MainWindow(QMainWindow):
             return False
         output = self._ask_save_path(
             self.tr("Export STEP"),
-            path.with_suffix(STEP_EXPORT_SUFFIX),
+            self.step_suggested_path(path),
             self.step_file_filters(),
             lambda chosen, _selected_filter: self.step_output_path(chosen),
         )
         return output is not None and self.export_step(output)
+
+    @staticmethod
+    def step_suggested_path(project: Path) -> Path:
+        """Return the suggested STEP file for ``project``: ``<project>-export.step``."""
+        return project.with_name(project.stem + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
 
     @staticmethod
     def step_output_path(target: Path) -> Path:
@@ -1486,6 +1513,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = kind
         self._job_stage = first_stage
         self._job_succeeded = False
+        self._job_handler_failed = False
         self._job_done_message = None
         self._finish_pending = False
         self._job_success_handler = on_success
@@ -1519,7 +1547,7 @@ class MainWindow(QMainWindow):
         try:
             if handler is not None:
                 handler(result)
-            self._job_succeeded = True
+            self._job_succeeded = not self._job_handler_failed
         finally:
             self._after_job_handler()
 
