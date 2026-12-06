@@ -11,7 +11,8 @@ app's English interface.
 
 ## Starting the app
 
-- **Windows installer:** start `mrfoundry.exe` from the Start menu entry (the installer also offers an optional desktop icon) or the install folder.
+- **Windows installer:** start `mrfoundry.exe` from the Start menu entry (the installer also
+  offers an optional desktop icon) or the install folder.
   The installer also registers the `.mrcast` file type, so a double click on a project opens it
   in the app (the app opens a `.mrcast` path given on its command line). `mrf.exe`, the
   command-line tool, is installed in the same folder; it is not added to `PATH`. Details:
@@ -40,7 +41,8 @@ driver).
   (left), **Casting model** and **Distance field** (right). Each appears when it has something to
   show; the Parting plane panel appears with a project open.
 - The status bar at the bottom, and a progress bar in its corner while the app works.
-- The window title shows the project file name and the product name when a project is open.
+- The window title shows the project file name and the product name when a project is open. The
+  file name starts with `*` while the project has unsaved changes.
 
 **Help > About** shows the version and, when the app could write one, the path of its log file.
 
@@ -58,12 +60,12 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 
 | Entry | What it does |
 | --- | --- |
-| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks first whether to save them. |
-| **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
+| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks whether to save them, after these questions and just before the import. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
+| **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
 New, Open project and Save use the standard keyboard shortcuts of the platform (the code binds
@@ -106,11 +108,11 @@ check box:
 With neither field switched on, the spacing is chosen automatically from the estimated thinnest
 wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
 given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
-must be a positive number of millimeters; otherwise the dialog says "Invalid length: enter a
-positive number of millimeters, e.g. 2.5." and stays open. With a project open the dialog starts
-with the choice of the project's last analysis. If the open project has unsaved changes (for
-example a new mold top), they are saved first and the analysis starts after the save. The status
-bar follows the stages:
+must be a positive number of millimeters (a decimal comma is accepted); otherwise the dialog
+says "Invalid length: enter a positive number of millimeters, e.g. 2.5." and stays open. With a
+project open the dialog starts with the choice of the project's last analysis. If the open
+project has unsaved changes (for example a new mold top), they are saved first and the analysis
+starts after the save. The status bar follows the stages:
 
 - "Analyzing: reading the casting model of the project..." (with a project only),
 - "Analyzing: generating the voxel grid...",
@@ -196,7 +198,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxel grid**: the number of cells along x, y and z.
 - **Voxels inside the solid**: how many voxels lie inside the casting.
 - **Thinnest wall**: shown as "(estimate)" with a plus-minus uncertainty when the app estimated
-  it, or "(given)" when a thickness was supplied (for example with `mrf analyze`). It reads "not
+  it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
+  `mrf analyze`). It reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
   solid, because then no reliable figure exists. The uncertainty is rounded to one or two
   significant digits and the value to the same decimal place.
@@ -226,7 +229,8 @@ The screenshot shows the demo solid after Analyze, made with `tools/screenshot_a
 ### Project
 
 Appears when a project is open. It shows the project name and file, the mold top and the
-parting plane (see [Mold top and parting plane](#mold-top-and-parting-plane)), and the list "Stored
+parting plane (see [Mold top and parting plane](#mold-top-and-parting-plane); "Parting plane: not
+set" while there is none), and the list "Stored
 analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, **Modulus [mm]**
 and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
@@ -251,7 +255,8 @@ status bar and in the project list.
   thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
   volume or surface check); a section next to a thicker one is not counted as a wall; the
   modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
-  give a finer voxel spacing, which is possible with `mrf analyze` (see [cli.md](cli.md)).
+  give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
+  Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
 - The import warnings stored with an analysis appear in the Distance field panel too.
 
 ## Saving and the .mrcast file
@@ -269,10 +274,14 @@ casting model, or cannot be written.
 ## Report
 
 **File > Export report...** asks for an HTML or PDF file (filters "HTML reports" and "PDF files";
-suggested name: the project file name with `.html`; the format follows the file suffix, or the
-selected filter when the name has none, which then gets `.html` or `.pdf`). The PDF is a draft
-rendering through Qt (see [report.md](report.md)); the project is read and the report rendered
-in the background job, the PDF page layout runs on the GUI thread right after it. It writes the report of the project **as saved in its file**; the status bar says
+suggested name: the project file name with `.html`). The format follows the suffix of the name
+(`.html`, `.htm` or `.pdf`). A name without such a suffix gets the one of the selected filter
+appended. If you leave the suggested name unchanged and select "PDF files", the app writes a
+PDF and replaces `.html` by `.pdf`. A suffix you typed is kept: `a.pdf` under the HTML filter
+writes a PDF. The PDF is a draft rendering through Qt (see [report.md](report.md)); the project
+is read and the report rendered in the background job, the PDF page layout runs on the GUI
+thread right after it. It writes the report of the project **as saved in its file**; the status
+bar says
 "Report written: <file>". The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
 report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
@@ -287,9 +296,10 @@ cannot be stored (for example the STEP file is an open shell or a surface, not a
 the project is still created and a "Solid not stored" warning gives the reason; the project then
 has no solid to export.
 
-**File > Export STEP...** asks for a file (suggested name: the project file name plus `-export` with `.step`, for example
-`part-export.step`; `.step` is added when the name has no STEP suffix) and writes the stored solid to it, checked
-for validity and as AP214, in the background; the status bar says "STEP file written: <file>".
+**File > Export STEP...** asks for a file (suggested name: the project file name plus `-export`
+with `.step`, for example `part-export.step`; `.step` is added when the name has no STEP suffix)
+and writes the stored solid to it, checked for validity and as AP214, in the background; the
+status bar says "STEP file written: <file>".
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
 stored, or a project made by an app version that did not store one) and while the app is
@@ -307,9 +317,14 @@ was not changed gets no second question. Declining writes nothing.
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Save, Export report, Export STEP, Quit and the
-analyses list) are disabled. A job cannot be interrupted.
+conflict (New project, Open project, Open model, Analyze, Save, Export report, Export STEP,
+Quit, the Orientation menu, the Parting plane panel and the analyses list) are
+disabled. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
-bar says "Please wait until the current operation has finished, then close." The exception is
-Save: closing during a save waits for it so the project file is complete.
+bar says "Please wait until the current operation has finished, then close." This holds for
+every job, a save included: close the window again after it has finished.
+
+Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
+changes": Save writes the project and closes the window once the save has succeeded (if it
+fails, the window stays open), Discard closes without saving, Cancel keeps the window open.
