@@ -1,8 +1,8 @@
 # The `mrf` command-line tool
 
 `mrf` runs the Cast Design workflow without the desktop app: import a casting model into a
-`.mrcast` project, run the distance-field analysis, read the stored results and write an HTML
-report. It needs no display. It uses the same reading and analysis code as the desktop app.
+`.mrcast` project, run the distance-field analysis (or the whole pipeline with `mrf run`),
+read the stored results and write an HTML report. It needs no display. It uses the same reading and analysis code as the desktop app.
 
 In a checkout of the repository, run it with `uv run mrf ...`. In the Windows installer it is
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
@@ -23,6 +23,8 @@ positional arguments:
     import       import a casting model (STL or STEP) into a new .mrcast
                  project
     analyze      run the distance-field analysis and store it in the project
+    run          run the project's whole pipeline and store the results in the
+                 project
     info         show the content of a .mrcast project
     report       write a self-contained HTML report of a .mrcast project
     export-step  write a solid stored in a .mrcast project to a STEP file
@@ -144,6 +146,57 @@ until it settles; when the grid does not resolve the whole solid it prints
 `not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
 a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help. Warnings do not change the
 exit code.
+
+### `mrf run`
+
+Runs the project's pipeline and stores the results in the project (the file is updated in
+place). The only pipeline step today is the distance-field analysis, so `mrf run` calls the
+same code as `mrf analyze` with the same options and stores the same analysis. It differs only
+in its output: it names the steps that ran and prints the summary with the total time. Steps
+that come later are added to the pipeline.
+
+```text
+$ mrf run --help
+usage: mrf run [-h] [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+               project
+
+Run the pipeline of the project: every step available today (the distance-
+field analysis, the one 'mrf analyze' runs), store the results in the project
+and print a short summary. Exit code 0: every step finished (warnings
+allowed); 1: an error; 2: invalid command line.
+
+positional arguments:
+  project               the .mrcast project file (updated in place)
+
+options:
+  -h, --help            show this help message and exit
+  --spacing-mm X        voxel edge length in mm (default: chosen from the
+                        thinnest wall)
+  --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
+                        given instead of the estimate (for the spacing, unless
+                        --spacing-mm is given, and for the check)
+  --no-field            store only the provenance, not the distance field
+```
+
+```text
+$ mrf run block.mrcast
+pipeline: analysis
+ran block.mrcast
+analysis: mrfoundry.analysis.distance_field v4
+created: 2026-12-05T20:58:23.278141+00:00
+grid: 21 x 15 x 9 voxels
+spacing: 6.31579 x 6.15385 x 5.71429 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
+max distance: 22.86 mm
+modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
+modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 22.86 mm (plate), r/2 = 11.43 mm (cylinder), r/3 = 7.619 mm (sphere)
+warnings: 0
+results file: results/distance_field_001.npz
+total time: 0.092 s
+```
+
+Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`.
 
 ### `mrf info`
 
