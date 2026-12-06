@@ -25,6 +25,7 @@ from mrfoundry.project import (
     UnsupportedSchemaVersionError,
     load_project,
     save_project,
+    validate_cad_file_name,
 )
 
 CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
@@ -187,6 +188,18 @@ def test_saved_file_mode_follows_the_umask(
     mask = os.umask(0)
     os.umask(mask)
     assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
+
+
+def test_save_never_touches_the_process_umask(
+    tmp_path: Path, project: Project, files: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(_mask: int) -> int:
+        raise AssertionError("os.umask is process-wide; saving a project must not call it")
+
+    monkeypatch.setattr(os, "umask", forbidden)
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    assert path.is_file()
 
 
 def test_timestamps_must_be_timezone_aware() -> None:
@@ -442,3 +455,32 @@ def test_load_ignores_directory_entries(tmp_path: Path) -> None:
 def test_every_load_error_is_a_project_file_error() -> None:
     for error in (CorruptedProjectError, UnsafeArchiveError, ArchiveTooLargeError):
         assert issubclass(error, ProjectFileError)
+
+
+def test_cad_files_lists_only_files_under_cad(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "p.mrcast"
+    save_project(project, path, {**files, "cad/a.step": STEP_BYTES})
+
+    loaded = load_project(path)
+
+    assert loaded.cad_files == {"cad/a.step": STEP_BYTES, "cad/riser_1.step": STEP_BYTES}
+    assert list(loaded.cad_files) == ["cad/a.step", "cad/riser_1.step"]
+
+
+@pytest.mark.parametrize("name", ["cad/a.step", "cad/sub/a.stp"])
+def test_validate_cad_file_name_accepts_files_under_cad(name: str) -> None:
+    validate_cad_file_name(name)
+
+
+@pytest.mark.parametrize("name", ["cad/", "input/a.step", "results/a.step", "a.step"])
+def test_validate_cad_file_name_rejects_other_paths(name: str) -> None:
+    with pytest.raises(ValueError, match="must be a file under 'cad/'"):
+        validate_cad_file_name(name)
+
+
+@pytest.mark.parametrize("name", ["cad/../a.step", "cad\\a.step", "/cad/a.step", ""])
+def test_validate_cad_file_name_rejects_unsafe_paths(name: str) -> None:
+    with pytest.raises(UnsafeArchiveError):
+        validate_cad_file_name(name)
