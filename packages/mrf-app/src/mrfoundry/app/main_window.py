@@ -1258,7 +1258,9 @@ class MainWindow(QMainWindow):
             JOB_ANALYSIS,
             job,
             on_success=self._on_analysis_succeeded,
-            on_failure=self._on_analysis_failed,
+            on_failure=partial(
+                self._on_analysis_failed, automatic_spacing=resolution.spacing_mm is None
+            ),
             first_stage=first_stage,
         )
 
@@ -1308,8 +1310,8 @@ class MainWindow(QMainWindow):
     def _job_is_current(self) -> bool:
         """Whether a signal of the job worker should still be handled.
 
-        Not after the window has closed: Qt still delivers a call that was queued before
-        :meth:`closeEvent` disconnected the worker, and the 3D view is gone by then.
+        Not after the window has closed (the 3D view is gone by then). A window never
+        closes while a job runs, so this is only a guard.
         """
         return not self._closed and self._worker is not None
 
@@ -1460,7 +1462,7 @@ class MainWindow(QMainWindow):
             Qt.Orientation.Vertical,
         )
 
-    def _on_analysis_failed(self, error: BaseException) -> None:
+    def _on_analysis_failed(self, error: BaseException, *, automatic_spacing: bool) -> None:
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
@@ -1468,7 +1470,7 @@ class MainWindow(QMainWindow):
             self,
             self.tr("Analysis failed"),
             self.tr("The distance field could not be computed:\n{reason}").format(
-                reason=describe_error(error)
+                reason=describe_error(error, automatic_spacing=automatic_spacing)
             ),
         )
 
@@ -1642,19 +1644,23 @@ class MainWindow(QMainWindow):
         return self.tr("Please wait until the current operation has finished, then close.")
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Close the window, but not while a job other than Save runs.
+        """Close the window, but not while any job runs (Save included).
 
         A job cannot be interrupted. Quit is disabled while one runs; closing the window
         otherwise (its close button) is refused with a message in the status bar, so the
-        window does not freeze until the job ends. A running save is waited for, so the
-        project file is complete; its result is dropped, as the 3D view is closed.
+        window does not freeze until the job ends. A running save is not waited for
+        either: it may still fail, and the window must stay open then so the unsaved
+        changes are not lost.
 
         Without a job, unsaved changes of the project are offered for saving first. When
         the user saves, the window closes once the save has succeeded; when it fails, the
         window stays open.
         """
-        worker = self._worker
-        if worker is None and self._modified and self._project_path is not None:
+        if self._worker is not None:
+            event.ignore()
+            self.statusBar().showMessage(self.close_refused_text())
+            return
+        if self._modified and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:
                 event.ignore()
@@ -1663,21 +1669,10 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Discard:
                 event.ignore()
                 return
-        if worker is not None and self._worker_kind != JOB_SAVE_PROJECT:
-            event.ignore()
-            self.statusBar().showMessage(self.close_refused_text())
-            return
         self._closed = True
         self._job_success_handler = None
         self._job_failure_handler = None
         self._after_save = None
-        if worker is not None:
-            for signal in (worker.stage_changed, worker.succeeded, worker.failed):
-                signal.disconnect()
-            worker.finished.disconnect()
-            worker.wait()
-            self._worker = None
-            self._worker_kind = None
         if self.plotter is not None:
             self.plotter.close()
         super().closeEvent(event)

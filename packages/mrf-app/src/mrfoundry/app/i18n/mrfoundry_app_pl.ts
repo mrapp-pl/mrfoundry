@@ -75,6 +75,10 @@
         <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.</source>
+        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać rozmiar woksela ręcznie.</translation>
+    </message>
+    <message>
         <source>The output file must differ from the project file.</source>
         <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
     </message>
