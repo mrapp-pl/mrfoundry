@@ -751,7 +751,10 @@ def openssl_version(version_string: str | None = None) -> str:
     """The OpenSSL version of the build interpreter, e.g. ``3.5.9``, from ``ssl.OPENSSL_VERSION``.
 
     The bundle ships the OpenSSL DLLs of that interpreter. Falls back to ``3.x`` (the Apache-2.0
-    series the license text covers) when the ``ssl`` module or its version string is missing.
+    series the license text covers) only when the ``ssl`` module is missing. A version string
+    without a patch component gives ``3.5``. Raises ``ValueError`` for an unrecognized string
+    (LibreSSL, empty) and for an OpenSSL whose major version is not 3, because the bundled
+    license text covers OpenSSL 3.x only; the build then fails instead of mislabeling it.
     """
     if version_string is None:
         try:
@@ -759,8 +762,18 @@ def openssl_version(version_string: str | None = None) -> str:
         except ImportError:
             return "3.x"
         version_string = ssl.OPENSSL_VERSION
-    match = re.match(r"OpenSSL (3\.\d+\.\d+)", version_string)
-    return match.group(1) if match else "3.x"
+    match = re.match(r"OpenSSL (\d+)\.(\d+)(?:\.(\d+))?", version_string)
+    if match is None:
+        raise ValueError(
+            f"unrecognized OpenSSL version string {version_string!r}; the OpenSSL notice text "
+            "covers OpenSSL 3.x only and must be updated for this library"
+        )
+    if match.group(1) != "3":
+        raise ValueError(
+            f"OpenSSL {match.group(1)}.x found ({version_string!r}); the OpenSSL notice text "
+            "covers OpenSSL 3.x only and must be updated"
+        )
+    return ".".join(g for g in match.groups() if g is not None)
 
 
 def openssl_notice(version_string: str | None = None) -> PackageNotice:

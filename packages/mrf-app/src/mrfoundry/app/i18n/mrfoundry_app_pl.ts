@@ -328,6 +328,30 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Analiza...</translation>
     </message>
     <message>
+        <source>Opening the casting model...</source>
+        <translation>Otwieranie modelu odlewu...</translation>
+    </message>
+    <message>
+        <source>Creating the project...</source>
+        <translation>Tworzenie projektu...</translation>
+    </message>
+    <message>
+        <source>Opening the project...</source>
+        <translation>Otwieranie projektu...</translation>
+    </message>
+    <message>
+        <source>Saving the project...</source>
+        <translation>Zapisywanie projektu...</translation>
+    </message>
+    <message>
+        <source>Exporting the report...</source>
+        <translation>Eksportowanie raportu...</translation>
+    </message>
+    <message>
+        <source>Working...</source>
+        <translation>Przetwarzanie...</translation>
+    </message>
+    <message>
         <source>The analysis failed.</source>
         <translation>Analiza nie powiodła się.</translation>
     </message>
@@ -392,6 +416,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>metry (m)</translation>
     </message>
     <message>
+        <source>inches (in)</source>
+        <translation>cale (in)</translation>
+    </message>
+    <message>
         <source>STL unit</source>
         <translation>Jednostka STL</translation>
     </message>
@@ -432,6 +460,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie można zapisać raportu {name}:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then close.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem zamknij okno.</translation>
     </message>
     <message>
         <source>Report written: {file}</source>
