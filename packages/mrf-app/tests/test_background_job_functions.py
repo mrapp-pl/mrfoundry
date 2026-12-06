@@ -393,6 +393,29 @@ def test_export_step_reads_the_project_file_exactly_once(
     assert shape_signature(read_step(after)) == shape_signature(read_step(before))
 
 
+def test_export_step_failed_read_back_writes_nothing_and_keeps_the_target(
+    tmp_path: Path, registry_source: ReaderRegistryProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job verifies the file it wrote: a file that reads back as another solid is refused."""
+    from mrfoundry.cad import StepVerificationError, make_box_with_cylinder, step_io
+
+    opened = _step_project(tmp_path, registry_source)
+    fresh = tmp_path / "fresh.step"
+    kept = tmp_path / "kept.step"
+    kept.write_bytes(b"keep me")
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    for output in (fresh, kept):
+        with pytest.raises(StepVerificationError):
+            export_step(opened.path, opened.loaded, output, "AP214", _Stages())
+
+    assert not fresh.exists()
+    assert kept.read_bytes() == b"keep me"
+    assert sorted(p.name for p in tmp_path.glob("*.step")) == ["casting.step", "kept.step"]
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
 def test_step_schema_matches_the_cad_package() -> None:
     # background_jobs repeats the Literal so the app does not import OCP at import time.
     from mrfoundry.cad import StepSchema as CadStepSchema
