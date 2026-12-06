@@ -347,7 +347,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"at least {record.min_voxels_across_wall:g} needed)",
             file=out,
         )
-    print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
+    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
     deviation = _deviation_text(record)
     if deviation is not None:
