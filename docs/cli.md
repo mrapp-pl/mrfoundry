@@ -20,15 +20,17 @@ mrFOUNDRY Cast Design
 
 positional arguments:
   COMMAND
-    import    import a casting model (STL or STEP) into a new .mrcast project
-    analyze   run the distance-field analysis and store it in the project
-    info      show the content of a .mrcast project
-    report    write a report of a .mrcast project (HTML; PDF is a draft)
+    import       import a casting model (STL or STEP) into a new .mrcast
+                 project
+    analyze      run the distance-field analysis and store it in the project
+    info         show the content of a .mrcast project
+    report       write a report of a .mrcast project (HTML; PDF is a draft)
+    export-step  write a solid stored in a .mrcast project to a STEP file
 
 options:
-  -h, --help  show this help message and exit
-  --verbose   show the traceback of an unexpected error on stderr (give it
-              before the command)
+  -h, --help     show this help message and exit
+  --verbose      show the traceback of an unexpected error on stderr (give it
+                 before the command)
 ```
 
 ### `mrf import`
@@ -58,6 +60,18 @@ The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as 
 and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
 length unit is read as millimeters, and a `warning:` on stderr reads
 `<file> declares no length unit; millimeters were assumed`.
+
+A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
+name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
+command prints `solid: cad/casting.step`. That solid is what `mrf export-step` writes; there
+is no option for it, because a STEP import has one. An STL file has only a surface mesh, so
+no solid is stored. Only a closed solid is stored: a STEP model that is an open shell or a
+surface (OCCT accepts it as valid, but it has no volume) is imported with its mesh as usual,
+but nothing goes to `cad/` and a `warning:` on stderr ends with `the STEP model is not a
+closed solid`. In every such case (also when the solid fails the OCCT validity check, or the
+project with the solid cannot be saved) the project is still created without
+it, the exit code is 0 and a `warning:` on stderr says so. `--force` replaces the whole
+project, `cad/` included.
 
 ```text
 $ mrf import block.stl -o block.mrcast
@@ -211,6 +225,61 @@ $ mrf report block.mrcast -o block.pdf
 wrote block.pdf
 ```
 
+### `mrf export-step`
+
+Writes a solid stored in the `cad/` folder of a project to a STEP file. The solid is checked
+with OCCT's `BRepCheck_Analyzer` first; an invalid solid is not written. The solid is read in
+meters and written in millimeters, like every STEP file of mrFOUNDRY.
+
+```text
+$ mrf export-step --help
+usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
+                       project output
+
+Write a solid from the cad/ folder of the project to a STEP file, after the
+OCCT validity check (BRepCheck). A project imported from an STL file has no
+solid, nor has a STEP import whose solid could not be stored (mrf import warns
+then). AP242 is written as AP242DIS, the Draft International Standard version
+of AP242.
+
+positional arguments:
+  project               the .mrcast project file
+  output                the STEP file to create
+
+options:
+  -h, --help            show this help message and exit
+  --schema {AP214,AP242}
+                        STEP application protocol (default: AP214)
+  --solid NAME          the solid in cad/, e.g. casting.step (default: the
+                        only solid of the project)
+  --force               overwrite the STEP file if it exists
+```
+
+`--schema AP242` writes `AP242DIS`, the Draft International Standard version of AP242 (OCCT's
+`write.step.schema` value); the default is AP214. Without `--solid` the project must hold
+exactly one `.step` or `.stp` file in `cad/`; with several, the error lists their names and
+`--solid` picks one, with or without the `cad/` prefix. The output file is never the project
+file itself.
+
+```text
+$ mrf export-step casting.mrcast out.step --schema AP242
+wrote out.step
+solid: cad/casting.step
+schema: AP242
+validity check: passed
+volume: 0.000384 m3
+
+$ mrf export-step block.mrcast out.step          # imported from an STL file
+error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
+(exit 1)
+```
+
+Only a project that has a solid in `cad/` can be exported. `mrf import` of a STEP file stores
+one (see above); a project imported from an STL file, a STEP import whose solid could not be
+stored (`mrf import` printed a warning, for example because the model is not a closed solid),
+or a STEP project made by the desktop app (which
+does not store a solid yet) has none and is an error. The error says which case applies.
+
 ## Exit codes and errors
 
 | Code | Meaning |
@@ -243,7 +312,7 @@ mrf analyze: error: argument --spacing-mm: must be positive and finite, got '-1'
 (exit 2)
 ```
 
-`mrf import` and `mrf report` refuse to overwrite an existing output file unless `--force` is
+`mrf import`, `mrf report` and `mrf export-step` refuse to overwrite an existing output file unless `--force` is
 given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.
