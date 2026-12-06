@@ -9,6 +9,8 @@ import stat
 import subprocess
 import sys
 import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
 
@@ -16,6 +18,7 @@ import numpy as np
 import pytest
 import trimesh
 
+from mrfoundry.analysis.distance_analysis import ANALYSIS_NAME, ANALYSIS_VERSION
 from mrfoundry.app.wall_text import format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.project import load_project
@@ -435,6 +438,129 @@ def test_analyze_errors(tmp_path: Path) -> None:
 
     for bad in ("0", "-1", "nan", "abc"):
         result = _mrf("analyze", project, "--spacing-mm", bad)
+        assert result.returncode == 2, bad
+        assert "--spacing-mm" in result.stderr
+
+
+def test_run_is_the_pipeline_entry_point_and_stores_the_analysis(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    ran = _mrf("run", project)
+
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stderr == ""
+    assert _line(ran.stdout, "pipeline: ") == "pipeline: analysis"
+    assert _line(ran.stdout, "ran ").endswith("block.mrcast")
+    assert _line(ran.stdout, "analysis: ") == f"analysis: {ANALYSIS_NAME} v{ANALYSIS_VERSION}"
+    assert _line(ran.stdout, "warnings: ") == "warnings: 0"
+    assert _line(ran.stdout, "results file: ") == "results file: results/distance_field_001.npz"
+    assert _line(ran.stdout, "total time: ").endswith(" s")
+    loaded = load_project(project)
+    assert len(loaded.project.analyses) == 1
+    assert loaded.project.analyses[0].results_file in loaded.files
+
+
+def test_run_stores_the_same_analysis_as_analyze(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    records = []
+    for command in ("analyze", "run"):
+        project = tmp_path / f"{command}.mrcast"
+        assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+        assert _mrf(command, project, "--thinnest-wall-mm", "40", "--no-field").returncode == 0
+        records.append(load_project(project).project.analyses[0])
+    analyzed, ran = records
+    assert ran.name == analyzed.name
+    assert ran.version == analyzed.version
+    assert ran.spacing_m == analyzed.spacing_m
+    assert ran.thinnest_wall_m == analyzed.thinnest_wall_m
+    assert ran.max_distance_m == analyzed.max_distance_m
+    assert ran.thinnest_wall_source == analyzed.thinnest_wall_source == "given"
+
+
+def test_run_warnings_and_hint_go_to_stderr_and_keep_exit_code_0(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    ran = _mrf("run", project, "--spacing-mm", "15", "--no-field")
+
+    assert ran.returncode == 0, ran.stderr
+    assert "results file: none" in ran.stdout
+    assert "warning: only" in ran.stderr
+    assert "hint: give the thinnest wall with --thinnest-wall-mm" in ran.stderr
+
+
+def test_run_errors_are_one_line_with_exit_code_1(tmp_path: Path) -> None:
+    missing = _mrf("run", tmp_path / "missing.mrcast")
+    assert missing.returncode == 1
+    assert missing.stdout == ""
+    assert missing.stderr.splitlines() == [
+        f"error: project file not found: {tmp_path / 'missing.mrcast'}"
+    ]
+
+    damaged = tmp_path / "damaged.mrcast"
+    damaged.write_bytes(b"not a zip")
+    broken = _mrf("run", damaged)
+    assert broken.returncode == 1
+    assert broken.stdout == ""
+    assert len(broken.stderr.splitlines()) == 1
+    assert broken.stderr.startswith("error:")
+
+    model = _block_stl(tmp_path / "open.stl", 1000.0, drop_face=True)
+    project = tmp_path / "open.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+    open_surface = _mrf("run", project)
+    assert open_surface.returncode == 1
+    assert open_surface.stderr.splitlines()[-1].startswith("error:")
+    assert load_project(project).project.analyses == []
+
+
+@contextmanager
+def _unwritable(project: Path) -> Iterator[None]:
+    """Make saving over ``project`` fail: read-only file on Windows, read-only folder on POSIX.
+
+    Windows honours the read-only attribute of a file when it is replaced; POSIX replaces a
+    read-only file in a writable folder, so there the folder is made read-only instead.
+    """
+    guarded = project if os.name == "nt" else project.parent
+    original = stat.S_IMODE(guarded.stat().st_mode)
+    os.chmod(guarded, stat.S_IREAD if os.name == "nt" else stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        yield
+    finally:
+        os.chmod(guarded, original)
+
+
+@pytest.mark.skipif(
+    os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root ignores folder permissions",
+)
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_unwritable_project_is_one_error_line_and_leaves_the_project_unchanged(
+    tmp_path: Path, command: str
+) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    before = project.read_bytes()
+
+    with _unwritable(project):
+        result = _mrf(command, project, "--no-field")
+
+    assert result.returncode == 1
+    errors = [line for line in result.stderr.splitlines() if line.startswith("error:")]
+    assert len(errors) == 1
+    assert len(result.stderr.splitlines()) == 1
+    assert project.read_bytes() == before
+    assert load_project(project).project.analyses == []
+
+
+def test_run_usage_errors_exit_with_status_2(tmp_path: Path) -> None:
+    assert _mrf("run").returncode == 2
+    for bad in ("0", "-1", "nan", "abc"):
+        result = _mrf("run", tmp_path / "x.mrcast", "--spacing-mm", bad)
         assert result.returncode == 2, bad
         assert "--spacing-mm" in result.stderr
 

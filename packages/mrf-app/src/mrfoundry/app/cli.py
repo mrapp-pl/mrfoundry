@@ -4,6 +4,7 @@ Commands::
 
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+    mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
     mrf report <project.mrcast> -o <report.html> [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
@@ -29,6 +30,12 @@ desktop app shows the same value from the same stored record, formatted by
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
 error.
+
+``mrf run`` is the entry point of the project's whole pipeline (PLAN layer L4). The only
+pipeline step that exists today is the distance-field analysis, so it calls the same
+:func:`~mrfoundry.workflow.run_distance_analysis` as ``mrf analyze``, with the same options,
+and differs only in its output: it names the steps that ran and prints a short summary. It
+adds no step and no number of its own; steps that come later are added to the pipeline.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -74,6 +81,7 @@ from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisRecord, MoldOrientation, ProjectFileError, load_project
 from mrfoundry.workflow import (
+    ANALYSIS_STEP_NAME,
     ImportResult,
     create_project_from_import,
     import_casting_model,
@@ -113,6 +121,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _import(args, sys.stdout, sys.stderr)
         if args.command == "analyze":
             return _analyze(args, sys.stdout, sys.stderr)
+        if args.command == "run":
+            return _run(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
         if args.command == "export-step":
@@ -168,27 +178,19 @@ def _parser() -> argparse.ArgumentParser:
             "distance field) in the project."
         ),
     )
-    analyze.add_argument("project", help="the .mrcast project file (updated in place)")
-    analyze.add_argument(
-        "--spacing-mm",
-        type=_positive_length,
-        metavar="X",
-        help="voxel edge length in mm (default: chosen from the thinnest wall)",
-    )
-    analyze.add_argument(
-        "--thinnest-wall-mm",
-        type=_positive_length,
-        metavar="T",
-        help=(
-            "thickness of the thinnest relevant wall in mm, used as given instead of the "
-            "estimate (for the spacing, unless --spacing-mm is given, and for the check)"
+    _add_analysis_options(analyze)
+
+    run = commands.add_parser(
+        "run",
+        help="run the project's whole pipeline and store the results in the project",
+        description=(
+            "Run the pipeline of the project: every step available today (the "
+            "distance-field analysis, the one 'mrf analyze' runs), store the results in the "
+            "project and print a short summary. Exit code 0: every step finished (warnings "
+            "allowed); 1: an error; 2: invalid command line."
         ),
     )
-    analyze.add_argument(
-        "--no-field",
-        action="store_true",
-        help="store only the provenance, not the distance field",
-    )
+    _add_analysis_options(run)
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
@@ -235,6 +237,31 @@ def _parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
     return parser
+
+
+def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
+    """Add the project argument and the options shared by ``analyze`` and ``run``."""
+    parser.add_argument("project", help="the .mrcast project file (updated in place)")
+    parser.add_argument(
+        "--spacing-mm",
+        type=_positive_length,
+        metavar="X",
+        help="voxel edge length in mm (default: chosen from the thinnest wall)",
+    )
+    parser.add_argument(
+        "--thinnest-wall-mm",
+        type=_positive_length,
+        metavar="T",
+        help=(
+            "thickness of the thinnest relevant wall in mm, used as given instead of the "
+            "estimate (for the spacing, unless --spacing-mm is given, and for the check)"
+        ),
+    )
+    parser.add_argument(
+        "--no-field",
+        action="store_true",
+        help="store only the provenance, not the distance field",
+    )
 
 
 def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -289,7 +316,8 @@ def _positive_length(text: str) -> float:
     return value
 
 
-def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
+    """Run the distance-field analysis on ``args.project`` and store it in the project."""
     project = Path(args.project)
     if not project.is_file():
         raise FileNotFoundError(f"project file not found: {project}")
@@ -303,12 +331,32 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
         parallel=os.cpu_count() or 1,
     )
-    record = run.record
+    return project, run.record
+
+
+def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    project, record = _run_analysis_step(args)
+    print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
+    print(f"ran {project}", file=out)
+    _print_analysis(record, out, "")
+    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    _print_analysis_notes(record, err)
+    return EXIT_OK
+
+
+def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    project, record = _run_analysis_step(args)
     print(f"analyzed {project}", file=out)
     _print_analysis(record, out, "")
     timings = ", ".join(f"{stage} {seconds:.3f} s" for stage, seconds in record.timings_s.items())
     print(f"timings: {timings}", file=out)
     print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    _print_analysis_notes(record, err)
+    return EXIT_OK
+
+
+def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
+    """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
@@ -324,7 +372,6 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             "--spacing-mm",
             file=err,
         )
-    return EXIT_OK
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
