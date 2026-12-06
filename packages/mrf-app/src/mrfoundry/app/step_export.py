@@ -19,6 +19,8 @@ from pathlib import Path, PurePosixPath
 
 from mrfoundry.cad import (
     STEP_SUFFIXES,
+    InvalidShapeError,
+    NotClosedSolidError,
     StepError,
     StepSchema,
     casting_model_to_cad,
@@ -29,7 +31,14 @@ from mrfoundry.cad import (
 )
 from mrfoundry.project import CAD_DIR, load_project, save_project
 
-__all__ = ["ExportedSolid", "StepError", "export_project_solid", "store_casting_solid"]
+__all__ = [
+    "ExportedSolid",
+    "InvalidShapeError",
+    "NotClosedSolidError",
+    "StepError",
+    "export_project_solid",
+    "store_casting_solid",
+]
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,7 @@ def _no_solid_reason(model_path: str | None) -> str:
         f"the solid of its STEP model {model_path!r} was not stored: either the model is not a "
         "closed solid (an open shell or a surface) or it could not be stored for another reason "
         "when the project was imported (mrf import printed a warning then), or the project was "
-        "made by the desktop app, which does not store one yet"
+        "made by an app version that did not store one yet"
     )
 
 
