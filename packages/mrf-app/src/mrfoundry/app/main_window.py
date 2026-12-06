@@ -1176,9 +1176,10 @@ class MainWindow(QMainWindow):
         )
         save_button = box.addButton(self.tr("Save and export"), QMessageBox.ButtonRole.AcceptRole)
         saved_button = box.addButton(
-            self.tr("Export saved version"), QMessageBox.ButtonRole.DestructiveRole
+            self.tr("Export saved version"), QMessageBox.ButtonRole.ActionRole
         )
-        box.addButton(QMessageBox.StandardButton.Cancel)
+        cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setEscapeButton(cancel_button)
         box.setDefaultButton(save_button)
         box.exec()
         clicked = box.clickedButton()
