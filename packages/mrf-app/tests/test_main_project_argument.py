@@ -26,16 +26,13 @@ def test_split_project_argument_without_project() -> None:
 
 @pytest.mark.gui
 def test_main_opens_the_project_given_on_the_command_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
 ) -> None:
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app import main as main_module
     from mrfoundry.app.main_window import MainWindow
 
-    qapp = QApplication.instance() or QApplication([])
-    assert isinstance(qapp, QApplication)
     opened: list[Path] = []
     qt_argv: list[list[str]] = []
 
