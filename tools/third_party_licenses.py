@@ -18,7 +18,8 @@ the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visua
 DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), the Microsoft Universal C Runtime
 (``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3*.dll``, ``libssl-3*.dll``),
 libffi (``libffi-8.dll``) and the libraries linked statically into CPython's binaries that its
-LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma, bzip2), plus the third-party
+LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma), bzip2 (whose text LICENSE.txt
+does quote; its entry names the file it covers), plus the third-party
 components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
 Unicode database and others). They get their own entries,
 see ``runtime_notices``.
