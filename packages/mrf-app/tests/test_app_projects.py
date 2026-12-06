@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -357,36 +357,64 @@ def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
     assert loaded.project.analyses == []
 
 
-def _answer_save_dialog(monkeypatch: pytest.MonkeyPatch, answer: str | None) -> "list[QFileDialog]":
-    """Make the next save dialogs return ``answer`` (``None`` cancels); return the dialogs."""
+def _answer_save_dialog(
+    monkeypatch: pytest.MonkeyPatch, answer: str | None
+) -> list[tuple[str, str, str]]:
+    """Make the next save dialogs return ``answer`` (``None`` cancels).
+
+    Returns the ``(title, start, filters)`` the dialogs were opened with.
+    """
     from PySide6.QtWidgets import QFileDialog
 
-    seen: list[QFileDialog] = []
+    seen: list[tuple[str, str, str]] = []
 
-    def fake_exec(self: QFileDialog) -> int:
-        seen.append(self)
-        return 0 if answer is None else 1
+    def fake_save(_parent: object, title: str, start: str, filters: str) -> tuple[str, str]:
+        seen.append((title, start, filters))
+        return ("" if answer is None else answer), ""
 
-    monkeypatch.setattr(QFileDialog, "exec", fake_exec)
-    monkeypatch.setattr(
-        QFileDialog, "selectedFiles", lambda _self: [] if answer is None else [answer]
-    )
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fake_save)
     return seen
 
 
-def test_save_dialog_is_a_save_dialog_with_the_project_suffix(
+def test_save_dialog_starts_at_the_model_with_the_project_suffix(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog
-
     seen = _answer_save_dialog(monkeypatch, None)
     assert window.ask_project_target(tmp_path / "block.stl") is None
-    (dialog,) = seen
-    assert dialog.acceptMode() == QFileDialog.AcceptMode.AcceptSave
-    assert dialog.defaultSuffix() == "mrcast"
-    assert dialog.nameFilters() == window.project_file_filters()
-    # Qt asks before replacing the file only unless this option is set.
-    assert not dialog.testOption(QFileDialog.Option.DontConfirmOverwrite)
+    assert seen == [
+        (
+            "Save the new project",
+            str(tmp_path / "block.mrcast"),
+            ";;".join(window.project_file_filters()),
+        )
+    ]
+
+
+def test_save_dialog_adds_the_project_suffix_and_asks_before_replacing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[str] = []
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    (tmp_path / "x.mrcast").write_bytes(b"old")
+    _answer_save_dialog(monkeypatch, str(tmp_path / "x"))
+    model = tmp_path / "block.stl"
+
+    assert window.ask_project_target(model) is None
+    assert window.ask_project_target(model) == tmp_path / "x.mrcast"
+    assert asked == ["x.mrcast already exists. Do you want to replace it?"] * 2
+
+    # A name that already has the suffix was confirmed by the dialog: no second question.
+    _answer_save_dialog(monkeypatch, str(tmp_path / "x.mrcast"))
+    assert window.ask_project_target(model) == tmp_path / "x.mrcast"
+    assert len(asked) == 2
 
 
 def test_create_project_does_not_replace_an_unconfirmed_existing_file(

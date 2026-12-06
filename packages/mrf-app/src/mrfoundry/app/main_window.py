@@ -642,36 +642,29 @@ class MainWindow(QMainWindow):
         target = self.ask_project_target(model)
         if target is None:
             return
-        # The dialog confirmed an overwrite only for the name it returned. With the default
-        # suffix that name already ends in ``.mrcast``; a name that still lacks it (a dialog
-        # that ignored the default suffix) was not confirmed in its final form.
-        overwrite = target.suffix.lower() == PROJECT_SUFFIX
-        self.maybe_save_changes(
-            partial(self.create_project, model, unit, target, overwrite=overwrite)
-        )
+        # An existing file was confirmed: by the dialog for the name it returned, or by
+        # ``_ask_save_path`` when the suffix ``.mrcast`` was added to that name.
+        self.maybe_save_changes(partial(self.create_project, model, unit, target, overwrite=True))
 
     def ask_project_target(self, model: Path) -> Path | None:
         """Ask where to save the new project of ``model``; return the path or ``None``.
 
-        A non-static :class:`~PySide6.QtWidgets.QFileDialog` in save mode is used with
-        ``defaultSuffix`` ``mrcast``, so Qt appends the suffix before its own overwrite
-        confirmation and the question is about the file that will really be written.
+        ``.mrcast`` is added to a name without it (:meth:`project_output_path`), and the user
+        is asked before an existing file is replaced.
         """
-        dialog = QFileDialog(self, self.tr("Save the new project"))
-        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
-        dialog.setDefaultSuffix(PROJECT_SUFFIX.removeprefix("."))
-        dialog.setNameFilters(self.project_file_filters())
-        dialog.selectFile(str(model.with_suffix(PROJECT_SUFFIX)))
-        try:
-            if not dialog.exec():
-                return None
-            files = dialog.selectedFiles()
-            return Path(files[0]) if files else None
-        finally:
-            # The dialog is parented to the window; release it instead of keeping one
-            # dialog per call alive until the window is closed.
-            dialog.deleteLater()
+        return self._ask_save_path(
+            self.tr("Save the new project"),
+            model.with_suffix(PROJECT_SUFFIX),
+            self.project_file_filters(),
+            lambda chosen, _selected_filter: self.project_output_path(chosen),
+        )
+
+    @staticmethod
+    def project_output_path(target: Path) -> Path:
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
+        if target.suffix.lower() == PROJECT_SUFFIX:
+            return target
+        return target.with_name(target.name + PROJECT_SUFFIX)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -1122,19 +1115,37 @@ class MainWindow(QMainWindow):
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
-        filters = self.report_file_filters()
-        target, selected_filter = QFileDialog.getSaveFileName(
-            self,
+        output = self._ask_save_path(
             self.tr("Export report"),
-            str(path.with_suffix(REPORT_SUFFIX)),
-            ";;".join(filters),
+            path.with_suffix(REPORT_SUFFIX),
+            self.report_file_filters(),
+            self.report_output_path,
+        )
+        return output is not None and self.export_report(output)
+
+    def _ask_save_path(
+        self,
+        title: str,
+        start: Path,
+        filters: list[str],
+        finalize: Callable[[Path, str], Path],
+    ) -> Path | None:
+        """Ask for a file to write and return the path that will really be written.
+
+        This is the one save dialog of the window (new project, report and STEP export).
+        ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
+        final path, adding a suffix when the name has none. Returns ``None`` when the dialog
+        is cancelled or the user declines to replace an existing file that the added suffix
+        led to (see :meth:`_confirm_added_suffix_overwrite`).
+        """
+        target, selected_filter = QFileDialog.getSaveFileName(
+            self, title, str(start), ";;".join(filters)
         )
         if not target:
-            return False
-        output = self.report_output_path(Path(target), selected_filter)
-        if not self._confirm_added_suffix_overwrite(Path(target), output):
-            return False
-        return self.export_report(output)
+            return None
+        chosen = Path(target)
+        final = finalize(chosen, selected_filter)
+        return final if self._confirm_added_suffix_overwrite(chosen, final) else None
 
     def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
         """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
@@ -1226,18 +1237,13 @@ class MainWindow(QMainWindow):
         path = self._project_path
         if path is None or not self.has_step_solid or self.is_busy:
             return False
-        target, _selected_filter = QFileDialog.getSaveFileName(
-            self,
+        output = self._ask_save_path(
             self.tr("Export STEP"),
-            str(path.with_suffix(STEP_EXPORT_SUFFIX)),
-            ";;".join(self.step_file_filters()),
+            path.with_suffix(STEP_EXPORT_SUFFIX),
+            self.step_file_filters(),
+            lambda chosen, _selected_filter: self.step_output_path(chosen),
         )
-        if not target:
-            return False
-        output = self.step_output_path(Path(target))
-        if not self._confirm_added_suffix_overwrite(Path(target), output):
-            return False
-        return self.export_step(output)
+        return output is not None and self.export_step(output)
 
     @staticmethod
     def step_output_path(target: Path) -> Path:
