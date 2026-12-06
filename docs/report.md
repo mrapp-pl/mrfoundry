@@ -113,6 +113,28 @@ requested spacing, how the thinnest wall was estimated (every grid pass with its
 the voxels required across the wall, and the grid warnings. It is there for checking and
 reproducing a result, not for reading line by line.
 
+### Assumptions
+
+A table of the assumptions the project itself records. Each line has four columns: what it
+applies to, the assumption, its value and the **stored field** it is read from. Nothing is
+computed and no assumption is added: a line comes from a stored field only, and a field that an
+older project does not have reads `not recorded`.
+
+- **Length unit of the model** (`casting_model.original_units`) and **where the unit comes from**
+  (the stored `import` step: `reader`, `requested_unit`, `warnings`). An STL file has no unit, so
+  the unit is the one chosen by the user (`requested_unit`). A STEP file declares its own unit;
+  if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
+  were assumed) or inconsistent units, and the line says so. If the user requested another unit
+  and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or
+  for an unknown reader, the line reads `not recorded`.
+- For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
+  `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
+  found), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  `automatic`; `not recorded` for analyses stored without the grid generation record) and
+  **Voxels required across the wall** (`min_voxels_across_wall`).
+
+The assumptions of rules and methods are not listed yet; they come with the rules.
+
 ### Sources and validity ranges
 
 A table with one row for every number that comes from a method: the analysis it belongs to, the
