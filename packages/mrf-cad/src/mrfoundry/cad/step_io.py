@@ -248,8 +248,9 @@ def write_step(
             zone, as STEP Part 21 requires). The default is a fixed value, not the current
             time, so exporting the same shape twice gives identical bytes.
         verify: read the written file back (before it is moved into place) and compare it
-            with ``shape`` with :func:`verify_step_file`: valid, same number of faces, volume
-            and area within :data:`STEP_VERIFY_RTOL`. On a mismatch
+            with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
+            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the same centre of
+            mass and inertia matrix (position and orientation). On a mismatch
             :class:`StepVerificationError` is raised and the target is left untouched.
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
@@ -380,7 +381,11 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         ("area", actual.area_m2, expected.area_m2, "m2"),
     ):
         if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL):
-            problems.append(f"{label} {got:.9g} {unit}, expected {want:.9g} {unit}")
+            relative = abs(got - want) / abs(want) if want else math.inf
+            problems.append(
+                f"{label} {got:.9g} {unit}, expected {want:.9g} {unit} "
+                f"(relative difference {relative:.3g})"
+            )
     problems.extend(_placement_problems(shape, restored))
     if problems:
         raise StepVerificationError(
