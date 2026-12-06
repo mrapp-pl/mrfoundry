@@ -1,5 +1,6 @@
 """Errors are shown in the UI language: no English technical reason in the Polish UI."""
 
+import logging
 import sys
 import time
 from collections.abc import Iterator
@@ -71,8 +72,17 @@ def test_invalid_length_is_explained_in_polish(
 @pytest.mark.parametrize(
     ("spacing_mm", "polish"),
     [
-        (2.0, "Siatka wokselowa przekroczyłaby limit liczby komórek"),
-        (None, "Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek"),
+        (
+            2.0,
+            "Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. "
+            "Podaj większy rozmiar woksela.",
+        ),
+        (
+            None,
+            "Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, "
+            "więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. "
+            "Spróbuj podać rozmiar woksela ręcznie.",
+        ),
     ],
 )
 def test_failing_analysis_shows_polish_text_and_logs_the_reason(
@@ -93,9 +103,11 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
         raise CellLimitError(_ENGLISH_REASON)
 
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
-    shown: list[tuple[str, str]] = []
+    shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
     )
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
@@ -107,9 +119,11 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
             time.sleep(0.001)
 
     assert finished == [False]
-    ((title, text),) = shown
+    ((title, text, details),) = shown
     assert title == "Analiza nie powiodła się"
-    assert polish in text
+    assert text == f"Nie udało się obliczyć pola odległości:\n{polish}"
+    # The technical detail is only under "Show Details...", never in the main text.
+    assert details == f"CellLimitError: {_ENGLISH_REASON}"
     # The advice to enter a larger spacing only fits when the user entered one.
     assert ("Podaj większy rozmiar woksela" in text) == (spacing_mm is not None)
     assert _ENGLISH_REASON not in text
@@ -132,30 +146,88 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
     from mrfoundry.workflow import ProjectMismatchError
 
     # The subclasses come first in describe_error: each gets its own text, not its base's.
+    # Full texts from the .ts file: a prefix would match several texts.
     expected = [
-        (MemoryError("English detail"), "Za mało pamięci."),
-        (NewerSchemaVersionError("English detail"), "Projekt został utworzony w nowszej"),
-        (UnsupportedSchemaVersionError("English detail"), "Projekt został utworzony w "),
-        (ProjectMismatchError("English detail"), "Plik na dysku zawiera teraz inny model"),
-        (OpenSurfaceError("English detail"), "Model nie jest zamkniętą bryłą"),
-        (CellLimitError("English detail"), "Siatka wokselowa przekroczyłaby limit"),
-        (OutputIsProjectFileError("English detail"), "Plik wynikowy musi być inny"),
+        (
+            MemoryError("English detail"),
+            "Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.",
+        ),
+        (
+            NewerSchemaVersionError("English detail"),
+            "Projekt został utworzony w nowszej wersji mrFOUNDRY. "
+            "Zaktualizuj mrFOUNDRY, aby go otworzyć.",
+        ),
+        (
+            UnsupportedSchemaVersionError("English detail"),
+            "Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.",
+        ),
+        (
+            ProjectMismatchError("English detail"),
+            "Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.",
+        ),
+        (
+            OpenSurfaceError("English detail"),
+            "Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. "
+            "Najpierw napraw go w programie CAD.",
+        ),
+        (
+            CellLimitError("English detail"),
+            "Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. "
+            "Podaj większy rozmiar woksela.",
+        ),
+        (
+            OutputIsProjectFileError("English detail"),
+            "Plik wynikowy musi być inny niż plik projektu.",
+        ),
         (zipfile.BadZipFile("English detail"), "Plik jest uszkodzony lub niekompletny."),
         (EOFError("English detail"), "Plik jest uszkodzony lub niekompletny."),
         (FileExistsError(17, "English detail"), "Plik już istnieje."),
         (PermissionError(13, "English detail"), "Odmowa dostępu do pliku."),
         (FileNotFoundError("English detail"), "Nie znaleziono pliku."),
-        (OSError("English detail"), "Operacja na pliku nie powiodła się"),
-        (CorruptedProjectError("English detail"), "Plik jest uszkodzony"),
-        (ModelImportError("English detail"), "Plik jest uszkodzony"),
+        (
+            OSError("English detail"),
+            "Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).",
+        ),
+        (
+            CorruptedProjectError("English detail"),
+            "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
+        ),
+        (
+            ModelImportError("English detail"),
+            "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+        ),
         (KeyError("English detail"), "Zapisane dane są niekompletne."),
-        (ValueError("English detail"), "Dane są nieprawidłowe"),
+        (ValueError("English detail"), "Dane są nieprawidłowe dla tej operacji."),
         (RuntimeError("English detail"), "Wystąpił błąd wewnętrzny."),
     ]
     for error, polish in expected:
-        text = describe_error(error)
-        assert text.startswith(polish), (error, text)
-        assert "English" not in text
+        assert describe_error(error) == polish, error
+
+
+def test_error_dialog_has_english_details_and_the_traceback_is_released(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.error_texts import log_error, show_error_dialog, technical_detail
+
+    try:
+        raise KeyError("missing_field")
+    except KeyError as caught:
+        error = caught
+    assert error.__traceback__ is not None
+    log_error(logging.getLogger("test"), "something", error)
+    assert error.__traceback__ is None
+    assert technical_detail(error) == "KeyError: 'missing_field'"
+
+    boxes: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: boxes.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    show_error_dialog(window, "Title", "Główny tekst", error)
+    assert boxes == [("Title", "Główny tekst", "KeyError: 'missing_field'")]
 
 
 def _finish_job(window: "MainWindow", qapp: "QApplication") -> None:
@@ -174,7 +246,7 @@ def test_unreadable_project_and_model_show_polish_text(
 
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     broken = tmp_path / "broken.mrcast"
     broken.write_bytes(b"not a zip archive")
@@ -191,7 +263,9 @@ def test_unreadable_project_and_model_show_polish_text(
         "Nie można otworzyć projektu",
         "Nie można otworzyć modelu",
     ]
-    for _title, text in shown:
-        assert "Plik jest uszkodzony" in text
-        assert "could not be" not in text
-        assert "not a zip" not in text
+    assert [text for _title, text in shown] == [
+        "Nie udało się otworzyć projektu broken.mrcast:\n"
+        "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
+        "Nie można otworzyć pliku corrupt.stl jako modelu odlewu:\n"
+        "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+    ]

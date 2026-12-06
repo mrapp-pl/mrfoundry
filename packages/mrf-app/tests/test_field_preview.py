@@ -34,15 +34,6 @@ _NOT_SAVED = "Without a project, analysis results are not saved."
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
@@ -337,7 +328,7 @@ def test_failed_analysis_shows_a_warning(
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)

@@ -50,6 +50,15 @@ def test_modulus_texts_use_mm_cm3_and_cm2() -> None:
     assert undefined.modulus_mm is None
 
 
+def test_modulus_texts_never_use_an_exponent() -> None:
+    large = modulus_texts(
+        CUBE_MODULUS.model_copy(update={"volume_m3": 12e-3, "cooling_area_m2": 0.12})
+    )
+    assert (large.volume_cm3, large.area_cm2) == ("12000", "1200")
+    small = modulus_texts(CUBE_MODULUS.model_copy(update={"volume_m3": 4e-11}))
+    assert small.volume_cm3 == "0.00004"
+
+
 def test_modulus_texts_give_the_voxel_volume_deviation_in_percent() -> None:
     # Review on #56: the voxel volume deviation the modulus carries is shown next to it.
     assert modulus_texts(CUBE_MODULUS).volume_deviation_percent == "+0.0"
@@ -102,15 +111,6 @@ def _shown(record: AnalysisRecord) -> ShownAnalysis:
     mask[1, 1, 1] = True
     grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=record.spacing_m)
     return ShownAnalysis.from_record(record, distance_field_m(grid))
-
-
-@pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
 
 
 @pytest.fixture
