@@ -18,7 +18,7 @@ the CPython interpreter (``python3xx.dll``) and, on Windows, the Microsoft Visua
 DLLs (``vcruntime140*.dll``, ``msvcp140*.dll``), the Microsoft Universal C Runtime
 (``ucrtbase.dll``, ``api-ms-win-*.dll``), OpenSSL (``libcrypto-3*.dll``, ``libssl-3*.dll``),
 libffi (``libffi-8.dll``) and the libraries linked statically into CPython's binaries that its
-LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma), plus the third-party
+LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma, bzip2), plus the third-party
 components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
 Unicode database and others). They get their own entries,
 see ``runtime_notices``.
@@ -526,6 +526,15 @@ LIBFFI_VERSION = "3.4.4"
 #     _decimal.vcxproj compiles mpdecimal's libmpdec, _lzma.vcxproj links the static library
 #     built by liblzma.vcxproj (ConfigurationType StaticLibrary), pythoncore.vcxproj
 #     (python313.dll) compiles zlib (_Py_HAVE_ZLIB).
+# bzip2 (PCbuild/_bz2.vcxproj compiles the library sources into _bz2.pyd) has its own entry
+# although CPython's LICENSE.txt also quotes its text: the entry names the file it covers.
+# TODO(source): the bundle also holds libcrypto-3.dll and libssl-3.dll (no -x64 suffix, other
+# sizes than CPython's libcrypto-3-x64.dll / libssl-3-x64.dll) in _internal/ with no owning
+# distribution (inventory of CI run 47693388696). Their OpenSSL version and origin are not
+# established, so the OpenSSL entry may not describe them (it states the version of the build
+# interpreter's ssl module). No locked dependency ships them; the PyInstaller Qt hook only
+# looks for such non-x64 names on a 32-bit build. Do not add text for them until the source
+# of those two files is known.
 # The bundle has no _sqlite3.pyd and no _tkinter.pyd, so SQLite and Tcl/Tk are not shipped.
 # The versions are read from the interpreter where it reports them (pyexpat, zlib, decimal);
 # liblzma reports none, so its version is the CPython pin above.
@@ -1168,6 +1177,61 @@ XZ Utils Licensing
 XZ_PINNED_VERSION = "5.2.5"
 XZ_PINNED_FOR_PYTHON = "3.13.17"
 
+BZIP2_VERSION = "1.0.8"
+BZIP2_PINNED_FOR_PYTHON = "3.13.17"
+BZIP2_LICENSE_URL = "https://github.com/python/cpython-source-deps/blob/bzip2-1.0.8/LICENSE"
+# Text of the file LICENSE of the tag bzip2-1.0.8 of https://github.com/python/cpython-source-deps
+# (commit 05301997b2f9590f49c672cf3dfd3d3dfa7ad521, blob 81a37eab7a5be1a34456f38adb74928cc9073e9b),
+# the bzip2 source that CPython 3.13.17 builds (PCbuild/get_externals.bat pins bzip2-1.0.8;
+# PCbuild/_bz2.vcxproj compiles the bzip2 library sources into _bz2.pyd). Copied verbatim by a
+# script from the GitHub API; only the library is linked (the bzip2 command line tool is not
+# shipped). The upstream lines that end in a blank keep it (written  , so that the source
+# file itself has no trailing whitespace).
+BZIP2_LICENSE_TEXT = """
+
+--------------------------------------------------------------------------
+
+This program, "bzip2", the associated library "libbzip2", and all
+documentation, are copyright (C) 1996-2019 Julian R Seward.  All
+rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. The origin of this software must not be misrepresented; you must\x20
+   not claim that you wrote the original software.  If you use this\x20
+   software in a product, an acknowledgment in the product\x20
+   documentation would be appreciated but is not required.
+
+3. Altered source versions must be plainly marked as such, and must
+   not be misrepresented as being the original software.
+
+4. The name of the author may not be used to endorse or promote\x20
+   products derived from this software without specific prior written\x20
+   permission.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
+OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Julian Seward, jseward@acm.org
+bzip2/libbzip2 version 1.0.8 of 13 July 2019
+
+--------------------------------------------------------------------------
+"""
+
 
 def cpython_notice(base_prefix: str | None = None) -> tuple[PackageNotice | None, list[str]]:
     """The notice for the bundled CPython: PSF license text from the interpreter's own file."""
@@ -1382,6 +1446,29 @@ def xz_notice(python_version: str | None = None) -> PackageNotice:
     )
 
 
+def bzip2_version(python_version: str | None = None) -> str:
+    """The libbzip2 version: the CPython pin, with a TODO when the interpreter differs from it."""
+    running = platform.python_version() if python_version is None else python_version
+    if running == BZIP2_PINNED_FOR_PYTHON:
+        return f"{BZIP2_VERSION} (as pinned by CPython {BZIP2_PINNED_FOR_PYTHON})"
+    return (
+        f"{BZIP2_VERSION} (pin of CPython {BZIP2_PINNED_FOR_PYTHON}; TODO(source) - "
+        f"the pin of CPython {running} was not checked)"
+    )
+
+
+def bzip2_notice(python_version: str | None = None) -> PackageNotice:
+    """The notice for bzip2 (libbzip2), linked into _bz2.pyd."""
+    return _static_library_notice(
+        "bzip2 (libbzip2)",
+        bzip2_version(python_version),
+        "LicenseRef-bzip2-1.0.8",
+        "https://sourceware.org/bzip2/",
+        "LICENSE",
+        BZIP2_LICENSE_TEXT,
+    )
+
+
 def cpython_internal_version(python_version: str | None = None) -> str:
     """The version label of the CPython-internal entries; flags an interpreter that differs."""
     running = platform.python_version() if python_version is None else python_version
@@ -1422,6 +1509,7 @@ def runtime_notices(
     if on_windows:
         found += [msvc_notice(), ucrt_notice(), openssl_notice(), libffi_notice()]
         found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
+        found.append(bzip2_notice())
         found += cpython_internal_notices()
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
@@ -1458,7 +1546,7 @@ def render_notices(notices: list[PackageNotice]) -> str:
         "application that are not Python packages: CPython (license text from the",
         "interpreter's own LICENSE file) and, on Windows, the Microsoft Visual C++ runtime,",
         "the Microsoft Universal C Runtime, OpenSSL, libffi and the libraries linked into",
-        "CPython (expat, mpdecimal, zlib, xz) and the third-party components inside CPython",
+        "CPython (expat, mpdecimal, zlib, xz, bzip2) and the third-party components inside CPython",
         "(mimalloc, SipHash24, dtoa, Unicode database and others, texts from CPython's",
         "Doc/license.rst).",
         "",
