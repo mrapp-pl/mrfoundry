@@ -63,6 +63,9 @@ jobs:
       - name: Constants check
         run: uv run python tools/check_constants.py
 
+      - name: Materials check
+        run: uv run python tools/check_materials.py
+
       - name: Import contracts (import-linter)
         run: uv run lint-imports
 
