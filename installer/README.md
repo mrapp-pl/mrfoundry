@@ -89,15 +89,17 @@ The app version, the About dialog and the installer all use one number: the `ver
 the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
 not read by the build.
 
-`release.yml` runs on a `vX.Y.Z` tag and starts with `tools/check_release_version.py`,
+`release.yml` is triggered by any tag `v*` and starts with `tools/check_release_version.py`,
 which fails the run, before anything is built, when the tag version differs from that
-`version`. Release steps:
+`version`. Only canonical `vX.Y.Z` tags (digits only, no leading zeros) are releases; the
+`version` must be written the same way. Anything else, such as a pre-release tag like
+`v0.1.0-rc1`, fails at `check-version` (there is no pre-release support). Release steps:
 
 1. Set `version` in `packages/mrf-app/pyproject.toml` to `X.Y.Z` (pull request, merge).
 2. Tag the merge commit `vX.Y.Z` and push the tag.
 
-The check is skipped in the pull request dry run and in `build-windows.yml` runs, which have
-no tag. Locally: `python tools/check_release_version.py v0.1.0`.
+The check lives in `release.yml` only (`build-windows.yml` does not contain it) and its
+steps run only for a tag; in the pull request dry run they are skipped. Locally: `python tools/check_release_version.py v0.1.0`.
 
 ## Smoke test
 

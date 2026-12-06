@@ -23,7 +23,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 APP_PYPROJECT = REPO_ROOT / "packages/mrf-app/pyproject.toml"
-TAG_PATTERN = re.compile(r"v(\d+\.\d+\.\d+)")
+# Canonical X.Y.Z: ASCII digits only, no leading zeros (hatchling would normalize 01.2.0 to
+# 1.2.0, so the installer would show a version that differs from the raw text).
+_PART = r"(?:0|[1-9][0-9]*)"
+VERSION_PATTERN = re.compile(rf"{_PART}\.{_PART}\.{_PART}")
+TAG_PATTERN = re.compile(rf"v({_PART}\.{_PART}\.{_PART})")
 
 
 def tag_version(tag: str) -> str | None:
@@ -53,8 +57,17 @@ def check(tag: str, pyproject: Path = APP_PYPROJECT) -> list[str]:
     """Return one message per problem (empty when the tag matches the package version)."""
     expected = tag_version(tag)
     if expected is None:
-        return [f"tag '{tag}' is not of the form vX.Y.Z (for example v0.1.0)"]
+        return [
+            f"tag '{tag}' is not of the form vX.Y.Z (digits only, no leading zeros, "
+            f"for example v0.1.0)"
+        ]
     actual = package_version(pyproject)
+    if VERSION_PATTERN.fullmatch(actual) is None:
+        return [
+            f"the version '{actual}' in {_display(pyproject)} is not a canonical X.Y.Z (digits "
+            f"only, no leading zeros, for example 0.1.0); the build would stamp a normalized "
+            f"version on the app and the installer. Fix it in a pull request."
+        ]
     if actual != expected:
         return [
             f"tag '{tag}' wants version {expected}, but the build stamps {actual} on the "
