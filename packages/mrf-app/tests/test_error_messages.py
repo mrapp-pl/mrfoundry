@@ -121,7 +121,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
     import zipfile
 
     from mrfoundry.app.error_texts import describe_error
-    from mrfoundry.app.report_export import OutputIsProjectFileError
+    from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
     from mrfoundry.geometry.model_readers import ModelImportError
     from mrfoundry.mesh import CellLimitError, OpenSurfaceError
     from mrfoundry.project import (
@@ -137,6 +137,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (NewerSchemaVersionError("English detail"), "Projekt został utworzony w nowszej"),
         (UnsupportedSchemaVersionError("English detail"), "Projekt został utworzony w "),
         (ProjectMismatchError("English detail"), "Plik na dysku zawiera teraz inny model"),
+        (ProjectReplacedError("English detail"), "Plik projektu został podmieniony"),
         (OpenSurfaceError("English detail"), "Model nie jest zamkniętą bryłą"),
         (CellLimitError("English detail"), "Siatka wokselowa przekroczyłaby limit"),
         (OutputIsProjectFileError("English detail"), "Plik wynikowy musi być inny"),

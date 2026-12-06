@@ -16,6 +16,7 @@ from mrfoundry.report import render_project_file
 __all__ = [
     "REPORT_FORMATS",
     "OutputIsProjectFileError",
+    "ProjectReplacedError",
     "render_report_html",
     "report_format",
     "write_project_report",
@@ -27,6 +28,10 @@ REPORT_FORMATS = ("html", "pdf")
 
 class OutputIsProjectFileError(ValueError):
     """The output file chosen for the report is the project file itself."""
+
+
+class ProjectReplacedError(RuntimeError):
+    """The project file on disk holds another casting model than the project in the window."""
 
 
 def report_format(output: Path, requested: str | None = None) -> str:

@@ -5,6 +5,7 @@ these tests run the real functions against files generated in ``tmp_path`` and c
 each one stores, which stage it reports and how the worker reports a failure.
 """
 
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -22,9 +23,11 @@ from mrfoundry.app.background_jobs import (
     export_report,
     import_model,
     open_project,
+    render_report_pdf_source,
     save_project,
 )
 from mrfoundry.app.model_readers import ReaderRegistryProvider
+from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.project import ProjectFileError, load_project
 from mrfoundry.workflow import STAGE_MODEL_IMPORT, StageReporter
 
@@ -138,9 +141,49 @@ def test_export_report_replaces_an_existing_report(
     output = tmp_path / "report.html"
     output.write_text("old", encoding="utf-8")
     stages = _Stages()
-    assert export_report(opened.path, output, stages) == output
+    assert export_report(opened.path, opened.loaded, output, stages) == output
     assert stages.names == [STAGE_PROJECT_FILE]
     assert output.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+
+
+def test_report_jobs_refuse_a_project_file_replaced_by_another_model(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    other = create_project(
+        _block_stl(tmp_path / "other.stl", (0.03, 0.02, 0.01)),
+        "m",
+        tmp_path / "b.mrcast",
+        registry_source,
+        _Stages(),
+    )
+    shutil.copyfile(other.path, opened.path)  # another program replaces the file after loading
+    html, pdf = tmp_path / "report.html", tmp_path / "report.pdf"
+
+    with pytest.raises(ProjectReplacedError):
+        export_report(opened.path, opened.loaded, html, _Stages())
+    with pytest.raises(ProjectReplacedError):
+        render_report_pdf_source(opened.path, opened.loaded, pdf, _Stages())
+    assert not html.exists()
+    assert not pdf.exists()
+
+
+def test_report_jobs_accept_a_project_file_with_added_analyses(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    output = tmp_path / "report.html"
+    assert export_report(opened.path, opened.loaded, output, _Stages()) == output
+    assert output.is_file()
+    _, source = render_report_pdf_source(
+        opened.path, opened.loaded, tmp_path / "report.pdf", _Stages()
+    )
+    assert source.lstrip().lower().startswith("<!doctype html")
 
 
 def test_analysis_jobs_store_and_return_an_analysis(

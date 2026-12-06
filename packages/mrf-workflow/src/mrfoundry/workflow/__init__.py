@@ -27,6 +27,7 @@ from mrfoundry.workflow.model_import import (
 from mrfoundry.workflow.project_merge import (
     MODEL_IDENTITY_FIELDS,
     ProjectMismatchError,
+    check_same_model,
     merge_stored_analyses,
 )
 
@@ -46,6 +47,7 @@ __all__ = [
     "ProjectMismatchError",
     "StageReporter",
     "analyze_casting_model",
+    "check_same_model",
     "create_project_from_import",
     "import_casting_model",
     "import_casting_model_from_project",

@@ -13,7 +13,7 @@ import zipfile
 
 from PySide6.QtCore import QCoreApplication
 
-from mrfoundry.app.report_export import OutputIsProjectFileError
+from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
 from mrfoundry.mesh import CellLimitError, OpenSurfaceError
 from mrfoundry.project import (
@@ -79,6 +79,11 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         return QCoreApplication.translate(
             "ErrorTexts",
             "The file on disk now holds another casting model, so it was not overwritten.",
+        )
+    if isinstance(error, ProjectReplacedError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The project file was replaced by another program. Reopen it, then export the report.",
         )
     if isinstance(error, OpenSurfaceError):
         return QCoreApplication.translate(

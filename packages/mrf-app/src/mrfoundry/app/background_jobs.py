@@ -24,14 +24,20 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
-from mrfoundry.app.report_export import render_report_html, write_project_report
+from mrfoundry.app.report_export import (
+    ProjectReplacedError,
+    render_report_html,
+    write_project_report,
+)
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
 from mrfoundry.project import save_project as write_project
 from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     ImportResult,
+    ProjectMismatchError,
     StageReporter,
+    check_same_model,
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
@@ -177,15 +183,34 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     return loaded
 
 
-def export_report(project: Path, output: Path, report_stage: StageReporter) -> Path:
-    """Write the HTML report of the project file ``project`` to ``output`` (replacing it)."""
+def _check_file_is_open_project(path: Path, held: LoadedProject) -> None:
+    """Raise :class:`ProjectReplacedError` when ``path`` holds another model than ``held``.
+
+    Analyses another program added to the same model are not a mismatch: the report shows
+    them, as the project file is the source of the report.
+    """
+    try:
+        check_same_model(load_project(path), held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+
+
+def export_report(
+    project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
+) -> Path:
+    """Write the HTML report of the project file ``project`` to ``output`` (replacing it).
+
+    ``held`` is the project the window shows; the file must hold the same casting model
+    (:class:`ProjectReplacedError` otherwise, nothing is written).
+    """
     report_stage(STAGE_PROJECT_FILE)
+    _check_file_is_open_project(project, held)
     write_project_report(project, output, overwrite=True)
     return output
 
 
 def render_report_pdf_source(
-    project: Path, output: Path, report_stage: StageReporter
+    project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
 ) -> tuple[Path, str]:
     """Render the print HTML of the report for a PDF at ``output`` (no Qt, no file written).
 
@@ -194,6 +219,7 @@ def render_report_pdf_source(
     (see ``MainWindow._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
+    _check_file_is_open_project(project, held)
     return output, render_report_html(project, output, overwrite=True, fmt="pdf")
 
 
