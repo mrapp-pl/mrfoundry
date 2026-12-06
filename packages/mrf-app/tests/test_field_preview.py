@@ -28,6 +28,8 @@ _WAIT_TIMEOUT_S = 60.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_TIMEOUT_S = 30.0
 _MM_PER_M = 1000.0
+_WIDE_WINDOW_PX = (1400, 900)
+_NARROW_WINDOW_PX = (700, 500)
 _NOT_SAVED = "Without a project, analysis results are not saved."
 
 
@@ -51,6 +53,8 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     # As in test_main_window.py: the Windows CI runners cannot create the VTK OpenGL
     # context, so there the tests check the unshown window.
     if sys.platform != "win32":
+        # Wide enough for all five legend labels (a narrow view labels fewer ticks).
+        main_window.resize(*_WIDE_WINDOW_PX)
         main_window.show()
     qapp.processEvents()
     yield main_window
@@ -111,6 +115,30 @@ def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis
     result = window.shown_analysis
     assert result is not None
     return result
+
+
+def _english_labels(window: "MainWindow") -> list[str]:
+    """Return the legend's tick labels as the English UI draws them (with a dot)."""
+    from mrfoundry.app.legend_labels import legend_tick_texts
+
+    actor = window.slice_actor
+    assert actor is not None
+    low_mm, high_mm = actor.mapper.scalar_range
+    return legend_tick_texts(low_mm, high_mm, 5, "%.1f")
+
+
+def _text_actors_in_view(window: "MainWindow") -> list[str]:
+    """Return the texts of the text actors in the 3D view (the legend's tick labels)."""
+    from vtkmodules.vtkRenderingCore import vtkTextActor
+
+    assert window.plotter is not None
+    actors = window.plotter.renderer.GetActors2D()
+    texts: list[str] = []
+    for index in range(actors.GetNumberOfItems()):
+        actor = actors.GetItemAsObject(index)
+        if isinstance(actor, vtkTextActor):
+            texts.append(str(actor.GetInput()))
+    return texts
 
 
 def test_analysis_of_the_demo_model_shows_a_slice(
@@ -226,6 +254,35 @@ def test_legend_and_slice_values_are_in_millimeters(
     shown = actor.mapper.dataset.cell_data[DISTANCE_MM_ARRAY]
     assert np.nanmax(shown) <= high_mm * (1.0 + 1e-12)
     assert "mm" in window.field_panel.position_text()
+    # VTK's own tick labels are off; the same five values are drawn as text actors.
+    assert window.plotter is not None
+    (bar,) = window.plotter.scalar_bars.values()
+    assert not bar.GetDrawTickLabels()
+    labels = window.shown_legend_labels()
+    assert labels == _english_labels(window)
+    assert sorted(_text_actors_in_view(window)) == sorted(labels)
+    assert len(labels) == 5
+    assert labels[0] == "0.0"
+    assert labels[-1] == f"{high_mm:.1f}"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the unshown window has no 3D view size")
+def test_legend_labels_are_refitted_when_the_view_is_resized(
+    window: "MainWindow", wait_until: WaitUntil
+) -> None:
+    _run_analysis(window, wait_until)
+    wide = window.shown_legend_labels()
+    assert len(wide) == 5
+
+    window.resize(*_NARROW_WINDOW_PX)
+    assert wait_until(lambda: len(window.shown_legend_labels()) < 5), "labels were not reduced"
+    narrow = window.shown_legend_labels()
+    assert narrow[0] == wide[0]
+    assert narrow[-1] == wide[-1]
+    assert sorted(_text_actors_in_view(window)) == sorted(narrow)
+
+    window.resize(*_WIDE_WINDOW_PX)
+    assert wait_until(lambda: window.shown_legend_labels() == wide), "labels did not come back"
 
 
 def test_polish_texts_after_switching(
@@ -242,6 +299,12 @@ def test_polish_texts_after_switching(
     legend = pl("MainWindow", _LEGEND_TITLE)
     assert legend.endswith("[mm]")
     assert window.shown_legend_title() == legend
+    english_labels = _english_labels(window)
+    assert all("." in label for label in english_labels)
+    polish_labels = window.shown_legend_labels()
+    assert polish_labels == [label.replace(".", ",") for label in english_labels]
+    assert polish_labels[0] == "0,0"
+    assert sorted(_text_actors_in_view(window)) == sorted(polish_labels)
     panel = window.field_panel
     assert panel.windowTitle() == pl("FieldPanel", "Distance field")
     assert panel.axis_label.text() == pl("FieldPanel", "Slice &axis:")
@@ -256,6 +319,7 @@ def test_polish_texts_after_switching(
     window.language_actions["en"].trigger()
     assert window.analyze_action.text() == "&Analyze"
     assert window.shown_legend_title() == _LEGEND_TITLE
+    assert window.shown_legend_labels() == english_labels
     assert panel.windowTitle() == "Distance field"
 
 
@@ -265,9 +329,10 @@ def test_failed_analysis_shows_a_warning(
     from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app import analysis_worker
+    from mrfoundry.mesh import OpenSurfaceError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
-        raise ValueError("voxelization needs a non-empty watertight surface mesh")
+        raise OpenSurfaceError("voxelization needs a watertight surface mesh")
 
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
@@ -283,7 +348,8 @@ def test_failed_analysis_shows_a_warning(
     assert shown == [
         (
             "Analysis failed",
-            "The distance field could not be computed:\nThe data is not valid for this operation.",
+            "The distance field could not be computed:\nThe model is not a closed solid, so "
+            "it cannot be analyzed. Repair it in CAD first.",
         )
     ]
     assert window.slice_actor is None
@@ -302,6 +368,9 @@ def test_loading_a_new_model_discards_the_field(
     assert window.shown_analysis is None
     assert window.slice_actor is None
     assert window.shown_legend_title() is None
+    assert window.shown_legend_labels() == []
+    assert window.plotter is not None
+    assert _text_actors_in_view(window) == []
     assert window.field_panel.isHidden()
 
 
@@ -330,6 +399,7 @@ def test_analysis_without_3d_view_shows_numbers_only(
         assert result.field.max_m > 0.0
         assert window.slice_actor is None
         assert window.shown_legend_title() is None
+        assert window.shown_legend_labels() == []
         panel = window.field_panel
         assert not panel.isHidden()
         assert "Voxel spacing: " in panel.info_text()

@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from OCP.BRep import BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepGProp import BRepGProp
@@ -34,6 +35,7 @@ __all__ = [
     "area_m2",
     "fuse_solids",
     "fuse_with_casting",
+    "is_closed_solid",
     "is_valid",
     "make_box_with_cylinder",
     "make_cylindrical_riser",
@@ -194,6 +196,32 @@ def is_valid(shape: TopoDS_Shape) -> bool:
     if shape.IsNull():
         return False
     return bool(BRepCheck_Analyzer(shape).IsValid())
+
+
+def is_closed_solid(shape: TopoDS_Shape) -> bool:
+    """Return ``True`` when ``shape`` contains at least one SOLID whose shells are all closed.
+
+    ``BRepCheck_Analyzer`` accepts a valid open shell, so :func:`is_valid` alone does not
+    tell a solid from a surface. A shell is closed when ``BRep_Tool.IsClosed_s`` finds every
+    edge shared by two faces. A bare shell or face (an open surface model) is not a solid.
+    """
+    if shape.IsNull():
+        return False
+    solids = TopExp_Explorer(shape, TopAbs_SOLID)
+    while solids.More():
+        shells = TopExp_Explorer(solids.Current(), TopAbs_SHELL)
+        found_shell = False
+        all_closed = True
+        while shells.More():
+            found_shell = True
+            if not BRep_Tool.IsClosed_s(shells.Current()):
+                all_closed = False
+                break
+            shells.Next()
+        if found_shell and all_closed:
+            return True
+        solids.Next()
+    return False
 
 
 def volume_m3(shape: TopoDS_Shape) -> float:
