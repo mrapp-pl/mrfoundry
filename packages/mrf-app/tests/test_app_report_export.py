@@ -1,5 +1,6 @@
 """File > Export report writes the HTML report of the open project (``mrfoundry.report``)."""
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +13,9 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
 
 pytestmark = pytest.mark.gui
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
@@ -38,6 +42,17 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     qapp.processEvents()
 
 
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job (create, export) has ended."""
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
 def _project(window: "MainWindow", tmp_path: Path) -> Path:
     import trimesh
 
@@ -45,6 +60,8 @@ def _project(window: "MainWindow", tmp_path: Path) -> Path:
     trimesh.creation.box(extents=[100.0, 80.0, 50.0]).export(model, file_type="stl")
     project = tmp_path / "block.mrcast"
     assert window.create_project(model, "mm", project)
+    _finish_job(window)
+    assert window.project_path == project
     return project
 
 
@@ -73,6 +90,7 @@ def test_export_writes_the_rendered_report(
     monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
 
     assert window.export_report_dialog()
+    _finish_job(window)
 
     assert asked == [str(project.with_suffix(".html"))]
     assert output.read_text(encoding="utf-8") == render_project_file(project)
@@ -102,10 +120,12 @@ def test_export_error_shows_a_message(
         QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
     )
 
-    assert not window.export_report(tmp_path / "missing_dir" / "r.html")
-    assert not window.export_report(project)
+    for output in (tmp_path / "missing_dir" / "r.html", project):
+        assert window.export_report(output)
+        _finish_job(window)
     project.write_bytes(b"not a zip archive")
-    assert not window.export_report(tmp_path / "r.html")
+    assert window.export_report(tmp_path / "r.html")
+    _finish_job(window)
 
     assert [title for title, _text in shown] == ["Cannot export report"] * 3
     assert "must differ from the project file" in shown[1][1]
