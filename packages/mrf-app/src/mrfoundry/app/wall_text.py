@@ -64,6 +64,12 @@ def format_length_mm(length_m: float) -> str:
     Never in exponent notation: ``format(..., "g")`` switches to it at 10000 mm and above,
     so such a length is written as a whole number instead (``12345``, ``1000000``), and a
     very small one in plain decimals (``0.00001234``).
+
+    This deliberately differs from :func:`mrfoundry.core.units.format_significant` (used by
+    the report) above 10000 mm: here every digit before the decimal point is kept
+    (12.3456 m is ``12346``, not the ``12350`` that ``format_significant(..., 4)`` gives),
+    so the figure of the command line and the app is the measured length to the millimeter.
+    Below 10000 mm both give the same text.
     """
     value_mm = m_to_mm(length_m)
     text = f"{value_mm:.{_SIGNIFICANT_DIGITS}g}"
