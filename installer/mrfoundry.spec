@@ -16,10 +16,15 @@ from PyInstaller.utils.hooks import copy_metadata
 
 REPO_ROOT = Path(SPECPATH).parent
 I18N_DIR = REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n"
+RESOURCES_DIR = REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/resources"
+# Icon of both executables (built by tools/build_app_icon.py, like the PNG files below).
+ICON_ICO = RESOURCES_DIR / "mrfoundry.ico"
 
 # Compiled UI translations, at the path mrfoundry.app.languages looks for them. Qt's own
 # translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook.
 datas = [(str(qm), "mrfoundry/app/i18n") for qm in sorted(I18N_DIR.glob("*.qm"))]
+# Window icon images, at the path mrfoundry.app.app_icon looks for them.
+datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.glob("*.png"))]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
 
@@ -136,6 +141,7 @@ exe = EXE(
     upx=False,
     console=False,  # a GUI app: no console window on Windows
     disable_windowed_traceback=False,
+    icon=str(ICON_ICO),  # also the icon of .mrcast files (DefaultIcon in mrfoundry.iss)
 )
 
 # Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
@@ -173,6 +179,7 @@ cli_exe = EXE(
     strip=False,
     upx=False,
     console=True,  # a command-line tool: keeps the console of the calling terminal
+    icon=str(ICON_ICO),
 )
 
 coll = COLLECT(
