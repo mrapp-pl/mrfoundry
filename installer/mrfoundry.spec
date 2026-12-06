@@ -2,7 +2,8 @@
 #
 # Build from the repository root:
 #     uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
-# Output: dist/mrfoundry/ (mrfoundry.exe on Windows, mrfoundry on Linux).
+# Output: dist/mrfoundry/ (on Windows mrfoundry.exe, the GUI, and mrf.exe, the command-line
+# tool; on Linux mrfoundry and mrf).
 #
 # PyInstaller runs this file with SPECPATH, Analysis, PYZ, EXE and COLLECT predefined.
 # ruff: noqa: F821
@@ -80,10 +81,44 @@ exe = EXE(
     disable_windowed_traceback=False,
 )
 
+# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
+# It is a console program, so `mrf --help` prints to the terminal. Both executables go into
+# one COLLECT ("Multipackaging with One-Folder Apps" in the PyInstaller manual, Spec Files:
+# "use a shared COLLECT statement"), so they share one _internal folder.
+cli_a = Analysis(
+    [str(Path(SPECPATH) / "mrf_cli.py")],
+    pathex=[],
+    binaries=[],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=excludes,
+    noarchive=False,
+)
+cli_pyz = PYZ(cli_a.pure)
+
+cli_exe = EXE(
+    cli_pyz,
+    cli_a.scripts,
+    [],
+    exclude_binaries=True,
+    name="mrf",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,  # a command-line tool: keeps the console of the calling terminal
+)
+
 coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
+    cli_exe,
+    cli_a.binaries,
+    cli_a.datas,
     strip=False,
     upx=False,
     name="mrfoundry",
