@@ -179,7 +179,7 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
 
 # SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
 # version of mrf-report and the project file hash are masked; everything else is pinned.
-_DEFAULT_REPORT_SHA256 = "ab8089176c30e56630ceed4b21ba351eb68c926baa28f51e509c15bcf7f9b2b9"
+_DEFAULT_REPORT_SHA256 = "6ede171dc3baacffa4928c780a52cb5f034a12fc50786b1e09cbb086669d54ab"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -189,6 +189,9 @@ def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path
     report = render_html(load_project(path), project_sha256="0" * 64)
     assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
     masked = report.replace(_own_version(), "VERSION")
+    # The project schema version changes with the project format (2 when the hash was taken);
+    # with it set back to 2 the report hashed to the value below, so only it is masked.
+    masked = re.sub(r"(schema version</t[hd]><td>)\d+", r"\g<1>SCHEMA", masked, flags=re.I)
     assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
 
 
