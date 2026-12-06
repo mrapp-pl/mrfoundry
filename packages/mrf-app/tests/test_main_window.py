@@ -393,7 +393,7 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
 
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
+        QMessageBox, "exec", lambda box: warnings.append((box.windowTitle(), box.text()))
     )
     surface_before = window.surface_mesh
     actors_before = list(_plotter(window).renderer.actors) if window.plotter else []
