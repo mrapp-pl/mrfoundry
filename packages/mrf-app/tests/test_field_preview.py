@@ -345,6 +345,8 @@ def test_analysis_without_3d_view_shows_numbers_only(
         assert window.statusBar().currentMessage() == " ".join(expected)
 
         window.language_actions["pl"].trigger()
+        # Polish numbers use a decimal comma (F3.5).
+        values["spacing"] = format_spacing_mm(result.spacing_m, decimal_point=",")
         translated = [
             ui_translation("pl", "MainWindow", ready_source).format(**values),
             ui_translation("pl", "MainWindow", no_view_source),
@@ -386,6 +388,6 @@ def test_unresolved_solid_warnings_are_translated(
     window.language_actions["pl"].trigger()
     pl_volume = ui_translation("pl", "FieldPanel", volume_source)
     pl_surface = ui_translation("pl", "FieldPanel", surface_source)
-    assert panel.warning_message(volume) == pl_volume.format(deviation="-57.1")
-    assert panel.warning_message(surface) == pl_surface.format(share="17.3")
+    assert panel.warning_message(volume) == pl_volume.format(deviation="-57,1")
+    assert panel.warning_message(surface) == pl_surface.format(share="17,3")
     window.language_actions["en"].trigger()
