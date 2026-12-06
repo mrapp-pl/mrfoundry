@@ -83,15 +83,6 @@ def _assert_visible_texts(window: "MainWindow", translate: Callable[[str], str])
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def translated() -> Translate:
     """Look up main window translations in the app's compiled translation files.
 
@@ -393,7 +384,7 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
 
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
+        QMessageBox, "exec", lambda box: warnings.append((box.windowTitle(), box.text()))
     )
     surface_before = window.surface_mesh
     actors_before = list(_plotter(window).renderer.actors) if window.plotter else []

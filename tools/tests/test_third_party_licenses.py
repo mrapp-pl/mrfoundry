@@ -244,6 +244,7 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
         "mpdecimal",
         "zlib",
         "xz (liblzma)",
+        *[component[0] for component in tool.CPYTHON_INTERNAL_COMPONENTS],
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]
@@ -386,6 +387,59 @@ def test_static_library_notices_carry_the_upstream_texts(tool: ModuleType) -> No
     rendered = tool.render_notices([expat, mpdecimal, zlib, xz])
     assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in rendered
     assert rendered.count("License files: 1") == 4
+
+
+@pytest.mark.parametrize(
+    ("name", "expected_fragments"),
+    [
+        ("mimalloc", ["Copyright (c) 2018-2021 Microsoft Corporation, Daan Leijen", "MIT"]),
+        (
+            "SipHash24",
+            ["Copyright (c) 2013  Marek Majkowski", "https://github.com/majek/csiphash/"],
+        ),
+        ("strtod and dtoa (David M. Gay)", ["The author of this software is David M. Gay."]),
+        ("Unicode Character Database", ["UNICODE LICENSE V3", "Copyright © 1991-"]),
+        ("Mersenne Twister", ["Makoto Matsumoto and Takuji Nishimura"]),
+        ("cfuhash", ["Copyright (c) 2005 Don Owens"]),
+        ("Global Unbounded Sequences (GUS)", ["Copyright (c) 2019,2020 Jeffrey Roberson"]),
+        ("asyncio (uvloop 0.16 parts)", ["Copyright (c) 2015-2021 MagicStack Inc."]),
+        ("http.cookies (Timothy O'Malley)", ["Copyright 2000 by Timothy O'Malley"]),
+        ("trace (Autonomous Zones Industries)", ["Autonomous Zones Industries, Inc."]),
+        ("uu codec (Lance Ellinghouse)", ["Copyright 1994 by Lance Ellinghouse"]),
+        ("xmlrpc.client (Secret Labs AB)", ["Copyright (c) 1999-2002 by Secret Labs AB"]),
+    ],
+)
+def test_cpython_internal_notices_carry_the_doc_license_rst_texts(
+    tool: ModuleType, name: str, expected_fragments: list[str]
+) -> None:
+    by_name = {n.name: n for n in tool.cpython_internal_notices("3.13.17")}
+    notice = by_name[name]
+    (text,) = [lf.text for lf in notice.license_files]
+    for fragment in expected_fragments:
+        assert fragment in text
+    assert notice.version == "as in CPython 3.13.17"
+    assert "TODO(source)" not in notice.version
+    assert notice.home_page == tool.CPYTHON_NOTICES_SOURCE_URL
+    assert notice.declared != "not declared in package metadata"
+    assert not any(c in notice.directory for c in r"*/\:")
+    assert text.endswith("\n")
+
+
+def test_cpython_internal_notices_are_complete_unique_and_flag_other_interpreters(
+    tool: ModuleType,
+) -> None:
+    components = tool.CPYTHON_INTERNAL_COMPONENTS
+    assert len(components) == 12
+    assert len({c[0] for c in components}) == len(components)
+    assert len({c[3] for c in components}) == len(components)  # distinct file names
+    assert tool.cpython_internal_version("3.13.99").count("TODO(source)") == 1
+    assert "3.13.99" in tool.cpython_internal_version("3.13.99")
+    for notice in tool.cpython_internal_notices("3.13.99"):
+        assert "TODO(source)" in notice.version
+    declared = {n.name: n.declared for n in tool.cpython_internal_notices("3.13.17")}
+    assert declared["mimalloc"] == "MIT"
+    assert declared["Unicode Character Database"] == "Unicode License V3"
+    assert declared["Global Unbounded Sequences (GUS)"] == "BSD-2-Clause"
 
 
 def test_libffi_notice_is_pinned_to_the_cpython_externals_version(tool: ModuleType) -> None:
