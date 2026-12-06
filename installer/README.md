@@ -95,7 +95,9 @@ which fails the run, before anything is built, when the tag version differs from
 `version` must be written the same way. Anything else, such as a pre-release tag like
 `v0.1.0-rc1`, fails at `check-version` (there is no pre-release support). Release steps:
 
-1. Set `version` in `packages/mrf-app/pyproject.toml` to `X.Y.Z` (pull request, merge).
+1. Set `version` in `packages/mrf-app/pyproject.toml` to `X.Y.Z`, run `uv lock` and commit
+   `uv.lock` too (it records the `mrf-app` version, and CI runs `uv sync --locked`, which
+   fails on a stale lockfile), then merge the pull request.
 2. Tag the merge commit `vX.Y.Z` and push the tag.
 
 The check lives in `release.yml` only (`build-windows.yml` does not contain it) and its
