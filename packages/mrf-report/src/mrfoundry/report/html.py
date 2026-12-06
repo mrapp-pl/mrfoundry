@@ -26,6 +26,7 @@ from mrfoundry.core.units import m2_to_cm2, m3_to_cm3, m_to_mm
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
+    CastingModelRef,
     LoadedProject,
     ModulusRecord,
     load_project,
@@ -124,6 +125,8 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Model file SHA-256", _sha(loaded.files.get(reference.path))),
         ("Original length unit", _e(reference.original_units)),
         ("Scale to meters", f"{_e(f'{reference.scale_to_m:.12g}')} m per original unit"),
+        ("Mold top direction", _orientation(reference)),
+        ("Parting plane", _parting_plane(reference)),
     ]
     rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
     out = ["<h2>Model import</h2>", _table(rows)]
@@ -264,6 +267,25 @@ def _table(rows: list[tuple[str, str]]) -> str:
 def _mm(length_m: float) -> str:
     si = _e(f"{length_m!r} m")
     return f'<span data-si="{si}" title="{si}">{_e(f"{m_to_mm(length_m):.6g}")} mm</span>'
+
+
+def _orientation(reference: CastingModelRef) -> str:
+    """The stored mold-top direction (model coordinates), or "not set" in older projects."""
+    orientation = reference.mold_orientation
+    if orientation is None:
+        return "not set"
+    vector = ", ".join(f"{component:.12g}" for component in orientation.up)
+    axis = orientation.axis
+    prefix = "" if axis is None else f"{axis} axis, "
+    return f"{_e(prefix)}unit vector ({_e(vector)}) in model coordinates"
+
+
+def _parting_plane(reference: CastingModelRef) -> str:
+    """The stored flat parting plane: offset along the mold-top direction, or "not set"."""
+    plane = reference.parting_plane
+    if plane is None:
+        return "not set"
+    return f"flat, {_mm(plane.offset_m)} from the model origin along the mold top direction"
 
 
 def _wall(record: AnalysisRecord) -> str:
