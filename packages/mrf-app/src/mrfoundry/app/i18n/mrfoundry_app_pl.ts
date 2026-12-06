@@ -118,6 +118,18 @@
         <source>An unexpected error occurred.</source>
         <translation>Wystąpił nieoczekiwany błąd.</translation>
     </message>
+    <message>
+        <source>The model is not a closed solid (an open shell or a surface).</source>
+        <translation>Model nie jest zamkniętą bryłą (jest otwartą powłoką lub powierzchnią).</translation>
+    </message>
+    <message>
+        <source>The solid fails the geometry validity check.</source>
+        <translation>Bryła nie przechodzi kontroli poprawności geometrii.</translation>
+    </message>
+    <message>
+        <source>The STEP solid could not be read or written.</source>
+        <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
+    </message>
 </context>
 <context>
     <name>FieldPanel</name>
@@ -387,6 +399,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
     </message>
     <message>
+        <source>Export S&amp;TEP...</source>
+        <translation>Eksportuj S&amp;TEP...</translation>
+    </message>
+    <message>
+        <source>Write the solid stored in the open project to a STEP file (available when the project holds a solid)</source>
+        <translation>Zapisuje bryłę przechowywaną w otwartym projekcie do pliku STEP (dostępne, gdy projekt zawiera bryłę)</translation>
+    </message>
+    <message>
         <source>Open &amp;model...</source>
         <translation>Otwórz &amp;model...</translation>
     </message>
@@ -441,6 +461,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Exporting the report...</source>
         <translation>Eksportowanie raportu...</translation>
+    </message>
+    <message>
+        <source>Exporting the STEP file...</source>
+        <translation>Eksport pliku STEP...</translation>
     </message>
     <message>
         <source>Working...</source>
@@ -523,6 +547,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Jednostka długości współrzędnych w pliku {name}:</translation>
     </message>
     <message>
+        <source>Solid not stored</source>
+        <translation>Bryła nie została zapisana</translation>
+    </message>
+    <message>
+        <source>The project {name} was created, but the solid of the STEP model could not be stored in it, so the project cannot be exported to a STEP file:
+{reason}</source>
+        <translation>Projekt {name} został utworzony, ale nie udało się zapisać w nim bryły modelu STEP, więc projektu nie można wyeksportować do pliku STEP:
+{reason}</translation>
+    </message>
+    <message>
         <source>Project saved: {file}</source>
         <translation>Zapisano projekt: {file}</translation>
     </message>
@@ -545,6 +579,24 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Export report</source>
         <translation>Eksport raportu</translation>
+    </message>
+    <message>
+        <source>Export STEP</source>
+        <translation>Eksport STEP</translation>
+    </message>
+    <message>
+        <source>STEP file written: {file}</source>
+        <translation>Zapisano plik STEP: {file}</translation>
+    </message>
+    <message>
+        <source>Cannot export STEP</source>
+        <translation>Nie można wyeksportować STEP</translation>
+    </message>
+    <message>
+        <source>The STEP file {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać pliku STEP {name}:
+{reason}</translation>
     </message>
     <message>
         <source>Cannot export report</source>

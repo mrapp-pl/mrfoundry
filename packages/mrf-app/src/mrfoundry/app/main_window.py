@@ -33,7 +33,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import numpy as np
@@ -93,7 +93,7 @@ from mrfoundry.app.legend_labels import (
 )
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
-from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
+from mrfoundry.app.model_readers import STEP_SUFFIXES, ReaderRegistryProvider, model_format_for
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
@@ -131,6 +131,8 @@ PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
 REPORT_SUFFIX: Final = ".html"
 """File name suffix of a report."""
+STEP_EXPORT_SUFFIX: Final = ".step"
+"""File name suffix added to an exported STEP file that has none of the STEP suffixes."""
 
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
@@ -145,6 +147,8 @@ JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
 JOB_EXPORT_REPORT: Final = "export_report"
 """File > Export report."""
+JOB_EXPORT_STEP: Final = "export_step"
+"""File > Export STEP."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -332,6 +336,9 @@ class MainWindow(QMainWindow):
         self.export_report_action = QAction(self)
         self.export_report_action.triggered.connect(self.export_report_dialog)
         self.file_menu.addAction(self.export_report_action)
+        self.export_step_action = QAction(self)
+        self.export_step_action.triggered.connect(self.export_step_dialog)
+        self.file_menu.addAction(self.export_step_action)
         self.file_menu.addSeparator()
         self.open_model_action = QAction(self)
         self.open_model_action.triggered.connect(self.open_model_dialog)
@@ -428,6 +435,13 @@ class MainWindow(QMainWindow):
         self.export_report_action.setStatusTip(
             self.tr("Write an HTML report of the open project as saved in its file")
         )
+        self.export_step_action.setText(self.tr("Export S&TEP..."))
+        self.export_step_action.setStatusTip(
+            self.tr(
+                "Write the solid stored in the open project to a STEP file "
+                "(available when the project holds a solid)"
+            )
+        )
         self.open_model_action.setText(self.tr("Open &model..."))
         self.open_model_action.setStatusTip(
             self.tr(
@@ -491,6 +505,7 @@ class MainWindow(QMainWindow):
             JOB_OPEN_PROJECT: self.tr("Opening the project..."),
             JOB_SAVE_PROJECT: self.tr("Saving the project..."),
             JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
+            JOB_EXPORT_STEP: self.tr("Exporting the STEP file..."),
         }
         return texts.get(kind, self.tr("Working..."))
 
@@ -791,9 +806,27 @@ class MainWindow(QMainWindow):
                 self._reader_registry,
                 overwrite=overwrite,
             ),
-            on_success=self._on_project_opened,
+            on_success=self._on_project_created,
             on_failure=partial(self._on_create_project_failed, model, project),
         )
+
+    def _on_project_created(self, opened: object) -> None:
+        assert isinstance(opened, background_jobs.OpenedProject)
+        self._on_project_opened(opened)
+        not_stored = opened.solid_not_stored
+        if not_stored is not None:
+            # The project is usable; only STEP export is missing. Tell the user, as
+            # ``mrf import`` prints a warning.
+            log_error(_log, f"solid of {opened.path.name}", not_stored.error)
+            QMessageBox.warning(
+                self,
+                self.tr("Solid not stored"),
+                self.tr(
+                    "The project {name} was created, but the solid of the STEP model could "
+                    "not be stored in it, so the project cannot be exported to a STEP "
+                    "file:\n{reason}"
+                ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
+            )
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
         # The last stage the job reported tells which step failed: writing the new project
@@ -1100,6 +1133,72 @@ class MainWindow(QMainWindow):
             partial(background_jobs.export_report, path, output),
             on_success=self._on_report_written,
             on_failure=partial(self._show_export_error, output),
+        )
+
+    def step_file_filters(self) -> list[str]:
+        """Return the file dialog filters of exported STEP files."""
+        return [self.tr("STEP files (*.step *.STEP *.stp *.STP)")]
+
+    @property
+    def has_step_solid(self) -> bool:
+        """Whether the open project holds a STEP solid in its ``cad/`` folder."""
+        loaded = self._loaded_project
+        return loaded is not None and any(
+            PurePosixPath(name).suffix.lower() in STEP_SUFFIXES for name in loaded.cad_files
+        )
+
+    def export_step_dialog(self) -> bool:
+        """Ask for a STEP file and write the solid of the open project to it.
+
+        Returns whether the export job started: ``False`` without a solid, when the dialog
+        is cancelled or while another job runs.
+        """
+        path = self._project_path
+        if path is None or not self.has_step_solid or self.is_busy:
+            return False
+        target, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Export STEP"),
+            str(path.with_suffix(STEP_EXPORT_SUFFIX)),
+            ";;".join(self.step_file_filters()),
+        )
+        if not target:
+            return False
+        return self.export_step(Path(target))
+
+    def export_step(self, output: Path) -> bool:
+        """Write the solid of the open project to the STEP file ``output`` in a background job.
+
+        This is ``mrf export-step`` (AP214): the solid is read from the project file as
+        saved, checked and written. The suffix ``.step`` is added when ``output`` has none
+        of the STEP suffixes. The file dialog has already confirmed overwriting an existing
+        file. Errors are shown in a message box. Returns whether the job started: ``False``
+        without a solid or while another job runs.
+        """
+        path = self._project_path
+        if path is None or not self.has_step_solid or self.is_busy:
+            return False
+        if output.suffix.lower() not in STEP_SUFFIXES:
+            output = output.with_name(output.name + STEP_EXPORT_SUFFIX)
+        return self._start_job(
+            JOB_EXPORT_STEP,
+            partial(background_jobs.export_step, path, output),
+            on_success=self._on_step_written,
+            on_failure=partial(self._show_step_export_error, output),
+        )
+
+    def _on_step_written(self, output: object) -> None:
+        assert isinstance(output, Path)
+        self._job_done_message = self.tr("STEP file written: {file}").format(file=output.name)
+
+    def _show_step_export_error(self, output: Path, error: BaseException) -> None:
+        log_error(_log, f"STEP file {output.name}", error)
+        QMessageBox.warning(
+            self,
+            self.tr("Cannot export STEP"),
+            self.tr("The STEP file {name} could not be written:\n{reason}").format(
+                name=output.name, reason=describe_error(error)
+            ),
         )
 
     def _on_report_written(self, output: object) -> None:
@@ -1492,6 +1591,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
+        self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None
