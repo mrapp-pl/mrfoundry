@@ -250,13 +250,13 @@ def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("project", help="the .mrcast project file (updated in place)")
     parser.add_argument(
         "--spacing-mm",
-        type=_positive_length,
+        type=positive_length,
         metavar="X",
         help="voxel edge length in mm (default: chosen from the thinnest wall)",
     )
     parser.add_argument(
         "--thinnest-wall-mm",
-        type=_positive_length,
+        type=positive_length,
         metavar="T",
         help=(
             "thickness of the thinnest relevant wall in mm, used as given instead of the "
@@ -312,7 +312,12 @@ def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
         print(f"solid: {solid}", file=out)
 
 
-def _positive_length(text: str) -> float:
+def positive_length(text: str) -> float:
+    """Parse a length in mm for ``--spacing-mm`` and ``--thinnest-wall-mm`` (also used by the app).
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is not a positive, finite number.
+    """
     try:
         value = float(text)
     except ValueError:
