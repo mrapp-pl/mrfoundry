@@ -176,7 +176,8 @@ The analysis lines are those of `mrf analyze`, indented by two spaces; shortened
 ### `mrf report`
 
 Writes a self-contained HTML report of the project and its stored analyses. It only shows
-values stored in the project; nothing is recomputed.
+values stored in the project; nothing is recomputed. Every section of the report is explained in
+[report.md](report.md).
 
 ```text
 $ mrf report --help

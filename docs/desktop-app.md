@@ -216,7 +216,8 @@ casting model, or cannot be written.
 "Report written: <file>". The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
 report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
-(see [cli.md](cli.md)).
+(see [cli.md](cli.md)). What each section of the report means is explained in
+[report.md](report.md).
 
 ## Closing while the app works
 
