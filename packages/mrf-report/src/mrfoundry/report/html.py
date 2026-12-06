@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from importlib import metadata
 from pathlib import Path
 
+from mrfoundry.core.constants import ConstantsLoadError, constants_fingerprint
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3, m_to_mm
 from mrfoundry.project import (
     AnalysisRecord,
@@ -49,8 +50,17 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 _HASH_CHUNK_BYTES = 1024**2
 
 
-def render_project_file(path: str | os.PathLike[str]) -> str:
+def default_constants_dir() -> Path | None:
+    """Return ``data/constants`` of the source checkout this package runs from, if it exists."""
+    candidate = Path(__file__).resolve().parents[5] / "data" / "constants"
+    return candidate if candidate.is_dir() else None
+
+
+def render_project_file(path: str | os.PathLike[str], *, constants_dir: Path | None = None) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
+
+    ``constants_dir`` is the constants directory to fingerprint for the Integrity section;
+    ``None`` means :func:`default_constants_dir`.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
@@ -59,14 +69,21 @@ def render_project_file(path: str | os.PathLike[str]) -> str:
     """
     source = Path(path)
     project_sha256 = _sha256_file(source)
-    return render_html(load_project(source), project_sha256=project_sha256)
+    if constants_dir is None:
+        constants_dir = default_constants_dir()
+    return render_html(
+        load_project(source), project_sha256=project_sha256, constants_dir=constants_dir
+    )
 
 
-def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
+def render_html(
+    loaded: LoadedProject, *, project_sha256: str, constants_dir: Path | None = None
+) -> str:
     """Return the HTML report of ``loaded``.
 
     ``project_sha256`` is the SHA-256 (hex) of the ``.mrcast`` file as it is on disk; a
-    loaded project does not know the bytes of its own file.
+    loaded project does not know the bytes of its own file. ``constants_dir`` is the
+    directory whose ``*.toml`` files are fingerprinted (``None``: not checked).
     """
     project = loaded.project
     parts = [
@@ -90,7 +107,11 @@ def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
     else:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
     parts.extend(
-        [_sources_section(), _versions_section(loaded), _hash_section(loaded, project_sha256)]
+        [
+            _sources_section(),
+            _versions_section(loaded),
+            _integrity_section(loaded, project_sha256, constants_dir),
+        ]
     )
     parts.append("</body></html>\n")
     return "\n".join(parts)
@@ -233,19 +254,36 @@ def _versions_section(loaded: LoadedProject) -> str:
     return "<h2>Software and schema versions</h2>" + _table(rows)
 
 
-def _hash_section(loaded: LoadedProject, project_sha256: str) -> str:
-    constants = loaded.provenance.constants_hash
+def _constants_row(constants_dir: Path | None) -> str:
+    if constants_dir is None:
+        return "not checked (no constants directory given)"
+    try:
+        fingerprint = constants_fingerprint(constants_dir)
+    except ConstantsLoadError:
+        return "not checked (constants directory not found)"
+    if fingerprint is None:
+        return (
+            "no constants: the constants directory holds no <code>*.toml</code> file, "
+            "so no constant was used and there is nothing to hash"
+        )
+    count = len(fingerprint.file_names)
+    return f"<code>{_e(fingerprint.sha256)}</code> ({count} file{'s' if count != 1 else ''})"
+
+
+def _integrity_section(
+    loaded: LoadedProject, project_sha256: str, constants_dir: Path | None
+) -> str:
+    recorded = loaded.provenance.constants_hash
     rows = [
         ("Project file (.mrcast) SHA-256", f"<code>{_e(project_sha256)}</code>"),
+        ("Constants SHA-256 (this installation)", _constants_row(constants_dir)),
         (
-            "Constants hash",
-            f"<code>{_e(constants)}</code>"
-            if constants
-            else "not recorded (no constants registry yet)",
+            "Constants hash recorded in the project",
+            f"<code>{_e(recorded)}</code>" if recorded else "not recorded",
         ),
     ]
     rows.extend((f"File {name} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files))
-    return "<h2>Hashes</h2>" + _table(rows)
+    return "<h2>Integrity</h2>" + _table(rows)
 
 
 # --- helpers ----------------------------------------------------------------------------

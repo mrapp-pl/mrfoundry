@@ -187,7 +187,7 @@ def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -
     sha = hashlib.sha256(cad).hexdigest()
     assert f"<code>cad/part.step</code><br>SHA-256 <code>{sha}</code>" in report
     assert "File cad/part.step SHA-256" in report
-    assert report.count(sha) == 2  # the import section and the Hashes section
+    assert report.count(sha) == 2  # the import section and the Integrity section
 
 
 def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
@@ -195,3 +195,42 @@ def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
     report = render_project_file(path)
     assert "CAD solid" not in report
     assert "cad/" not in report
+
+
+def test_integrity_section_is_last_and_has_project_and_file_hashes(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path, constants_dir=tmp_path)
+    assert report.rindex("<h2>") == report.index("<h2>Integrity</h2>")
+    expected = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert f".mrcast) SHA-256</th><td><code>{expected}</code>" in report
+
+
+def test_integrity_says_so_when_there_are_no_constants(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    empty = tmp_path / "constants"
+    empty.mkdir()
+    (empty / "README.md").write_text("not a constants file")
+    report = render_project_file(path, constants_dir=empty)
+    assert "no constants: the constants directory holds no" in report
+    assert "Constants SHA-256 (this installation)</th><td><code>" not in report
+
+
+def test_integrity_constants_hash_follows_the_documented_definition(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    constants = tmp_path / "constants"
+    constants.mkdir()
+    (constants / "b.toml").write_bytes(b"# b\r\n")
+    (constants / "a.toml").write_bytes(b"# a\n")
+    digest = hashlib.sha256()
+    for name, content in (("a.toml", b"# a\n"), ("b.toml", b"# b\n")):  # sorted, CRLF as LF
+        digest.update(name.encode() + b"\x00" + str(len(content)).encode() + b"\x00" + content)
+    report = render_project_file(path, constants_dir=constants)
+    assert f"<code>{digest.hexdigest()}</code> (2 files)" in report
+
+
+def test_integrity_constants_directory_missing_or_not_given(tmp_path: Path) -> None:
+    path, sha = _save(tmp_path, [])
+    loaded = load_project(path)
+    assert "not checked (no constants directory given)" in render_html(loaded, project_sha256=sha)
+    missing = render_html(loaded, project_sha256=sha, constants_dir=tmp_path / "nope")
+    assert "not checked (constants directory not found)" in missing
