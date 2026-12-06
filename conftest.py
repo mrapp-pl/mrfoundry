@@ -8,8 +8,27 @@ for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY``
 import importlib.util
 import os
 import sys
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+
+@pytest.fixture
+def qapp() -> "QApplication":
+    """The process-wide ``QApplication`` (Qt allows one), created on first use.
+
+    Qt tests use this fixture, so the application is a ``QApplication`` whichever test runs
+    first. Code under test that needs an application (the PDF report) reuses the existing one
+    and, when it has to create one, creates a ``QApplication`` too.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QApplication)
+    return app
 
 
 def _gui_skip_reason() -> str | None:

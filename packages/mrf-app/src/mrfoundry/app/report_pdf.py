@@ -5,9 +5,12 @@
 the same report content, not a pixel copy of the HTML. See ``docs/report.md``.
 
 This module imports Qt, so it is imported lazily and only for PDF output. It needs no
-display: without a running ``QGuiApplication`` it creates one (on Linux without ``DISPLAY`` or
-``WAYLAND_DISPLAY``, on Qt's ``offscreen`` platform). Qt's ``offscreen`` platform on Windows
-has no fonts, so it is not used there; a rendering without any font is refused, not written.
+display: it reuses the running Qt application (``QCoreApplication.instance()``); without one it
+creates a ``QApplication``, the type the desktop app and the tests use, so a PDF written first
+never leaves a ``QGuiApplication`` behind that a later ``QApplication`` user would trip over
+(Qt allows one application per process). On Linux without ``DISPLAY`` or ``WAYLAND_DISPLAY``
+it runs on Qt's ``offscreen`` platform. Qt's ``offscreen`` platform on Windows has no fonts,
+so it is not used there; a rendering without any font is refused, not written.
 """
 
 from __future__ import annotations
@@ -15,15 +18,15 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMarginsF
+from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QIODevice, QMarginsF
 from PySide6.QtGui import (
     QFontDatabase,
-    QGuiApplication,
     QPageLayout,
     QPageSize,
     QPdfWriter,
     QTextDocument,
 )
+from PySide6.QtWidgets import QApplication
 
 __all__ = ["html_to_pdf_bytes"]
 
@@ -32,13 +35,13 @@ _MARGIN_MM = 15.0
 
 def html_to_pdf_bytes(html: str, *, title: str = "mrFOUNDRY report") -> bytes:
     """Return the PDF (A4, portrait) of ``html``, rendered by ``QTextDocument``."""
-    if QGuiApplication.instance() is None:
+    if QCoreApplication.instance() is None:
         headless = sys.platform.startswith("linux") and not (
             os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         )
         if headless:
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        _keep_alive.append(QGuiApplication(["mrf"]))
+        _keep_alive.append(QApplication(["mrf"]))
     if not QFontDatabase.families():
         raise RuntimeError("the PDF report needs fonts, and this Qt platform has none installed")
     buffer = QBuffer()
@@ -56,4 +59,4 @@ def html_to_pdf_bytes(html: str, *, title: str = "mrFOUNDRY report") -> bytes:
     return bytes(data.data())
 
 
-_keep_alive: list[QGuiApplication] = []
+_keep_alive: list[QApplication] = []

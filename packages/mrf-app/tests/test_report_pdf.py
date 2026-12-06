@@ -1,5 +1,7 @@
 """The draft PDF report (``mrf report`` with a ``.pdf`` output, Qt ``QTextDocument``)."""
 
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +15,10 @@ from mrfoundry.app import cli
 from mrfoundry.app.report_export import report_format
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+# The shared QApplication of conftest.py: the PDF renderer reuses it, as it must in a process
+# that also runs the Qt window tests.
+pytestmark = pytest.mark.usefixtures("qapp")
 
 
 @pytest.fixture(scope="module")
@@ -102,3 +108,22 @@ def test_pdf_separates_labels_from_values_and_prints_exact_si(
         assert "data-si" not in text
         assert "Grid provenance (stored, SI)" in text
     buffer.close()
+
+
+def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
+    # In a fresh process: when the renderer has to create the Qt application, it must be a
+    # QApplication, so that a window created afterwards does not find a QGuiApplication.
+    code = (
+        "from PySide6.QtWidgets import QApplication\n"
+        "from mrfoundry.app.report_pdf import html_to_pdf_bytes\n"
+        "try:\n"
+        "    html_to_pdf_bytes('<p>x</p>')\n"
+        "except RuntimeError:\n"
+        "    pass  # no fonts on this platform: the app exists, the PDF is refused\n"
+        "app = QApplication.instance()\n"
+        "assert type(app) is QApplication, type(app)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert result.returncode == 0, result.stderr
