@@ -14,6 +14,7 @@ and do not belong in ``data/constants/``.
 
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Final, Literal, get_args
 
@@ -27,6 +28,7 @@ __all__ = [
     "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
+    "format_significant",
     "g_per_cm3_to_kg_per_m3",
     "h_to_s",
     "in_to_m",
@@ -320,3 +322,17 @@ def is_si_unit(unit: str) -> bool:
         inner = denominator[1:-1]
         return bool(_PRODUCT_SEPARATORS_RE.search(inner)) and _is_si_product(inner)
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
+
+
+def format_significant(value: float, digits: int = 6) -> str:
+    """Format ``value`` with up to ``digits`` significant digits, never in exponent notation.
+
+    Same text as ``format(value, f".{digits}g")`` (trailing zeros dropped), except that
+    where that switches to exponent notation (``1.2e+04``, ``4e-05``) the plain decimal is
+    written instead (``12000``, ``0.00004``). For display only: the value is not changed
+    beyond the rounding to ``digits``.
+    """
+    text = f"{value:.{digits}g}"
+    if "e" not in text:
+        return text
+    return format(Decimal(text), "f")

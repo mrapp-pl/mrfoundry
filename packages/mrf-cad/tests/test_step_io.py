@@ -444,3 +444,31 @@ def test_verification_message_shows_the_relative_difference(
 
     with pytest.raises(StepVerificationError, match=r"volume .*\(relative difference 0\.\d+\)"):
         write_step(make_box_with_cylinder(), tmp_path / "out.step", verify=True)
+
+
+def test_verification_messages_never_use_exponent_notation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Volumes of a small part (m3), areas, shifts and tolerances are small numbers in SI."""
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    with pytest.raises(StepVerificationError) as volume_error:
+        write_step(make_box_with_cylinder(), tmp_path / "out.step", verify=True)
+
+    message = str(volume_error.value)
+    assert re.search(r"volume 0\.0000\d+ m3, expected 0\.000\d+ m3", message)
+    assert "(relative tolerance 0.000001)" in message
+    assert not re.search(r"\de[+-]?\d", message)
+
+    path = tmp_path / "part.step"
+    write_step(make_box_with_cylinder(), path)
+    moved = _moved_1_m()
+    monkeypatch.setattr(step_io, "read_step", lambda _path: moved)
+    with pytest.raises(StepVerificationError) as moved_error:
+        step_io.verify_step_file(make_box_with_cylinder(), path)
+    moved_message = str(moved_error.value)
+    assert re.search(r"centre of mass moved by 1 m \(tolerance 0\.0000\d+ m\)", moved_message)
+    assert not re.search(r"\de[+-]?\d", moved_message)

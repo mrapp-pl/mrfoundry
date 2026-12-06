@@ -130,6 +130,16 @@ Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
 
+## Native binaries inventory
+
+The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bundle
+`dist\mrfoundry` and uploads the artifact `native-binaries-inventory`: `native-binaries.json`
+and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) is listed with
+its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
+or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
+the Markdown report go to the job summary. The inventory states facts only; it draws no
+license conclusion (issue #30).
+
 ## Measurements
 
 Sizes and start-up times from CI: [docs/measurements/sprint0-installer.md](../docs/measurements/sprint0-installer.md).
