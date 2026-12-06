@@ -172,7 +172,7 @@ _OPERATIONS = {
     ),
     "export": _Operation(
         kind="export_report",
-        slow_step="write_project_report",
+        slow_step="write_report_bytes",
         status="Exporting the report...",
         error_title="Cannot export report",
         error_text="The report {name} could not be written:\n",
