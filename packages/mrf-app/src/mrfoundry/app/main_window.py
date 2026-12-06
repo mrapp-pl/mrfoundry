@@ -1227,7 +1227,9 @@ class MainWindow(QMainWindow):
             JOB_ANALYSIS,
             job,
             on_success=self._on_analysis_succeeded,
-            on_failure=self._on_analysis_failed,
+            on_failure=partial(
+                self._on_analysis_failed, automatic_spacing=resolution.spacing_mm is None
+            ),
             first_stage=first_stage,
         )
 
@@ -1429,7 +1431,7 @@ class MainWindow(QMainWindow):
             Qt.Orientation.Vertical,
         )
 
-    def _on_analysis_failed(self, error: BaseException) -> None:
+    def _on_analysis_failed(self, error: BaseException, *, automatic_spacing: bool) -> None:
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
@@ -1437,7 +1439,7 @@ class MainWindow(QMainWindow):
             self,
             self.tr("Analysis failed"),
             self.tr("The distance field could not be computed:\n{reason}").format(
-                reason=describe_error(error)
+                reason=describe_error(error, automatic_spacing=automatic_spacing)
             ),
         )
 

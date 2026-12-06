@@ -28,11 +28,13 @@ from mrfoundry.workflow import ProjectMismatchError
 __all__ = ["describe_error", "log_error"]
 
 
-def describe_error(error: BaseException) -> str:
+def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> str:
     """Return a short description of ``error`` in the current UI language.
 
     The text never contains the exception's own (English) message. The more specific
-    classes are checked first.
+    classes are checked first. ``automatic_spacing`` tells that the failed analysis ran
+    without a voxel spacing entered by the user: a :class:`CellLimitError` then comes from
+    the automatic spacing search, so advice to enter a larger spacing would not fit.
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -78,6 +80,12 @@ def describe_error(error: BaseException) -> str:
         return QCoreApplication.translate(
             "ErrorTexts",
             "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.",
+        )
+    if isinstance(error, CellLimitError) and automatic_spacing:
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The model is too thin or too large for the voxel grid cell limit, so the automatic "
+            "voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.",
         )
     if isinstance(error, CellLimitError):
         return QCoreApplication.translate(

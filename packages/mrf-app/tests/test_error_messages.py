@@ -68,15 +68,25 @@ def test_invalid_length_is_explained_in_polish(
     assert bad not in text
 
 
+@pytest.mark.parametrize(
+    ("spacing_mm", "polish"),
+    [
+        (2.0, "Siatka wokselowa przekroczyłaby limit liczby komórek"),
+        (None, "Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek"),
+    ],
+)
 def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     window: "MainWindow",
     qapp: "QApplication",
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    spacing_mm: float | None,
+    polish: str,
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app import analysis_worker
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
     from mrfoundry.mesh import CellLimitError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
@@ -90,7 +100,7 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
     with caplog.at_level("ERROR", logger="mrfoundry.app.main_window"):
-        assert window.start_analysis()
+        assert window.start_analysis(AnalysisResolution(spacing_mm=spacing_mm))
         deadline = time.monotonic() + _WAIT_TIMEOUT_S
         while not finished and time.monotonic() < deadline:
             qapp.processEvents()
@@ -99,7 +109,9 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     assert finished == [False]
     ((title, text),) = shown
     assert title == "Analiza nie powiodła się"
-    assert "Siatka wokselowa przekroczyłaby limit liczby komórek" in text
+    assert polish in text
+    # The advice to enter a larger spacing only fits when the user entered one.
+    assert ("Podaj większy rozmiar woksela" in text) == (spacing_mm is not None)
     assert _ENGLISH_REASON not in text
     assert "could not be computed" not in text
     assert _ENGLISH_REASON in caplog.text
