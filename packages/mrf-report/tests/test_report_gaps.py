@@ -242,7 +242,7 @@ def test_warning_open_ranges_and_missing_fields(tmp_path: Path) -> None:
     )
     report = render_project_file(_save(tmp_path, [_record(warnings=warnings)]))
     assert "valid range [-inf, 0.000123457] m" in report  # .6g
-    assert "value 1.23457e+06" in report  # .6g, no unit
+    assert "value 1234570" in report  # 6 significant digits, no exponent, no unit
     assert "<strong>b</strong>: bare</li>" in report  # no extra values for a bare warning
 
 
