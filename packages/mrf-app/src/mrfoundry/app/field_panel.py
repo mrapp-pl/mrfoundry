@@ -24,6 +24,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
@@ -54,6 +55,7 @@ _PANEL_MIN_WIDTH_PX = 260
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
+_COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
@@ -424,5 +426,19 @@ class FieldPanel(QDockWidget):
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."
+            )
+        if warning.quantity == MODULUS_VOLUME_QUANTITY:
+            return self.tr("The solidification modulus is undefined: the region contains no voxel.")
+        if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
+            limit = warning.valid_max
+            return self.tr(
+                "The model lies far from the origin compared with the voxel spacing: the "
+                "rounding band of its coordinates is {band} voxel (more than {limit} voxel). "
+                "Rounding the coordinates to float32, as an STL file stores them, may move a "
+                "face to the other side of a voxel center, so the same model stored with other "
+                "precision may give a different voxel mask. Move the model nearer the origin."
+            ).format(
+                band=self.number(f"{warning.value:.2g}"),
+                limit=self.number(f"{limit:g}") if limit is not None else "?",
             )
         return warning.message

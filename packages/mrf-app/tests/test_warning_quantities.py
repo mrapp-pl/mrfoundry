@@ -47,7 +47,13 @@ def _string_constants(tree: ast.Module) -> dict[str, str]:
 
 
 def _emitted_quantities() -> tuple[set[str], list[str]]:
-    """Return the quantity names of all ``RuleWarning`` calls, and the calls it cannot read."""
+    """Return the quantity names of all ``RuleWarning`` calls, and the calls it cannot read.
+
+    Direct ``RuleWarning(quantity=...)`` calls are the only way these packages build a
+    warning (checked when this test was written): none of them calls
+    ``ValidityRange.check``, ``check_range`` or ``Constant.as_result``, which build
+    warnings in ``mrfoundry.core``. If one starts to, extend this scan.
+    """
     names: set[str] = set()
     unresolved: list[str] = []
     for package in _PACKAGES:
