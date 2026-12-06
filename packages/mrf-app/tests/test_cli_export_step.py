@@ -14,7 +14,6 @@ from mrfoundry.app import step_export
 from mrfoundry.app.cli import build_registry, main
 from mrfoundry.cad import (
     add_cad_solid,
-    casting_model_to_cad,
     make_box_with_cylinder,
     read_step,
     volume_m3,
@@ -28,16 +27,11 @@ SOLID = make_box_with_cylinder()
 
 
 def _step_project(tmp_path: Path) -> Path:
-    """A project imported from a STEP file whose solid is also stored in ``cad/``."""
+    """A project imported from a STEP file with ``mrf import``, which stores the solid."""
     model = tmp_path / "casting.step"
     write_step(SOLID, model)
     project = tmp_path / "casting.mrcast"
-    create_project_from_import(
-        import_casting_model(model, None, registry=build_registry()), project
-    )
-    loaded = load_project(project)
-    _, files = casting_model_to_cad(loaded)
-    save_project(loaded.project, project, files, provenance=loaded.provenance)
+    assert main(["import", str(model), "-o", str(project)]) == 0
     return project
 
 

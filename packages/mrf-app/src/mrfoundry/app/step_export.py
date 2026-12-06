@@ -21,14 +21,15 @@ from mrfoundry.cad import (
     STEP_SUFFIXES,
     StepError,
     StepSchema,
+    casting_model_to_cad,
     is_valid,
     read_cad_solid,
     volume_m3,
     write_step,
 )
-from mrfoundry.project import CAD_DIR, load_project
+from mrfoundry.project import CAD_DIR, load_project, save_project
 
-__all__ = ["ExportedSolid", "StepError", "export_project_solid"]
+__all__ = ["ExportedSolid", "StepError", "export_project_solid", "store_casting_solid"]
 
 
 @dataclass(frozen=True)
@@ -45,12 +46,25 @@ def _step_solids(cad_files: dict[str, bytes]) -> list[str]:
     return [n for n in cad_files if PurePosixPath(n).suffix.lower() in STEP_SUFFIXES]
 
 
-def _select_solid(names: list[str], requested: str | None) -> str:
+def _no_solid_reason(model_path: str | None) -> str:
+    """Why a project has no STEP solid in ``cad/``, from its casting model."""
+    if model_path is None:
+        return "the project has no casting model"
+    if PurePosixPath(model_path).suffix.lower() not in STEP_SUFFIXES:
+        return f"its model {model_path!r} is not a STEP file, so it has only a surface mesh"
+    return (
+        f"the solid of its STEP model {model_path!r} was not stored: either the model is not a "
+        "closed solid (an open shell or a surface) or it could not be stored for another reason "
+        "when the project was imported (mrf import printed a warning then), or the project was "
+        "made by the desktop app, which does not store one yet"
+    )
+
+
+def _select_solid(names: list[str], requested: str | None, model_path: str | None) -> str:
     if requested is None:
         if not names:
             raise ValueError(
-                f"the project has no STEP solid in '{CAD_DIR}' (a project imported from an "
-                "STL file has none, only the surface mesh)"
+                f"the project has no STEP solid in '{CAD_DIR}': {_no_solid_reason(model_path)}"
             )
         if len(names) > 1:
             raise ValueError(
@@ -103,7 +117,10 @@ def export_project_solid(
     if output.exists() and not overwrite:
         raise FileExistsError(f"STEP file already exists: {output} (use --force)")
     loaded = load_project(project)
-    name = _select_solid(_step_solids(loaded.cad_files), solid)
+    model = loaded.project.casting_model
+    name = _select_solid(
+        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
+    )
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
@@ -115,3 +132,41 @@ def export_project_solid(
         )
     write_step(shape, output, schema)
     return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
+
+
+def store_casting_solid(project: Path) -> str | None:
+    """Store the solid of a STEP casting model in the ``cad/`` folder of ``project``.
+
+    This is what ``mrf import`` does after it creates the project, so that
+    :func:`export_project_solid` has a solid to write. The model under ``input/`` is read
+    and written with :func:`mrfoundry.cad.casting_model_to_cad`; the project is saved again
+    with its provenance unchanged. Only a closed solid is stored (see
+    :func:`mrfoundry.cad.is_closed_solid`): an open shell, which the OCCT validity check
+    accepts, is refused. A project is rewritten from scratch on a new import
+    (``--force``), so the name ``cad/<model file>`` is never taken already.
+
+    Returns:
+        The archive path of the new solid, or ``None`` when the casting model is not a
+        STEP file (an STL import has no solid, only the surface mesh).
+
+    The project is saved through a temporary file, so if any of the errors below is raised
+    the project file is unchanged (it has no solid). ``mrf import`` reports them as a
+    warning: the project it created is still usable.
+
+    Raises:
+        ValueError: the solid file name is taken (see :func:`mrfoundry.cad.add_cad_solid`).
+        StepError: the model cannot be read or the solid cannot be written; this includes
+            :class:`~mrfoundry.cad.NotClosedSolidError` for a model that is not a closed
+            solid and :class:`~mrfoundry.cad.InvalidShapeError` for a solid that fails the
+            OCCT validity check.
+        ProjectFileError: the project cannot be read again, or saved (e.g.
+            :class:`~mrfoundry.project.ArchiveTooLargeError` with the solid added).
+        OSError: the project cannot be read or written.
+    """
+    loaded = load_project(project)
+    model = loaded.project.casting_model
+    if model is None or PurePosixPath(model.path).suffix.lower() not in STEP_SUFFIXES:
+        return None
+    name, files = casting_model_to_cad(loaded)
+    save_project(loaded.project, project, files, provenance=loaded.provenance)
+    return name

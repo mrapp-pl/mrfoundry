@@ -22,9 +22,13 @@ voxels across it, or "not determined" when the grid does not resolve the whole s
 desktop app shows the same value from the same stored record, formatted by
 :mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
 
+``mrf import`` of a STEP file also stores the solid in the ``cad/`` folder of the project
+(:func:`mrfoundry.app.step_export.store_casting_solid`); an STL import has no solid.
+
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
-has no such solid (an STL import) is an error.
+has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
+error.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -53,7 +57,7 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.report_export import write_project_report
 from mrfoundry.app.wall_text import (
@@ -206,7 +210,8 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Write a solid from the cad/ folder of the project to a STEP file, after the "
             "OCCT validity check (BRepCheck). A project imported from an STL file has no "
-            "solid. AP242 is written as AP242DIS, the Draft International Standard "
+            "solid, nor has a STEP import whose solid could not be stored (mrf import warns "
+            "then). AP242 is written as AP242DIS, the Draft International Standard "
             "version of AP242."
         ),
     )
@@ -249,7 +254,26 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"created {output}", file=out)
     print(f"project: {project.name}", file=out)
     _print_model(result, out)
+    if model_format_for(model).name == "step":  # an STL import has no solid (and needs no OCP)
+        _store_solid(output, out, err)
     return EXIT_OK
+
+
+def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
+    """Store the solid of a STEP import in ``cad/``; a failure is a warning, not an error."""
+    # Imported here: step_export loads OCP (about a second), see _export_step.
+    from mrfoundry.app.step_export import StepError, store_casting_solid
+
+    try:
+        solid = store_casting_solid(project)
+    except (StepError, ValueError, ProjectFileError, OSError) as exc:
+        print(
+            f"warning: the project was created, but its solid could not be stored in 'cad/': {exc}",
+            file=err,
+        )
+        return
+    if solid is not None:
+        print(f"solid: {solid}", file=out)
 
 
 def _positive_length(text: str) -> float:
