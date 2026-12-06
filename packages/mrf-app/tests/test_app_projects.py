@@ -396,7 +396,7 @@ def test_create_project_does_not_replace_an_unconfirmed_existing_file(
 
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     existing = tmp_path / "x.mrcast"
     existing.write_bytes(b"precious")
