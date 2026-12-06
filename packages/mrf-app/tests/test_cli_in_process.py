@@ -247,3 +247,21 @@ def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
         cli._settled_text(with_grid({"generation": {"estimate_stable": False}}))
         == ", NOT settled after 0 grid passes"
     )
+
+
+def test_import_prints_a_small_volume_without_an_exponent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 40 cm3 part (4e-05 m3) is printed as a plain decimal, not as ``4e-05``."""
+    extents_m = np.array([0.04, 0.04, 0.025])
+    block = trimesh.creation.box(extents=extents_m)
+    stl = tmp_path / "small.stl"
+    trimesh.Trimesh(np.asarray(block.vertices) + extents_m / 2, block.faces, process=False).export(
+        stl, file_type="stl"
+    )
+    code = cli.main(["import", str(stl), "--unit", "m", "-o", str(tmp_path / "out.mrcast")])
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_OK
+    assert "volume: 0.00004 m3\n" in out
+    assert "size: 0.04 x 0.04 x 0.025 m\n" in out
+    assert "e-0" not in out
