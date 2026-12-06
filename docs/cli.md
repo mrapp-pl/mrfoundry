@@ -57,7 +57,9 @@ options:
 ```
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
-and a `note:` on stderr says so. A STEP file declares its own unit.
+and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
+length unit is read as millimeters, and a `warning:` on stderr reads
+`<file> declares no length unit; millimeters were assumed`.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
 name>`, e.g. `cad/casting.step`), in addition to the original file under `input/`, and the
@@ -183,7 +185,8 @@ The analysis lines are those of `mrf analyze`, indented by two spaces; shortened
 ### `mrf report`
 
 Writes a self-contained HTML report of the project and its stored analyses. It only shows
-values stored in the project; nothing is recomputed.
+values stored in the project; nothing is recomputed. Every section of the report is explained in
+[report.md](report.md).
 
 ```text
 $ mrf report --help

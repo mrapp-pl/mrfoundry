@@ -146,9 +146,22 @@ def _analyze(window: "MainWindow", wait_until: WaitUntil) -> None:
     assert finished == [True]
 
 
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job (import, open, save...) has ended."""
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
 def _new_project(window: "MainWindow", step_file: Path, tmp_path: Path) -> Path:
     project = tmp_path / "housing.mrcast"
     assert window.create_project(step_file, None, project)
+    _finish_job(window)
+    assert window.project_path == project
     return project
 
 
@@ -239,6 +252,7 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", no_recomputing)
     window = make_window()
     assert window.open_project(project)
+    _finish_job(window)
 
     panel = window.project_panel
     assert not panel.isHidden()
@@ -332,6 +346,7 @@ def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
 
     monkeypatch.setattr(QInputDialog, "getItem", ask_unit)
     window.new_project_action.trigger()
+    _finish_job(window)
 
     created = target.with_name("block.mrcast")
     assert asked == ["STL unit"]
@@ -353,6 +368,7 @@ def test_save_writes_the_open_project(
     project.unlink()
 
     window.save_project_action.trigger()
+    _finish_job(window)
 
     assert window.statusBar().currentMessage() == "Project saved: housing.mrcast"
     after = load_project(project)
@@ -366,6 +382,7 @@ def test_open_model_without_a_project_says_results_are_not_saved(
 ) -> None:
     project = _new_project(window, step_file, tmp_path)
     assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+    _finish_job(window)
 
     assert window.project_path is None
     assert window.project_panel.isHidden()
@@ -394,7 +411,8 @@ def test_unreadable_project_shows_a_warning(
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
 
-    assert not window.open_project(broken)
+    assert window.open_project(broken)
+    _finish_job(window)
     assert shown == ["Cannot open project"]
     assert window.project_path is None
 
@@ -464,6 +482,7 @@ def test_save_keeps_analyses_stored_by_the_command(
     assert len(stored) == 3
 
     window.save_project_action.trigger()
+    _finish_job(window)
 
     assert window.statusBar().currentMessage() == "Project saved: housing.mrcast"
     assert load_project(project).project.analyses == stored
@@ -500,7 +519,8 @@ def test_save_refuses_a_file_with_another_casting_model(
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
 
-    assert not window.save_current_project()
+    assert window.save_current_project()
+    _finish_job(window)
 
     assert shown == ["Cannot save project"]
     assert project.read_bytes() == before

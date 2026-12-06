@@ -1,0 +1,180 @@
+# The HTML report
+
+`mrf report` and **File > Export report...** in the desktop app write the same thing: one
+self-contained HTML file that describes a `.mrcast` project and the analyses stored in it. This
+page explains every section, in the order the report shows them. For the commands see
+[cli.md](cli.md#mrf-report); for the menu action see [desktop-app.md](desktop-app.md#report).
+
+The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imported with
+`mrf import` and analyzed with `mrf analyze` (default settings), then `mrf report`.
+
+## What the report is, and is not
+
+- **One file, no network, no scripts.** The CSS is inline. You can mail it, archive it or open
+  it offline in any browser.
+- **Nothing is recomputed.** Every number is read from the records stored in the project. The
+  only arithmetic is the unit conversion for display: lengths from meters to millimeters, areas
+  from m2 to cm2 and volumes from m3 to cm3.
+- **Exact values stay available.** Each converted value carries its exact SI value in a
+  `data-si` attribute and as the tooltip: hover over `10.9091 mm` to see the value in meters.
+  Converted values are shown with at most 6 significant digits.
+- **Text from the project is escaped**, so a project or file name cannot inject markup into the
+  report.
+
+The report describes the project **as saved in its file**. In the desktop app, an analysis that
+was run but not saved yet is not in it.
+
+## Sections
+
+### Title and note
+
+The title (browser tab and heading) is the project name. A note under it repeats that all numbers
+are read from the stored records and are not recomputed, that lengths are in millimeters, and
+where the exact SI value is.
+
+### Project
+
+A table with: project name, schema version of the `.mrcast` file, internal units (`SI`), the
+created and modified time (ISO 8601 with UTC offset), the alloy (`not set` when the project has
+none), the number of stored analyses, and the **total number of warnings in all analyses**. A
+non-zero total is the quick signal to read the warning boxes below.
+
+### Model import
+
+Shown when the project has a casting model; otherwise it reads "No casting model is imported."
+
+- **Model file**: the path inside the project archive, for example `input/block.stl`. The model
+  is stored inside the project.
+- **Model file SHA-256**: the hash of those stored bytes.
+- **Original length unit** and **Scale to meters**: the unit the file was read in (`mm`, `cm`,
+  `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
+  has no unit; the importer assumes millimeters unless `--unit` was given, so check this row when
+  a model looks 1000 times too big or too small.
+- **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
+  scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
+  requested and source unit, ...) and, when there are any, the archive paths the step produced.
+
+### Analysis N: name
+
+One block per stored analysis, numbered in storage order. With no analysis the report shows
+"Analyses - No analysis is stored in this project." Each block has three parts.
+
+**Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
+shows its machine-readable code (for example `out_of_range`), its message and, in small print,
+the values it refers to **as stored, in SI units and not converted**: the quantity name, the
+value and the valid range as `[low, high]` (`-inf` / `+inf` for an open end). Example from the
+same block analyzed at a coarse 30 mm spacing:
+
+> **out_of_range**: only about 1.33 voxels across the thinnest wall (estimated 0.04 m, voxel
+> 0.03 m); at least 4 are needed, so the distance field and the thinnest-wall estimate are
+> unreliable; give the thinnest wall thickness or the voxel spacing explicitly
+> quantity voxels_across_thinnest_wall; value 1.33333; valid range [4, +inf]
+
+A warning does not stop the analysis and the results are still stored; it tells you that a
+result lies outside the range where it can be trusted. Read every warning before you use the
+numbers of that analysis.
+
+**The analysis table**, row by row:
+
+| Row | Meaning |
+| --- | --- |
+| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v4`. |
+| Run at (UTC) | When it ran. |
+| Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
+| Input length unit | The unit of the input and its scale to meters. |
+| Grid | The voxel grid size, for example `21 x 15 x 9 voxels`. |
+| Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
+| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not found` when none was determined. |
+| Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
+| Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
+| Modulus method | Method name and version, and the region (today always `whole_casting`). |
+| Modulus volume V | The volume used for the modulus, in cm3. |
+| Modulus cooling area A | The cooling surface used, in cm2. |
+| Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
+| Modulus unattributed area | Casting surface with no region voxel near it, in cm2. |
+| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Compare it with V: the voxel volume approximates the mesh volume, and the difference is an error the modulus carries. |
+| Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
+| Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
+| Results file | The path of the stored distance field (`results/distance_field_001.npz`) and its SHA-256, or `none` (for example when the analysis was run with `--no-field`). |
+
+The example block gives a modulus of 10.9091 mm with V = 384 cm3 and A = 352 cm2:
+384 / 352 = 1.0909 cm.
+
+`mrf analyze` and `mrf info` print some lines that the report does not contain, for example the
+voxel-volume deviation line and the shape-factor comparison (see [cli.md](cli.md)).
+
+**Grid provenance.** A collapsed "Grid provenance (stored, SI)" section; click it to open the
+stored description of the grid as JSON, in SI units (meters): the generator name and version,
+the shape, spacing and origin, the number of inside cells, the SHA-256 of the voxel mask, the
+requested spacing, how the thinnest wall was estimated (every grid pass with its fill check),
+the voxels required across the wall, and the grid warnings. It is there for checking and
+reproducing a result, not for reading line by line.
+
+### Sources and validity ranges
+
+This section is a statement, not a table. The plan is that every number in a report names its
+source key (from `refs.bib`) and the range where it is valid. No rule produces a number yet, so
+the report says that no source key or validity range applies to it. The values above are
+**measured from the stored geometry and grid**; the only validity ranges stored are those
+attached to the warnings. Source keys per number arrive with the rules (not yet).
+
+### Software and schema versions
+
+The project schema version, the version of the report generator (`mrf-report`; `unknown` when it
+cannot be read), one `Tool: ...` row for each tool version recorded in the project (sorted by
+name; for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages), and the name
+and version of every analysis. The tool versions are those recorded in the project when it was
+created and analyzed.
+
+### Hashes
+
+| Row | What it is |
+| --- | --- |
+| Project file (.mrcast) SHA-256 | The SHA-256 of the `.mrcast` file **as it is on disk when the report is written**. |
+| Constants hash | The hash of the constants registry the results were computed with. It is **not recorded yet**; the report says "not recorded (no constants registry yet)". |
+| File ... SHA-256 | One row per file stored inside the project (the model under `input/`, the distance fields under `results/`), computed from the stored bytes. |
+
+A SHA-256 is a 64-character fingerprint of a file's bytes: the same bytes always give the same
+hash, and any change gives a different one.
+
+The project hash identifies exactly the file the report describes. Saving the project, or running
+another analysis, rewrites the file and changes the hash; a report written before that keeps the
+old hash and no longer matches the file. Write the report again after the last change.
+
+#### Verify a hash
+
+Project file, in PowerShell:
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\block.mrcast
+```
+
+or on Linux, macOS and Git Bash:
+
+```bash
+sha256sum block.mrcast
+```
+
+Compare the result (ignore upper and lower case) with "Project file (.mrcast) SHA-256" in the
+report. For the example both give
+`1982235d38f8163eeca38875da9dc1cb24fbf4feed580488fe2ef91f3daefcb4`.
+
+A `.mrcast` file is a ZIP archive. To check a file inside it, extract it and hash it the same
+way. For example the model, in PowerShell:
+
+```powershell
+Copy-Item .\block.mrcast .\block-copy.zip   # Windows PowerShell 5.1 only unpacks *.zip
+Expand-Archive .\block-copy.zip -DestinationPath .\block-unpacked
+Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
+```
+
+The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
+it also equals the hash recorded for the source file in the `import` workflow step.
+
+## Not yet
+
+- **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
+- **PDF** output: not yet, a later milestone. The report is HTML only.
+- **A source key and validity range for every number**, and a recorded **constants hash**: not
+  yet; they come with the rules and the constants registry.
+- **Modulus of other regions than the whole casting**: not yet.

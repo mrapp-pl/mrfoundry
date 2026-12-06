@@ -68,9 +68,9 @@ VTK-m (Viskores) accelerated filters (about 90 MB).
 
 ## Upgrade, file association and command line
 
-- **Upgrade:** `[InstallDelete]` removes `{app}\_internal` as the first step of every
-  installation, so files of a previous version do not stay behind. Nothing else in the install
-  folder is deleted.
+- **Upgrade:** `[InstallDelete]` removes `{app}\_internal` and `{app}\licenses` as the first
+  step of every installation, so files of a previous version do not stay behind. Nothing else
+  in the install folder is deleted.
 - **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
   default per-user install (no administrator rights), `HKLM` when the user picks an all-users
   install. `ChangesAssociations=yes` refreshes Explorer. The open command is

@@ -59,7 +59,7 @@ from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.report_export import write_project_report
-from mrfoundry.app.step_export import export_project_solid, store_casting_solid
+from mrfoundry.app.step_export import StepError, export_project_solid, store_casting_solid
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -67,7 +67,6 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.cad import StepError
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm, mm_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY

@@ -4,6 +4,11 @@ The solid is read from the project with :func:`mrfoundry.cad.read_cad_solid`, ch
 OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 :func:`mrfoundry.cad.write_step`. The solid is not changed: it is read in meters and
 written in millimeters, as every STEP file of mrFOUNDRY.
+
+This is the only module of ``mrf-app`` besides :mod:`mrfoundry.app.model_readers` and the
+bundle smoke test that imports ``mrfoundry.cad`` (an allowed edge of the contract "Only
+mrfoundry.cad imports OCP" in ``pyproject.toml``). The CLI imports this module only, so it
+re-exports :class:`~mrfoundry.cad.StepError` for the CLI's error handling.
 """
 
 from __future__ import annotations
@@ -24,7 +29,7 @@ from mrfoundry.cad import (
 )
 from mrfoundry.project import CAD_DIR, load_project, save_project
 
-__all__ = ["ExportedSolid", "export_project_solid", "store_casting_solid"]
+__all__ = ["ExportedSolid", "StepError", "export_project_solid", "store_casting_solid"]
 
 
 @dataclass(frozen=True)
