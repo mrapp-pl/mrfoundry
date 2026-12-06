@@ -21,8 +21,13 @@ The parting plane panel places a flat parting plane perpendicular to the mold to
 (workflow step 3, MVP). Like the mold top it is kept in the open project until File > Save,
 and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
 removes the parting plane, because its position is measured along the mold top.
+
+The analysis, the model import, opening, creating and saving a project, and the report
+export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
+the window stays responsive; the actions that would conflict are disabled meanwhile.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -33,7 +38,7 @@ from typing import Final
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QSettings, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -46,19 +51,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from pyvistaqt import QtInteractor
+from vtkmodules.vtkRenderingCore import vtkTextActor
 
+from mrfoundry.app import background_jobs
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
     AnalysisResolutionDialog,
 )
 from mrfoundry.app.analysis_worker import (
-    AnalysisJob,
-    AnalysisWorker,
     ProjectAnalysis,
     analyze_model,
     analyze_project,
 )
+from mrfoundry.app.background_jobs import Job, JobWorker
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     ShownAnalysis,
@@ -74,14 +80,21 @@ from mrfoundry.app.languages import (
     language_decimal_point,
     save_language,
 )
+from mrfoundry.app.legend_labels import (
+    LEGEND_LABEL_COUNT,
+    LEGEND_LABEL_COUNTS,
+    LEGEND_LABEL_FORMAT,
+    LEGEND_POSITION,
+    LEGEND_SIZE,
+    legend_tick_actors_fitted,
+)
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
-from mrfoundry.app.report_export import write_project_report
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import (
@@ -90,10 +103,7 @@ from mrfoundry.project import (
     MoldOrientation,
     MoldUpAxis,
     PartingPlane,
-    ProjectFileError,
-    load_project,
 )
-from mrfoundry.project import save_project as write_project
 from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
@@ -102,24 +112,36 @@ from mrfoundry.workflow import (
     STAGE_RESULTS_FILE,
     CastingModelAnalysis,
     ImportResult,
-    create_project_from_import,
-    import_casting_model,
-    import_casting_model_from_project,
     load_distance_field,
-    merge_stored_analyses,
 )
 
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
-STL_UNITS: tuple[str, ...] = ("mm", "cm", "m")
+STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 """Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
-STL files carry no unit, so the user states it when opening one; the first, millimeters,
-is preselected."""
+The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
+carry no unit, so the user states it when opening one; the first, millimeters, is
+preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
-REPORT_SUFFIX: Final = ".html"
 """File name suffix of a project."""
+REPORT_SUFFIX: Final = ".html"
+"""File name suffix of a report."""
+
+# Kinds of background jobs (see MainWindow.job_finished).
+JOB_ANALYSIS: Final = "analysis"
+"""Analysis > Analyze: the distance-field analysis."""
+JOB_IMPORT: Final = "import"
+"""File > Open model: import a casting model without a project."""
+JOB_CREATE_PROJECT: Final = "create_project"
+"""File > New project from model: import a casting model and create a project."""
+JOB_OPEN_PROJECT: Final = "open_project"
+"""File > Open project."""
+JOB_SAVE_PROJECT: Final = "save_project"
+"""File > Save."""
+JOB_EXPORT_REPORT: Final = "export_report"
+"""File > Export report."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -133,14 +155,6 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
 _FIELD_COLORMAP: Final = "viridis"
-_LEGEND_LABEL_COUNT = 5
-# TODO(F3.5): VTK formats the tick labels with this printf format, always with a dot; a
-# Polish UI would need the labels drawn another way (vtkScalarBarActor annotations clip
-# below the bar and move the title in the current layout).
-_LEGEND_LABEL_FORMAT = "%.1f"
-# Horizontal legend along the bottom of the 3D view, in fractions of the view size.
-_LEGEND_POSITION = (0.25, 0.04)
-_LEGEND_SIZE = (0.5, 0.07)
 _PROGRESS_BAR_WIDTH_PX = 160
 
 # Mold-top arrow (pure display geometry): it starts on the bounding box of the model.
@@ -203,6 +217,10 @@ class MainWindow(QMainWindow):
 
     analysis_finished = Signal(bool)
     """A distance-field analysis ended; the argument tells whether it succeeded."""
+    job_finished = Signal(str, bool)
+    """A background job ended: its kind (a ``JOB_*`` constant) and whether it succeeded.
+
+    Emitted after the window has shown the result or the error and enabled its actions."""
 
     def __init__(
         self,
@@ -217,18 +235,36 @@ class MainWindow(QMainWindow):
         self._settings = settings
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
-        self._reader_registry: ReaderRegistry | None = None
+        # Built by the first job that reads a model, in its thread (it loads OCP).
+        self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
         self._slice_actor: pv.Actor | None = None
+        self._legend_label_actors: list[vtkTextActor] = []
         self._shown: ShownAnalysis | None = None
         self._shown_is_stored = False
-        self._worker: AnalysisWorker | None = None
-        self._analysis_succeeded = False
+        # The one background job (see _start_job): its worker and kind until the thread
+        # ends; the status bar shows the job's own message until its result arrives.
+        self._worker: JobWorker | None = None
+        self._worker_kind: str | None = None
+        self._job_status_kind: str | None = None
+        self._job_stage: str | None = None
+        self._job_succeeded = False
+        self._job_success_handler: Callable[[object], None] | None = None
+        self._job_failure_handler: Callable[[str], None] | None = None
+        # A success message the status bar shows when the job has ended (Save, Export).
+        self._job_done_message: str | None = None
+        # A result or error handler of the job is running (it may hold a modal dialog); the
+        # end of the thread is handled after it returns.
+        self._in_job_handler = False
+        self._finish_pending = False
+        self._closed = False
+        self._legend_refit_pending = False
         self._analysis_failed = False
-        self._analysis_stage: str | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
         self._modified = False
+        # Called after the running save job has succeeded (see save_current_project).
+        self._after_save: Callable[[], object] | None = None
         self._mold_top_actor: pv.Actor | None = None
         self._parting_plane_actor: pv.Actor | None = None
 
@@ -262,6 +298,7 @@ class MainWindow(QMainWindow):
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
             self.plotter = QtInteractor(self)
+            self.plotter.installEventFilter(self)
             self.setCentralWidget(self.plotter)
             self.plotter.renderer.add_axes()
         else:
@@ -441,10 +478,23 @@ class MainWindow(QMainWindow):
         }
         return texts.get(stage, self.tr("Analyzing..."))
 
+    def job_text(self, kind: str) -> str:
+        """Return the status bar message while a background job of ``kind`` runs."""
+        texts = {
+            JOB_IMPORT: self.tr("Opening the casting model..."),
+            JOB_CREATE_PROJECT: self.tr("Creating the project..."),
+            JOB_OPEN_PROJECT: self.tr("Opening the project..."),
+            JOB_SAVE_PROJECT: self.tr("Saving the project..."),
+            JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
+        }
+        return texts.get(kind, self.tr("Working..."))
+
     def status_text(self) -> str:
         """Return the status bar message for the current state."""
-        if self._analysis_stage is not None:
-            return self.stage_text(self._analysis_stage)
+        if self._job_status_kind == JOB_ANALYSIS:
+            return self.stage_text(self._job_stage or "")
+        if self._job_status_kind is not None:
+            return self.job_text(self._job_status_kind)
         parts: list[str] = []
         shown = self._shown
         result = self._import_result
@@ -531,17 +581,16 @@ class MainWindow(QMainWindow):
             return
         model = Path(path)
         try:
-            reader = self.reader_registry.reader_for(model)
+            model_format = model_format_for(model)  # without building the registry
         except ModelImportError as error:
             self._show_import_error(model, error)
             return
         unit = None
-        if not reader.declares_units:
+        if not model_format.declares_units:
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
-        if self.maybe_save_changes():
-            self.load_model(model, unit)
+        self.maybe_save_changes(partial(self.load_model, model, unit))
 
     def project_file_filters(self) -> list[str]:
         """Return the file dialog filters of project files."""
@@ -559,12 +608,12 @@ class MainWindow(QMainWindow):
             return
         model = Path(path)
         try:
-            reader = self.reader_registry.reader_for(model)
+            model_format = model_format_for(model)  # without building the registry
         except ModelImportError as error:
             self._show_import_error(model, error)
             return
         unit = None
-        if not reader.declares_units:
+        if not model_format.declares_units:
             unit = self.ask_stl_unit(model.name)
             if unit is None:
                 return
@@ -574,17 +623,16 @@ class MainWindow(QMainWindow):
             str(model.with_suffix(PROJECT_SUFFIX)),
             ";;".join(self.project_file_filters()),
         )
-        if not target or not self.maybe_save_changes():
-            return
-        self.create_project(model, unit, Path(target))
+        if target:
+            self.maybe_save_changes(partial(self.create_project, model, unit, Path(target)))
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("Open project"), "", ";;".join(self.project_file_filters())
         )
-        if path and self.maybe_save_changes():
-            self.open_project(Path(path))
+        if path:
+            self.maybe_save_changes(partial(self.open_project, Path(path)))
 
     def model_file_filters(self) -> list[str]:
         """Return the file dialog filters: all casting models first, then each format."""
@@ -596,7 +644,17 @@ class MainWindow(QMainWindow):
 
     def stl_unit_names(self) -> list[str]:
         """Return the names of the units in :data:`STL_UNITS`, in the same order."""
-        return [self.tr("millimeters (mm)"), self.tr("centimeters (cm)"), self.tr("meters (m)")]
+        labels = self.stl_unit_labels()
+        return [labels[unit] for unit in STL_UNITS]
+
+    def stl_unit_labels(self) -> dict[str, str]:
+        """Return the translated label of every unit, keyed by its symbol."""
+        return {
+            "mm": self.tr("millimeters (mm)"),
+            "cm": self.tr("centimeters (cm)"),
+            "m": self.tr("meters (m)"),
+            "in": self.tr("inches (in)"),
+        }
 
     def ask_stl_unit(self, name: str) -> str | None:
         """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
@@ -617,10 +675,12 @@ class MainWindow(QMainWindow):
 
     @property
     def reader_registry(self) -> ReaderRegistry:
-        """The readers of the model import (STL and STEP), built on first use."""
-        if self._reader_registry is None:
-            self._reader_registry = build_reader_registry()
-        return self._reader_registry
+        """The readers of the model import (STL and STEP), built on first use.
+
+        Building it loads OCP, which takes about a second, so the window itself never asks
+        for it on the GUI thread: its jobs get the provider and build it in their thread.
+        """
+        return self._reader_registry()
 
     @property
     def import_result(self) -> ImportResult | None:
@@ -651,20 +711,24 @@ class MainWindow(QMainWindow):
         open project is closed; analysis results of the model are not saved, as the status
         bar says.
 
-        When the file cannot be imported, a warning dialog tells the user, the view keeps
-        its current content and ``False`` is returned. Nothing is loaded while an analysis
-        is running.
+        The import runs as a background job; the model is shown when it ends, and
+        :attr:`job_finished` is emitted. When the file cannot be imported, a warning dialog
+        tells the user and the view keeps its current content. Returns whether the job
+        started: ``False`` while another job runs.
         """
-        if self.is_analysis_running:
+        if self.is_busy:
             return False
-        try:
-            result = import_casting_model(path, source_unit, registry=self.reader_registry)
-        except (OSError, ModelImportError) as error:
-            self._show_import_error(path, error)
-            return False
+        return self._start_job(
+            JOB_IMPORT,
+            partial(background_jobs.import_model, path, source_unit, self._reader_registry),
+            on_success=self._on_model_imported,
+            on_failure=partial(self._show_import_error, path),
+        )
+
+    def _on_model_imported(self, result: object) -> None:
+        assert isinstance(result, ImportResult)
         self._set_project(None, None)
         self._show_import(result)
-        return True
 
     def create_project(self, model: Path, source_unit: str | None, project: Path) -> bool:
         """Import the casting model ``model`` and create the project ``project`` from it.
@@ -674,50 +738,54 @@ class MainWindow(QMainWindow):
         the save dialog asked first). The suffix ``.mrcast`` is added when missing. The new
         project is then open.
 
-        Returns ``False`` (after a warning dialog) when the model cannot be imported or the
-        project cannot be written, and while an analysis is running.
+        Both steps run as one background job. A warning dialog tells when the model cannot
+        be imported or the project cannot be written. Returns whether the job started:
+        ``False`` while another job runs.
         """
-        if self.is_analysis_running:
+        if self.is_busy:
             return False
         if project.suffix.lower() != PROJECT_SUFFIX:
             project = project.with_name(project.name + PROJECT_SUFFIX)
-        try:
-            result = import_casting_model(model, source_unit, registry=self.reader_registry)
-        except (OSError, ModelImportError) as error:
-            self._show_import_error(model, error)
-            return False
-        try:
-            create_project_from_import(result, project, overwrite=True)
-            loaded = load_project(project)
-        except (OSError, ValueError, ProjectFileError) as error:
-            self._show_project_error(project, error)
-            return False
-        self._set_project(project, loaded)
-        self._show_import(result)
-        return True
+        return self._start_job(
+            JOB_CREATE_PROJECT,
+            partial(
+                background_jobs.create_project, model, source_unit, project, self._reader_registry
+            ),
+            on_success=self._on_project_opened,
+            on_failure=partial(self._on_create_project_failed, model, project),
+        )
+
+    def _on_create_project_failed(self, model: Path, project: Path, reason: str) -> None:
+        # The last stage the job reported tells which step failed.
+        if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
+            self._show_project_error(project, reason)
+        else:
+            self._show_import_error(model, reason)
 
     def open_project(self, path: Path) -> bool:
         """Open the project ``path``: show its casting model and list its analyses.
 
         The stored model is imported again through
-        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does.
-        Returns ``False`` (after a warning dialog) when the project cannot be opened, and
-        while an analysis is running.
+        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
+        background job. A warning dialog tells when the project cannot be opened. Returns
+        whether the job started: ``False`` while another job runs.
         """
-        if self.is_analysis_running:
+        if self.is_busy:
             return False
-        try:
-            loaded = load_project(path)
-            result = import_casting_model_from_project(loaded, self.reader_registry)
-        except (OSError, ValueError, ProjectFileError, ModelImportError) as error:
-            self._show_project_error(path, error)
-            return False
-        self._set_project(path, loaded)
-        self._show_import(result)
-        return True
+        return self._start_job(
+            JOB_OPEN_PROJECT,
+            partial(background_jobs.open_project, path, self._reader_registry),
+            on_success=self._on_project_opened,
+            on_failure=partial(self._show_project_error, path),
+        )
 
-    def save_current_project(self) -> bool:
-        """Write the open project to its file; return whether it was saved.
+    def _on_project_opened(self, opened: object) -> None:
+        assert isinstance(opened, background_jobs.OpenedProject)
+        self._set_project(opened.path, opened.loaded)
+        self._show_import(opened.result)
+
+    def save_current_project(self, then: Callable[[], object] | None = None) -> bool:
+        """Write the open project to its file in a background job; return whether it started.
 
         Analyses are stored when they finish, so the file is normally up to date already.
         Another program (for example ``mrf analyze``) may have added analyses to the file
@@ -725,24 +793,31 @@ class MainWindow(QMainWindow):
         ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
         and one the window holds but the file lacks is added back. When the file is gone
         (for example moved away), the state the window holds is written. The project panel
-        then lists the saved analyses. Returns ``False`` (after a warning dialog) when the
-        file cannot be read, holds another casting model, or cannot be written, and without
-        a project or while an analysis runs.
+        then lists the saved analyses. A warning dialog tells when the file cannot be read,
+        holds another casting model, or cannot be written. Returns ``False`` without a
+        project or while another job runs.
+
+        ``then``, if given, is called on the GUI thread once the save has succeeded and the
+        job has ended (so it may start another job); not when the save fails.
         """
         loaded, path = self._loaded_project, self._project_path
-        if loaded is None or path is None or self.is_analysis_running:
+        if loaded is None or path is None or self.is_busy:
             return False
-        try:
-            if path.exists():
-                loaded = merge_stored_analyses(load_project(path), loaded)
-            write_project(loaded.project, path, loaded.files, provenance=loaded.provenance)
-        except (OSError, ValueError, ProjectFileError) as error:
-            self._show_project_error(path, error, saving=True)
-            return False
+        started = self._start_job(
+            JOB_SAVE_PROJECT,
+            partial(background_jobs.save_project, path, loaded),
+            on_success=partial(self._on_project_saved, path),
+            on_failure=partial(self._show_project_error, path, saving=True),
+        )
+        if started:
+            self._after_save = then
+        return started
+
+    def _on_project_saved(self, path: Path, loaded: object) -> None:
+        assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
         self._set_modified(False)
-        self.statusBar().showMessage(self.tr("Project saved: {file}").format(file=path.name))
-        return True
+        self._job_done_message = self.tr("Project saved: {file}").format(file=path.name)
 
     def _refresh_project(self, loaded: LoadedProject) -> None:
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
@@ -758,31 +833,41 @@ class MainWindow(QMainWindow):
         """Whether the open project has changes that are not saved in its file."""
         return self._modified
 
-    def maybe_save_changes(self) -> bool:
-        """Offer to save unsaved changes of the open project; return whether to go on.
+    def maybe_save_changes(self, then: Callable[[], object]) -> bool:
+        """Offer to save unsaved changes of the open project, then call ``then``.
 
-        Without unsaved changes nothing is asked. Otherwise the user saves (going on only
-        if the save succeeds), discards the changes, or cancels.
+        Without unsaved changes nothing is asked and ``then`` is called at once. Otherwise
+        the user saves, discards the changes, or cancels. Saving runs as a background job
+        (:meth:`save_current_project`) and ``then`` is called only after it has succeeded;
+        when it fails, the error dialog shows and nothing goes on. Discard calls ``then`` at
+        once. Returns whether ``then`` was called or will be after the save: ``False`` when
+        the user cancels or the save cannot start.
         """
         if not self._modified or self._project_path is None:
+            then()
             return True
+        answer = self._ask_save_changes(self._project_path)
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_current_project(then=then)
+        if answer == QMessageBox.StandardButton.Discard:
+            then()
+            return True
+        return False
+
+    def _ask_save_changes(self, path: Path) -> QMessageBox.StandardButton:
+        """Ask whether to save the unsaved changes of the project ``path``."""
         buttons = (
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
             | QMessageBox.StandardButton.Cancel
         )
-        answer = QMessageBox.question(
+        return QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
-            self.tr("The project {name} has unsaved changes. Save them?").format(
-                name=self._project_path.name
-            ),
+            self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name),
             buttons,
             QMessageBox.StandardButton.Save,
         )
-        if answer == QMessageBox.StandardButton.Save:
-            return self.save_current_project()
-        return answer == QMessageBox.StandardButton.Discard
 
     def _set_modified(self, modified: bool) -> None:
         self._modified = modified
@@ -804,10 +889,11 @@ class MainWindow(QMainWindow):
         The change is kept in the open project and marks it as modified until it is saved.
         The 3D view turns so that the mold top is up and shows an arrow pointing to it.
         Another mold top removes the parting plane, whose offset is measured along it.
-        Returns ``False`` without a project or casting model and while an analysis runs.
+        Returns ``False`` without a project or casting model and while a background job runs
+        (a running save would otherwise mark the change as saved).
         """
         loaded = self._loaded_project
-        if loaded is None or loaded.project.casting_model is None or self.is_analysis_running:
+        if loaded is None or loaded.project.casting_model is None or self.is_busy:
             return False
         reference = loaded.project.casting_model
         orientation = MoldOrientation.from_axis(axis)
@@ -872,12 +958,12 @@ class MainWindow(QMainWindow):
 
         The change is kept in the open project and marks it as modified until it is saved;
         the plane is drawn semi-transparent in the 3D view. Returns ``False`` without a
-        project, casting model or mold top and while an analysis runs.
+        project, casting model or mold top and while a background job runs.
         """
         # TODO(undercut-check, A): workflow step 3 has the program check the chosen parting
         # plane for undercuts. That geometry analysis belongs to partner A; run it here.
         loaded = self._loaded_project
-        if loaded is None or self.mold_orientation is None or self.is_analysis_running:
+        if loaded is None or self.mold_orientation is None or self.is_busy:
             return False
         plane = PartingPlane(offset_m=offset_m) if offset_m is not None else None
         if self.parting_plane != plane:
@@ -943,10 +1029,10 @@ class MainWindow(QMainWindow):
         """Ask for an HTML file and write the report of the open project to it.
 
         The report is rendered from the project file as saved (analyses are stored when they
-        finish, so the file matches the window). Returns whether the report was written.
+        finish, so the file matches the window). Returns whether the export job started.
         """
         path = self._project_path
-        if path is None or self._loaded_project is None or self.is_analysis_running:
+        if path is None or self._loaded_project is None or self.is_busy:
             return False
         target, _selected_filter = QFileDialog.getSaveFileName(
             self,
@@ -959,27 +1045,34 @@ class MainWindow(QMainWindow):
         return self.export_report(Path(target))
 
     def export_report(self, output: Path) -> bool:
-        """Write the report of the open project to ``output``; return whether it was written.
+        """Write the report of the open project to ``output`` in a background job.
 
         The file dialog has already confirmed overwriting an existing file. Errors are shown
-        in a message box.
+        in a message box. Returns whether the job started: ``False`` without a project or
+        while another job runs.
         """
         path = self._project_path
-        if path is None or self._loaded_project is None or self.is_analysis_running:
+        if path is None or self._loaded_project is None or self.is_busy:
             return False
-        try:
-            write_project_report(path, output, overwrite=True)
-        except (OSError, ValueError, ProjectFileError) as error:
-            QMessageBox.warning(
-                self,
-                self.tr("Cannot export report"),
-                self.tr("The report {name} could not be written:\n{reason}").format(
-                    name=output.name, reason=error
-                ),
-            )
-            return False
-        self.statusBar().showMessage(self.tr("Report written: {file}").format(file=output.name))
-        return True
+        return self._start_job(
+            JOB_EXPORT_REPORT,
+            partial(background_jobs.export_report, path, output),
+            on_success=self._on_report_written,
+            on_failure=partial(self._show_export_error, output),
+        )
+
+    def _on_report_written(self, output: object) -> None:
+        assert isinstance(output, Path)
+        self._job_done_message = self.tr("Report written: {file}").format(file=output.name)
+
+    def _show_export_error(self, output: Path, reason: str) -> None:
+        QMessageBox.warning(
+            self,
+            self.tr("Cannot export report"),
+            self.tr("The report {name} could not be written:\n{reason}").format(
+                name=output.name, reason=reason
+            ),
+        )
 
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
@@ -1001,7 +1094,9 @@ class MainWindow(QMainWindow):
         self._show_parting_plane()
         self.statusBar().showMessage(self.status_text())
 
-    def _show_project_error(self, path: Path, error: Exception, *, saving: bool = False) -> None:
+    def _show_project_error(
+        self, path: Path, error: Exception | str, *, saving: bool = False
+    ) -> None:
         if saving:
             title = self.tr("Cannot save project")
             text = self.tr("The project {name} could not be saved:\n{reason}")
@@ -1010,7 +1105,7 @@ class MainWindow(QMainWindow):
             text = self.tr("The project {name} could not be opened:\n{reason}")
         QMessageBox.warning(self, title, text.format(name=path.name, reason=error))
 
-    def _show_import_error(self, path: Path, error: Exception) -> None:
+    def _show_import_error(self, path: Path, error: Exception | str) -> None:
         QMessageBox.warning(
             self,
             self.tr("Cannot open model"),
@@ -1047,9 +1142,14 @@ class MainWindow(QMainWindow):
     # -- distance-field analysis -------------------------------------------------------
 
     @property
+    def is_busy(self) -> bool:
+        """Whether a background job (analysis, import, open, save or export) is running."""
+        return self._worker is not None
+
+    @property
     def is_analysis_running(self) -> bool:
         """Whether a background analysis is in progress."""
-        return self._worker is not None
+        return self._worker is not None and self._worker_kind == JOB_ANALYSIS
 
     @property
     def shown_analysis(self) -> ShownAnalysis | None:
@@ -1095,46 +1195,156 @@ class MainWindow(QMainWindow):
         distance field in the project. Without a project,
         ``mrfoundry.workflow.analyze_casting_model`` analyzes the shown surface mesh and
         nothing is stored. :attr:`analysis_finished` is
-        emitted at the end. Returns ``False`` when an analysis is already running.
+        emitted at the end. Returns ``False`` when a background job is already running.
 
         The project analysis reads and writes the project file, so unsaved changes of the
-        project are saved first; when that fails, no analysis starts.
+        project are saved first (:meth:`save_current_project`), and the analysis starts when
+        the save has succeeded; when it fails, no analysis starts.
         """
-        if self.is_analysis_running or self._surface_mesh is None:
+        if self.is_busy or self._surface_mesh is None:
             return False
-        if self._modified and not self.save_current_project():
-            return False
-        job: AnalysisJob
+        if self._modified:
+            return self.save_current_project(then=partial(self.start_analysis, resolution))
+        job: Job
         if self._project_path is not None:
-            job = partial(analyze_project, self._project_path, self.reader_registry, resolution)
+            job = partial(analyze_project, self._project_path, self._reader_registry, resolution)
             first_stage = STAGE_MODEL_IMPORT
         else:
             job = partial(analyze_model, self._surface_mesh, resolution)
             first_stage = STAGE_GRID_GENERATION
-        worker = AnalysisWorker(job)
-        worker.stage_changed.connect(self._on_analysis_stage)
-        worker.succeeded.connect(self._on_analysis_succeeded)
-        worker.failed.connect(self._on_analysis_failed)
+        self._analysis_failed = False
+        return self._start_job(
+            JOB_ANALYSIS,
+            job,
+            on_success=self._on_analysis_succeeded,
+            on_failure=self._on_analysis_failed,
+            first_stage=first_stage,
+        )
+
+    # -- background jobs ---------------------------------------------------------------
+
+    def _start_job(
+        self,
+        kind: str,
+        job: Job,
+        *,
+        on_success: Callable[[object], None],
+        on_failure: Callable[[str], None],
+        first_stage: str | None = None,
+    ) -> bool:
+        """Run ``job`` in the background thread; return ``False`` when a job already runs.
+
+        ``job`` gets everything it needs as arguments, read here on the GUI thread; it must
+        not touch the window. While it runs the conflicting actions are disabled, the
+        progress bar is shown and the status bar tells what is going on. ``on_success`` gets
+        the job's result and ``on_failure`` the reason of its error, both on the GUI thread;
+        then the actions are enabled again and :attr:`job_finished` is emitted.
+        """
+        if self.is_busy:
+            return False
+        worker = JobWorker(job)
+        # Bound methods of the window: the signals come from the worker thread and must be
+        # queued to the GUI thread.
+        worker.stage_changed.connect(self._on_job_stage)
+        worker.succeeded.connect(self._on_job_succeeded)
+        worker.failed.connect(self._on_job_failed)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
-        self._analysis_succeeded = False
-        self._analysis_failed = False
-        self._analysis_stage = first_stage
+        self._worker_kind = kind
+        self._job_status_kind = kind
+        self._job_stage = first_stage
+        self._job_succeeded = False
+        self._job_done_message = None
+        self._finish_pending = False
+        self._job_success_handler = on_success
+        self._job_failure_handler = on_failure
         self._update_actions()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
         return True
 
-    def _on_analysis_stage(self, stage: str) -> None:
-        if self._worker is None:
+    def _job_is_current(self) -> bool:
+        """Whether a signal of the job worker should still be handled.
+
+        Not after the window has closed: Qt still delivers a call that was queued before
+        :meth:`closeEvent` disconnected the worker, and the 3D view is gone by then.
+        """
+        return not self._closed and self._worker is not None
+
+    def _on_job_stage(self, stage: str) -> None:
+        if not self._job_is_current() or self._job_status_kind is None:
             return
-        self._analysis_stage = stage
+        self._job_stage = stage
         self.statusBar().showMessage(self.status_text())
 
+    def _on_job_succeeded(self, result: object) -> None:
+        if not self._job_is_current():
+            return
+        self._job_status_kind = None
+        handler, self._job_success_handler = self._job_success_handler, None
+        self._in_job_handler = True
+        try:
+            if handler is not None:
+                handler(result)
+            self._job_succeeded = True
+        finally:
+            self._after_job_handler()
+
+    def _on_job_failed(self, reason: str) -> None:
+        if not self._job_is_current():
+            return
+        self._job_status_kind = None
+        handler, self._job_failure_handler = self._job_failure_handler, None
+        self._in_job_handler = True
+        try:
+            if handler is not None:
+                handler(reason)  # may show a modal dialog with its own event loop
+        finally:
+            self._after_job_handler()
+
+    def _after_job_handler(self) -> None:
+        # The thread may have ended while the handler ran (for example while its error
+        # dialog was open): the job is finished only now, after the user saw the result.
+        self._in_job_handler = False
+        if self._finish_pending:
+            self._finish_pending = False
+            self._finish_job()
+
+    def _on_worker_finished(self) -> None:
+        if not self._job_is_current():
+            return
+        if self._in_job_handler:
+            self._finish_pending = True
+            return
+        self._finish_job()
+
+    def _finish_job(self) -> None:
+        """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
+        worker, kind = self._worker, self._worker_kind
+        self._worker = None
+        self._worker_kind = None
+        self._job_status_kind = None
+        self._job_stage = None
+        self._job_success_handler = None
+        self._job_failure_handler = None
+        message, self._job_done_message = self._job_done_message, None
+        self._update_actions()
+        self.progress_bar.hide()
+        self.statusBar().showMessage(message if message is not None else self.status_text())
+        if worker is not None:
+            worker.deleteLater()
+        then, self._after_save = self._after_save, None
+        if kind == JOB_ANALYSIS:
+            self.analysis_finished.emit(self._job_succeeded)
+        if kind is not None:
+            self.job_finished.emit(kind, self._job_succeeded)
+        if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
+            then()
+
+    # -- analysis results --------------------------------------------------------------
+
     def _on_analysis_succeeded(self, result: object) -> None:
-        self._analysis_stage = None
-        self._analysis_succeeded = True
         if isinstance(result, ProjectAnalysis):
             shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
             self._show_analysis(shown, stored=False)
@@ -1147,10 +1357,10 @@ class MainWindow(QMainWindow):
 
         Nothing is recomputed: the numbers come from the stored entry and the field from
         ``mrfoundry.workflow.load_distance_field``. Returns ``False`` (after a dialog) when
-        the entry has no readable distance field, and while an analysis is running.
+        the entry has no readable distance field, and while a background job is running.
         """
         loaded = self._loaded_project
-        if loaded is None or self.is_analysis_running:
+        if loaded is None or self.is_busy:
             return False
         if not 0 <= index < len(loaded.project.analyses):
             return False
@@ -1209,7 +1419,6 @@ class MainWindow(QMainWindow):
         )
 
     def _on_analysis_failed(self, reason: str) -> None:
-        self._analysis_stage = None
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
         QMessageBox.warning(
@@ -1218,22 +1427,16 @@ class MainWindow(QMainWindow):
             self.tr("The distance field could not be computed:\n{reason}").format(reason=reason),
         )
 
-    def _on_worker_finished(self) -> None:
-        worker = self._worker
-        self._worker = None
-        self._analysis_stage = None
-        self._update_actions()
-        self.progress_bar.hide()
-        self.statusBar().showMessage(self.status_text())
-        if worker is not None:
-            worker.deleteLater()
-        self.analysis_finished.emit(self._analysis_succeeded)
-
     def _update_actions(self) -> None:
-        """Enable the actions that fit the state: nothing that changes it during an analysis."""
-        idle = not self.is_analysis_running
+        """Enable the actions that fit the state: nothing that changes it while a job runs."""
+        idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
-        for action in (self.new_project_action, self.open_project_action, self.open_model_action):
+        for action in (
+            self.new_project_action,
+            self.open_project_action,
+            self.open_model_action,
+            self.quit_action,
+        ):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
@@ -1275,6 +1478,9 @@ class MainWindow(QMainWindow):
         if self._slice_actor is not None:
             self.plotter.remove_actor(self._slice_actor, render=False)
             self._slice_actor = None
+        for label in self._legend_label_actors:
+            self.plotter.renderer.remove_actor(label, render=False)
+        self._legend_label_actors = []
         for title in list(self.plotter.scalar_bars.keys()):
             self.plotter.remove_scalar_bar(title, render=False)
 
@@ -1297,18 +1503,87 @@ class MainWindow(QMainWindow):
             reset_camera=False,
             scalar_bar_args={
                 "title": self.legend_title(),
-                "n_labels": _LEGEND_LABEL_COUNT,
-                "fmt": _LEGEND_LABEL_FORMAT,
+                "n_labels": LEGEND_LABEL_COUNT,
+                "fmt": LEGEND_LABEL_FORMAT,
                 "vertical": False,
-                "position_x": _LEGEND_POSITION[0],
-                "position_y": _LEGEND_POSITION[1],
-                "width": _LEGEND_SIZE[0],
-                "height": _LEGEND_SIZE[1],
+                "position_x": LEGEND_POSITION[0],
+                "position_y": LEGEND_POSITION[1],
+                "width": LEGEND_SIZE[0],
+                "height": LEGEND_SIZE[1],
             },
         )
+        self._add_legend_labels()
         if self._model_actor is not None:
             self._model_actor.prop.opacity = _MODEL_OPACITY_WITH_FIELD
         self.plotter.render()
+
+    def _add_legend_labels(self) -> None:
+        """Label the legend's ticks with the decimal separator of the UI language.
+
+        VTK would print them with a dot (its label format is printf-style), so its own
+        tick labels are replaced by text actors with the same values and rounding.
+        """
+        if self.plotter is None:
+            return
+        for label in self._legend_label_actors:
+            self.plotter.renderer.remove_actor(label, render=False)
+        self._legend_label_actors = []
+        # The label sizes are measured in the render window, which only learns the size
+        # of the widget at its first render or resize: give it the current one. A view
+        # that is not shown has no size yet; it gets all labels and is refitted when it
+        # is shown (a resize event).
+        counts: tuple[int, ...] = (LEGEND_LABEL_COUNT,)
+        render_window = self.plotter.render_window
+        if render_window is not None and self.plotter.isVisible() and not self._closed:
+            counts = LEGEND_LABEL_COUNTS
+            ratio = self.plotter.devicePixelRatioF()
+            size = (round(self.plotter.width() * ratio), round(self.plotter.height() * ratio))
+            if tuple(render_window.GetSize()) != size:
+                render_window.SetSize(*size)
+        for bar in self.plotter.scalar_bars.values():
+            low, high = bar.GetLookupTable().GetRange()
+            # In a narrow view fewer ticks are labeled, so the labels never touch.
+            labels = legend_tick_actors_fitted(
+                bar,
+                low,
+                high,
+                LEGEND_LABEL_FORMAT,
+                self.decimal_point(),
+                LEGEND_POSITION,
+                LEGEND_SIZE,
+                self.plotter.renderer,
+                counts,
+            )
+            for label in labels:
+                self.plotter.renderer.add_actor(
+                    label, reset_camera=False, pickable=False, render=False
+                )
+                self._legend_label_actors.append(label)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Refit the legend labels once the 3D view has been resized."""
+        if (
+            watched is self.plotter
+            and event.type() == QEvent.Type.Resize
+            and self._legend_label_actors
+            and not self._legend_refit_pending
+        ):
+            self._legend_refit_pending = True
+            # After the view has handled the resize itself, so the render window has its
+            # new size; several resize events in a row cost one refit.
+            QTimer.singleShot(0, self._refit_legend_labels)
+        return super().eventFilter(watched, event)
+
+    def _refit_legend_labels(self) -> None:
+        self._legend_refit_pending = False
+        if self._closed or self.plotter is None or not self._legend_label_actors:
+            return
+        self._add_legend_labels()
+        self.plotter.render()
+
+    def shown_legend_labels(self) -> list[str]:
+        """Return the tick labels drawn on the color legend (empty without a legend)."""
+        return [str(label.GetInput()) for label in self._legend_label_actors]
 
     def shown_legend_title(self) -> str | None:
         """Return the title drawn on the color legend, or ``None`` without a legend."""
@@ -1317,19 +1592,47 @@ class MainWindow(QMainWindow):
         bars = list(self.plotter.scalar_bars.values())
         return str(bars[0].GetTitle()) if bars else None
 
+    def close_refused_text(self) -> str:
+        """Return the status bar message when the window cannot close while a job runs."""
+        return self.tr("Please wait until the current operation has finished, then close.")
+
     def closeEvent(self, event: QCloseEvent) -> None:
-        if not self.maybe_save_changes():
-            event.ignore()
-            return
+        """Close the window, but not while a job other than Save runs.
+
+        A job cannot be interrupted. Quit is disabled while one runs; closing the window
+        otherwise (its close button) is refused with a message in the status bar, so the
+        window does not freeze until the job ends. A running save is waited for, so the
+        project file is complete; its result is dropped, as the 3D view is closed.
+
+        Without a job, unsaved changes of the project are offered for saving first. When
+        the user saves, the window closes once the save has succeeded; when it fails, the
+        window stays open.
+        """
         worker = self._worker
+        if worker is None and self._modified and self._project_path is not None:
+            answer = self._ask_save_changes(self._project_path)
+            if answer == QMessageBox.StandardButton.Save:
+                event.ignore()
+                self.save_current_project(then=self.close)
+                return
+            if answer != QMessageBox.StandardButton.Discard:
+                event.ignore()
+                return
+        if worker is not None and self._worker_kind != JOB_SAVE_PROJECT:
+            event.ignore()
+            self.statusBar().showMessage(self.close_refused_text())
+            return
+        self._closed = True
+        self._job_success_handler = None
+        self._job_failure_handler = None
+        self._after_save = None
         if worker is not None:
-            # The distance transform cannot be interrupted: let it finish first, and drop
-            # its result, which would arrive after the 3D view is closed.
             for signal in (worker.stage_changed, worker.succeeded, worker.failed):
                 signal.disconnect()
             worker.finished.disconnect()
             worker.wait()
             self._worker = None
+            self._worker_kind = None
         if self.plotter is not None:
             self.plotter.close()
         super().closeEvent(event)

@@ -163,13 +163,24 @@ def _wait_for_analysis(qapp: "QApplication", window: "MainWindow") -> None:
 
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    window.analyze_action.trigger()
+    assert window.start_analysis()  # automatic resolution, without the dialog of Analyze
     deadline = time.monotonic() + _WAIT_TIMEOUT_S
     while not finished:
         assert time.monotonic() < deadline, "the analysis did not finish"
         qapp.processEvents()
         time.sleep(0.01)
     assert finished == [True]
+
+
+def _finish_job(qapp: "QApplication", window: "MainWindow") -> None:
+    """Process events until the window's background job (here the model import) has ended."""
+    import time
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        qapp.processEvents()
+        time.sleep(0.01)
 
 
 def _visible_texts(window: "MainWindow") -> list[str]:
@@ -277,6 +288,7 @@ def test_an_imported_and_analyzed_model_shows_polish_decimals(
     qapp: "QApplication", window: "MainWindow", tmp_path: Path
 ) -> None:
     assert window.load_model(_write_cube_stl(tmp_path / "part.stl", 0.0125), "m")
+    _finish_job(qapp, window)
     assert "12,5 × 12,5 × 12,5 mm" in window.model_panel.info_text()  # noqa: RUF001
     _wait_for_analysis(qapp, window)
     _assert_decimals(_visible_texts(window), ",")

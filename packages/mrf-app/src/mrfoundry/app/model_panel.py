@@ -12,7 +12,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
-from mrfoundry.app.number_text import C_DECIMAL_POINT
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
@@ -25,9 +25,9 @@ _CM3_PER_M3 = 1.0e6  # display only (rule 1)
 _DISPLAY_DIGITS = 4
 
 
-def _format_cm(value: float) -> str:
-    """Format a number for display with a few significant digits."""
-    return f"{value:.{_DISPLAY_DIGITS}g}"
+def _format_cm(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Format a number for display with a few significant digits and ``decimal_point``."""
+    return localize_number(f"{value:.{_DISPLAY_DIGITS}g}", decimal_point)
 
 
 class ModelPanel(QDockWidget):
@@ -106,7 +106,9 @@ class ModelPanel(QDockWidget):
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
-            self.tr("Surface area: {area} cm²").format(area=_format_cm(mesh.area_m2 * _CM2_PER_M2)),
+            self.tr("Surface area: {area} cm²").format(
+                area=_format_cm(mesh.area_m2 * _CM2_PER_M2, point)
+            ),
             self.volume_line(),
             # TODO(source): show the mass (volume x density) once the data/ package holds
             # density values for the alloys (partner A); no density source exists yet.
@@ -125,7 +127,9 @@ class ModelPanel(QDockWidget):
         volume_m3 = mesh.volume_m3
         if volume_m3 <= 0.0:
             return self.tr("Volume: not available (see the import warnings)")
-        return self.tr("Volume: {volume} cm³").format(volume=_format_cm(volume_m3 * _CM3_PER_M3))
+        return self.tr("Volume: {volume} cm³").format(
+            volume=_format_cm(volume_m3 * _CM3_PER_M3, self.decimal_point())
+        )
 
     def warnings_text(self) -> str:
         """Return the import warnings, or a note that there are none."""

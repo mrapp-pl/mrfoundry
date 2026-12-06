@@ -16,13 +16,14 @@ import contextlib
 import math
 import os
 import re
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.gp import gp_Pnt, gp_Trsf
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPConstruct import STEPConstruct_UnitContext
@@ -32,6 +33,7 @@ from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import is_valid
+from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m, m_to_mm, mm_to_m
 
 __all__ = [
@@ -138,7 +140,18 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
     shape = reader.OneShape()
     if shape.IsNull():
         raise StepError(f"STEP file produced an empty shape: {file_path}")
+    if not unit.declared:
+        # OCCT scales only declared units, so the coordinates come back unchanged: they are
+        # millimeters (the assumed unit) and must be converted to meters here.
+        shape = _scaled(shape, unit.scale_to_m)
     return shape, unit
+
+
+def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
+    """Return a copy of ``shape`` scaled by ``factor`` about the origin."""
+    transformation = gp_Trsf()
+    transformation.SetScale(gp_Pnt(0.0, 0.0, 0.0), factor)
+    return BRepBuilderAPI_Transform(shape, transformation, True).Shape()
 
 
 def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
@@ -188,13 +201,6 @@ def _file_length_unit_names(reader: STEPControl_Reader) -> list[str]:
     lengths, angles, solid_angles = Sequence(), Sequence(), Sequence()
     reader.FileUnits(lengths, angles, solid_angles)
     return sorted({lengths.Value(i).ToCString() for i in range(1, lengths.Length() + 1)})
-
-
-def _default_file_mode() -> int:
-    """Return the mode a plain new file gets here: ``0o666`` masked by the process umask."""
-    mask = os.umask(0)
-    os.umask(mask)
-    return 0o666 & ~mask
 
 
 def write_step(
@@ -254,14 +260,10 @@ def write_step(
         )
 
     file_path = Path(path)
-    fd, temp_name = tempfile.mkstemp(
-        dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp"
-    )
+    fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     os.close(fd)
     try:
         _write_step_file(shape, Path(temp_name), schema, timestamp, file_path.name)
-        if os.name != "nt":  # mkstemp creates 0o600; os.chmod is only a read-only toggle on Windows
-            os.chmod(temp_name, _default_file_mode())
         os.replace(temp_name, file_path)
     except BaseException:
         with contextlib.suppress(OSError):
