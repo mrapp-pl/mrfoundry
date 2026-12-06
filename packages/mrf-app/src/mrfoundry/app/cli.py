@@ -464,7 +464,7 @@ def _mold_top_text(orientation: MoldOrientation | None) -> str:
         return "not set"
     if orientation.axis is not None:
         return orientation.axis
-    return "({:.6g}, {:.6g}, {:.6g})".format(*orientation.up)
+    return "({}, {}, {})".format(*(format_significant(value, 6) for value in orientation.up))
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
