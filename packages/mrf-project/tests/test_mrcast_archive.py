@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import stat
 import sys
 import zipfile
 from datetime import UTC, datetime
@@ -173,6 +175,18 @@ def test_save_overwrites_and_leaves_no_temporary_files(
 
     assert load_project(path).project.name == "Bracket T0 rev B"
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes only")
+def test_saved_file_mode_follows_the_umask(
+    tmp_path: Path, project: Project, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
 
 
 def test_timestamps_must_be_timezone_aware() -> None:
