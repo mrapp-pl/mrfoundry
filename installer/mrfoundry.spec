@@ -53,6 +53,20 @@ excludes = [
 # delvewheel/auditwheel directory) by binary analysis.
 hiddenimports = ["mrfoundry.cad"]
 
+
+def without_gpl_only_qt(toc):
+    """``toc`` without the Qt Virtual Keyboard files (Qt6VirtualKeyboard.dll, its
+    platforminputcontexts plugin, QML modules).
+
+    Qt Virtual Keyboard is available only under the GPL (Qt licensing,
+    https://doc.qt.io/qt-6/licensing.html). The app does not use it: PyInstaller's PySide6
+    hook collects the whole platforminputcontexts plugin folder with QtGui, and that
+    brings in the plugin and the library it links against. Other input context plugins
+    (for example the Linux ones) stay. tools/check_qt_gpl_only.py fails the build if any
+    GPL-only Qt file is left in the bundle.
+    """
+    return [e for e in toc if "virtualkeyboard" not in e[0].lower().replace("\\", "/")]
+
 a = Analysis(
     [str(Path(SPECPATH) / "mrfoundry_app.py")],
     pathex=[],
@@ -65,6 +79,8 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+a.binaries = without_gpl_only_qt(a.binaries)
+a.datas = without_gpl_only_qt(a.datas)
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -97,6 +113,8 @@ cli_a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
+cli_a.datas = without_gpl_only_qt(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
 
 cli_exe = EXE(
