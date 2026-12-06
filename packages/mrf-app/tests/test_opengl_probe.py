@@ -21,8 +21,10 @@ def test_the_environment_switch_disables_the_3d_view_without_touching_qt(
     assert DISABLE_3D_VIEW_ENV in status.reason
 
 
-def test_the_switch_only_reacts_to_the_value_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    QApplication.instance() or QApplication([])
+@pytest.mark.gui
+def test_the_switch_only_reacts_to_the_value_one(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+) -> None:
     monkeypatch.setenv(DISABLE_3D_VIEW_ENV, "0")
     assert DISABLE_3D_VIEW_ENV not in probe_opengl().reason
 
@@ -36,10 +38,10 @@ def test_the_required_format_is_desktop_opengl_core_profile() -> None:
     assert fmt.renderableType() == QSurfaceFormat.RenderableType.OpenGL
 
 
+@pytest.mark.gui
 def test_probe_returns_a_reason_whatever_the_machine_offers(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ) -> None:
-    QApplication.instance() or QApplication([])
     assert QGuiApplication.instance() is not None
     monkeypatch.delenv(DISABLE_3D_VIEW_ENV, raising=False)
     status = probe_opengl()

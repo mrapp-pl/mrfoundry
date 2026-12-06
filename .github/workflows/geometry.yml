@@ -1,10 +1,12 @@
 name: Geometry
 
-# Solid and STEP tests of mrf-cad (OCP/OpenCascade). Runs on changes to the CAD package and
-# nightly, so kernel/wheel drift is caught even when nobody touches the package.
+# Solid and STEP tests of mrf-cad (OCP/OpenCascade). Runs on changes to the CAD package
+# (pushes to main and pull requests) and nightly, so kernel/wheel drift is caught even when
+# nobody touches the package.
 
 on:
   push:
+    branches: [main]
     paths:
       - "packages/mrf-cad/**"
       - ".github/workflows/geometry.yml"
