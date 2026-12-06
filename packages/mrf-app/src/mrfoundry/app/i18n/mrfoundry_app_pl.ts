@@ -162,6 +162,14 @@
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
     </message>
+    <message>
+        <source>The solidification modulus is undefined: the region contains no voxel.</source>
+        <translation>Moduł krzepnięcia jest nieokreślony: obszar nie zawiera ani jednego woksela.</translation>
+    </message>
+    <message>
+        <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} voxel (more than {limit} voxel). Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
+        <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} woksela (więcej niż {limit} woksela). Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
