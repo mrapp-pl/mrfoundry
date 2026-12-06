@@ -36,15 +36,35 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.project import AnalysisRecord, Project
+from mrfoundry.core.units import format_significant
+from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
-__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "ProjectPanel"]
+__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 """Date and time of an analysis in the list (local time; not translated)."""
 
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 """Date and time of an analysis with seconds, in tool tips and the status bar."""
+
+MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
+    "+x": "+X",
+    "-x": "\N{MINUS SIGN}X",
+    "+y": "+Y",
+    "-y": "\N{MINUS SIGN}Y",
+    "+z": "+Z",
+    "-z": "\N{MINUS SIGN}Z",
+}
+"""Display names of the axis-aligned mold-top directions (axis names; not translated)."""
+
+
+def mold_top_label(orientation: MoldOrientation) -> str:
+    """Return the display name of a mold-top direction: its axis, or its vector."""
+    axis = orientation.axis
+    if axis is not None:
+        return MOLD_TOP_LABELS[axis]
+    return "({}, {}, {})".format(*(format_significant(value, 3) for value in orientation.up))
+
 
 _PANEL_MIN_WIDTH_PX = 370
 _COLUMN_COUNT = 5
@@ -213,6 +233,15 @@ class ProjectPanel(QDockWidget):
         lines = [self.tr("Project: {name}").format(name=self._project.name)]
         if self._path is not None:
             lines.append(self.tr("File: {name}").format(name=self._path.name))
+        model = self._project.casting_model
+        if model is not None:
+            orientation = model.mold_orientation
+            if orientation is None:
+                lines.append(self.tr("Mold top: not set"))
+            else:
+                lines.append(
+                    self.tr("Mold top: {direction}").format(direction=mold_top_label(orientation))
+                )
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)
