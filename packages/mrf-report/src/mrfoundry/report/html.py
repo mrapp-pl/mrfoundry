@@ -284,7 +284,9 @@ def _orientation(reference: CastingModelRef) -> str:
     orientation = reference.mold_orientation
     if orientation is None:
         return "not set"
-    vector = ", ".join(f"{_without_negative_zero(component):.12g}" for component in orientation.up)
+    vector = ", ".join(
+        format_significant(_without_negative_zero(component), 12) for component in orientation.up
+    )
     axis = orientation.axis
     prefix = "" if axis is None else f"{axis} axis, "
     return f"{_e(prefix)}unit vector ({_e(vector)}) in model coordinates"

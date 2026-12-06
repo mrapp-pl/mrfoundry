@@ -245,6 +245,14 @@ def test_casting_setup_does_not_print_negative_zero(tmp_path: Path) -> None:
     assert 'data-si="0.0 m"' in plane
 
 
+def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [], orientation=MoldOrientation(up=(1e-17, 0.0, 1.0)))
+    report = render_project_file(path)
+    orientation = _row(report, "Mold top direction")
+    assert "unit vector (0.00000000000000001, 0, 1)" in orientation
+    assert "e-" not in orientation
+
+
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
     cad = b"ISO-10303-21; fake solid"
     reference = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=0.001)
