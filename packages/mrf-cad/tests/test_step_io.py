@@ -4,15 +4,18 @@ import os
 import re
 import stat
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.IFSelect import IFSelect_RetDone, IFSelect_RetFail
 from OCP.Interface import Interface_Static
 from OCP.ShapeBuild import ShapeBuild_ReShape
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-from OCP.TopAbs import TopAbs_FACE
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
@@ -310,3 +313,122 @@ def test_normalize_product_index_keeps_non_ascii_bytes(tmp_path: Path) -> None:
     path.write_bytes(original)
     _normalize_product_index(path)
     assert path.read_bytes() == original.replace(f"{base} 5".encode(), f"{base} 1".encode())
+
+
+def test_write_step_verify_accepts_a_faithful_file_in_both_schemas(tmp_path: Path) -> None:
+    schemas: tuple[StepSchema, ...] = ("AP214", "AP242")
+    for schema in schemas:
+        path = tmp_path / f"{schema}.step"
+        write_step(make_box_with_cylinder(), path, schema, verify=True)
+        assert path.is_file()
+
+
+def test_write_step_verify_failure_raises_and_leaves_the_target_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    target = tmp_path / "out.step"
+    target.write_bytes(b"keep me")
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    with pytest.raises(StepVerificationError, match="volume"):
+        write_step(make_box_with_cylinder(), target, verify=True)
+
+    assert target.read_bytes() == b"keep me"
+    assert [p.name for p in tmp_path.iterdir()] == ["out.step"]
+
+
+def test_verify_step_file_reports_unreadable_file(tmp_path: Path) -> None:
+    from mrfoundry.cad import StepVerificationError, verify_step_file
+
+    path = tmp_path / "bad.step"
+    path.write_text("not a step file")
+    with pytest.raises(StepVerificationError, match="cannot be read back"):
+        verify_step_file(make_box_with_cylinder(), path)
+
+
+def _transformed(shape: TopoDS_Shape, trsf: gp_Trsf) -> TopoDS_Shape:
+    return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+
+
+def _first_shell(shape: TopoDS_Shape) -> TopoDS_Shape:
+    explorer = TopExp_Explorer(shape, TopAbs_SHELL)
+    assert explorer.More()
+    return explorer.Current()
+
+
+def _moved_1_m() -> TopoDS_Shape:
+    trsf = gp_Trsf()
+    trsf.SetTranslation(gp_Vec(1.0, 0.0, 0.0))
+    return _transformed(make_box_with_cylinder(), trsf)
+
+
+def _mirrored_in_yz_plane() -> TopoDS_Shape:
+    trsf = gp_Trsf()
+    trsf.SetMirror(gp_Ax2(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(1.0, 0.0, 0.0)))
+    return _transformed(make_box_with_cylinder(), trsf)
+
+
+def _mirrored_through_own_centre() -> TopoDS_Shape:
+    """Mirror image through a tilted plane (normal x + z) through the centre of mass.
+
+    Same volume, area and centre of mass as the original; only the inertia matrix differs."""
+    from mrfoundry.cad.step_io import _mass_properties
+
+    centre = _mass_properties(make_box_with_cylinder())[0]
+    trsf = gp_Trsf()
+    trsf.SetMirror(gp_Ax2(gp_Pnt(*centre), gp_Dir(1.0, 0.0, 1.0)))
+    return _transformed(make_box_with_cylinder(), trsf)
+
+
+@pytest.mark.parametrize(
+    ("make_result", "expected"),
+    [
+        (_moved_1_m, "centre of mass moved"),
+        (_mirrored_in_yz_plane, "centre of mass moved"),
+        (_mirrored_through_own_centre, "inertia matrix differs"),
+        (lambda: _first_shell(make_box_with_cylinder()), "solid count 0, expected 1"),
+    ],
+    ids=["moved", "mirrored", "mirrored-through-centre", "bare-shell"],
+)
+def test_verify_step_file_rejects_moved_mirrored_and_shell_only_results(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_result: Callable[[], TopoDS_Shape],
+    expected: str,
+) -> None:
+    from mrfoundry.cad import StepVerificationError, step_io, verify_step_file
+
+    path = tmp_path / "part.step"
+    write_step(make_box_with_cylinder(), path)
+    result = make_result()
+    monkeypatch.setattr(step_io, "read_step", lambda _path: result)
+
+    with pytest.raises(StepVerificationError, match=expected):
+        verify_step_file(make_box_with_cylinder(), path)
+
+
+def test_verify_step_file_missing_file_raises_file_not_found(tmp_path: Path) -> None:
+    from mrfoundry.cad import verify_step_file
+
+    with pytest.raises(FileNotFoundError):
+        verify_step_file(make_box_with_cylinder(), tmp_path / "missing.step")
+
+
+def test_write_step_real_read_back_failure_keeps_target_and_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file is really read by OCCT; a zero tolerance makes the 1e-14 round-trip noise fail."""
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    target = tmp_path / "out.step"
+    target.write_bytes(b"keep me")
+    monkeypatch.setattr(step_io, "STEP_VERIFY_RTOL", 0.0)
+
+    with pytest.raises(StepVerificationError):
+        write_step(make_box_with_cylinder(), target, verify=True)
+
+    assert target.read_bytes() == b"keep me"
+    assert [p.name for p in tmp_path.iterdir()] == ["out.step"]

@@ -68,7 +68,7 @@ from mrfoundry.app.analysis_worker import (
     analyze_project,
 )
 from mrfoundry.app.background_jobs import Job, JobWorker
-from mrfoundry.app.error_texts import describe_error, log_error
+from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     ShownAnalysis,
@@ -1080,12 +1080,13 @@ class MainWindow(QMainWindow):
 
     def _show_export_error(self, output: Path, error: BaseException) -> None:
         log_error(_log, f"report {output.name}", error)
-        QMessageBox.warning(
+        show_error_dialog(
             self,
             self.tr("Cannot export report"),
             self.tr("The report {name} could not be written:\n{reason}").format(
                 name=output.name, reason=describe_error(error)
             ),
+            error,
         )
 
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
@@ -1118,16 +1119,19 @@ class MainWindow(QMainWindow):
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
         log_error(_log, f"project {path.name}", error)
-        QMessageBox.warning(self, title, text.format(name=path.name, reason=describe_error(error)))
+        show_error_dialog(
+            self, title, text.format(name=path.name, reason=describe_error(error)), error
+        )
 
     def _show_import_error(self, path: Path, error: BaseException) -> None:
         log_error(_log, f"opening model {path.name}", error)
-        QMessageBox.warning(
+        show_error_dialog(
             self,
             self.tr("Cannot open model"),
             self.tr("The file {name} could not be opened as a casting model:\n{reason}").format(
                 name=path.name, reason=describe_error(error)
             ),
+            error,
         )
 
     # -- 3D view -----------------------------------------------------------------------
@@ -1396,12 +1400,13 @@ class MainWindow(QMainWindow):
             field = load_distance_field(loaded, record)
         except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
             log_error(_log, "reading the stored distance field", error)
-            QMessageBox.warning(
+            show_error_dialog(
                 self,
                 self.tr("Cannot show analysis"),
                 self.tr("The stored distance field could not be read:\n{reason}").format(
                     reason=describe_error(error)
                 ),
+                error,
             )
             return False
         self._show_analysis(ShownAnalysis.from_record(record, field), stored=True)
@@ -1443,12 +1448,13 @@ class MainWindow(QMainWindow):
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
-        QMessageBox.warning(
+        show_error_dialog(
             self,
             self.tr("Analysis failed"),
             self.tr("The distance field could not be computed:\n{reason}").format(
                 reason=describe_error(error, automatic_spacing=automatic_spacing)
             ),
+            error,
         )
 
     def _update_actions(self) -> None:

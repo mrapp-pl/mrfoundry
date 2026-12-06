@@ -270,6 +270,36 @@ jobs:
           Write-Host "mrf.exe --help (installed): exit code $code"
           if ($code -ne 0) { throw "installed mrf.exe --help exited with $code" }
 
+      - name: "[installer checks] installed mrf.exe: STEP import and export-step (AP214, AP242)"
+        run: |
+          # The STEP input comes from the dev environment (mrf-cad API, as in the tests); the
+          # commands run with the INSTALLED mrf.exe, so a missing OCP DLL or data file in the
+          # frozen package fails here and not on a user's machine.
+          $dir = "$env:RUNNER_TEMP\installed"
+          $work = "$env:RUNNER_TEMP\step-check"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          uv run --no-sync python -c "import sys; from mrfoundry.cad import make_box_with_cylinder, write_step; write_step(make_box_with_cylinder(), sys.argv[1])" "$work\input.step"
+          if ($LASTEXITCODE -ne 0) { throw "could not generate the input STEP file" }
+          function Invoke-Mrf {
+            $label = "mrf $($args -join ' ')"
+            $out = & "$dir\mrf.exe" @args 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host "${label}: $_" }
+            if ($code -ne 0) { throw "installed $label exited with $code" }
+          }
+          Invoke-Mrf import "$work\input.step" -o "$work\project.mrcast"
+          foreach ($schema in 'AP214', 'AP242') {
+            $step = "$work\out-$schema.step"
+            Invoke-Mrf export-step "$work\project.mrcast" $step --schema $schema
+            if (-not (Test-Path $step)) { throw "${schema}: $step was not written" }
+            $size = (Get-Item $step).Length
+            $head = Get-Content $step -TotalCount 1
+            Write-Host "${schema}: $size bytes, first line '$head'"
+            if ($size -eq 0) { throw "${schema}: the STEP file is empty" }
+            if ($head -ne 'ISO-10303-21;') { throw "${schema}: the file does not start with ISO-10303-21;" }
+          }
+          Write-Host "installed STEP import and export-step check passed (AP214 and AP242)"
+
       - name: "[installer checks] upgrade removes stale files from _internal and licenses"
         run: |
           $dir = "$env:RUNNER_TEMP\installed"
