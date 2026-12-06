@@ -38,6 +38,9 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     qapp.processEvents()
     yield created
     created.set_language("en")
+    # A test may end with unsaved changes; closing must never open the real "Unsaved
+    # changes" dialog (it blocks the whole run).
+    created._set_modified(False)
     created.close()
     qapp.processEvents()
 

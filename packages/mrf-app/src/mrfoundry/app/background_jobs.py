@@ -27,8 +27,10 @@ from PySide6.QtCore import QThread, Signal
 
 from mrfoundry.app.report_export import (
     ProjectReplacedError,
-    render_report_html,
-    write_project_report,
+    check_report_arguments,
+    read_project_once,
+    render_loaded_report_html,
+    write_report_bytes,
 )
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
@@ -189,16 +191,25 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     return loaded
 
 
-def _check_file_is_open_project(path: Path, held: LoadedProject) -> None:
-    """Raise :class:`ProjectReplacedError` when ``path`` holds another model than ``held``.
+def _render_report_of_open_project(
+    project: Path, held: LoadedProject, output: Path, fmt: str
+) -> str:
+    """Return the report HTML of ``project``, which must hold the model of ``held``.
 
-    Analyses another program added to the same model are not a mismatch: the report shows
-    them, as the project file is the source of the report.
+    The arguments are checked first (as ``write_project_report`` does), then the file is
+    read once: the same loaded project is compared with ``held`` and rendered, so a file
+    replaced meanwhile cannot yield the report of another model. Raises
+    :class:`ProjectReplacedError` when the file holds another model than ``held``; analyses
+    another program added to the same model are not a mismatch, the report shows them, as
+    the project file is the source of the report.
     """
+    check_report_arguments(project, output, overwrite=True, fmt=fmt)
+    loaded, project_sha256 = read_project_once(project)
     try:
-        check_same_model(load_project(path), held)
+        check_same_model(loaded, held)
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
+    return render_loaded_report_html(loaded, project_sha256, fmt)
 
 
 def export_report(
@@ -210,8 +221,8 @@ def export_report(
     (:class:`ProjectReplacedError` otherwise, nothing is written).
     """
     report_stage(STAGE_PROJECT_FILE)
-    _check_file_is_open_project(project, held)
-    write_project_report(project, output, overwrite=True)
+    html = _render_report_of_open_project(project, held, output, "html")
+    write_report_bytes(output, html.encode("utf-8"))
     return output
 
 
@@ -225,8 +236,7 @@ def render_report_pdf_source(
     (see ``MainWindow._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
-    _check_file_is_open_project(project, held)
-    return output, render_report_html(project, output, overwrite=True, fmt="pdf")
+    return output, _render_report_of_open_project(project, held, output, "pdf")
 
 
 def export_step(

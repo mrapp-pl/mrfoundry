@@ -13,6 +13,7 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import io
 import json
 import os
 import zipfile
@@ -164,8 +165,32 @@ def load_project(
             mrFOUNDRY supports.
     """
     source = Path(path)
+    return _load(source, source, migrations, max_uncompressed_bytes)
+
+
+def load_project_bytes(
+    content: bytes,
+    *,
+    name: str | os.PathLike[str],
+    migrations: MigrationRegistry = DEFAULT_MIGRATIONS,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> LoadedProject:
+    """Read a ``.mrcast`` archive that is already in memory (see :func:`load_project`).
+
+    ``name`` stands for the file in error messages. Lets a caller hash and load the same
+    bytes of a file that another program may replace at any time.
+    """
+    return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _load(
+    archive_file: Path | io.BytesIO,
+    source: Path,
+    migrations: MigrationRegistry,
+    max_uncompressed_bytes: int,
+) -> LoadedProject:
     try:
-        with zipfile.ZipFile(source) as archive:
+        with zipfile.ZipFile(archive_file) as archive:
             entries = _read_entries(archive, source, max_uncompressed_bytes)
     except zipfile.BadZipFile as exc:
         msg = f"{source} is not a valid .mrcast project file (damaged ZIP archive: {exc})"
