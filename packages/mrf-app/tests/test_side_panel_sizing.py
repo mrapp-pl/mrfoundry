@@ -5,10 +5,12 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QScrollArea, QV
 
 from mrfoundry.app.side_panel import BodyScrollArea, fit_width_to_body, set_scrollable_body
 
+pytestmark = pytest.mark.gui
 
-@pytest.fixture(scope="module", autouse=True)
-def _app() -> QApplication:
-    return QApplication.instance() or QApplication([])  # type: ignore[return-value]
+
+@pytest.fixture(autouse=True)
+def _app(qapp: QApplication) -> QApplication:
+    return qapp
 
 
 def _body(text: str) -> QWidget:
