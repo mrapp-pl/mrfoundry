@@ -134,6 +134,7 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Original length unit", _e(reference.original_units)),
         ("Scale to meters", f"{_e(f'{reference.scale_to_m:.12g}')} m per original unit"),
     ]
+    rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
     out = ["<h2>Model import</h2>", _table(rows)]
     steps = loaded.provenance.steps
     if steps:
@@ -371,6 +372,10 @@ def _results_file(record: AnalysisRecord, loaded: LoadedProject) -> str:
         return "none"
     sha = _sha(loaded.files.get(record.results_file))
     return f"<code>{_e(record.results_file)}</code><br>SHA-256 {sha}"
+
+
+def _cad_file(name: str, content: bytes) -> str:
+    return f"<code>{_e(name)}</code><br>SHA-256 {_sha(content)}"
 
 
 def _sha(content: bytes | None) -> str:

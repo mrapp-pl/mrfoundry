@@ -10,8 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  # Only PR runs are superseded; runs for pushes to main (and integration/**) always finish,
-  # so every commit gets a full result.
+  # Only PR runs are superseded; runs for pushes to main (and integration/**) are not
+  # cancelled once started; a pending run can still be replaced by a newer push.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

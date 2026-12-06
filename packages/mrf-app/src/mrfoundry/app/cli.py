@@ -6,6 +6,7 @@ Commands::
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
     mrf report <project.mrcast> -o <report.html> [--force]
+    mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -20,6 +21,14 @@ estimate refined until it settles, with its stated uncertainty when it has at le
 voxels across it, or "not determined" when the grid does not resolve the whole solid); the
 desktop app shows the same value from the same stored record, formatted by
 :mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
+
+``mrf import`` of a STEP file also stores the solid in the ``cad/`` folder of the project
+(:func:`mrfoundry.app.step_export.store_casting_solid`); an STL import has no solid.
+
+``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
+STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
+has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
+error.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -39,6 +48,7 @@ shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import math
 import os
@@ -48,7 +58,7 @@ from pathlib import Path
 from typing import Final, TextIO
 
 from mrfoundry.app.logging_setup import configure_cli_logging
-from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
 from mrfoundry.app.report_export import write_project_report
 from mrfoundry.app.wall_text import (
@@ -105,6 +115,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _analyze(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
+        if args.command == "export-step":
+            return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -192,6 +204,34 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("project", help="the .mrcast project file")
     report.add_argument("-o", "--output", required=True, help="the HTML file to create")
     report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
+
+    export_step = commands.add_parser(
+        "export-step",
+        help="write a solid stored in a .mrcast project to a STEP file",
+        description=(
+            "Write a solid from the cad/ folder of the project to a STEP file, after the "
+            "OCCT validity check (BRepCheck). A project imported from an STL file has no "
+            "solid, nor has a STEP import whose solid could not be stored (mrf import warns "
+            "then). AP242 is written as AP242DIS, the Draft International Standard "
+            "version of AP242."
+        ),
+    )
+    export_step.add_argument("project", help="the .mrcast project file")
+    export_step.add_argument("output", help="the STEP file to create")
+    export_step.add_argument(
+        "--schema",
+        choices=("AP214", "AP242"),
+        default="AP214",
+        help="STEP application protocol (default: AP214)",
+    )
+    export_step.add_argument(
+        "--solid",
+        metavar="NAME",
+        help="the solid in cad/, e.g. casting.step (default: the only solid of the project)",
+    )
+    export_step.add_argument(
+        "--force", action="store_true", help="overwrite the STEP file if it exists"
+    )
     return parser
 
 
@@ -215,7 +255,26 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"created {output}", file=out)
     print(f"project: {project.name}", file=out)
     _print_model(result, out)
+    if model_format_for(model).name == "step":  # an STL import has no solid (and needs no OCP)
+        _store_solid(output, out, err)
     return EXIT_OK
+
+
+def _store_solid(project: Path, out: TextIO, err: TextIO) -> None:
+    """Store the solid of a STEP import in ``cad/``; a failure is a warning, not an error."""
+    # Imported here: step_export loads OCP (about a second), see _export_step.
+    from mrfoundry.app.step_export import StepError, store_casting_solid
+
+    try:
+        solid = store_casting_solid(project)
+    except (StepError, ValueError, ProjectFileError, OSError) as exc:
+        print(
+            f"warning: the project was created, but its solid could not be stored in 'cad/': {exc}",
+            file=err,
+        )
+        return
+    if solid is not None:
+        print(f"solid: {solid}", file=out)
 
 
 def _positive_length(text: str) -> float:
@@ -288,7 +347,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"at least {record.min_voxels_across_wall:g} needed)",
             file=out,
         )
-    print(f"{indent}max distance: {m_to_mm(record.max_distance_m):.4g} mm", file=out)
+    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
     deviation = _deviation_text(record)
     if deviation is not None:
@@ -377,6 +436,9 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         result = import_casting_model_from_project(loaded, build_registry())
         _print_warnings(result, err)
         _print_model(result, out)
+    for name, content in loaded.cad_files.items():
+        digest = hashlib.sha256(content).hexdigest()
+        print(f"cad file: {name} ({len(content)} bytes, SHA-256 {digest})", file=out)
     for step in loaded.provenance.steps:
         print(f"provenance: {step.name} at {step.timestamp.isoformat()}", file=out)
     print(f"analyses: {len(project.analyses)}", file=out)
@@ -390,6 +452,25 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
     write_project_report(project, output, overwrite=args.force)
     print(f"wrote {output}", file=out)
+    return EXIT_OK
+
+
+def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    # Imported here: step_export loads OCP (about a second), which the other commands do not need.
+    from mrfoundry.app.step_export import StepError, export_project_solid
+
+    output = Path(args.output)
+    try:
+        exported = export_project_solid(
+            Path(args.project), output, args.schema, args.solid, overwrite=args.force
+        )
+    except StepError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
+    print(f"wrote {output}", file=out)
+    print(f"solid: {exported.solid}", file=out)
+    print(f"schema: {exported.schema}", file=out)
+    print("validity check: passed", file=out)
+    print(f"volume: {exported.volume_m3:.6g} m3", file=out)
     return EXIT_OK
 
 
