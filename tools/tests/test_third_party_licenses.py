@@ -244,6 +244,7 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
         "mpdecimal",
         "zlib",
         "xz (liblzma)",
+        "bzip2 (libbzip2)",
         *[component[0] for component in tool.CPYTHON_INTERNAL_COMPONENTS],
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
@@ -314,6 +315,7 @@ def test_runtime_notices_list_ucrt_and_cpython_static_libraries_on_windows(
     names = [n.name for n in on_windows]
     for expected in ("Microsoft Universal C Runtime", "expat", "mpdecimal", "zlib", "xz (liblzma)"):
         assert expected in names
+    assert "bzip2 (libbzip2)" in names
     elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
     assert [n.name for n in elsewhere] == ["CPython"]
 
@@ -358,6 +360,21 @@ def test_xz_version_is_the_cpython_pin_and_flags_other_interpreters(tool: Module
     assert other.startswith("5.2.5")
     assert "TODO(source)" in other
     assert "3.13.99" in other
+
+
+def test_bzip2_notice_carries_the_upstream_license_and_the_cpython_pin(tool: ModuleType) -> None:
+    bzip2 = tool.bzip2_notice("3.13.17")
+    assert (bzip2.name, bzip2.version) == (
+        "bzip2 (libbzip2)",
+        "1.0.8 (as pinned by CPython 3.13.17)",
+    )
+    (text,) = [lf.text for lf in bzip2.license_files]
+    assert "copyright (C) 1996-2019 Julian R Seward" in text
+    assert "bzip2/libbzip2 version 1.0.8 of 13 July 2019" in text
+    assert "not be misrepresented as being the original software" in text
+    assert not any(c in bzip2.directory for c in r"*/\:")
+    assert "TODO(source)" in tool.bzip2_version("3.13.99")
+    assert "License files: 1" in tool.render_notices([bzip2])
 
 
 def test_static_library_notices_carry_the_upstream_texts(tool: ModuleType) -> None:
