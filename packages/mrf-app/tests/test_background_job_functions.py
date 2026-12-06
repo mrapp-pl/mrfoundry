@@ -67,9 +67,15 @@ def test_create_project_writes_and_reads_back_and_replaces_an_existing_file(
 ) -> None:
     stl = _block_stl(tmp_path / "block.stl")
     project = tmp_path / "block.mrcast"
-    project.write_bytes(b"not a project")  # replaced, not an error
+    project.write_bytes(b"not a project")
+    # Without overwrite the existing file is kept and the error tells which stage failed.
+    refused = _Stages()
+    with pytest.raises(FileExistsError):
+        create_project(stl, "m", project, registry_source, refused)
+    assert refused.names == [STAGE_MODEL_IMPORT, STAGE_PROJECT_FILE]
+    assert project.read_bytes() == b"not a project"
     stages = _Stages()
-    opened = create_project(stl, "m", project, registry_source, stages)
+    opened = create_project(stl, "m", project, registry_source, stages, overwrite=True)
     assert stages.names == [STAGE_MODEL_IMPORT, STAGE_PROJECT_FILE]
     assert opened.path == project
     assert opened.loaded.project.casting_model is not None

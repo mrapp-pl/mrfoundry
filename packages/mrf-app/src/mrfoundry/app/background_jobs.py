@@ -113,10 +113,13 @@ def create_project(
     project: Path,
     registry: RegistrySource,
     report_stage: StageReporter,
+    *,
+    overwrite: bool = False,
 ) -> OpenedProject:
-    """Import ``model`` and create the project ``project`` from it, replacing an existing file.
+    """Import ``model`` and create the project ``project`` from it.
 
-    The stage is :data:`STAGE_MODEL_IMPORT` while the model is imported and
+    An existing file is replaced only when ``overwrite`` is true; otherwise writing raises
+    ``FileExistsError``. The stage is :data:`STAGE_MODEL_IMPORT` while the model is imported and
     :data:`STAGE_PROJECT_FILE` while the project is written and read back, so an error can be
     told apart by the last stage reported.
 
@@ -128,7 +131,7 @@ def create_project(
     report_stage(STAGE_MODEL_IMPORT)
     result = import_casting_model(model, source_unit, registry=registry())
     report_stage(STAGE_PROJECT_FILE)
-    create_project_from_import(result, project, overwrite=True)
+    create_project_from_import(result, project, overwrite=overwrite)
     not_stored = _store_solid(project) if result.reader == "step" else None
     return OpenedProject(
         path=project, loaded=load_project(project), result=result, solid_not_stored=not_stored
