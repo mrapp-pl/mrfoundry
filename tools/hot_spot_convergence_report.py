@@ -9,14 +9,20 @@ Usage::
 For every T0 solid the tool runs ``mrfoundry.analysis.hot_spot_convergence`` at the voxel
 spacing h (``--voxel-mm``) and h/2 (ADR 0011, "To verify": convergence of the number and
 the positions of the hot spots) and prints Markdown tables: the hot-spot counts, the
-matched, unmatched and position-converged hot spots, the largest position shift and the
-warnings of the function (rule 11). ``--out`` writes the full provenance as JSON in SI units.
+matched, unmatched and position-converged hot spots, the largest position shift, the
+largest offset of a coarse position from the fine position region and its limit, and the
+warnings of the function (rule 11). A pair counts as position-converged when its offset is
+within the limit, not when the shift is small, so a shift larger than h can still be
+"converged"; the two offset columns show why. ``--out`` writes the full provenance as JSON in
+SI units.
 
 The report states numbers and warnings only. It has **no pass/fail threshold**: the
 repository defines no criterion for "converged" for the hot-spot set (the function's own
 ``agrees`` flag is shown, not enforced). TODO(source): a threshold needs a number from the
 people who own the acceptance criteria (see ``docs/measurements/hot-spots.md``, "Not
 measured"); until then the exit status is 0 whenever the study ran.
+
+Lengths below one picometre (``LENGTH_ZERO_BELOW_M``) are printed as 0.
 
 The T0 solids and their symmetric grid placement are those of ``tools/convergence_report.py``.
 Lengths are shown in millimeters; the conversion happens only on output (rule 1).
@@ -35,7 +41,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from mrfoundry.core.units import m_to_mm, mm_to_m
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
 
 # The sibling tool is not a package; it is found through the script directory above.
 _CONVERGENCE_REPORT = importlib.import_module("convergence_report")
@@ -47,7 +53,13 @@ t0_cases = _CONVERGENCE_REPORT.t0_cases
 
 
 def _mm(value: float | None) -> str:
-    return "-" if value is None else f"{m_to_mm(value):.4g}"
+    """A length in meters as millimeters (``.4g``); ``-`` for None.
+
+    A length below ``LENGTH_ZERO_BELOW_M`` (one picometre) is printed as 0: it is a float
+    residue (for example ``2.4e-14`` mm of a shift between two grids that agree), not a
+    length. This is the display threshold of the report, the same as in the app tables.
+    """
+    return "-" if value is None else f"{m_to_mm(display_zero(value, LENGTH_ZERO_BELOW_M)):.4g}"
 
 
 def format_report(results: Sequence[tuple[str, Any]]) -> str:
@@ -56,20 +68,24 @@ def format_report(results: Sequence[tuple[str, Any]]) -> str:
         "### Hot spots at h and h/2",
         "",
         "| case | h [mm] | h/2 [mm] | hot spots at h | hot spots at h/2 | matched "
-        "| unmatched at h | unmatched at h/2 | max shift [mm] | positions converged "
-        "| agrees | warnings |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| unmatched at h | unmatched at h/2 | max shift [mm] | max offset [mm] "
+        "| offset limit [mm] | positions converged | agrees | warnings |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     warning_lines: list[str] = []
     for label, result in results:
         cmp = result.comparison
         study = result.study
+        # The limit is the same for every pair of one study (half the sum of the diagonals).
+        max_offset = max((m.offset_m for m in cmp.matches), default=None)
+        offset_limit = max((m.offset_limit_m for m in cmp.matches), default=None)
         converged = sum(1 for m in cmp.matches if m.position_converged)
         summary.append(
             f"| {label} | {_mm(study.coarse.grid.spacing_m[0])} "
             f"| {_mm(study.fine.grid.spacing_m[0])} | {cmp.coarse_count} | {cmp.fine_count} "
             f"| {len(cmp.matches)} | {len(cmp.unmatched_coarse)} | {len(cmp.unmatched_fine)} "
-            f"| {_mm(cmp.max_shift_m)} | {converged} of {len(cmp.matches)} "
+            f"| {_mm(cmp.max_shift_m)} | {_mm(max_offset)} | {_mm(offset_limit)} "
+            f"| {converged} of {len(cmp.matches)} "
             f"| {'yes' if cmp.agrees else '**no**'} | {len(result.warnings)} |"
         )
         warning_lines.extend(f"- {label}: {w.message}" for w in result.warnings)

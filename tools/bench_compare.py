@@ -53,8 +53,12 @@ def case_key(row: dict[str, Any]) -> str:
 
 
 def hot_spots_case_key(result: dict[str, Any]) -> str:
-    """Stable identifier of a ``bench_hot_spots.py`` case: shape and target voxel count."""
-    return f"{result['shape']}/{float(result['target_voxels']):.0e}vox"
+    """Stable identifier of a ``bench_hot_spots.py`` case: shape and target voxel count.
+
+    The target is written exactly (``.17g``: 1.5e6 is ``1500000``, 2e6 ``2000000``). A format
+    with fewer digits (``.0e``) merged 1.5e6, 2e6 and 2.5e6 into one key.
+    """
+    return f"{result['shape']}/{float(result['target_voxels']):.17g}vox"
 
 
 def detect_kind(data: Any) -> str:
@@ -78,7 +82,10 @@ def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
             if not reps:
                 continue
             total = statistics.median(reps)
-        times[hot_spots_case_key(result)] = float(total)
+        key = hot_spots_case_key(result)
+        if key in times:
+            raise SystemExit(f"duplicate benchmark case {key!r} in one file")
+        times[key] = float(total)
     return times
 
 

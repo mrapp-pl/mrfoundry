@@ -217,12 +217,66 @@ opens at the bottom of the window. It shows:
 
 Numbers have four significant digits; the Polish interface writes the decimal comma.
 
+**Convergence check and feeding routes.** Under the zone and neck tables the panel has a note
+"Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more
+than one); there is no default." and two buttons. Both are disabled while no zones are shown or
+while another job runs. Nothing they compute is stored in the project: the label "Not stored in the
+project yet:
+these results are lost when the analysis changes or the project is closed." appears with each
+result, and a new analysis or new zones drop them.
+
+- **Check convergence (h/2)** (Polish: "Sprawdź zbieżność (h/2)") finds the hot spots again on
+  a grid with half the voxel spacing and compares them with the zones shown, as described in
+  [Convergence: compare h with h/2](#convergence-compare-h-with-h2). The result is a text
+  below the buttons: the two voxel spacings, the numbers of hot spots at `h` and `h/2`, the
+  matched pairs and the largest shift of a matched hot spot, then "Result: every hot spot has a
+  counterpart on the other grid and its position converged." or "Result: the hot spots depend
+  on the grid.", and the warnings of the comparison. The status bar shows the stage of the job.
+- **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
+  table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
+  there is no default riser zone, and the button stays disabled with none chosen. The routes
+  and the Heuvers check are those of
+  [Feeding routes and the Heuvers check](#feeding-routes-and-the-heuvers-check). The panel shows
+  a note ("Feeding routes for the riser zones ... (widest path on the zone graph, Heuvers
+  check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck
+  is than the thickest hot spot it has to feed: a value, not a pass/fail check."), the counts
+  ("Zones without a riser: N. Unfed zones: M."), the route table and the warnings. When every
+  zone carries a riser, it says "Every zone carries a riser, so there is no route to check." and
+  shows no table.
+
+The route table has one row for each zone without a riser, with these columns (Polish headers
+in parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
+(mm)" (Najwęższe przewężenie (mm)), "Largest deficit (mm)" (Największy niedobór (mm)) and
+"Inversion (mm)" (Odwrócenie (mm)). The header tooltips explain them: the riser zone is the one
+the route ends at, empty for an unfed zone; the route is the zones from this zone to the riser
+zone, written "2 → 1"; the narrowest neck is the radius of the narrowest neck on the route; the
+largest deficit is how much thinner the worst neck of the route is than the thickest hot spot
+it has to feed, the padding it would need; the inversion is how much thicker a zone farther
+from the riser is than a zone nearer to it, empty when the hot spots grow toward the riser. An
+unfed zone shows an em dash in the last five columns.
+
+**A question before a large convergence check.** The check at h/2 builds a grid with about
+eight times as many voxels (the cube of the refinement factor, 2). When the estimated count at
+h/2 reaches the same threshold as above (5 x 10^6 inside voxels), the app first asks, in a
+dialog titled "Check convergence (h/2)" with Yes and No (No is the default). The text gives:
+"At h/2 the solid has about N voxels: M at h times 8, the cube of the refinement factor of the
+check."; the time range, "Finding hot spots took about L to H s on the measurement computer
+for grids of this size. The check also builds the voxel grids and distance fields at h and h/2
+and finds the hot spots at h; those figures do not include that."; the memory estimate, as
+above, followed by "The memory figure, too, covers only the hot-spot step at h/2; the check also
+keeps the analysis at h, about 1/8 more."; the extrapolation note outside the measured sizes;
+and "The figures come from one computer only and are a rough guide. Continue?". So the question
+estimates only the hot-spot step at h/2, not the whole check: the time of building the grids
+and distance fields and of finding the hot spots at h comes on top, and is not measured.
+
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
 largest inscribed sphere there, and a label with the zone number. The color only tells the zones
-apart. Choosing a row of the table highlights its sphere. The check box switches the markers on
+apart. Choosing a row of the table highlights its sphere; with several rows chosen, the sphere of
+the row you clicked or moved to last. The check box switches the markers on
 and off. The markers do not show the extent of a zone, only its hot spot.
 
-**What it does not do.** The result lives in memory. It disappears when you analyze again, open
+**What it does not do.** The results of the step, the convergence check and the feeding routes
+live in memory. It disappears when you analyze again, open
 another project or close the project, and nothing is written to the `.mrcast` file. If the step
 fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
 "The hot spots could not be found:" and the reason.
@@ -251,9 +305,9 @@ roughly with the memory for a plain block and does not agree for tilted shapes o
 The desktop app shows the zones (see [In the desktop app](#in-the-desktop-app)). Not available
 to a user yet:
 
-- **Convergence and feeding routes in the app.** The comparison of `h` with `h / 2` and the
-  feeding routes with the Heuvers check described above exist in the code, but no menu item or
-  panel of the app runs them; the panel shows only the zones, necks and their warnings.
+- **Stored results of the convergence check and the feeding routes.** The panel runs both (see
+  [In the desktop app](#in-the-desktop-app)), but their results are not stored either. The
+  app does not offer to pick a riser by position, only by zone.
 - **The app has no setting for the prominence threshold.** Only
   [`mrf hot-spots`](../cli.md#mrf-hot-spots) takes `--min-prominence-mm`.
 - **Not stored in the `.mrcast` project.** The project file (schema 3) has no place for hot
