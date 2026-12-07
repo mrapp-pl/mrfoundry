@@ -49,6 +49,7 @@ Where the facts come from (all checked on 2026-12-07):
   included; this file does not choose.
 * pybind11, which is header-only and compiled into ``OCP.cp313-win_amd64.pyd``, has an entry
   of its own; its version comes from the pybind11 strings in that module (see its entry).
+  RapidJSON, header-only and compiled into the OCCT DLLs that use it, has one too.
 """
 
 # ruff: noqa: E501
@@ -91,15 +92,42 @@ COVERED_ELSEWHERE = {
 
 # What was not confirmed. Listed here and in the notes of the entries; nothing is guessed.
 UNCONFIRMED = (
-    "TODO(source): jxrlib 1.1 (conda-forge jxrlib-1.1-hcfcfb64_3, BSD-2-Clause) is a run "
-    "dependency of the freeimage build and the recipe links it (find_package(JXR)), but the "
-    "bundle has no jxrlib DLL and FreeImage.dll imports none; whether it is linked statically "
-    "into FreeImage.dll was not checked, so no jxrlib text is included.",
-    "TODO(source): third-party code compiled into the OCCT TK* DLLs (for example the RapidJSON "
-    "headers, USE_RAPIDJSON=ON) was not reviewed.",
-    "TODO(source): the texts of the code that LibRaw's COPYRIGHT says it uses (dcraw, DCB and "
-    "FBDD, X3F, Adobe DNG SDK) are not included; LibRaw 0.22.2 ships no separate files for them "
-    "at the top level.",
+    "jxrlib 1.1 (conda-forge jxrlib-1.1-hcfcfb64_3, BSD-2-Clause) is linked statically into "
+    "FreeImage.dll: the freeimage recipe (conda-forge/freeimage-feedstock at "
+    "4fbcc0c6e8df72dec074425af617f5f18fc43a4d) requires it (find_package(JXR), "
+    "recipe/cmake/FindJXR.cmake looks for the libraries jpegxr and jxrglue), the jxrlib recipe "
+    "(conda-forge/jxrlib-feedstock at commit cf57278126dbb1c93f5e82d5190a87c5d771dbf7, build "
+    "number 3, recipe/bld.bat) builds libjpegxr.lib and libjxrglue.lib with the MSVC "
+    "librarian (static libraries, no DLL); the bundle has no jxrlib DLL, FreeImage.dll "
+    "contains no DLL name with jxr or jpegxr, and it has the JPEG XR plugin strings "
+    "(jxr,wdp,hdp). The jxrlib files are inside FreeImage.dll, so there is no separate file "
+    "to point to. TODO(source): the jxrlib license text is not included. The recipe takes the "
+    "source from the Debian tarball jxrlib_1.1.orig.tar.gz (sha256 "
+    "c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303), which was not "
+    "downloaded or compared. The feedstock's recipe/LICENSE (git blob "
+    "288627e0e34c8809fd340f17d40955dd59b3952e) is the packager's file; the GitHub mirror "
+    "4creators/jxrlib (default branch, 2026-12-07) says its only additions to the Codeplex "
+    "release are LICENSE and README.md, and its LICENSE (git blob "
+    "85a28de44c9586b4d5249661eed967fc36f17f49) differs from the feedstock's; so neither is a "
+    "file of the 1.1 release. The source files carry their own BSD-2-Clause header (for "
+    "example image/sys/strcodec.c of the mirror, 'Copyright (c) Microsoft Corp.'); that is "
+    "not a stand-alone file either.",
+    "TODO(source): third-party code compiled into the OCCT TK* DLLs other than RapidJSON (which "
+    "has its own entry) was not reviewed.",
+    "TODO(source): the texts of the code that LibRaw's COPYRIGHT says it uses are not included "
+    "(this file includes COPYRIGHT itself, LICENSE.LGPL and LICENSE.CDDL). LibRaw 0.22.2 has "
+    "no stand-alone license files for them; the notices are in headers of source files, not "
+    "whole files that can be copied byte for byte: DCB and FBDD (BSD 3-clause) in "
+    "src/demosaic/dcb_demosaic.cpp (git blob 1eadb3592cc3f9fc42dcf75c733f6a1ba84ea29d), X3F "
+    "(BSD-style) in src/x3f/x3f_parse_process.cpp (git blob "
+    "5322e4ddd2ec35f68d0a7c4287b71de781b3d8d4) and internal/x3f_tools.h (git blob "
+    "beda9a964b6b4c6adcdae7b4c30ddfff03573bdc); dcraw only as the statement in COPYRIGHT, "
+    "repeated in the header of src/decoders/decoders_dcraw.cpp (git blob "
+    "d293c23d2096497a349a636e1a8568176312a106), which has no license text of dcraw; the MIT "
+    "text of Adobe DNG SDK 1.4 was not found in LibRaw (a GitHub code search of the "
+    'repository, default branch, for "Adobe Systems" finds COPYRIGHT and README.md only; the '
+    "tag itself was not searched) and would come from Adobe's SDK archive, which was not "
+    "checked.",
     "TODO(source): code compiled into OCP.cp313-win_amd64.pyd from headers of projects other "
     "than OCCT and pybind11 (both have entries here) was not reviewed; for example the "
     "Windows build passes /DFMT_HEADER_ONLY (.github/actions/build-ocp/action.yml of "
@@ -5089,6 +5117,74 @@ _OCP_BUILD_SYSTEM_LICENSE = UpstreamFile(
 """,
 )
 
+# https://github.com/Tencent/rapidjson/blob/24b5e7a8b27f42fa16b96fc70aade9106cf7102f/license.txt
+#   5152 bytes, sha256 a140e5d46fe734a1c78f1a3c3ef207871dd75648be71fdda8e309b23ab8b1f32, git blob 7ccc161c84b243687498a0dae5043c1da6173ac4
+_RAPIDJSON_LICENSE_TXT = UpstreamFile(
+    name="license.txt",
+    url="https://github.com/Tencent/rapidjson/blob/24b5e7a8b27f42fa16b96fc70aade9106cf7102f/license.txt",
+    git_blob="7ccc161c84b243687498a0dae5043c1da6173ac4",
+    sha256="a140e5d46fe734a1c78f1a3c3ef207871dd75648be71fdda8e309b23ab8b1f32",
+    text="""\
+Tencent is pleased to support the open source community by making RapidJSON available.\x20
+\x20
+Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip.  All rights reserved.
+
+If you have downloaded a copy of the RapidJSON binary from Tencent, please note that the RapidJSON binary is licensed under the MIT License.
+If you have downloaded a copy of the RapidJSON source code from Tencent, please note that RapidJSON source code is licensed under the MIT License, except for the third-party components listed below which are subject to different license terms.  Your integration of RapidJSON into your own projects may require compliance with the MIT License, as well as the other licenses applicable to the third-party components included within RapidJSON. To avoid the problematic JSON license in your own projects, it's sufficient to exclude the bin/jsonchecker/ directory, as it's the only code under the JSON license.
+A copy of the MIT License is included in this file.
+
+Other dependencies and licenses:
+
+Open Source Software Licensed Under the BSD License:
+--------------------------------------------------------------------
+
+The msinttypes r29\x20
+Copyright (c) 2006-2013 Alexander Chemeris\x20
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\x20
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+* Neither the name of  copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE REGENTS AND CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Open Source Software Licensed Under the JSON License:
+--------------------------------------------------------------------
+
+json.org\x20
+Copyright (c) 2002 JSON.org
+All Rights Reserved.
+
+JSON_checker
+Copyright (c) 2002 JSON.org
+All Rights Reserved.
+
+\t
+Terms of the JSON License:
+---------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+The Software shall be used for Good, not Evil.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Terms of the MIT License:
+--------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+""",
+)
+
 
 # --- The libraries -------------------------------------------------------------------------
 
@@ -5259,10 +5355,13 @@ COMPONENTS: tuple[Component, ...] = (
         version="2.19.1",
         version_source=(
             _conda("lcms2", "2.19.1", "hf2c6c5f_3")
-            + "; the DLL's version resource says 2.19.0.0, which does not contradict this: at "
-            "the tag lcms2.19.1 meson.build declares the project version '2.19' and "
-            "src/lcms2.rc.in builds the resource version from it (micro version 0); which "
-            "build system conda-forge used was not checked"
+            + "; the DLL's version resource says 2.19.0.0, which does not contradict this: "
+            "conda-forge/lcms2-feedstock at commit 885afee98c642b48e0735664bc007a35029b81cc "
+            "(version 2.19.1, build number 3, the build named here) builds it with "
+            "msbuild from Projects\\VC2022\\lcms2.sln, whose lcms2_DLL project compiles "
+            "Projects/VC2022/lcms2.rc; at the tag lcms2.19.1 that file (git blob "
+            "9bdd53dd6b45e4334b8e1ec908ef2538e8713064) has the fixed resource version 2,19,0,0 "
+            "(FileVersion and ProductVersion 2.19.0.0)"
         ),
         license_expression="MIT",
         license_source=_conda_license("lcms2", "2.19.1", "hf2c6c5f_3"),
@@ -5383,6 +5482,48 @@ COMPONENTS: tuple[Component, ...] = (
             "OCP module. " + UNCONFIRMED[3]
         ),
         compiled_into="OCP/OCP.cp313-win_amd64.pyd",
+    ),
+    Component(
+        name="RapidJSON",
+        version="1.1.0.post20250205",
+        version_source=(
+            "conda-forge rapidjson-1.1.0.post20250205-h5112557_0, installed by the micromamba "
+            "step of the build log (environment.yml of "
+            f"{BUILD_RECIPE_URL} lists rapidjson; {BUILD_LOG_URL}) and copied by the step "
+            "'(Windows) Copy rapidjson' of .github/actions/build-ocp/action.yml into the OCCT "
+            "SDK folder inc/rapidjson. That job restored the OCCT SDK and the compiled OCP "
+            "module from caches, so the install in the log is corroborated, not proven, to be "
+            "the one the OCCT DLLs were compiled against; the version is the only one the "
+            "build recipe resolves to. The recipe of that build (conda-forge/rapidjson-feedstock "
+            "at commit 477b64a9b23d777b1094a953f9025b9c438dbf28, recipe/recipe.yaml, build "
+            "number 0) builds the Tencent/rapidjson commit "
+            "24b5e7a8b27f42fa16b96fc70aade9106cf7102f (2025-02-05, sha256 of the archive "
+            "2d2601a82d2d3b7e143a3c8d43ef616671391034bc46891a9816b79cf2d3e7a8) with the patch "
+            "2193.patch, which changes CMakeLists.txt and RapidJSONConfig.cmake.in only"
+        ),
+        license_expression="MIT",
+        license_source=(
+            "the license.txt of that commit: the RapidJSON source is MIT licensed (Copyright "
+            "(C) 2015 THL A29 Limited, a Tencent company, and Milo Yip); the file also lists "
+            "the BSD-licensed msinttypes and the JSON-licensed json.org / JSON_checker "
+            "(the latter in bin/jsonchecker/ only, which is not in the headers); it agrees with "
+            'the "license" field "MIT" of the conda-forge recipe'
+        ),
+        home_page="https://github.com/Tencent/rapidjson",
+        dlls=(),
+        files=(_RAPIDJSON_LICENSE_TXT,),
+        remark=(
+            "RapidJSON is a header-only library: it has no DLL, its code is compiled into the "
+            "OCCT libraries that use it. At the tag V8_0_1 the EXTERNLIB.cmake of TKRWMesh, "
+            "TKDEGLTF, TKDEPLY and TKDEOBJ lists CSF_RapidJSON, and the build sets "
+            "USE_RAPIDJSON=ON. The installed TKDEGLTF-<hash>.dll contains the string "
+            "'rapidjson' (46 hits), which confirms it. TKRWMesh-<hash>.dll, the other library "
+            "of the folder in that list, has no such string; whether RapidJSON code is in it "
+            "is TODO(source). TKDEPLY and TKDEOBJ are not in the wheel. The "
+            "license.txt states that the JSON License applies only to bin/jsonchecker/, which "
+            "is not a header."
+        ),
+        compiled_into=f"{LIBS_DIRNAME}/TKDEGLTF-<hash>.dll",
     ),
 )
 

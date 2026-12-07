@@ -1094,6 +1094,14 @@ CPYTHON_LICENSE_NAMES = ("LICENSE.txt", "LICENSE")
 # Directory. The text of those terms is NOT copied here.
 # TODO(source): the license text itself must come from Microsoft (License Directory,
 # "Distributable Code" section of the Visual Studio 2022 terms); a human decides what to ship.
+# Checked on 2026-12-07 (issue #30, F14): the page above (ms.date 2026-04-13, source commit
+# 64d64c38a91851deeb0838da6163005e25a15159 of MicrosoftDocs/cpp-docs-pr) contains no license
+# text. It says the Microsoft Software License Terms can be found through the "License Terms"
+# link in the Visual Studio IDE or downloaded from the License Directory, and it links a
+# "REDIST list" per Visual Studio release. The License Directory itself was not read, so which
+# terms (edition and release) govern the vcruntime140/msvcp140/vcomp140 copies that reach the
+# bundle through the CPython and conda-forge runtime packages is not established here; that is
+# a legal decision (ADR 0002), so no text is copied.
 MSVC_REDISTRIBUTION_DOC = (
     "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files"
 )

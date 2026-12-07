@@ -6,6 +6,7 @@ Commands::
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
+    mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html> [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
@@ -64,6 +65,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
@@ -139,6 +141,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
+        if args.command == "hot-spots":
+            return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
@@ -208,6 +212,8 @@ def _parser() -> argparse.ArgumentParser:
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
+
+    add_hot_spots_parser(commands)
 
     report = commands.add_parser(
         "report",

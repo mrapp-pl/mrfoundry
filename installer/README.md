@@ -220,6 +220,76 @@ Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
 
+## Signing
+
+**State today: nothing is signed and no certificate exists.** The certificate type and its cost
+are open decisions (sprint 0 report, SmartScreen section). The build is prepared so that adding
+a certificate later is a configuration change, not a code change. Without a certificate every
+signing step is skipped and the setup `.exe` has the same content as before (CI checks that the
+installed file list equals the bundle file list).
+
+### What is signed, and in what order
+
+1. **PyInstaller** writes `dist\mrfoundry\` (`mrfoundry.exe`, `mrf.exe`, `_internal\`). Its
+   documentation describes code signing only for macOS (`--codesign-identity`, "macOS only";
+   <https://pyinstaller.org/en/stable/usage.html>) and says nothing about signing Windows
+   executables, so the Windows procedure below is ours, not PyInstaller's. The spec builds with
+   `upx=False`, so no packer touches the files afterwards.
+2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
+   (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
+   require `/fd` and `/td`:
+   <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). This must happen after
+   step 1 and before step 3, because the setup stores the files it is given. Third-party DLLs
+   and `.pyd` files (Qt, CPython, OpenCASCADE, ...) are not re-signed: a vendor signature, where
+   there is one, stays valid only while the file is unchanged.
+3. **Inno Setup** compiles the setup. `SignTool=<name>` in `[Setup]` signs the setup `.exe`,
+   "the uninstaller and any temporary self-copies Setup uses" (unless `SignedUninstaller` is
+   `no`; its default is `yes` when `SignTool` is set), and, with the `sign` or `signonce` flag
+   on `[Files]` entries, the source files
+   (<https://jrsoftware.org/ishelp/topic_setup_signtool.htm>,
+   <https://jrsoftware.org/ishelp/topic_setup_signeduninstaller.htm>). We do not use the `[Files]`
+   flags: they would run the tool on every file of the bundle, including ones that cannot be
+   signed. A named tool must be defined on the compiler command line (`-s<name>=<command>`,
+   <https://jrsoftware.org/ishelp/topic_compilercmdline.htm>) or in the IDE; if it is not
+   defined the compile fails. So `mrfoundry.iss` sets `SignTool` and `SignedUninstaller` only
+   under `#ifdef SignToolName`, and CI passes `/DSignToolName=mrfsign` and
+   `-smrfsign=<command>` only when a certificate is configured.
+
+The signed uninstaller keeps its messages in a separate `unins000.msg` file (Inno Setup
+documentation, `SignedUninstaller`), so a signed setup installs that extra file next to
+`unins000.exe`; the "installed files" check allows `unins*`.
+
+### Configuring it (what the maintainer has to provide)
+
+| Item | Kind | Meaning |
+| --- | --- | --- |
+| `WINDOWS_SIGN_PFX_BASE64` | repository secret | The code-signing certificate with its private key as a PFX file, base64-encoded |
+| `WINDOWS_SIGN_PFX_PASSWORD` | repository secret | Password of that PFX file |
+| `WINDOWS_SIGN_TIMESTAMP_URL` | repository variable | RFC 3161 timestamp server of the certificate authority (no default: it comes from the provider) |
+
+If the first secret is set and the other two are not, the build fails on purpose. Which secrets
+are needed depends on the certificate: a PFX file is the simplest case. A certificate whose
+private key stays on a hardware token or in a cloud service cannot be exported as a PFX, and
+needs different `signtool` options (the signtool documentation lists `/csp` and `/kc` for a
+key container, `/sha1` to pick a certificate in a store and `/dlib` for a signing DLL) and,
+for a cloud service, the provider's own tooling; the "Prepare the signing certificate" and
+"Sign the executables" steps and the `-smrfsign` command in `build-windows.yml` would be
+changed then. That is a decision for when the certificate is chosen.
+
+Not verified, because no certificate was available: that `mrfoundry.exe` still starts after it
+is signed (PyInstaller documents nothing about signing on Windows), and the exact `signtool` path and
+`iscc` quoting on the runner. When the first certificate is configured, the smoke tests of the
+signed bundle and of the installed app in `build-windows.yml` are the check; look at them first.
+
+### Signature inventory in CI
+
+The step "Inventory of Authenticode signatures" runs `Get-AuthenticodeSignature` on every
+`.exe`, `.dll` and `.pyd` file of the bundle, the setup and the installed `unins*.exe`. It writes
+a table to the job summary (owner "ours" or "third party", status, signer, count), a list of our
+files, and the artifact `signature-inventory` (`signatures.csv`, every file). It records facts and
+fails only when a certificate is configured and a file of ours is unsigned. The table of the
+first run on this branch is in the pull request description.
+
 ## Native binaries inventory
 
 The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bundle
