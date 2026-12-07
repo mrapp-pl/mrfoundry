@@ -50,6 +50,9 @@ CLI_VERSION_FILE = _ver_tool.write_version_file(
 datas = [(str(qm), "mrfoundry/app/i18n") for qm in sorted(I18N_DIR.glob("*.qm"))]
 # Window icon images, at the path mrfoundry.app.app_icon looks for them.
 datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.glob("*.png"))]
+# The bibliography the app checks user-supplied source keys against, at the path
+# mrfoundry.app.source_keys.refs_bib_path looks for it.
+datas += [(str(REPO_ROOT / "docs/theory/refs.bib"), "docs/theory")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
 
