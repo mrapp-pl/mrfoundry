@@ -281,6 +281,28 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
     assert "e-" not in orientation
 
 
+# SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
+# version of mrf-report and the project file hash are masked; everything else is pinned.
+# Re-taken after merging main's sources table (#134) and Assumptions section (#184): main's
+# own html.py renders the same fixture to this hash, so for_print still changes nothing here.
+# Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
+# main's html.py at 4b4d8f1 renders the fixture to this hash too.
+_DEFAULT_REPORT_SHA256 = "afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa"
+
+
+def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
+    from mrfoundry.report.html import _own_version
+
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
+    masked = report.replace(_own_version(), "VERSION")
+    # The project schema version changes with the project format (2 when the hash was taken);
+    # with it set back to 2 the report hashed to the value below, so only it is masked.
+    masked = re.sub(r"(schema version</t[hd]><td>)\d+", r"\g<1>SCHEMA", masked, flags=re.I)
+    assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
+
+
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
     cad = b"ISO-10303-21; fake solid"
     reference = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=0.001)

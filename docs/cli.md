@@ -30,7 +30,7 @@ positional arguments:
                  project
     hot-spots    list the hot spots and feeding zones of a stored analysis
                  (nothing is stored)
-    report       write a report of a .mrcast project (HTML or PDF)
+    report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
 
 options:

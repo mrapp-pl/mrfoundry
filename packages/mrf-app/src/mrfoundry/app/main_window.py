@@ -33,7 +33,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 from zipfile import BadZipFile
 
@@ -111,12 +111,13 @@ from mrfoundry.app.legend_labels import (
 )
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
-from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
+from mrfoundry.app.model_readers import STEP_SUFFIXES, ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.report_export import report_format, write_report_bytes
 from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
@@ -157,7 +158,16 @@ preselected."""
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
 REPORT_SUFFIX: Final = ".html"
-"""File name suffix of a report."""
+"""File name suffix of an HTML report."""
+REPORT_HTM_SUFFIX: Final = ".htm"
+"""The other file name suffix of an HTML report."""
+REPORT_PDF_SUFFIX: Final = ".pdf"
+"""File name suffix of a PDF report."""
+STEP_EXPORT_SUFFIX: Final = ".step"
+"""File name suffix added to an exported STEP file that has none of the STEP suffixes."""
+STEP_EXPORT_NAME_SUFFIX: Final = "-export"
+"""Added to the project name in the suggested STEP file name, so that the suggestion is not
+the source CAD model, which often sits next to the project under the same stem."""
 
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
@@ -178,6 +188,8 @@ JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
 JOB_EXPORT_REPORT: Final = "export_report"
 """File > Export report."""
+JOB_EXPORT_STEP: Final = "export_step"
+"""File > Export STEP."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -286,6 +298,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
         self._job_succeeded = False
+        self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
         self._job_failure_handler: Callable[[BaseException], None] | None = None
         # A success message the status bar shows when the job has ended (Save, Export).
@@ -382,6 +395,9 @@ class MainWindow(QMainWindow):
         self.export_report_action = QAction(self)
         self.export_report_action.triggered.connect(self.export_report_dialog)
         self.file_menu.addAction(self.export_report_action)
+        self.export_step_action = QAction(self)
+        self.export_step_action.triggered.connect(self.export_step_dialog)
+        self.file_menu.addAction(self.export_step_action)
         self.file_menu.addSeparator()
         self.open_model_action = QAction(self)
         self.open_model_action.triggered.connect(self.open_model_dialog)
@@ -494,6 +510,13 @@ class MainWindow(QMainWindow):
         self.export_report_action.setStatusTip(
             self.tr("Write an HTML report of the open project as saved in its file")
         )
+        self.export_step_action.setText(self.tr("Export S&TEP..."))
+        self.export_step_action.setStatusTip(
+            self.tr(
+                "Write the solid stored in the open project to a STEP file "
+                "(available when the project holds a solid)"
+            )
+        )
         self.open_model_action.setText(self.tr("Open &model..."))
         self.open_model_action.setStatusTip(
             self.tr(
@@ -572,6 +595,7 @@ class MainWindow(QMainWindow):
             JOB_OPEN_PROJECT: self.tr("Opening the project..."),
             JOB_SAVE_PROJECT: self.tr("Saving the project..."),
             JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
+            JOB_EXPORT_STEP: self.tr("Exporting the STEP file..."),
         }
         return texts.get(kind, self.tr("Working..."))
 
@@ -735,36 +759,29 @@ class MainWindow(QMainWindow):
         target = self.ask_project_target(model)
         if target is None:
             return
-        # The dialog confirmed an overwrite only for the name it returned. With the default
-        # suffix that name already ends in ``.mrcast``; a name that still lacks it (a dialog
-        # that ignored the default suffix) was not confirmed in its final form.
-        overwrite = target.suffix.lower() == PROJECT_SUFFIX
-        self.maybe_save_changes(
-            partial(self.create_project, model, unit, target, overwrite=overwrite)
-        )
+        # An existing file was confirmed: by the dialog for the name it returned, or by
+        # ``_ask_save_path`` when the suffix ``.mrcast`` was added to that name.
+        self.maybe_save_changes(partial(self.create_project, model, unit, target, overwrite=True))
 
     def ask_project_target(self, model: Path) -> Path | None:
         """Ask where to save the new project of ``model``; return the path or ``None``.
 
-        A non-static :class:`~PySide6.QtWidgets.QFileDialog` in save mode is used with
-        ``defaultSuffix`` ``mrcast``, so Qt appends the suffix before its own overwrite
-        confirmation and the question is about the file that will really be written.
+        ``.mrcast`` is added to a name without it (:meth:`project_output_path`), and the user
+        is asked before an existing file is replaced.
         """
-        dialog = QFileDialog(self, self.tr("Save the new project"))
-        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
-        dialog.setDefaultSuffix(PROJECT_SUFFIX.removeprefix("."))
-        dialog.setNameFilters(self.project_file_filters())
-        dialog.selectFile(str(model.with_suffix(PROJECT_SUFFIX)))
-        try:
-            if not dialog.exec():
-                return None
-            files = dialog.selectedFiles()
-            return Path(files[0]) if files else None
-        finally:
-            # The dialog is parented to the window; release it instead of keeping one
-            # dialog per call alive until the window is closed.
-            dialog.deleteLater()
+        return self._ask_save_path(
+            self.tr("Save the new project"),
+            model.with_suffix(PROJECT_SUFFIX),
+            self.project_file_filters(),
+            lambda chosen, _selected_filter: self.project_output_path(chosen),
+        )
+
+    @staticmethod
+    def project_output_path(target: Path) -> Path:
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
+        if target.suffix.lower() == PROJECT_SUFFIX:
+            return target
+        return target.with_name(target.name + PROJECT_SUFFIX)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -901,9 +918,26 @@ class MainWindow(QMainWindow):
                 self._reader_registry,
                 overwrite=overwrite,
             ),
-            on_success=self._on_project_opened,
+            on_success=self._on_project_created,
             on_failure=partial(self._on_create_project_failed, model, project),
         )
+
+    def _on_project_created(self, opened: object) -> None:
+        assert isinstance(opened, background_jobs.OpenedProject)
+        self._on_project_opened(opened)
+        not_stored = opened.solid_not_stored
+        if not_stored is not None:
+            # The project is usable; only STEP export is missing. Tell the user, as
+            # ``mrf import`` prints a warning.
+            QMessageBox.warning(
+                self,
+                self.tr("Solid not stored"),
+                self.tr(
+                    "The project {name} was created, but the solid of the STEP model could "
+                    "not be stored in it, so the project cannot be exported to a STEP "
+                    "file:\n{reason}"
+                ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
+            )
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
         # The last stage the job reported tells which step failed: writing the new project
@@ -1176,42 +1210,220 @@ class MainWindow(QMainWindow):
 
     def report_file_filters(self) -> list[str]:
         """Return the file dialog filters of report files."""
-        return [self.tr("HTML reports (*.html)")]
+        return [self.tr("HTML reports (*.html)"), self.tr("PDF files (*.pdf)")]
+
+    def report_output_path(
+        self, target: Path, selected_filter: str, suggested_name: str | None = None
+    ) -> Path:
+        """Return the path to write for ``target`` and the filter the user selected.
+
+        The format follows the suffix of the name (``report_format``), except that the
+        selected filter decides in two cases: a name without a report suffix (none, or
+        another one such as ``raport.v2``) gets the suffix of the filter appended, and the
+        suggested name (``suggested_name``, which carries the HTML suffix) left unchanged
+        while the PDF filter is selected gets ``.pdf`` in place of ``.html``. A suffix the
+        user typed is kept: typing ``a.pdf`` under the HTML filter writes a PDF.
+        """
+        pdf = selected_filter == self.report_file_filters()[1]
+        wanted = REPORT_PDF_SUFFIX if pdf else REPORT_SUFFIX
+        suffix = target.suffix.lower()
+        if suffix in (REPORT_SUFFIX, REPORT_HTM_SUFFIX, REPORT_PDF_SUFFIX):
+            if pdf and suffix == REPORT_SUFFIX and target.name == suggested_name:
+                return target.with_suffix(wanted)
+            return target
+        return target.with_name(target.name + wanted)
 
     def export_report_dialog(self) -> bool:
-        """Ask for an HTML file and write the report of the open project to it.
+        """Ask for an HTML or PDF file and write the report of the open project to it.
 
         The report is rendered from the project file as saved (analyses are stored when they
-        finish, so the file matches the window). Returns whether the export job started.
+        finish, so the file matches the window). The format follows the suffix of the chosen
+        name, or the selected filter when the name has none. Returns whether the export job
+        started.
         """
         path = self._project_path
         if path is None or self._loaded_project is None or self.is_busy:
             return False
-        target, _selected_filter = QFileDialog.getSaveFileName(
-            self,
+        suggested = path.with_suffix(REPORT_SUFFIX)
+        output = self._ask_save_path(
             self.tr("Export report"),
-            str(path.with_suffix(REPORT_SUFFIX)),
-            ";;".join(self.report_file_filters()),
+            suggested,
+            self.report_file_filters(),
+            lambda chosen, selected_filter: self.report_output_path(
+                chosen, selected_filter, suggested.name
+            ),
+        )
+        return output is not None and self.export_report(output)
+
+    def _ask_save_path(
+        self,
+        title: str,
+        start: Path,
+        filters: list[str],
+        finalize: Callable[[Path, str], Path],
+    ) -> Path | None:
+        """Ask for a file to write and return the path that will really be written.
+
+        This is the one save dialog of the window (new project, report and STEP export).
+        ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
+        final path, adding a suffix when the name has none. Returns ``None`` when the dialog
+        is cancelled or the user declines to replace an existing file that the added suffix
+        led to (see :meth:`_confirm_added_suffix_overwrite`).
+        """
+        target, selected_filter = QFileDialog.getSaveFileName(
+            self, title, str(start), ";;".join(filters)
         )
         if not target:
-            return False
-        return self.export_report(Path(target))
+            return None
+        chosen = Path(target)
+        final = finalize(chosen, selected_filter)
+        return final if self._confirm_added_suffix_overwrite(chosen, final) else None
+
+    def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
+        """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
+
+        The dialog confirms overwriting only the name the user typed. When a suffix was added
+        afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
+        here; a name that was not changed needs no second question.
+        """
+        if final == chosen or not final.exists():
+            return True
+        answer = QMessageBox.question(
+            self,
+            self.tr("Replace file"),
+            self.tr("{name} already exists. Do you want to replace it?").format(name=final.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def export_report(self, output: Path) -> bool:
         """Write the report of the open project to ``output`` in a background job.
 
+        The format follows the suffix of ``output`` (``.pdf`` is PDF, anything else HTML).
         The file dialog has already confirmed overwriting an existing file. Errors are shown
         in a message box. Returns whether the job started: ``False`` without a project or
         while another job runs.
         """
         path = self._project_path
-        if path is None or self._loaded_project is None or self.is_busy:
+        held = self._loaded_project
+        if path is None or held is None or self.is_busy:
             return False
+        if report_format(output) == "pdf":
+            return self._start_job(
+                JOB_EXPORT_REPORT,
+                partial(background_jobs.render_report_pdf_source, path, held, output),
+                on_success=self._write_report_pdf,
+                on_failure=partial(self._show_export_error, output),
+            )
         return self._start_job(
             JOB_EXPORT_REPORT,
-            partial(background_jobs.export_report, path, output),
+            partial(background_jobs.export_report, path, held, output),
             on_success=self._on_report_written,
             on_failure=partial(self._show_export_error, output),
+        )
+
+    def _write_report_pdf(self, result: object) -> None:
+        """Convert the report HTML from the background job to a PDF, on the GUI thread.
+
+        The job (a QThread) only reads the project and renders the HTML, which needs no Qt.
+        The PDF itself is written here, not in the thread: the Qt documentation states that
+        all functions of QTextDocument and QPainter are reentrant
+        (https://doc.qt.io/qt-6/qtextdocument.html, https://doc.qt.io/qt-6/qpainter.html),
+        but the pages of QPdfWriter and QPagedPaintDevice
+        (https://doc.qt.io/qt-6/qpdfwriter.html) say nothing about threads, and the font
+        database behind the text layout belongs to the GUI application. Without a documented
+        guarantee the PDF is made on the GUI thread (a short, bounded step after the slow
+        project read).
+        """
+        assert isinstance(result, tuple)
+        output, html = result
+        assert isinstance(output, Path)
+        assert isinstance(html, str)
+        try:
+            from mrfoundry.app.report_pdf import html_to_pdf_bytes
+
+            write_report_bytes(output, html_to_pdf_bytes(html))
+        except Exception as error:
+            # The thread's part succeeded, the job as a whole did not: job_finished says so.
+            self._job_handler_failed = True
+            self._show_export_error(output, error)
+            return
+        self._on_report_written(output)
+
+    def step_file_filters(self) -> list[str]:
+        """Return the file dialog filters of exported STEP files."""
+        return [self.tr("STEP files (*.step *.STEP *.stp *.STP)")]
+
+    @property
+    def has_step_solid(self) -> bool:
+        """Whether the open project holds a STEP solid in its ``cad/`` folder."""
+        loaded = self._loaded_project
+        return loaded is not None and any(
+            PurePosixPath(name).suffix.lower() in STEP_SUFFIXES for name in loaded.cad_files
+        )
+
+    def export_step_dialog(self) -> bool:
+        """Ask for a STEP file and write the solid of the open project to it.
+
+        Returns whether the export job started: ``False`` without a solid, when the dialog
+        is cancelled or while another job runs.
+        """
+        path = self._project_path
+        if path is None or not self.has_step_solid or self.is_busy:
+            return False
+        output = self._ask_save_path(
+            self.tr("Export STEP"),
+            self.step_suggested_path(path),
+            self.step_file_filters(),
+            lambda chosen, _selected_filter: self.step_output_path(chosen),
+        )
+        return output is not None and self.export_step(output)
+
+    @staticmethod
+    def step_suggested_path(project: Path) -> Path:
+        """Return the suggested STEP file for ``project``: ``<project>-export.step``."""
+        return project.with_name(project.stem + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
+
+    @staticmethod
+    def step_output_path(target: Path) -> Path:
+        """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
+        if target.suffix.lower() in STEP_SUFFIXES:
+            return target
+        return target.with_name(target.name + STEP_EXPORT_SUFFIX)
+
+    def export_step(self, output: Path) -> bool:
+        """Write the solid of the open project to the STEP file ``output`` in a background job.
+
+        This is ``mrf export-step`` (AP214): the solid is read from the project file as
+        saved, checked and written. The suffix ``.step`` is added when ``output`` has none
+        of the STEP suffixes. The file dialog has already confirmed overwriting an existing
+        file. Errors are shown in a message box. Returns whether the job started: ``False``
+        without a solid or while another job runs.
+        """
+        path = self._project_path
+        if path is None or not self.has_step_solid or self.is_busy:
+            return False
+        output = self.step_output_path(output)
+        return self._start_job(
+            JOB_EXPORT_STEP,
+            partial(background_jobs.export_step, path, output),
+            on_success=self._on_step_written,
+            on_failure=partial(self._show_step_export_error, output),
+        )
+
+    def _on_step_written(self, output: object) -> None:
+        assert isinstance(output, Path)
+        self._job_done_message = self.tr("STEP file written: {file}").format(file=output.name)
+
+    def _show_step_export_error(self, output: Path, error: BaseException) -> None:
+        log_error(_log, f"STEP file {output.name}", error)
+        QMessageBox.warning(
+            self,
+            self.tr("Cannot export STEP"),
+            self.tr("The STEP file {name} could not be written:\n{reason}").format(
+                name=output.name, reason=describe_error(error)
+            ),
         )
 
     def _on_report_written(self, output: object) -> None:
@@ -1596,6 +1808,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = kind
         self._job_stage = first_stage
         self._job_succeeded = False
+        self._job_handler_failed = False
         self._job_done_message = None
         self._finish_pending = False
         self._job_success_handler = on_success
@@ -1629,7 +1842,7 @@ class MainWindow(QMainWindow):
         try:
             if handler is not None:
                 handler(result)
-            self._job_succeeded = True
+            self._job_succeeded = not self._job_handler_failed
         finally:
             self._after_job_handler()
 
@@ -1808,6 +2021,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
+        self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

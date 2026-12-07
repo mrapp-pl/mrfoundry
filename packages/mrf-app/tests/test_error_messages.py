@@ -135,7 +135,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
     import zipfile
 
     from mrfoundry.app.error_texts import describe_error
-    from mrfoundry.app.report_export import OutputIsProjectFileError
+    from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
     from mrfoundry.geometry.model_readers import ModelImportError
     from mrfoundry.mesh import CellLimitError, OpenSurfaceError
     from mrfoundry.project import (
@@ -164,6 +164,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             ProjectMismatchError("English detail"),
             "Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.",
+        ),
+        (
+            ProjectReplacedError("English detail"),
+            "Plik projektu został podmieniony przez inny program. "
+            "Otwórz go ponownie, a potem wyeksportuj raport.",
         ),
         (
             OpenSurfaceError("English detail"),

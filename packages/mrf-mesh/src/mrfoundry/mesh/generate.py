@@ -173,6 +173,7 @@ from mrfoundry.mesh.resolution import (
     estimate_thinnest_wall,
     hidden_section_warnings,
     thinner_section_warning,
+    wall_count_band_voxels,
     wall_resolution_check,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -396,8 +397,21 @@ def _fit_cell_limit(
         )
         if layout.cell_count <= max_cells:
             return layout, spacing
-        spacing *= (layout.cell_count / max_cells) ** (1.0 / 3.0) * _CELL_LIMIT_MARGIN
+        spacing *= _cube_root_of_ratio(layout.cell_count, max_cells) * _CELL_LIMIT_MARGIN
     raise RuntimeError("could not meet the cell limit")  # pragma: no cover - converges
+
+
+def _cube_root_of_ratio(cells: int, max_cells: int) -> float:
+    """``(cells / max_cells) ** (1/3)``, also for a cell count beyond the float range.
+
+    An absurdly fine target spacing (a given wall of 1e-300 m) gives a cell count that is
+    an exact integer of hundreds of digits; dividing it by ``max_cells`` raises an
+    OverflowError, so such a ratio is taken through logarithms instead.
+    """
+    try:
+        return float((cells / max_cells) ** (1.0 / 3.0))
+    except OverflowError:
+        return math.exp((math.log(cells) - math.log(max_cells)) / 3.0)
 
 
 @dataclass(frozen=True)
@@ -814,8 +828,10 @@ def generate_voxel_grid(
         The grid with its generation parameters, thinnest wall and warnings.
 
     Raises:
-        ValueError: For an open mesh, invalid parameters, an alignment that cannot be
-            satisfied, or an explicit spacing that exceeds ``max_cells``.
+        ValueError: For an open mesh, invalid parameters (including a
+            ``thinnest_wall_m / min_voxels_across_wall`` that underflows to zero or
+            overflows), an alignment that cannot be satisfied, or an explicit spacing that
+            exceeds ``max_cells``.
     """
     require_watertight(surface_mesh)
     if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
@@ -848,6 +864,13 @@ def generate_voxel_grid(
     if spacing_m is not None:
         mode: SpacingMode = "explicit"
         requested = _requested_spacing(spacing_m)
+        extent = bounds[1] - bounds[0]
+        if not all(math.isfinite(float(e) / h) for e, h in zip(extent, requested, strict=True)):
+            # Too fine to even count the cells (e.g. 1e-310 m): certainly above the limit.
+            raise CellLimitError(
+                f"the grid would have more cells than a float can count, more than "
+                f"max_cells={max_cells}; use a coarser spacing or raise max_cells"
+            )
         layout = layout_voxel_grid(bounds, requested, alignment, padding_voxels=padding_voxels)
         if layout.cell_count > max_cells:
             raise CellLimitError(
@@ -861,6 +884,12 @@ def generate_voxel_grid(
     elif thickness is not None:
         mode = "auto"
         target = thickness / min_voxels_across_wall
+        if not (math.isfinite(target) and target > 0.0):
+            raise ValueError(
+                f"thinnest_wall_m / min_voxels_across_wall = {thickness!r} / "
+                f"{min_voxels_across_wall!r} m is not a usable voxel spacing (it must be "
+                "positive and finite)"
+            )
         requested = _isotropic(target)
         layout, used = _fit_cell_limit(bounds, target, alignment, padding_voxels, max_cells)
         if used > target * (1.0 + COUNT_RTOL):
@@ -915,7 +944,11 @@ def generate_voxel_grid(
     count: float | None = None
     if thickness is not None and source is not None:
         check = wall_resolution_check(
-            thickness, grid.spacing_m, source, min_voxels=min_voxels_across_wall
+            thickness,
+            grid.spacing_m,
+            source,
+            min_voxels=min_voxels_across_wall,
+            band_voxels=wall_count_band_voxels(grid),
         )
         count = check.value
         warnings.extend(check.warnings)

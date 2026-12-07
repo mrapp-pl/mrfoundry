@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import trimesh
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtPdf import QPdfDocument
 
 from mrfoundry.app import cli
@@ -51,17 +51,16 @@ def _open_pdf(path: Path) -> tuple[QPdfDocument, QBuffer]:
 def test_pdf_suffix_writes_a_pdf_with_pages_and_the_project_name(
     project: Path, tmp_path: Path
 ) -> None:
+    if not QFontDatabase.families():
+        pytest.skip("no fonts installed: the PDF report refuses to render (tested elsewhere)")
     output = tmp_path / "report.pdf"
     assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
     assert output.read_bytes().startswith(b"%PDF")
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
     assert document.pageCount() >= 1
-    if QFontDatabase.families():
-        text = document.getAllText(0).text()
-        assert "PDF test block" in text
+    assert "PDF test block" in document.getAllText(0).text()
     buffer.close()
-    assert QGuiApplication.instance() is not None
 
 
 def test_pdf_follows_the_overwrite_convention_of_the_html_report(

@@ -57,6 +57,7 @@ from mrfoundry.mesh import (
 from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
     hidden_section_warnings,
+    wall_count_band_voxels,
     wall_resolution_check,
 )
 
@@ -250,7 +251,11 @@ def analyze_distance_field(
             # A different requirement than the generator's: redo only the voxel count check.
             warnings = [w for w in warnings if w.quantity != VOXELS_ACROSS_WALL_QUANTITY]
             check = wall_resolution_check(
-                thickness, voxel_grid.spacing_m, _wall_source(source), min_voxels=minimum
+                thickness,
+                voxel_grid.spacing_m,
+                _wall_source(source),
+                min_voxels=minimum,
+                band_voxels=wall_count_band_voxels(voxel_grid),
             )
             count = check.value
             warnings.extend(check.warnings)

@@ -13,6 +13,16 @@ name: Nightly
 # REGRESSION_THRESHOLD in tools/bench_compare.py) is reported as a warning annotation; it
 # never fails the job, and no baseline number is stored in the repository.
 #
+# The hot-spot step benchmark (tools/bench_hot_spots.py, step zones) is run and compared the same
+# way, with the same threshold and the same noise rule (the growth must also exceed the spread
+# of the repetitions). Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside
+# voxels. docs/measurements/hot-spots.md measured them at 0.9 to 8.6 s and under 0.7 GiB per
+# case on a loaded laptop, so three runs of three repetitions of the six cases take a few
+# minutes and stay far below the memory of the ubuntu runner; 5e6 and 1e7 were left out (up
+# to 12.5 s per repetition for one case, and the upstream grid alone passed 2 GB on tilted
+# shapes at 1e7). The first run has no previous artifact; the report then says that there is
+# nothing to compare with.
+#
 # It also runs on a pull request that changes this file, so that a change to the job is
 # tested before it lands (scheduled runs use the default branch only). That run also
 # registers the workflow with GitHub, which a manual dispatch from a branch needs before
@@ -26,6 +36,7 @@ on:
     paths:
       - .github/workflows/nightly.yml
       - tools/bench_edt.py
+      - tools/bench_hot_spots.py
       - tools/bench_compare.py
       - tools/hot_spot_convergence_report.py
 
@@ -35,6 +46,10 @@ permissions:
 env:
   # Repetitions of the EDT benchmark, to measure the spread on the runner.
   EDT_BENCH_REPETITIONS: "5"
+  # Runs of the hot-spot benchmark (each one a fresh process with HOT_SPOTS_BENCH_REPEAT steps
+  # per case); the spread across the runs is the runner noise used by tools/bench_compare.py.
+  HOT_SPOTS_BENCH_RUNS: "3"
+  HOT_SPOTS_BENCH_REPEAT: "3"
 
 concurrency:
   group: nightly-${{ github.ref }}
@@ -192,5 +207,53 @@ jobs:
         with:
           name: edt-benchmark
           path: ${{ runner.temp }}/edt-bench/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Fetch the previous nightly hot-spot benchmark
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          # The latest successful nightly on the default branch that has the artifact (the
+          # first nightly after this step lands has none: the report then says so).
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml             --branch "$DEFAULT_BRANCH" --status success --limit 10 --json databaseId             --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | .[].databaseId"); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY"               --name hot-spots-benchmark --dir "$RUNNER_TEMP/hot-spots-baseline"; then
+              echo "Baseline: run $run_id."
+              exit 0
+            fi
+          done
+          echo "No previous nightly run with a hot-spots-benchmark artifact."
+
+      - name: Hot-spot step benchmark (repeated)
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/hot-spots-bench"
+          runs=()
+          for i in $(seq 1 "$HOT_SPOTS_BENCH_RUNS"); do
+            uv run python tools/bench_hot_spots.py --shape block tilted_plate tilted_cylinder               --voxels 1e6 3e6 --repeat "$HOT_SPOTS_BENCH_REPEAT"               --out "$RUNNER_TEMP/hot-spots-bench/run-$i.json" > /dev/null
+            runs+=("$RUNNER_TEMP/hot-spots-bench/run-$i.json")
+          done
+          baseline_args=()
+          if [ -f "$RUNNER_TEMP/hot-spots-baseline/summary.json" ]; then
+            baseline_args=(--baseline "$RUNNER_TEMP/hot-spots-baseline/summary.json")
+          fi
+          {
+            echo "## Hot-spot step benchmark"
+            echo
+            echo "Commit ${GITHUB_SHA}, \`tools/bench_hot_spots.py\` (step zones), ${HOT_SPOTS_BENCH_RUNS} runs of ${HOT_SPOTS_BENCH_REPEAT} repetitions."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" --kind hot-spots             --out "$RUNNER_TEMP/hot-spots-bench/summary.json"             --markdown "$RUNNER_TEMP/hot-spots-bench/report.md"
+          cat "$RUNNER_TEMP/hot-spots-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the hot-spot benchmark
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hot-spots-benchmark
+          path: ${{ runner.temp }}/hot-spots-bench/
           if-no-files-found: ignore
           retention-days: 30
