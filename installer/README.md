@@ -91,7 +91,10 @@ list.
   in the install folder is deleted.
 - **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
   default per-user install (no administrator rights), `HKLM` when the user picks an all-users
-  install. `ChangesAssociations=yes` refreshes Explorer. The open command is
+  install (CI installs with `/ALLUSERS` into a temp folder and checks the `HKLM` entries and
+  their removal on uninstall). The `Applications\mrfoundry.exe` key is removed on uninstall
+  too (`uninsdeletekey`; it survived before, found by CI run 47733530535).
+  `ChangesAssociations=yes` refreshes Explorer. The open command is
   `mrfoundry.exe "%1"`; the app opens a `.mrcast` path given on its command line.
 - **`mrf.exe`:** the command-line tool (`mrf --help`), a console executable in the same folder.
   It is not added to `PATH`.
@@ -100,8 +103,9 @@ CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
 ## What uninstall leaves behind
 
-The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts
-and the `.mrcast` association). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
+The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
+the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
+stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
 on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
 all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
 
