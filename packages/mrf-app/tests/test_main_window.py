@@ -83,15 +83,6 @@ def _assert_visible_texts(window: "MainWindow", translate: Callable[[str], str])
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def translated() -> Translate:
     """Look up main window translations in the app's compiled translation files.
 
@@ -153,6 +144,13 @@ def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -
     assert window.centralWidget() is window.plotter
     assert _plotter(window).renderer.actors
     assert window.view_unavailable_label is None
+
+
+def test_window_has_the_application_icon(qapp: "QApplication", window: "MainWindow") -> None:
+    from mrfoundry.app.app_icon import ICON_SIZES
+
+    assert sorted(size.width() for size in qapp.windowIcon().availableSizes()) == sorted(ICON_SIZES)
+    assert not window.windowIcon().isNull()
 
 
 def test_switching_to_polish_and_back_changes_visible_texts(

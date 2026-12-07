@@ -131,15 +131,6 @@ def _write_cube_stl(path: Path, edge: float) -> Path:
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
@@ -163,7 +154,7 @@ def _wait_for_analysis(qapp: "QApplication", window: "MainWindow") -> None:
 
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    window.analyze_action.trigger()
+    assert window.start_analysis()  # automatic resolution, without the dialog of Analyze
     deadline = time.monotonic() + _WAIT_TIMEOUT_S
     while not finished:
         assert time.monotonic() < deadline, "the analysis did not finish"

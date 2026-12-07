@@ -38,6 +38,13 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
   (`tools/check_translations.py`), so the bundle never needs a translation build step.
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
+- `mrfoundry/app/resources/mrfoundry-<size>.png`: the window icon images. The same images in
+  `mrfoundry.ico` are the icon of `mrfoundry.exe` and `mrf.exe` (`icon=` in the spec, which
+  also gives `.mrcast` files their icon) and of the setup program (`SetupIconFile` in the
+  `.iss` script). All of them are built from the master artwork `mrfoundry.svg` by
+  `tools/build_app_icon.py` and committed; after changing the SVG run
+  `uv run python tools/build_app_icon.py`. The smoke test fails when the bundle has no icon
+  images.
 - The `mrf-app` package metadata (the About dialog shows its version).
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
@@ -80,6 +87,29 @@ VTK-m (Viskores) accelerated filters (about 90 MB).
 
 CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
+## Release version
+
+The app version, the About dialog and the installer all use one number: the `version` of
+`packages/mrf-app/pyproject.toml`. `build-windows.yml` reads it with
+`importlib.metadata.version('mrf-app')`, passes it to Inno Setup as `/DAppVersion`
+(installer name `mrfoundry-cast-design-<version>-setup.exe`) and bundles the metadata for
+the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
+not read by the build.
+
+`release.yml` is triggered by any tag `v*` and starts with `tools/check_release_version.py`,
+which fails the run, before anything is built, when the tag version differs from that
+`version`. Only canonical `vX.Y.Z` tags (digits only, no leading zeros) are releases; the
+`version` must be written the same way. Anything else, such as a pre-release tag like
+`v0.1.0-rc1`, fails at `check-version` (there is no pre-release support). Release steps:
+
+1. Set `version` in `packages/mrf-app/pyproject.toml` to `X.Y.Z`, run `uv lock` and commit
+   `uv.lock` too (it records the `mrf-app` version, and CI runs `uv sync --locked`, which
+   fails on a stale lockfile), then merge the pull request.
+2. Tag the merge commit `vX.Y.Z` and push the tag.
+
+The check lives in `release.yml` only (`build-windows.yml` does not contain it) and its
+steps run only for a tag; in the pull request dry run they are skipped. Locally: `python tools/check_release_version.py v0.1.0`.
+
 ## Smoke test
 
 `mrfoundry.exe --smoke-test --smoke-test-log PATH` builds the main window, renders one frame
@@ -108,6 +138,16 @@ driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has i
 Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
+
+## Native binaries inventory
+
+The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bundle
+`dist\mrfoundry` and uploads the artifact `native-binaries-inventory`: `native-binaries.json`
+and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) is listed with
+its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
+or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
+the Markdown report go to the job summary. The inventory states facts only; it draws no
+license conclusion (issue #30).
 
 ## Measurements
 
