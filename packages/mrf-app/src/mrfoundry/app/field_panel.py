@@ -21,6 +21,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.hot_spot_convergence import (
+    HOT_SPOT_COUNT_CHANGE_QUANTITY,
+    HOT_SPOT_POSITION_OFFSET_QUANTITY,
+    HOT_SPOT_UNMATCHED_QUANTITY,
+)
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
@@ -487,6 +492,22 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
+            return self.tr(
+                "The number of hot spots changes when the voxel spacing is halved; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_UNMATCHED_QUANTITY:
+            return self.tr(
+                "A hot spot found at one voxel spacing has no counterpart at the other; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
+                "finer grid places it, more than the two voxel sizes allow; its position "
+                "depends on the grid. Use the finer voxel spacing."
+            ).format(offset=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(

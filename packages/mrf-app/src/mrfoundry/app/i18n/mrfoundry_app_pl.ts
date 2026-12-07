@@ -179,6 +179,18 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
+        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
