@@ -121,6 +121,52 @@ def test_license_is_only_the_stated_name(sbom: ModuleType) -> None:
             assert set(lic["license"]) == {"name"}
 
 
+def _qt_inventory(sbom: ModuleType, pyside: str | None = None) -> list[dict[str, Any]]:
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {pyside or qt.PYSIDE6_VERSION}"
+    unit = next(u for u in qt.UNITS if u.name == "Qt Core")
+    return [
+        *(_entry(f"_internal/{rel}", owner) for rel in unit.files),
+        _entry(f"_internal/{qt.OPENGL32SW}", owner),
+    ]
+
+
+def test_qt_units_third_party_and_opengl32sw(sbom: ModuleType) -> None:
+    bom, missing = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom))
+    by_name = {c["name"]: c for c in bom["components"]}
+    core = by_name["Qt 6 - Qt Core"]
+    assert core["version"] == sbom.notices_qt.QT_VERSION
+    assert sorted(f["name"] for f in core["components"]) == sorted(
+        f"_internal/{rel}"
+        for rel in next(u for u in sbom.notices_qt.UNITS if u.name == "Qt Core").files
+    )
+    assert core["licenses"] == [{"license": {"name": sbom.notices_qt.UNITS[1].spdx}}]
+    assert any(c["bom-ref"].startswith("native:qt:third-party:") for c in bom["components"])
+    mesa = by_name["Mesa llvmpipe (opengl32sw.dll)"]
+    assert [f["name"] for f in mesa["components"]] == ["_internal/PySide6/opengl32sw.dll"]
+    assert "components" not in by_name["LLVM (in opengl32sw.dll)"]
+    assert any("Qt 6 - Qt SVG" in m for m in missing)
+    refs = [c["bom-ref"] for c in _walk(bom["components"])]
+    assert len(refs) == len(set(refs))
+
+
+def test_qt_unversioned_third_party_has_no_version(sbom: ModuleType) -> None:
+    bom, _ = sbom.build_bom(_qt_inventory(sbom))
+    unversioned = {t.key for t in sbom.notices_qt.THIRD_PARTY if t.version == "unversioned"}
+    assert unversioned
+    for c in bom["components"]:
+        key = c["bom-ref"].removeprefix("native:qt:third-party:")
+        if key in unversioned:
+            assert "version" not in c
+
+
+def test_qt_version_withheld_when_pyside_differs(sbom: ModuleType) -> None:
+    bom, _ = sbom.build_bom(_qt_inventory(sbom, pyside="0.0.1"))
+    qt_entries = [c for c in bom["components"] if c["bom-ref"].startswith("native:qt:")]
+    assert qt_entries
+    assert all("version" not in c for c in qt_entries)
+
+
 def test_cli_writes_the_file_and_warns(
     sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

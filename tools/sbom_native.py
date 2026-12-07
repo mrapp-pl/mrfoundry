@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # Loaded by name (tools/ is not a package); typed Any on purpose.
 notices_ocp: Any = importlib.import_module("notices_ocp")
+notices_qt: Any = importlib.import_module("notices_qt")
 notices_vtk: Any = importlib.import_module("notices_vtk")
 
 SPEC_VERSION = "1.6"
@@ -211,12 +212,102 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
     return result
 
 
-# One line per further notices module (notices_qt.py is not merged yet): add its function
-# here, with the same (files, missing) signature as the two above.
+def _find_exact(files: list[Entry], rel: str) -> list[Entry]:
+    """The inventory file at ``_internal/<rel>`` (case-insensitive)."""
+    wanted = f"_internal/{rel}".lower()
+    return [f for f in files if str(f["path"]).lower() == wanted]
+
+
+def qt_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any]]:
+    """Qt 6 units, their third-party code and opengl32sw.dll, from ``notices_qt``."""
+    wheel = _owner_version(files, "pyside6-essentials")
+    checked = wheel == notices_qt.PYSIDE6_VERSION
+    withheld = (
+        []
+        if checked
+        else [
+            (
+                "version-withheld",
+                f"inventory has PySide6_Essentials {wheel}, notices checked for "
+                f"{notices_qt.PYSIDE6_VERSION}",
+            )
+        ]
+    )
+    result = []
+    used: dict[str, list[str]] = {}
+    for unit in notices_qt.UNITS:
+        found: list[Entry] = []
+        for rel in unit.files:
+            hits = _find_exact(files, rel)
+            if not hits:
+                missing.append(f"Qt 6 - {unit.name}: {rel}")
+            found += hits
+        for key in unit.third_party:
+            used.setdefault(key, []).append(unit.name)
+        props = [
+            ("source", "tools/notices_qt.py"),
+            ("license-source", f"SPDX-License-Identifier of {unit.spdx_source}"),
+            *withheld,
+        ]
+        result.append(
+            _library(
+                f"native:qt:unit:{unit.name}",
+                f"Qt 6 - {unit.name}",
+                notices_qt.QT_VERSION if checked else None,
+                unit.spdx,
+                found,
+                props,
+            )
+        )
+    for key, unit_names in used.items():
+        tp = {t.key: t for t in notices_qt.THIRD_PARTY}[key]
+        version = None if tp.version == "unversioned" or not checked else tp.version
+        result.append(
+            _library(
+                f"native:qt:third-party:{key}",
+                tp.name,
+                version,
+                tp.license_id,
+                [],
+                [
+                    ("source", "tools/notices_qt.py"),
+                    ("attribution", tp.source),
+                    ("used-in", ", ".join(unit_names)),
+                    ("usage", tp.usage),
+                    *withheld,
+                ],
+            )
+        )
+    gl_files = _find_exact(files, notices_qt.OPENGL32SW)
+    if not gl_files:
+        missing.append(f"Mesa llvmpipe: {notices_qt.OPENGL32SW}")
+    for index, tp in enumerate(notices_qt.OPENGL32SW_COMPONENTS):
+        props = [
+            ("source", "tools/notices_qt.py"),
+            ("attribution", tp.source),
+            ("remark", tp.remark),
+            ("linked-into", notices_qt.OPENGL32SW),
+            *withheld,
+        ]
+        result.append(
+            _library(
+                f"native:qt:opengl32sw:{tp.key}",
+                tp.name,
+                tp.version if checked else None,
+                tp.license_id,
+                gl_files if index == 0 else [],  # one file component only, under the first
+                props,
+            )
+        )
+    return result
+
+
+# One line per notices module: add its function here, with the same (files, missing)
+# signature as the others.
 SOURCES: tuple[Callable[[list[Entry], list[str]], list[dict[str, Any]]], ...] = (
     vtk_components,
     ocp_components,
-    # TODO: notices_qt.qt_components once notices_qt.py is on main (PR #198).
+    qt_components,
 )
 
 
