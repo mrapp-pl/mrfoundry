@@ -1,6 +1,6 @@
 # The `.mrcast` project file format
 
-Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md).
+Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
 
 ## 1. Container
 
