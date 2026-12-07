@@ -147,14 +147,15 @@ class JobWorker(QThread):
     """The job entered a new stage (a ``STAGE_*`` key)."""
     succeeded = Signal(object)
     """The job finished; the argument is its result."""
-    failed = Signal(str)
-    """The job failed; the argument is the (English) technical reason."""
+    failed = Signal(object)
+    """The job failed; the argument is the exception (its message is English).
+
+    The window shows ``mrfoundry.app.error_texts.describe_error`` of it and logs the detail.
+    """
 
     def __init__(self, job: Job) -> None:
         super().__init__()
         self._job = job
-        self.error: Exception | None = None
-        """The exception of a failed job, set before :attr:`failed` is emitted."""
 
     def run(self) -> None:
         try:
@@ -168,14 +169,12 @@ class JobWorker(QThread):
             ModelImportError,
             ProjectFileError,
         ) as error:
-            self.error = error
-            self.failed.emit(str(error) or type(error).__name__)
+            self.failed.emit(error)
             return
         except Exception as error:
             # Anything else must not escape QThread.run: the window would never learn that
             # the job ended, and a windowed build would show no traceback.
             _log.exception("background job failed unexpectedly")
-            detail = f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
-            self.failed.emit(detail)
+            self.failed.emit(error)
             return
         self.succeeded.emit(result)

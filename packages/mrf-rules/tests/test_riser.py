@@ -598,7 +598,10 @@ def test_feed_volume_without_sources_warns() -> None:
     riser_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
     fed_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
     efficiency=st.floats(min_value=0.01, max_value=1.0),
-    shrinkage=st.floats(min_value=0.0, max_value=0.2),
+    # No shrinkage, or a physical one. A tiny positive shrinkage such as 5e-324
+    # makes the required volume underflow to zero, which the rule refuses
+    # (test_feed_volume_refuses_an_underflowing_required_volume).
+    shrinkage=st.one_of(st.just(0.0), st.floats(min_value=1e-6, max_value=0.2)),
 )
 def test_feed_volume_balance_agrees_with_minimum(
     riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
@@ -624,6 +627,19 @@ def test_feed_volume_balance_agrees_with_minimum(
         if not math.isclose(riser_volume_m3, minimum, rel_tol=1e-9):
             assert check.sufficient == (riser_volume_m3 > minimum)
             assert check.sufficient == (check.available_m3 >= check.required_m3)
+
+
+def test_feed_volume_refuses_an_underflowing_required_volume() -> None:
+    # 5e-324 is the smallest subnormal: shrinkage * (V_C + V_R) rounds to zero.
+    with pytest.raises(ValueError, match="floating-point range"):
+        riser_feed_volume_check(
+            1e-3,
+            1e-2,
+            feed_efficiency=0.5,
+            feed_efficiency_source_keys=KEY,
+            shrinkage=5e-324,
+            shrinkage_source_keys=KEY,
+        )
 
 
 def test_feed_volume_rejects_results_outside_float_range() -> None:
