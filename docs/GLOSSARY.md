@@ -77,6 +77,11 @@ Add new terms here in the same PR that first uses them.
 | otulina | sleeve | `sleeve` | |
 | współczynnik wydłużenia modułu | modulus extension factor | `modulus_extension_factor` | MEF, f = M_A/M_G. |
 | ochładzalnik | chill | `chill` | "end chill" at the end of a section. |
+| metoda modułów | modulus method | — | Riser sizing from the solidification modulus, `mrfoundry.rules.riser`. |
+| zapas modułu | modulus margin | `margin` | M_riser ≥ margin·M_zone (`basis="modulus"`) or t_riser ≥ margin·t_zone (`basis="time"`). Always passed with its source. |
+| smukłość nadlewu | height-to-diameter ratio | `height_to_diameter` | H/D of a cylindrical riser. |
+| sprawność nadlewu | riser feed efficiency | `feed_efficiency` | Largest fraction of the riser volume the pipe may take up. |
+| skurcz objętościowy | volumetric shrinkage | `shrinkage` | Fraction of the volume lost on solidification; input to the feed volume check. |
 
 ## Gating
 
