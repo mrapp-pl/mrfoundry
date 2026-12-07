@@ -80,8 +80,8 @@ def test_invalid_length_is_explained_in_polish(
         (
             None,
             "Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, "
-            "więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. "
-            "Spróbuj podać rozmiar woksela ręcznie.",
+            "więc automatyczny dobór rozmiaru woksela nie znalazł użytecznej rozdzielczości. "
+            "Spróbuj podać jawnie rozmiar woksela.",
         ),
     ],
 )
@@ -278,6 +278,6 @@ def test_unreadable_project_and_model_show_polish_text(
     assert [text for _title, text in shown] == [
         "Nie udało się otworzyć projektu broken.mrcast:\n"
         "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
-        "Nie można otworzyć pliku corrupt.stl jako modelu odlewu:\n"
+        "Nie udało się otworzyć pliku corrupt.stl jako modelu odlewu:\n"
         "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
     ]
