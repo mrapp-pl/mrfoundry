@@ -35,7 +35,8 @@ from typing import Any
 
 REGRESSION_THRESHOLD = 0.20
 """Relative growth of the median time that counts as a regression: PLAN section 5 (CI
-workflows, row "nightly": "benchmark (alert on regression over 20 %)")."""
+workflows, row "nightly": "benchmark (alert on regression over 20 %)"; docs/PLAN.md line 153
+of the internal plan repository)."""
 
 SUMMARY_VERSION = 1
 """The summary layout is the same for every kind (``{version, runs, cases}``), so the version
