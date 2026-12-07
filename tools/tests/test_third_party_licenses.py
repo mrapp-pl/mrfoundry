@@ -1092,7 +1092,8 @@ def test_documentation_credit_years_name_the_bundled_freetype_versions(tool: Mod
 def test_pyside6_wheels_without_files_in_the_bundle_are_left_out(
     tool: ModuleType, notices: dict[str, Any]
 ) -> None:
-    assert {"pyside6-pdf", "pyside6-webengine"} == tool.NOT_IN_BUNDLE
+    assert {"pyside6-addons", "pyside6-pdf", "pyside6-webengine"} == tool.NOT_IN_BUNDLE
+    assert "pyside6_addons" not in notices
     assert "pyside6_pdf" not in notices
     assert "pyside6_webengine" not in notices
     assert "pyside6_essentials" in notices

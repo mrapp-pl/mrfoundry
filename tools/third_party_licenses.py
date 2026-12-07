@@ -62,8 +62,13 @@ NO_LICENSE_FILE_NOTE = "license file not found in package metadata"
 # Qt PDF file (Qt6Pdf is left out by installer/mrfoundry.spec, UNUSED_QT), and the only Python
 # files these wheels have (PySide6/__init__.py, _config.py, _git_pyside_version.py) are the same
 # files that PySide6_Essentials ships (same RECORD hash for __init__.py). License audit
-# 2026-12-07, N3. Their entries are left out of the notices of mrf-app.
-NOT_IN_BUNDLE = frozenset({"pyside6-pdf", "pyside6-webengine"})
+# 2026-12-07, N3. pyside6-addons likewise: none of the 1260 files in its RECORD is in _internal
+# of the onedirs of Build Windows runs 47730625657 and 47739817206, its own Python package
+# PySide6.QtAsyncio is not in the PYZ of mrfoundry.exe or mrf.exe (pyi-archive_viewer), and its
+# PySide6/__init__.py, _config.py and _git_pyside_version.py have the same RECORD hashes as in
+# PySide6_Essentials (PR #229).
+# Their entries are left out of the notices of mrf-app.
+NOT_IN_BUNDLE = frozenset({"pyside6-addons", "pyside6-pdf", "pyside6-webengine"})
 # Top-level .dist-info files that older build backends use for license texts.
 _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNORECASE)
 # A ``License`` metadata field this long (or multi-line) holds a license text, not a name.
@@ -1089,6 +1094,14 @@ CPYTHON_LICENSE_NAMES = ("LICENSE.txt", "LICENSE")
 # Directory. The text of those terms is NOT copied here.
 # TODO(source): the license text itself must come from Microsoft (License Directory,
 # "Distributable Code" section of the Visual Studio 2022 terms); a human decides what to ship.
+# Checked on 2026-12-07 (issue #30, F14): the page above (ms.date 2026-04-13, source commit
+# 64d64c38a91851deeb0838da6163005e25a15159 of MicrosoftDocs/cpp-docs-pr) contains no license
+# text. It says the Microsoft Software License Terms can be found through the "License Terms"
+# link in the Visual Studio IDE or downloaded from the License Directory, and it links a
+# "REDIST list" per Visual Studio release. The License Directory itself was not read, so which
+# terms (edition and release) govern the vcruntime140/msvcp140/vcomp140 copies that reach the
+# bundle through the CPython and conda-forge runtime packages is not established here; that is
+# a legal decision (ADR 0002), so no text is copied.
 MSVC_REDISTRIBUTION_DOC = (
     "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files"
 )
