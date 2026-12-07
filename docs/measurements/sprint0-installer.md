@@ -17,6 +17,31 @@ round trip). Earlier runs, kept below for comparison:
 These three ran on 2026-12-04, and all the numbers in the sections below are from them unless
 a section says otherwise. How the build works: [installer/README.md](../../installer/README.md).
 
+## Update 2026-12-07: unused Qt modules left out (run 47724330991)
+
+`UNUSED_QT` in `installer/mrfoundry.spec` leaves out 24 Qt files under `_internal/PySide6/`
+that the running app never loaded (Qt Quick, QML, PDF, Network with its plugins, image format
+and SVG icon plugins, Direct2D; the spec comment lists how this was measured). Before: run
+[47721324409](https://github.com/mrapp-pl/mrfoundry/actions/runs/47721324409) (PR #186, head
+`860544d`). After: run [47724330991](https://github.com/mrapp-pl/mrfoundry/actions/runs/47724330991)
+(PR #192, head `3242742`, merged into `main` at `08cbed4` by the workflow). The
+`native-binaries-inventory` artifacts of the two runs differ only in those 24 files: no file
+was added and no other size changed.
+
+| Item | After (`3242742`) | Before (`860544d`) |
+| --- | --- | --- |
+| Native binaries (inventory) | 594 files, 646,434,240 bytes | 618 files, 671,325,440 bytes |
+| Onedir bundle `dist/mrfoundry/` | 673.5 MB, 1714 files | 697.2 MB, 1738 files |
+| Setup `.exe` | 155.0 MB | 161.9 MB |
+| CI artifact: onedir bundle (zip) | 248,466,455 bytes | 259,835,621 bytes |
+| CI artifact: setup `.exe` | 162,479,043 bytes | 169,730,317 bytes |
+| Smoke test, first start, runner OpenGL | 4.39 s | 4.65 s |
+| Smoke test, installed app | 4.12 s | 4.26 s |
+
+The removed files total 24,891,200 bytes (23.7 MiB). The onedir and setup sizes are
+`ONEDIR_MB`, `ONEDIR_FILES` and `SETUP_MB` of the job environment (MiB). Times on a shared
+runner vary between runs, so the start-up times are not evidence of a speed-up.
+
 ## Update 2026-12-06 (run 47698315088)
 
 Fourth measurement, from run [47698315088](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088)
