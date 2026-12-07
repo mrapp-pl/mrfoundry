@@ -39,6 +39,7 @@ from mrfoundry.project import (
     ModulusRecord,
     load_project,
 )
+from mrfoundry.report.feeding_zones import feeding_zones_sections
 
 __all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
 
@@ -106,6 +107,7 @@ def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
         )
     else:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
+    parts.extend(feeding_zones_sections(project.analyses))
     parts.extend(
         [
             _assumptions_section(loaded),
