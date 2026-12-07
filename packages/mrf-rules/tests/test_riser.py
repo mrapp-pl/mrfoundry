@@ -18,6 +18,7 @@ from mrfoundry.rules.riser import (
     HEIGHT_TO_DIAMETER_QUANTITY,
     MODULUS_MARGIN_QUANTITY,
     SHRINKAGE_QUANTITY,
+    FeedVolumeCheck,
     cylinder_modulus_m,
     required_riser_modulus_m,
     riser_feed_volume_check,
@@ -26,6 +27,7 @@ from mrfoundry.rules.riser import (
 
 KEY = ("Fixture2000",)
 OTHER_KEY = ("Fixture2001",)
+EXPONENT_KEY = ("Fixture2002",)
 
 lengths_m = st.floats(min_value=1e-3, max_value=10.0, allow_nan=False, allow_infinity=False)
 ratios = st.floats(min_value=0.1, max_value=10.0, allow_nan=False, allow_infinity=False)
@@ -101,6 +103,20 @@ def test_modulus_rejects_invalid_dimensions(diameter_m: float, height_m: float) 
         cylinder_modulus_m(diameter_m, height_m, top_cools=True, bottom_cools=False)
 
 
+@pytest.mark.parametrize(
+    ("diameter_m", "height_m"),
+    [
+        (1e200, 1e200),  # D H overflows to inf
+        (1e-170, 1e-170),  # D H underflows to 0
+        (10**400, 1.0),  # an int no float can hold
+    ],
+)
+def test_modulus_rejects_dimensions_outside_float_range(diameter_m: float, height_m: float) -> None:
+    # Regression: these returned inf or 0.0 without a warning, or raised OverflowError.
+    with pytest.raises(ValueError, match=r"floating-point range|finite"):
+        cylinder_modulus_m(diameter_m, height_m, top_cools=True, bottom_cools=False)
+
+
 # ---------------------------------------------------------------------------
 # required_riser_modulus_m
 # ---------------------------------------------------------------------------
@@ -115,17 +131,85 @@ def test_required_modulus_on_modulus_basis() -> None:
 
 
 def test_required_modulus_on_time_basis_is_square_root() -> None:
-    result = required_riser_modulus_m(0.02, margin=1.21, basis="time", source_keys=KEY)
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.21,
+        basis="time",
+        source_keys=KEY,
+        chvorinov_exponent=2.0,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
     # sqrt(1.21) = 1.1 exactly: the time ratio (M_R / M_C)^2 equals the margin.
     assert result.value == pytest.approx(1.1 * 0.02, rel=1e-15)
     assert (result.value / 0.02) ** 2 == pytest.approx(1.21, rel=1e-15)
+    assert result.source_keys == (*KEY, *EXPONENT_KEY)
+    assert result.warnings == ()
+
+
+def test_time_basis_uses_the_given_exponent() -> None:
+    # n = 1.5: M_R = margin^(1/1.5) M_C, so (M_R / M_C)^1.5 equals the margin.
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.3,
+        basis="time",
+        source_keys=KEY,
+        chvorinov_exponent=1.5,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
+    assert result.value == pytest.approx(1.3 ** (1.0 / 1.5) * 0.02, rel=1e-15)
+    assert (result.value / 0.02) ** 1.5 == pytest.approx(1.3, rel=1e-14)
+
+
+def test_time_basis_exponent_without_source_warns() -> None:
+    result = required_riser_modulus_m(
+        0.02, margin=1.21, basis="time", chvorinov_exponent=2.0, source_keys=KEY
+    )
     assert result.source_keys == KEY
-    # Chvorinov's rule has no source in refs.bib yet: TODO(source).
     assert codes(result) == {(WarningCode.MISSING_SOURCE, CHVORINOV_EXPONENT_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 2.0
+
+
+def test_time_basis_requires_the_exponent() -> None:
+    # No built-in literature exponent (rule 2): the caller has to pass it.
+    with pytest.raises(ValueError, match="needs chvorinov_exponent"):
+        required_riser_modulus_m(0.02, margin=1.21, basis="time", source_keys=KEY)
+
+
+@pytest.mark.parametrize(
+    ("exponent", "exponent_keys"), [(2.0, ()), (2.0, EXPONENT_KEY), (None, EXPONENT_KEY)]
+)
+def test_modulus_basis_rejects_an_exponent(
+    exponent: float | None, exponent_keys: tuple[str, ...]
+) -> None:
+    with pytest.raises(ValueError, match="only on the 'time' basis"):
+        required_riser_modulus_m(
+            0.02,
+            margin=1.2,
+            basis="modulus",
+            source_keys=KEY,
+            chvorinov_exponent=exponent,
+            chvorinov_exponent_source_keys=exponent_keys,
+        )
+
+
+@pytest.mark.parametrize("exponent", [0.0, -2.0, math.nan, math.inf])
+def test_time_basis_rejects_invalid_exponent(exponent: float) -> None:
+    with pytest.raises(ValueError, match=r"positive|finite"):
+        required_riser_modulus_m(
+            0.02,
+            margin=1.21,
+            basis="time",
+            source_keys=KEY,
+            chvorinov_exponent=exponent,
+            chvorinov_exponent_source_keys=EXPONENT_KEY,
+        )
 
 
 def test_time_basis_needs_a_smaller_riser_than_modulus_basis() -> None:
-    by_time = required_riser_modulus_m(0.03, margin=1.2, basis="time", source_keys=KEY)
+    by_time = required_riser_modulus_m(
+        0.03, margin=1.2, basis="time", chvorinov_exponent=2.0, source_keys=KEY
+    )
     by_modulus = required_riser_modulus_m(0.03, margin=1.2, basis="modulus", source_keys=KEY)
     assert 0.03 < by_time.value < by_modulus.value
 
@@ -140,13 +224,14 @@ def test_required_modulus_without_source_warns() -> None:
     assert "TODO(source)" in warning.message
 
 
-@pytest.mark.parametrize("basis", ["modulus", "time"])
-def test_margin_below_one_warns(basis: str) -> None:
+@pytest.mark.parametrize(("basis", "exponent"), [("modulus", None), ("time", 2.0)])
+def test_margin_below_one_warns(basis: str, exponent: float | None) -> None:
     result = required_riser_modulus_m(
         0.02,
         margin=0.9,
         basis=basis,  # type: ignore[arg-type]
         source_keys=KEY,
+        chvorinov_exponent=exponent,
     )
     assert result.value < 0.02
     assert (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY) in codes(result)
@@ -174,6 +259,27 @@ def test_duplicate_source_keys_are_merged() -> None:
 def test_required_modulus_rejects_invalid_numbers(zone_modulus_m: float, margin: float) -> None:
     with pytest.raises(ValueError, match=r"positive|finite"):
         required_riser_modulus_m(zone_modulus_m, margin=margin, basis="modulus", source_keys=KEY)
+
+
+@pytest.mark.parametrize(
+    ("basis", "margin", "exponent"),
+    [
+        ("modulus", 1e10, None),  # 1e300 * 1e10 overflows
+        ("time", 2.0, 1e-300),  # 2 ** 1e300 overflows (OverflowError in float **)
+    ],
+)
+def test_required_modulus_rejects_results_outside_float_range(
+    basis: str, margin: float, exponent: float | None
+) -> None:
+    # Regression: the modulus basis returned inf without a warning.
+    with pytest.raises(ValueError, match="floating-point range"):
+        required_riser_modulus_m(
+            1e300,
+            margin=margin,
+            basis=basis,  # type: ignore[arg-type]
+            source_keys=KEY,
+            chvorinov_exponent=exponent,
+        )
 
 
 def test_required_modulus_rejects_unknown_basis() -> None:
@@ -280,6 +386,25 @@ def test_size_rejects_invalid_numbers(modulus_m: float, ratio: float) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("modulus_m", "ratio"),
+    [
+        (1e120, 1.0),  # D^2 H overflows the volume to inf
+        (0.02, 1e-300),  # D is about 1e298: D**2 raised OverflowError
+    ],
+)
+def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float) -> None:
+    # Regression: an infinite volume came back without a warning, or OverflowError.
+    with pytest.raises(ValueError, match="floating-point range"):
+        size_cylindrical_riser(
+            modulus_m,
+            height_to_diameter=ratio,
+            height_to_diameter_source_keys=KEY,
+            top_cools=True,
+            bottom_cools=False,
+        )
+
+
 def test_full_chain_from_zone_modulus() -> None:
     required = required_riser_modulus_m(0.025, margin=1.2, basis="modulus", source_keys=KEY)
     sized = size_cylindrical_riser(
@@ -358,6 +483,67 @@ def test_minimum_riser_volume_is_the_balance_point() -> None:
         shrinkage_source_keys=KEY,
     ).value
     assert at_minimum.available_m3 == pytest.approx(at_minimum.required_m3, rel=1e-12)
+    assert at_minimum.sufficient
+
+
+@pytest.mark.parametrize(
+    ("fed_volume_m3", "efficiency", "shrinkage"),
+    [(2e-3, 0.15, 0.045), (5e-3, 0.17, 0.03)],
+)
+def test_minimum_riser_volume_passes_its_own_check(
+    fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    # Regression: for these inputs eta V_R,min rounds a last digit below
+    # beta (V_C + V_R,min), and the check rejected the minimum it had returned itself.
+    minimum = riser_feed_volume_check(
+        1e-4,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    ).value.minimum_riser_volume_m3
+    assert minimum is not None
+    result = riser_feed_volume_check(
+        minimum,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    )
+    assert result.value.sufficient
+    assert result.warnings == ()
+
+
+@given(
+    fed_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
+    efficiency=st.floats(min_value=0.05, max_value=1.0),
+    shrinkage=st.floats(min_value=0.001, max_value=0.2),
+)
+def test_minimum_riser_volume_is_always_sufficient(
+    fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    def check(riser_volume_m3: float) -> FeedVolumeCheck:
+        return riser_feed_volume_check(
+            riser_volume_m3,
+            fed_volume_m3,
+            feed_efficiency=efficiency,
+            feed_efficiency_source_keys=KEY,
+            shrinkage=shrinkage,
+            shrinkage_source_keys=KEY,
+        ).value
+
+    minimum = check(1e-4).minimum_riser_volume_m3
+    if efficiency <= shrinkage:
+        assert minimum is None
+        return
+    assert minimum is not None
+    assert check(minimum).sufficient
+    # Just below the minimum the shortfall is 1e-9 (eta - beta) / eta of the needed volume;
+    # keep it well above the rounding error of the two volumes.
+    if efficiency - shrinkage > 1e-3:
+        assert not check(minimum * (1.0 - 1e-9)).sufficient
 
 
 def test_efficiency_not_above_shrinkage_can_never_feed() -> None:
@@ -425,12 +611,32 @@ def test_feed_volume_balance_agrees_with_minimum(
         shrinkage=shrinkage,
         shrinkage_source_keys=KEY,
     ).value
-    assert check.sufficient == (check.available_m3 >= check.required_m3)
     minimum = check.minimum_riser_volume_m3
+    if not check.sufficient:
+        # A rejected riser always shows the shortfall in the volumes it reports.
+        assert check.available_m3 < check.required_m3
     if minimum is None:
         assert not check.sufficient
-    elif not math.isclose(riser_volume_m3, minimum, rel_tol=1e-9):
-        assert check.sufficient == (riser_volume_m3 > minimum)
+    else:
+        assert check.sufficient == (
+            riser_volume_m3 >= minimum or check.available_m3 >= check.required_m3
+        )
+        if not math.isclose(riser_volume_m3, minimum, rel_tol=1e-9):
+            assert check.sufficient == (riser_volume_m3 > minimum)
+            assert check.sufficient == (check.available_m3 >= check.required_m3)
+
+
+def test_feed_volume_rejects_results_outside_float_range() -> None:
+    # V_C + V_R overflows to inf.
+    with pytest.raises(ValueError, match="floating-point range"):
+        riser_feed_volume_check(
+            1.5e308,
+            1.5e308,
+            feed_efficiency=1.0,
+            feed_efficiency_source_keys=KEY,
+            shrinkage=0.5,
+            shrinkage_source_keys=KEY,
+        )
 
 
 @pytest.mark.parametrize(

@@ -50,7 +50,8 @@ def test_missing_source_warning() -> None:
 def test_check_finite() -> None:
     assert check_finite(2, name="x") == 2.0
     assert isinstance(check_finite(2, name="x"), float)
-    for value in (math.nan, math.inf, -math.inf):
+    # 10**400 is a valid int that no float can hold: float() would raise OverflowError.
+    for value in (math.nan, math.inf, -math.inf, 10**400):
         with pytest.raises(ValueError, match="finite"):
             check_finite(value, name="x")
     with pytest.raises(TypeError, match="number"):

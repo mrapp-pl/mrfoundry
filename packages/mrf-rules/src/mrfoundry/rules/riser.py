@@ -14,17 +14,18 @@ it into four pure rules on scalars (rule 5 in AGENTS.md), all in SI units:
    shrinkage of the fed zone and of the riser itself.
 
 No literature number is built in. The modulus margin, the height-to-diameter ratio, the
-riser feed efficiency and the volumetric shrinkage of the alloy are required parameters
-without a default: the caller passes them with the BibTeX keys of their sources, and every
-result carries those keys. A parameter given with no key is used, but the result carries a
+riser feed efficiency, the volumetric shrinkage of the alloy and, for a margin on the
+solidification time, the exponent of Chvorinov's rule are required parameters without a
+default: the caller passes them with the BibTeX keys of their sources, and every result
+carries those keys. A parameter given with no key is used, but the result carries a
 ``missing_source`` warning and has low confidence (:mod:`mrfoundry.rules.sources`). This is
 how the M1 plan treats alloys other than cast steel: "experimental, with an explicit k and
 a low confidence label".
 
-The only built-in relation that needs a source is Chvorinov's rule ``t ~ M^2``, used by the
-``"time"`` margin basis (:data:`CHVORINOV_EXPONENT`). Its source is ``TODO(source)`` until
-the reference is added to ``docs/theory/refs.bib``, so a result on that basis carries a
-``missing_source`` warning.
+Inputs are checked to be finite and in range, and so are the computed values: inputs at
+the edges of the floating-point range (around ``1e-300`` or ``1e300``) that make a result
+overflow to infinity or underflow to zero raise :class:`ValueError` instead of returning
+it silently.
 """
 
 import math
@@ -41,7 +42,6 @@ from mrfoundry.rules.sources import (
 )
 
 __all__ = [
-    "CHVORINOV_EXPONENT",
     "CHVORINOV_EXPONENT_QUANTITY",
     "FEED_EFFICIENCY_QUANTITY",
     "FEED_VOLUME_RATIO_QUANTITY",
@@ -62,15 +62,6 @@ __all__ = [
 MarginBasis = Literal["modulus", "time"]
 """What the modulus margin multiplies: the modulus itself or the solidification time."""
 
-CHVORINOV_EXPONENT: Final = 2.0
-"""Exponent ``n`` of Chvorinov's rule ``t_s = K * M^n`` (solidification time against the
-modulus), used to turn a margin on the time into a margin on the modulus.
-
-TODO(source): Chvorinov N. (1940), Giesserei 27, 177-225, is known only from secondary
-citations and has no entry in ``docs/theory/refs.bib`` yet. Until it has one, every result
-on the ``"time"`` basis carries a ``missing_source`` warning with the quantity
-:data:`CHVORINOV_EXPONENT_QUANTITY`."""
-
 MODULUS_MARGIN_QUANTITY: Final = "riser_modulus_margin"
 """Quantity of the warnings about the modulus margin (below 1, or without a source)."""
 
@@ -79,7 +70,7 @@ MODULUS_MARGIN_RANGE: Final = ValidityRange(min=1.0, max=math.inf, unit="1")
 This follows from the definition of the margin, not from a literature value."""
 
 CHVORINOV_EXPONENT_QUANTITY: Final = "chvorinov_exponent"
-"""Quantity of the ``missing_source`` warning about :data:`CHVORINOV_EXPONENT`."""
+"""Quantity of the ``missing_source`` warning about the exponent of Chvorinov's rule."""
 
 HEIGHT_TO_DIAMETER_QUANTITY: Final = "riser_height_to_diameter"
 """Quantity of the ``missing_source`` warning about the height-to-diameter ratio."""
@@ -116,6 +107,18 @@ def _non_negative(value: float, *, name: str) -> float:
     if number < 0.0:
         raise ValueError(f"{name} = {value} must not be negative")
     return number
+
+
+def _computed(value: float, *, name: str, may_be_zero: bool = False) -> float:
+    # With positive finite inputs every computed length, volume and modulus is positive
+    # and finite in exact arithmetic (zero only where may_be_zero says so). Only inputs at
+    # the edges of the float range overflow to inf or underflow to zero; never return that.
+    if math.isfinite(value) and (value > 0.0 or (may_be_zero and value == 0.0)):
+        return value
+    raise ValueError(
+        f"{name} = {value} is outside the floating-point range: the inputs are too large or "
+        "too small to compute it"
+    )
 
 
 def _cooling_end_faces(*, top_cools: bool, bottom_cools: bool) -> int:
@@ -161,12 +164,14 @@ def cylinder_modulus_m(
         The modulus in ``"m"``. Pure geometry: no warnings and no source keys.
 
     Raises:
-        ValueError: if a dimension is not a positive finite number.
+        ValueError: if a dimension is not a positive finite number, or the dimensions are
+            so large or small that the modulus overflows or underflows.
     """
     diameter = _positive(diameter_m, name="diameter_m")
     height = _positive(height_m, name="height_m")
     end_faces = _cooling_end_faces(top_cools=top_cools, bottom_cools=bottom_cools)
-    return Result[float](value=_cylinder_modulus(diameter, height, end_faces), unit="m")
+    modulus = _computed(_cylinder_modulus(diameter, height, end_faces), name="modulus_m")
+    return Result[float](value=modulus, unit="m")
 
 
 # ---------------------------------------------------------------------------
@@ -180,6 +185,8 @@ def required_riser_modulus_m(
     margin: float,
     basis: MarginBasis,
     source_keys: SourceKeys,
+    chvorinov_exponent: float | None = None,
+    chvorinov_exponent_source_keys: SourceKeys = (),
 ) -> Result[float]:
     """Return the smallest riser modulus ``M_R`` that feeds a zone of modulus ``M_C``.
 
@@ -190,36 +197,48 @@ def required_riser_modulus_m(
     * ``basis="time"``: the margin multiplies the solidification time,
       ``t_R >= margin * t_C``. With Chvorinov's rule ``t = K M^n`` and the same ``K`` for
       the riser and the zone (same alloy and mold), ``K M_R^n >= margin * K M_C^n`` gives
-      ``M_R >= margin^(1/n) * M_C``; for ``n = 2`` (:data:`CHVORINOV_EXPONENT`) that is
-      ``sqrt(margin) * M_C``, a smaller riser than the same margin on the modulus.
+      ``M_R >= margin^(1/n) * M_C``; for ``n = 2`` that is ``sqrt(margin) * M_C``, a
+      smaller riser than the same margin on the modulus. The exponent ``n`` is a
+      literature number too (sources give values from 1.5 to 2), so the caller passes it.
 
     The margin is a literature or foundry number, so it has no default: pass it with the
-    BibTeX keys of its source.
+    BibTeX keys of its source. The same holds for the exponent on the ``"time"`` basis.
 
     Args:
         zone_modulus_m: Modulus ``M_C`` of the fed zone (hot spot or feeding zone).
         margin: Safety margin, dimensionless; 1 means no margin.
         basis: ``"modulus"`` or ``"time"``, see above.
         source_keys: BibTeX keys of the source of ``margin``; ``()`` when it has none.
+        chvorinov_exponent: Exponent ``n`` of Chvorinov's rule, dimensionless. Required
+            on the ``"time"`` basis; must be left out (``None``) on the ``"modulus"``
+            basis, which does not use it.
+        chvorinov_exponent_source_keys: BibTeX keys of the source of
+            ``chvorinov_exponent``; ``()`` when it has none. Only on the ``"time"`` basis.
 
     Returns:
-        ``M_R`` in ``"m"``, with ``source_keys`` and these warnings:
+        ``M_R`` in ``"m"``, with the source keys of the margin (and of the exponent on the
+        ``"time"`` basis) and these warnings:
 
         * ``out_of_range`` on :data:`MODULUS_MARGIN_QUANTITY` when ``margin < 1``: such a
           riser solidifies before the zone and cannot feed it;
         * ``missing_source`` on :data:`MODULUS_MARGIN_QUANTITY` when ``source_keys`` is
           empty;
-        * ``missing_source`` on :data:`CHVORINOV_EXPONENT_QUANTITY` for the ``"time"``
-          basis (``TODO(source)``, see :data:`CHVORINOV_EXPONENT`).
+        * ``missing_source`` on :data:`CHVORINOV_EXPONENT_QUANTITY` on the ``"time"``
+          basis when ``chvorinov_exponent_source_keys`` is empty.
 
     Raises:
-        ValueError: if ``zone_modulus_m`` or ``margin`` is not a positive finite number,
-            ``basis`` is unknown, or a source key is invalid.
-        TypeError: if ``source_keys`` is a string.
+        ValueError: if ``zone_modulus_m``, ``margin`` or ``chvorinov_exponent`` is not a
+            positive finite number, ``basis`` is unknown, the exponent is missing on the
+            ``"time"`` basis or given on the ``"modulus"`` basis, a source key is invalid,
+            or the result overflows or underflows.
+        TypeError: if source keys are a string.
     """
     zone_modulus = _positive(zone_modulus_m, name="zone_modulus_m")
     margin_value = _positive(margin, name="margin")
     keys = check_source_keys(source_keys, parameter="margin")
+    exponent_keys = check_source_keys(
+        chvorinov_exponent_source_keys, parameter="chvorinov_exponent"
+    )
 
     warnings: list[RuleWarning] = []
     margin_warning = MODULUS_MARGIN_RANGE.check(margin_value, quantity=MODULUS_MARGIN_QUANTITY)
@@ -240,18 +259,32 @@ def required_riser_modulus_m(
         )
 
     if basis == "modulus":
+        if chvorinov_exponent is not None or exponent_keys:
+            raise ValueError(
+                "chvorinov_exponent is used only on the 'time' basis; leave it out on the "
+                "'modulus' basis"
+            )
         modulus_factor = margin_value
     elif basis == "time":
-        modulus_factor = margin_value ** (1.0 / CHVORINOV_EXPONENT)
-        # TODO(source): Chvorinov's rule, see CHVORINOV_EXPONENT.
-        warnings.append(
-            missing_source_warning(quantity=CHVORINOV_EXPONENT_QUANTITY, value=CHVORINOV_EXPONENT)
-        )
+        if chvorinov_exponent is None:
+            raise ValueError(
+                "basis 'time' needs chvorinov_exponent, the exponent n of Chvorinov's rule"
+            )
+        exponent = _positive(chvorinov_exponent, name="chvorinov_exponent")
+        try:
+            modulus_factor = margin_value ** (1.0 / exponent)
+        except OverflowError:
+            modulus_factor = math.inf
+        if not exponent_keys:
+            warnings.append(
+                missing_source_warning(quantity=CHVORINOV_EXPONENT_QUANTITY, value=exponent)
+            )
+        keys = tuple(dict.fromkeys((*keys, *exponent_keys)))
     else:
         raise ValueError(f"basis must be 'modulus' or 'time', got {basis!r}")
 
     return Result[float](
-        value=modulus_factor * zone_modulus,
+        value=_computed(modulus_factor * zone_modulus, name="required_modulus_m"),
         unit="m",
         warnings=tuple(warnings),
         source_keys=keys,
@@ -322,7 +355,7 @@ def size_cylindrical_riser(
 
     Raises:
         ValueError: if ``required_modulus_m`` or ``height_to_diameter`` is not a positive
-            finite number, or a source key is invalid.
+            finite number, a source key is invalid, or a dimension overflows or underflows.
         TypeError: if the source keys are a string.
     """
     modulus = _positive(required_modulus_m, name="required_modulus_m")
@@ -330,13 +363,13 @@ def size_cylindrical_riser(
     keys = check_source_keys(height_to_diameter_source_keys, parameter="height_to_diameter")
     end_faces = _cooling_end_faces(top_cools=top_cools, bottom_cools=bottom_cools)
 
-    height = modulus * (4.0 * ratio + end_faces)
-    diameter = height / ratio
+    height = _computed(modulus * (4.0 * ratio + end_faces), name="height_m")
+    diameter = _computed(height / ratio, name="diameter_m")
     riser = CylindricalRiser(
         diameter_m=diameter,
         height_m=height,
-        volume_m3=math.pi * diameter**2 * height / 4.0,
-        modulus_m=_cylinder_modulus(diameter, height, end_faces),
+        volume_m3=_computed(math.pi * diameter * diameter * height / 4.0, name="volume_m3"),
+        modulus_m=_computed(_cylinder_modulus(diameter, height, end_faces), name="modulus_m"),
     )
     warnings: tuple[RuleWarning, ...] = ()
     if not keys:
@@ -355,7 +388,13 @@ class FeedVolumeCheck(BaseModel):
     Attributes:
         available_m3: Volume the riser can give, ``eta V_R``.
         required_m3: Volume the fed zone and the riser need, ``beta (V_C + V_R)``.
-        sufficient: Whether ``available_m3 >= required_m3``.
+        sufficient: Whether the riser satisfies the balance
+            ``eta V_R >= beta (V_C + V_R)``. For ``eta > beta`` it is true when
+            ``V_R >= minimum_riser_volume_m3`` (the balance solved exactly) or
+            ``available_m3 >= required_m3``, so a riser of exactly the minimum volume
+            passes even when rounding leaves ``available_m3`` a last digit below
+            ``required_m3``. When it is false, ``available_m3 < required_m3``. Always
+            false for ``eta <= beta``.
         minimum_riser_volume_m3: Smallest riser volume that satisfies the balance,
             ``beta V_C / (eta - beta)``; ``None`` when ``eta <= beta`` (then no riser of
             this efficiency is large enough).
@@ -423,8 +462,9 @@ def riser_feed_volume_check(
 
     Raises:
         ValueError: if a volume is not positive and finite, ``feed_efficiency`` is not in
-            ``(0, 1]``, ``shrinkage`` is not in ``[0, 1)``, or a source key is invalid.
-            A negative ``shrinkage`` (net expansion) is outside this balance.
+            ``(0, 1]``, ``shrinkage`` is not in ``[0, 1)``, a source key is invalid, or a
+            computed volume overflows or underflows. A negative ``shrinkage`` (net
+            expansion) is outside this balance.
         TypeError: if source keys are a string.
     """
     riser_volume = _positive(riser_volume_m3, name="riser_volume_m3")
@@ -441,10 +481,22 @@ def riser_feed_volume_check(
     efficiency_keys = check_source_keys(feed_efficiency_source_keys, parameter="feed_efficiency")
     shrinkage_keys = check_source_keys(shrinkage_source_keys, parameter="shrinkage")
 
-    available = efficiency * riser_volume
-    required = beta * (fed_volume + riser_volume)
-    sufficient = available >= required
-    minimum = beta * fed_volume / (efficiency - beta) if efficiency > beta else None
+    no_shrinkage = beta == 0.0
+    available = _computed(efficiency * riser_volume, name="available_m3")
+    required = _computed(
+        beta * (fed_volume + riser_volume), name="required_m3", may_be_zero=no_shrinkage
+    )
+    minimum: float | None = None
+    sufficient = False
+    if efficiency > beta:
+        minimum = _computed(
+            beta * fed_volume / (efficiency - beta),
+            name="minimum_riser_volume_m3",
+            may_be_zero=no_shrinkage,
+        )
+        # Two float evaluations of the same inequality; either is enough, so that the
+        # minimum this function returns passes when it is fed back in.
+        sufficient = riser_volume >= minimum or available >= required
     check = FeedVolumeCheck(
         available_m3=available,
         required_m3=required,
@@ -454,7 +506,8 @@ def riser_feed_volume_check(
 
     warnings: list[RuleWarning] = []
     if not sufficient:
-        # required > available >= 0 here, so the ratio is finite.
+        # required > 0 here (eta <= beta gives required >= beta V_R > 0), so the ratio is
+        # finite.
         if minimum is None:
             remedy = (
                 f"no riser volume is enough with feed_efficiency = {feed_efficiency} "

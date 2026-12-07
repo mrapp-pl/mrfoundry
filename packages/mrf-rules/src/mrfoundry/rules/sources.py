@@ -75,11 +75,14 @@ def check_finite(value: float, *, name: str) -> float:
 
     Raises:
         TypeError: if ``value`` is a bool or not a real number.
-        ValueError: if ``value`` is NaN or infinite.
+        ValueError: if ``value`` is NaN or infinite, or an integer too large for a float.
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{name} must be a number, got {type(value).__name__}")
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} = {value} is not a finite number") from None
     if not math.isfinite(number):
         raise ValueError(f"{name} = {value} is not a finite number")
     return number
