@@ -311,6 +311,18 @@ def test_worker_reports_an_unexpected_error_instead_of_letting_it_escape(
     assert any(record.exc_info for record in caplog.records)
 
 
+def test_export_report_writes_html_even_for_a_pdf_suffix(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    # A PDF must never be rendered in the background thread (Qt text layout is GUI-thread work).
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    output = tmp_path / "report.pdf"
+    export_report(opened.path, opened.loaded, output, _Stages())
+    assert output.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+
+
 def _step_project(tmp_path: Path, registry_source: ReaderRegistryProvider) -> OpenedProject:
     from mrfoundry.cad import make_box_with_cylinder, write_step
 

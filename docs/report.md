@@ -51,7 +51,7 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   when the project has no solid, for example after an STL import.
 - **Original length unit** and **Scale to meters**: the unit the file was read in (`mm`, `cm`,
   `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
-  has no unit; the importer assumes millimeters unless `--unit` was given, so check this row when
+  has no unit; `mrf import` assumes millimeters unless `--unit` is given, so check this row when
   a model looks 1000 times too big or too small.
 - **Mold top direction**: the stored direction of the mold top, as a unit vector in the model's
   coordinates, for example `+z axis, unit vector (0, 0, 1) in model coordinates`. The axis name
@@ -131,7 +131,9 @@ older project does not have reads `not recorded`.
 
 - **Length unit of the model** (`casting_model.original_units`) and **where the unit comes from**
   (the stored `import` step: `reader`, `requested_unit`, `warnings`). An STL file has no unit, so
-  the unit is the one chosen by the user (`requested_unit`). A STEP file declares its own unit;
+  the line shows the unit the import was run with (`requested_unit`); the report cannot tell
+  whether it was chosen (`--unit`, or in the app) or is the millimeter default of `mrf import`.
+  A STEP file declares its own unit;
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
   were assumed) or inconsistent units, and the line says so. If the user requested another unit
   and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or

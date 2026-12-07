@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import trimesh
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtPdf import QPdfDocument
 
 from mrfoundry.app import cli
@@ -21,7 +21,7 @@ BLOCK_M = np.array([0.12, 0.08, 0.04])
 
 # The shared QApplication of conftest.py: the PDF renderer reuses it, as it must in a process
 # that also runs the Qt window tests.
-pytestmark = pytest.mark.usefixtures("qapp")
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("qapp")]
 
 
 @pytest.fixture(scope="module")
@@ -51,17 +51,16 @@ def _open_pdf(path: Path) -> tuple[QPdfDocument, QBuffer]:
 def test_pdf_suffix_writes_a_pdf_with_pages_and_the_project_name(
     project: Path, tmp_path: Path
 ) -> None:
+    if not QFontDatabase.families():
+        pytest.skip("no fonts installed: the PDF report refuses to render (tested elsewhere)")
     output = tmp_path / "report.pdf"
     assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
     assert output.read_bytes().startswith(b"%PDF")
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
     assert document.pageCount() >= 1
-    if QFontDatabase.families():
-        text = document.getAllText(0).text()
-        assert "PDF test block" in text
+    assert "PDF test block" in document.getAllText(0).text()
     buffer.close()
-    assert QGuiApplication.instance() is not None
 
 
 def test_pdf_follows_the_overwrite_convention_of_the_html_report(
@@ -115,6 +114,22 @@ def test_pdf_separates_labels_from_values_and_prints_exact_si(
     buffer.close()
 
 
+def test_pdf_keeps_the_assumptions_and_the_sources_section(project: Path, tmp_path: Path) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        text = " ".join(" ".join(pages).split())
+        assert "Assumptions" in text
+        assert "Sources and validity ranges" in text
+        # A row of the sources table: the validity-range column of every method result.
+        assert "none recorded" in text
+        assert "Software and schema versions" in text
+    buffer.close()
+
+
 def test_pdf_renders_a_project_with_a_cad_solid(tmp_path: Path) -> None:
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
@@ -152,3 +167,19 @@ def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_missing_fonts_give_a_clean_cli_error_and_no_file(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output = tmp_path / "nofonts.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_ERROR
+    error = capsys.readouterr().err
+    assert "needs fonts" in error
+    assert "unexpected" not in error
+    assert "Traceback" not in error
+    assert not output.exists()

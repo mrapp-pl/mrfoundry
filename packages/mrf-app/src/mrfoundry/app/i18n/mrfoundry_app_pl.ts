@@ -140,6 +140,277 @@
     </message>
 </context>
 <context>
+    <name>FeedingZonePanel</name>
+    <message>
+        <source>Feeding zones</source>
+        <translation>Strefy zasilania</translation>
+    </message>
+    <message>
+        <source>Show mar&amp;kers in the 3D view</source>
+        <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
+    </message>
+    <message>
+        <source>A sphere at each hot spot with the radius of the largest inscribed sphere there; the color tells the zones apart and means nothing else</source>
+        <translation>Kula w każdym gorącym węźle o promieniu największej kuli wpisanej w tym miejscu; kolor tylko odróżnia strefy i nic innego nie znaczy</translation>
+    </message>
+    <message>
+        <source>Check &amp;convergence (h/2)</source>
+        <translation>Sprawdź z&amp;bieżność (h/2)</translation>
+    </message>
+    <message>
+        <source>Find the hot spots again on a grid with half the voxel spacing and compare them with these (ADR 0011)</source>
+        <translation>Znajdź gorące węzły ponownie na siatce o połowę mniejszym rozmiarze woksela i porównaj je z tymi (ADR 0011)</translation>
+    </message>
+    <message>
+        <source>Feeding &amp;routes</source>
+        <translation>&amp;Drogi zasilania</translation>
+    </message>
+    <message>
+        <source>Feeding routes and the Heuvers check for the selected riser zones</source>
+        <translation>Drogi zasilania i sprawdzenie kryterium Heuversa dla zaznaczonych stref z nadlewem</translation>
+    </message>
+    <message>
+        <source>Geometric method: hot spots are the local maxima of the distance field, found from the shape of the casting alone. Overheating at corners is not modeled, and neither are cores and chills.</source>
+        <translation>Metoda geometryczna: gorące węzły to lokalne maksima pola odległości, wyznaczone tylko z kształtu odlewu. Przegrzanie w narożach nie jest modelowane, podobnie jak rdzenie i ochładzalniki.</translation>
+    </message>
+    <message>
+        <source>Not stored in the project yet: these results are lost when the analysis changes or the project is closed.</source>
+        <translation>Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie analizy lub zamknięciu projektu.</translation>
+    </message>
+    <message>
+        <source>No hot spots yet. Use Analysis &gt; Find hot spots.</source>
+        <translation>Brak gorących węzłów. Użyj Analiza &gt; Znajdź gorące węzły.</translation>
+    </message>
+    <message>
+        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. Computed in {seconds} s.</source>
+        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. Obliczono w {seconds} s.</translation>
+    </message>
+    <message>
+        <source>Necks: no two zones touch.</source>
+        <translation>Przewężenia: żadne dwie strefy się nie stykają.</translation>
+    </message>
+    <message>
+        <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
+        <translation>Przewężenia między stykającymi się strefami (promień przewężenia to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+    </message>
+    <message>
+        <source>No warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
+        <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
+    </message>
+    <message>
+        <source>Grid convergence of the hot spots (ADR 0011): the hot spots are found again on a grid with half the voxel spacing and matched with those at h.</source>
+        <translation>Zbieżność gorących węzłów względem siatki (ADR 0011): gorące węzły są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i dopasowywane do tych przy h.</translation>
+    </message>
+    <message>
+        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm.</source>
+        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm.</translation>
+    </message>
+    <message>
+        <source>Result: every hot spot has a counterpart on the other grid and its position converged.</source>
+        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne.</translation>
+    </message>
+    <message>
+        <source>Result: the hot spots depend on the grid.</source>
+        <translation>Wynik: gorące węzły zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>Feeding routes for the riser zones {zones} (widest path on the zone graph, Heuvers check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck is than the thickest hot spot it has to feed: a value, not a pass/fail check.</source>
+        <translation>Drogi zasilania dla stref z nadlewem {zones} (najszersza droga w grafie stref, sprawdzenie kryterium Heuversa). Przyjęto, że nadlew stoi w gorącym węźle swojej strefy. Niedobór to o ile przewężenie jest cieńsze niż najgrubszy gorący węzeł, który ma zasilać: to wartość, a nie ocena spełnia/nie spełnia.</translation>
+    </message>
+    <message>
+        <source>Every zone carries a riser, so there is no route to check.</source>
+        <translation>Na każdej strefie stoi nadlew, więc nie ma drogi do sprawdzenia.</translation>
+    </message>
+    <message>
+        <source>Zones without a riser: {count}. Unfed zones: {unfed}.</source>
+        <translation>Strefy bez nadlewu: {count}. Strefy niezasilane: {unfed}.</translation>
+    </message>
+    <message>
+        <source>Find hot spots</source>
+        <translation>Znajdź gorące węzły</translation>
+    </message>
+    <message>
+        <source>The solid has {count} voxels.</source>
+        <translation>Bryła ma {count} wokseli.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
+        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+    </message>
+    <message>
+        <source>Check convergence (h/2)</source>
+        <translation>Sprawdź zbieżność (h/2)</translation>
+    </message>
+    <message>
+        <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size. The check also builds the voxel grids and distance fields at h and h/2 and finds the hot spots at h; those figures do not include that.</source>
+        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s. Sprawdzenie buduje też siatki wokselowe i pola odległości przy h i h/2 oraz szuka gorących węzłów przy h; te wartości tego nie obejmują.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
+        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
+    </message>
+    <message>
+        <source>The memory figure, too, covers only the hot-spot step at h/2; the check also keeps the analysis at h, about 1/8 more.</source>
+        <translation>Wartość pamięci też obejmuje tylko krok szukania gorących węzłów przy h/2; sprawdzenie przechowuje też analizę przy h, czyli około 1/8 więcej.</translation>
+    </message>
+    <message>
+        <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
+        <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
+    </message>
+    <message>
+        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+    </message>
+    <message>
+        <source>The figures come from one computer only and are a rough guide. Continue?</source>
+        <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
+    </message>
+    <message>
+        <source>Zone</source>
+        <translation>Strefa</translation>
+    </message>
+    <message>
+        <source>Hot spot x; y; z (mm)</source>
+        <translation>Gorący węzeł x; y; z (mm)</translation>
+    </message>
+    <message>
+        <source>Position of the hot spot, the point of the largest inscribed sphere</source>
+        <translation>Położenie gorącego węzła, czyli punktu największej kuli wpisanej</translation>
+    </message>
+    <message>
+        <source>r (mm)</source>
+        <translation>r (mm)</translation>
+    </message>
+    <message>
+        <source>Radius of the largest inscribed sphere at the hot spot</source>
+        <translation>Promień największej kuli wpisanej w gorącym węźle</translation>
+    </message>
+    <message>
+        <source>Prominence (mm)</source>
+        <translation>Wysokość maksimum (mm)</translation>
+    </message>
+    <message>
+        <source>How far the distance field falls from the hot spot before it reaches a higher one; empty for the highest hot spot of a connected body</source>
+        <translation>O ile pole odległości spada od gorącego węzła, zanim dojdzie do wyższego; puste dla najwyższego gorącego węzła spójnej bryły</translation>
+    </message>
+    <message>
+        <source>V (cm³)</source>
+        <translation>V (cm³)</translation>
+    </message>
+    <message>
+        <source>Voxel volume of the zone</source>
+        <translation>Objętość wokseli strefy</translation>
+    </message>
+    <message>
+        <source>M (mm)</source>
+        <translation>M (mm)</translation>
+    </message>
+    <message>
+        <source>Modulus of the zone, volume divided by cooling surface</source>
+        <translation>Moduł strefy: objętość podzielona przez powierzchnię chłodzenia</translation>
+    </message>
+    <message>
+        <source>Cooling surface (cm²)</source>
+        <translation>Powierzchnia chłodzenia (cm²)</translation>
+    </message>
+    <message>
+        <source>Casting surface attributed to the zone</source>
+        <translation>Powierzchnia odlewu przypisana do strefy</translation>
+    </message>
+    <message>
+        <source>Contact area (cm²)</source>
+        <translation>Pole styku (cm²)</translation>
+    </message>
+    <message>
+        <source>Area of the sections shared with neighboring zones; not cooling surface</source>
+        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia chłodzenia</translation>
+    </message>
+    <message>
+        <source>k = r/M</source>
+        <translation>k = r/M</translation>
+    </message>
+    <message>
+        <source>For comparison only; it does not classify the zone</source>
+        <translation>Tylko do porównań; nie klasyfikuje strefy</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>Number of warnings of the zone, listed below</source>
+        <translation>Liczba ostrzeżeń strefy, wypisanych poniżej</translation>
+    </message>
+    <message>
+        <source>Zone A</source>
+        <translation>Strefa A</translation>
+    </message>
+    <message>
+        <source>Zone B</source>
+        <translation>Strefa B</translation>
+    </message>
+    <message>
+        <source>Neck radius (mm)</source>
+        <translation>Promień przewężenia (mm)</translation>
+    </message>
+    <message>
+        <source>Zone without a riser</source>
+        <translation>Strefa bez nadlewu</translation>
+    </message>
+    <message>
+        <source>Riser zone</source>
+        <translation>Strefa z nadlewem</translation>
+    </message>
+    <message>
+        <source>The riser zone the route ends at; empty for an unfed zone</source>
+        <translation>Strefa z nadlewem, w której kończy się droga; puste dla strefy niezasilanej</translation>
+    </message>
+    <message>
+        <source>Route</source>
+        <translation>Droga</translation>
+    </message>
+    <message>
+        <source>The zones from this zone to the riser zone</source>
+        <translation>Strefy od tej strefy do strefy z nadlewem</translation>
+    </message>
+    <message>
+        <source>Narrowest neck (mm)</source>
+        <translation>Najwęższe przewężenie (mm)</translation>
+    </message>
+    <message>
+        <source>Radius of the narrowest neck on the route</source>
+        <translation>Promień najwęższego przewężenia na drodze</translation>
+    </message>
+    <message>
+        <source>Largest deficit (mm)</source>
+        <translation>Największy niedobór (mm)</translation>
+    </message>
+    <message>
+        <source>How much thinner the worst neck of the route is than the thickest hot spot it has to feed; the padding it would need</source>
+        <translation>O ile najgorsze przewężenie na drodze jest cieńsze niż najgrubszy gorący węzeł, który ma zasilać; tyle naddatku technologicznego by potrzebowało</translation>
+    </message>
+    <message>
+        <source>Inversion (mm)</source>
+        <translation>Odwrócenie (mm)</translation>
+    </message>
+    <message>
+        <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when the hot spots grow toward the riser</source>
+        <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy gorące węzły rosną w kierunku nadlewu</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
@@ -270,6 +541,10 @@
         <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+    </message>
+    <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
     </message>
@@ -280,6 +555,34 @@
     <message>
         <source>The solidification modulus is undefined: the region contains no voxel.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie zawiera ani jednego woksela.</translation>
+    </message>
+    <message>
+        <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
+        <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
+        <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
+        <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
+        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>
     <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
@@ -431,6 +734,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
     </message>
     <message>
+        <source>Find &amp;hot spots</source>
+        <translation>Znajdź &amp;gorące węzły</translation>
+    </message>
+    <message>
+        <source>Find the hot spots and feeding zones of the shown distance field; the result is not saved in the project</source>
+        <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
+    </message>
+    <message>
         <source>&amp;Orientation</source>
         <translation>&amp;Orientacja</translation>
     </message>
@@ -443,6 +754,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>&amp;Third-party licenses</source>
+        <translation>Licencje &amp;innych firm</translation>
+    </message>
+    <message>
+        <source>About &amp;Qt</source>
+        <translation>O &amp;Qt</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -453,6 +772,22 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Analyzing: saving the results in the project...</source>
         <translation>Analiza: zapisywanie wyników w projekcie...</translation>
+    </message>
+    <message>
+        <source>Finding hot spots...</source>
+        <translation>Szukanie gorących węzłów...</translation>
+    </message>
+    <message>
+        <source>Computing the moduli of the feeding zones...</source>
+        <translation>Obliczanie modułów stref zasilania...</translation>
+    </message>
+    <message>
+        <source>Checking convergence: finding the hot spots at h and h/2...</source>
+        <translation>Sprawdzanie zbieżności: szukanie gorących węzłów przy h i h/2...</translation>
+    </message>
+    <message>
+        <source>Finding the feeding routes...</source>
+        <translation>Szukanie dróg zasilania...</translation>
     </message>
     <message>
         <source>Analyzing...</source>
@@ -517,6 +852,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>Third-party licenses</source>
+        <translation>Licencje innych firm</translation>
+    </message>
+    <message>
+        <source>The third-party license notices are installed with the {app} setup (the licenses folder next to the program). They are not available in this run.</source>
+        <translation>Noty licencyjne innych firm są instalowane razem z programem {app} (folder licenses obok programu). W tym uruchomieniu nie są dostępne.</translation>
+    </message>
+    <message>
+        <source>The file could not be opened: {path}</source>
+        <translation>Nie udało się otworzyć pliku: {path}</translation>
     </message>
     <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
@@ -657,6 +1004,36 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Hot spots failed</source>
+        <translation>Szukanie gorących węzłów nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The hot spots could not be found:
+{reason}</source>
+        <translation>Nie udało się znaleźć gorących węzłów:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Convergence check failed</source>
+        <translation>Sprawdzenie zbieżności nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The convergence of the hot spots could not be checked:
+{reason}</source>
+        <translation>Nie udało się sprawdzić zbieżności gorących węzłów:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Feeding routes failed</source>
+        <translation>Szukanie dróg zasilania nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The feeding routes could not be found:
+{reason}</source>
+        <translation>Nie udało się znaleźć dróg zasilania:
+{reason}</translation>
+    </message>
+    <message>
         <source>Please wait until the current operation has finished, then close.</source>
         <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem zamknij okno.</translation>
     </message>
@@ -711,6 +1088,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Analysis could not be stored</source>
+        <translation>Nie udało się zapisać analizy</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
+Run the analysis again with a coarser analysis resolution (a larger voxel spacing).</source>
+        <translation>Analiza zakończyła się, ale jej wynik jest zbyt duży, by zapisać go w pliku projektu: projekt zajmowałby {size} MB, a limit wynosi {limit} MB. Plik projektu nie został zmieniony, a wynik przepadł.
+Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmiarem woksela).</translation>
     </message>
     <message>
         <source>Open a project to choose the mold top.</source>

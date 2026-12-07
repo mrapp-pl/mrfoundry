@@ -37,9 +37,10 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Four panels (docks; the code allows the left and right edge): **Project** and **Parting plane**
-  (left), **Casting model** and **Distance field** (right). Each appears when it has something to
-  show; the Parting plane panel appears with a project open.
+- Five panels (docks): **Project** and **Parting plane** (left), **Casting model** and
+  **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
+  to show; the Parting plane panel appears with a project open, and the Feeding zones panel
+  after Analysis > Find hot spots.
 - The status bar at the bottom, and a progress bar in its corner while the app works.
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
@@ -132,6 +133,18 @@ The analysis runs in the background, so the window stays responsive.
 When it ends, the status bar says "Distance field ready. Voxel spacing <spacing> mm, warnings:
 <count>." If it fails, a dialog "Analysis failed" gives the reason. To keep results, use File >
 New project from model first.
+
+### Find hot spots
+
+**Analysis > Find hot spots** finds the hot spots (prominent local maxima of the distance field)
+and splits the casting into feeding zones. It needs an analysis to be shown and is disabled while
+the app works. From 5 x 10^6 inside voxels the app first asks "Find hot spots" with Yes and No
+(No is the default), quoting the measured time and memory. The result opens in the **Feeding
+zones** panel; see [Feeding zones](#feeding-zones). The results are held in memory only: they
+are not stored in the project and disappear when the analysis changes or the project is closed.
+The method, the warnings and how to read the table are explained in
+[user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md); `mrf hot-spots`
+prints the same zones (see [cli.md](cli.md)).
 
 ## Mold top and parting plane
 
@@ -240,6 +253,30 @@ Selecting an analysis shows its stored distance field and numbers without recomp
 the status bar then says "Stored analysis of <date>. ...". If an entry was stored without its
 field, a dialog "No distance field" says so; if the field cannot be read, "Cannot show
 analysis". The list is disabled while the app works.
+
+### Feeding zones
+
+Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
+geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
+the project yet", a summary line ("Feeding zones: N. Minimum prominence of a hot spot: T mm.
+Computed in S s."), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+the zone number at each hot spot; choosing a table row highlights its sphere), the zone table
+(zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
+warnings), the necks between touching zones and the warnings of the step.
+
+Two buttons work on the zones shown; both are disabled without zones and while the app works:
+
+- **Check convergence (h/2)** finds the hot spots again on a grid with half the voxel spacing
+  and compares them with the zones shown. The text below the buttons gives the two spacings,
+  the numbers of hot spots, the matched pairs, the largest shift and a result line. When the
+  estimated voxel count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
+- **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
+  the chosen zones are the riser zones, there is no default. It shows, for every zone without a
+  riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
+  and the warnings of the Heuvers check.
+
+Their results are not stored either; a new analysis or new zones drop them. Details:
+[user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
 
 ## Warnings
 

@@ -28,6 +28,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication
 
+from mrfoundry.app.report_export import PdfFontsMissingError
+
 __all__ = ["html_to_pdf_bytes"]
 
 _MARGIN_MM = 15.0
@@ -43,7 +45,9 @@ def html_to_pdf_bytes(html: str, *, title: str = "mrFOUNDRY report") -> bytes:
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         _keep_alive.append(QApplication(["mrf"]))
     if not QFontDatabase.families():
-        raise RuntimeError("the PDF report needs fonts, and this Qt platform has none installed")
+        raise PdfFontsMissingError(
+            "the PDF report needs fonts, and this Qt platform has none installed"
+        )
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     writer = QPdfWriter(buffer)

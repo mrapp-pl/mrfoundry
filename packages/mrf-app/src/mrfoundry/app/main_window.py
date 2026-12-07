@@ -35,12 +35,13 @@ from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
 from typing import Final
+from zipfile import BadZipFile
 
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
     QInputDialog,
@@ -54,6 +55,8 @@ from PySide6.QtWidgets import (
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkTextActor
 
+from mrfoundry.analysis.feeding import FeedingAnalysis
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app import background_jobs
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
@@ -68,6 +71,19 @@ from mrfoundry.app.analysis_worker import (
 )
 from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.feeding_zone_extras_job import (
+    STAGE_FEEDING_ROUTES,
+    STAGE_HOT_SPOT_CONVERGENCE,
+    run_feeding_routes,
+    run_hot_spot_convergence,
+)
+from mrfoundry.app.feeding_zone_job import analyze_shown_feeding_zones
+from mrfoundry.app.feeding_zone_panel import (
+    NO_ZONE,
+    FeedingZonePanel,
+    convergence_voxel_estimate,
+)
+from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
     ShownAnalysis,
@@ -76,6 +92,8 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
+from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+from mrfoundry.app.hot_spot_markers import hot_spot_markers
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
@@ -94,6 +112,8 @@ from mrfoundry.app.legend_labels import (
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import STEP_SUFFIXES, ReaderRegistryProvider, model_format_for
+from mrfoundry.app.notices import notices_file
+from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
@@ -111,13 +131,20 @@ from mrfoundry.project import (
 from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
+    STAGE_HOT_SPOTS,
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
+    STAGE_ZONE_MODULI,
+    AnalysisTooLargeToStoreError,
     CastingModelAnalysis,
+    FeedingZoneAnalysis,
     ImportResult,
+    format_megabytes,
     load_distance_field,
 )
+
+_log = logging.getLogger(__name__)
 
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
@@ -145,6 +172,12 @@ the source CAD model, which often sits next to the project under the same stem."
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
 """Analysis > Analyze: the distance-field analysis."""
+JOB_HOT_SPOTS: Final = "hot_spots"
+"""Analysis > Find hot spots: hot spots and feeding zones of the shown analysis."""
+JOB_HOT_SPOT_CONVERGENCE: Final = "hot_spot_convergence"
+"""Feeding zones panel > Check convergence (h/2): the hot spots at h and h/2 compared."""
+JOB_FEEDING_ROUTES: Final = "feeding_routes"
+"""Feeding zones panel > Feeding routes: routes for the selected riser zones."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
 JOB_CREATE_PROJECT: Final = "create_project"
@@ -169,7 +202,6 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
-_log = logging.getLogger(__name__)
 
 _FIELD_COLORMAP: Final = "viridis"
 _PROGRESS_BAR_WIDTH_PX = 160
@@ -300,10 +332,25 @@ class MainWindow(QMainWindow):
         self.field_panel = FieldPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.field_panel)
         self.field_panel.hide()
+        self.feeding_zone_panel = FeedingZonePanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.feeding_zone_panel)
+        self.feeding_zone_panel.hide()
+        self.feeding_zone_panel.warning_text = self.field_panel.warning_message
+        self.feeding_zone_panel.zone_selected.connect(self._on_zone_selected)
+        self.feeding_zone_panel.markers_visible_changed.connect(self._on_markers_visible)
+        self.feeding_zone_panel.convergence_requested.connect(self.check_hot_spot_convergence)
+        self.feeding_zone_panel.routes_requested.connect(self.find_feeding_routes)
+        self._zone_markers: ZoneMarkerView | None = None
+        self.find_hot_spots_action = QAction(self)
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
         # The panels show numbers with the decimal separator of the current UI language.
-        for panel in (self.project_panel, self.model_panel, self.field_panel):
+        for panel in (
+            self.project_panel,
+            self.model_panel,
+            self.field_panel,
+            self.feeding_zone_panel,
+        ):
             panel.decimal_point = self.decimal_point
         self.parting_plane_panel.set_ui_language(switcher.language)
 
@@ -364,6 +411,8 @@ class MainWindow(QMainWindow):
         self.analyze_action = QAction(self)
         self.analyze_action.triggered.connect(self._analyze_with_chosen_resolution)
         self.analysis_menu.addAction(self.analyze_action)
+        self.find_hot_spots_action.triggered.connect(self.find_hot_spots)
+        self.analysis_menu.addAction(self.find_hot_spots_action)
         self.tool_bar = QToolBar(self)
         self.tool_bar.setObjectName("mainToolBar")
         self.tool_bar.setMovable(False)
@@ -404,6 +453,12 @@ class MainWindow(QMainWindow):
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
+        self.licenses_action = QAction(self)
+        self.licenses_action.triggered.connect(self.show_third_party_notices)
+        self.help_menu.addAction(self.licenses_action)
+        self.about_qt_action = QAction(self)
+        self.about_qt_action.triggered.connect(self.show_about_qt)
+        self.help_menu.addAction(self.about_qt_action)
 
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         self._update_actions()
@@ -413,13 +468,20 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
-        self._switcher.set_language(language)
+        try:
+            self._switcher.set_language(language)
+        except FileNotFoundError as error:
+            # A missing compiled translation: keep the current language and its menu mark.
+            _log.warning("cannot switch to the language %r: %s", language, error)
+            self.language_actions[self._switcher.language].setChecked(True)
+            return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
         # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
         self.retranslate_ui()
         self.model_panel.retranslate_ui()
         self.field_panel.retranslate_ui()
+        self.feeding_zone_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
 
@@ -468,6 +530,13 @@ class MainWindow(QMainWindow):
         self.analyze_action.setStatusTip(
             self.tr("Generate a voxel grid of the casting model and compute its distance field")
         )
+        self.find_hot_spots_action.setText(self.tr("Find &hot spots"))
+        self.find_hot_spots_action.setStatusTip(
+            self.tr(
+                "Find the hot spots and feeding zones of the shown distance field; "
+                "the result is not saved in the project"
+            )
+        )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         self.orientation_menu.setTitle(self.tr("&Orientation"))
         for axis, action in self.mold_top_actions.items():
@@ -481,6 +550,8 @@ class MainWindow(QMainWindow):
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        self.licenses_action.setText(self.tr("&Third-party licenses"))
+        self.about_qt_action.setText(self.tr("About &Qt"))
         self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
@@ -507,6 +578,12 @@ class MainWindow(QMainWindow):
             STAGE_DISTANCE_FIELD: self.tr("Analyzing: computing the distance field..."),
             STAGE_MODULUS: self.tr("Analyzing: computing the solidification modulus..."),
             STAGE_RESULTS_FILE: self.tr("Analyzing: saving the results in the project..."),
+            STAGE_HOT_SPOTS: self.tr("Finding hot spots..."),
+            STAGE_ZONE_MODULI: self.tr("Computing the moduli of the feeding zones..."),
+            STAGE_HOT_SPOT_CONVERGENCE: self.tr(
+                "Checking convergence: finding the hot spots at h and h/2..."
+            ),
+            STAGE_FEEDING_ROUTES: self.tr("Finding the feeding routes..."),
         }
         return texts.get(stage, self.tr("Analyzing..."))
 
@@ -524,7 +601,12 @@ class MainWindow(QMainWindow):
 
     def status_text(self) -> str:
         """Return the status bar message for the current state."""
-        if self._job_status_kind == JOB_ANALYSIS:
+        if self._job_status_kind in (
+            JOB_ANALYSIS,
+            JOB_HOT_SPOTS,
+            JOB_HOT_SPOT_CONVERGENCE,
+            JOB_FEEDING_ROUTES,
+        ):
             return self.stage_text(self._job_stage or "")
         if self._job_status_kind is not None:
             return self.job_text(self._job_status_kind)
@@ -604,6 +686,30 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Show the About dialog."""
         QMessageBox.about(self, self.about_title(), self.about_text())
+
+    def show_third_party_notices(self) -> None:
+        """Open the installed third-party notices file, or say that this run has none."""
+        path = notices_file()
+        if path is None:
+            QMessageBox.information(
+                self,
+                self.tr("Third-party licenses"),
+                self.tr(
+                    "The third-party license notices are installed with the {app} setup "
+                    "(the licenses folder next to the program). They are not available "
+                    "in this run."
+                ).format(app=APP_NAME),
+            )
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(
+                self,
+                self.tr("Third-party licenses"),
+                self.tr("The file could not be opened: {path}").format(path=path),
+            )
+
+    def show_about_qt(self) -> None:
+        """Show the standard "About Qt" dialog."""
+        QMessageBox.aboutQt(self)
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
@@ -1553,6 +1659,183 @@ class MainWindow(QMainWindow):
             first_stage=first_stage,
         )
 
+    # -- hot spots and feeding zones ---------------------------------------------------
+
+    @property
+    def zone_markers(self) -> ZoneMarkerView | None:
+        """The hot spot markers in the 3D view, or ``None`` when there are none."""
+        return self._zone_markers
+
+    def _update_hot_spot_action(self) -> None:
+        shown = self._shown is not None and self._surface_mesh is not None
+        self.find_hot_spots_action.setEnabled(shown and not self.is_busy)
+        self.feeding_zone_panel.set_busy(self.is_busy)
+
+    def find_hot_spots(self) -> bool:
+        """Find the hot spots and feeding zones of the shown analysis, in the background.
+
+        Asks first when the indicative cost of the step is large
+        (:func:`~mrfoundry.app.hot_spot_cost.hot_spot_step_cost`). Nothing is stored.
+        Returns ``False`` when there is nothing to do, a job runs or the user declines.
+        """
+        shown, mesh = self._shown, self._surface_mesh
+        if self.is_busy or shown is None or mesh is None:
+            return False
+        cost = hot_spot_step_cost(shown.inside_count)
+        if cost.warn:
+            panel = self.feeding_zone_panel
+            answer = QMessageBox.question(
+                self,
+                panel.cost_warning_title(),
+                panel.cost_warning_text(cost),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        return self._start_job(
+            JOB_HOT_SPOTS,
+            partial(analyze_shown_feeding_zones, shown, mesh, None),
+            on_success=partial(self._on_hot_spots_succeeded, shown),
+            on_failure=self._on_hot_spots_failed,
+            first_stage=STAGE_HOT_SPOTS,
+        )
+
+    def _on_hot_spots_succeeded(self, shown: ShownAnalysis, result: object) -> None:
+        if shown is not self._shown or not isinstance(result, FeedingZoneAnalysis):
+            return
+        self.feeding_zone_panel.set_analysis(result)
+        self.feeding_zone_panel.show()
+        if self._zone_markers is not None:
+            self._zone_markers.clear()
+            self._zone_markers = None
+        if self.plotter is not None:
+            self._zone_markers = ZoneMarkerView(self.plotter)
+            self._zone_markers.show(
+                hot_spot_markers(result), visible=self.feeding_zone_panel.markers_visible
+            )
+
+    def _on_hot_spots_failed(self, error: BaseException) -> None:
+        log_error(_log, "finding hot spots", error)
+        show_error_dialog(
+            self,
+            self.tr("Hot spots failed"),
+            self.tr("The hot spots could not be found:\n{reason}").format(
+                reason=describe_error(error)
+            ),
+            error,
+        )
+
+    def check_hot_spot_convergence(self) -> bool:
+        """Compare the hot spots of the zones shown with those at h/2, in the background.
+
+        Asks first when the indicative cost of finding the hot spots at h/2 is large; the
+        voxel count at h/2 is estimated from the count at h
+        (:func:`~mrfoundry.app.feeding_zone_panel.convergence_voxel_estimate`). Nothing is
+        stored. Returns ``False`` when there are no zones, a job runs or the user declines.
+        """
+        shown, mesh = self._shown, self._surface_mesh
+        analysis = self.feeding_zone_panel.analysis
+        if self.is_busy or shown is None or mesh is None or analysis is None:
+            return False
+        panel = self.feeding_zone_panel
+        coarse_voxels = shown.inside_count
+        cost = hot_spot_step_cost(convergence_voxel_estimate(coarse_voxels))
+        if cost.warn:
+            answer = QMessageBox.question(
+                self,
+                panel.convergence_cost_title(),
+                panel.convergence_cost_text(cost, coarse_voxels),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        return self._start_job(
+            JOB_HOT_SPOT_CONVERGENCE,
+            partial(run_hot_spot_convergence, shown, mesh, analysis.requested_min_prominence_m),
+            on_success=partial(self._on_convergence_succeeded, shown, analysis),
+            on_failure=self._on_convergence_failed,
+            first_stage=STAGE_HOT_SPOT_CONVERGENCE,
+        )
+
+    def _extras_are_current(self, shown: ShownAnalysis, analysis: FeedingZoneAnalysis) -> bool:
+        """Whether a result computed for ``shown`` and ``analysis`` still fits the panel."""
+        return shown is self._shown and analysis is self.feeding_zone_panel.analysis
+
+    def _on_convergence_succeeded(
+        self, shown: ShownAnalysis, analysis: FeedingZoneAnalysis, result: object
+    ) -> None:
+        if not self._extras_are_current(shown, analysis):
+            return
+        if isinstance(result, HotSpotConvergence):
+            self.feeding_zone_panel.set_convergence(result)
+
+    def _on_convergence_failed(self, error: BaseException) -> None:
+        log_error(_log, "checking the convergence of the hot spots", error)
+        show_error_dialog(
+            self,
+            self.tr("Convergence check failed"),
+            self.tr("The convergence of the hot spots could not be checked:\n{reason}").format(
+                reason=describe_error(error)
+            ),
+            error,
+        )
+
+    def find_feeding_routes(self) -> bool:
+        """Find the feeding routes for the riser zones selected in the panel, in the background.
+
+        There is no default riser zone. Nothing is stored. Returns ``False`` when no zone is
+        selected or a job runs.
+        """
+        shown = self._shown
+        analysis = self.feeding_zone_panel.analysis
+        risers = self.feeding_zone_panel.selected_zones
+        if self.is_busy or shown is None or analysis is None or not risers:
+            return False
+        return self._start_job(
+            JOB_FEEDING_ROUTES,
+            partial(run_feeding_routes, analysis.hot_spots, risers),
+            on_success=partial(self._on_routes_succeeded, shown, analysis),
+            on_failure=self._on_routes_failed,
+            first_stage=STAGE_FEEDING_ROUTES,
+        )
+
+    def _on_routes_succeeded(
+        self, shown: ShownAnalysis, analysis: FeedingZoneAnalysis, result: object
+    ) -> None:
+        if not self._extras_are_current(shown, analysis):
+            return
+        if isinstance(result, FeedingAnalysis):
+            self.feeding_zone_panel.set_routes(result)
+
+    def _on_routes_failed(self, error: BaseException) -> None:
+        log_error(_log, "finding the feeding routes", error)
+        show_error_dialog(
+            self,
+            self.tr("Feeding routes failed"),
+            self.tr("The feeding routes could not be found:\n{reason}").format(
+                reason=describe_error(error)
+            ),
+            error,
+        )
+
+    def _clear_feeding_zones(self) -> None:
+        """Forget the zones and remove their markers (the analysis changes)."""
+        if self._zone_markers is not None:
+            self._zone_markers.clear()
+            self._zone_markers = None
+        self.feeding_zone_panel.set_analysis(None)
+        self.feeding_zone_panel.hide()
+
+    def _on_zone_selected(self, zone: int) -> None:
+        if self._zone_markers is not None:
+            self._zone_markers.highlight(zone if zone != NO_ZONE else None)
+
+    def _on_markers_visible(self, visible: bool) -> None:
+        if self._zone_markers is not None:
+            self._zone_markers.set_visible(visible)
+
     # -- background jobs ---------------------------------------------------------------
 
     def _start_job(
@@ -1707,7 +1990,7 @@ class MainWindow(QMainWindow):
             return False
         try:
             field = load_distance_field(loaded, record)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
             log_error(_log, "reading the stored distance field", error)
             show_error_dialog(
                 self,
@@ -1724,6 +2007,7 @@ class MainWindow(QMainWindow):
 
     def _show_analysis(self, shown: ShownAnalysis, *, stored: bool) -> None:
         self._analysis_failed = False
+        self._clear_feeding_zones()
         self._shown = shown
         self._shown_is_stored = stored
         newly_shown = self.field_panel.isHidden()
@@ -1732,6 +2016,7 @@ class MainWindow(QMainWindow):
         if newly_shown:
             self._fit_field_panel_height()
         self._show_slice()
+        self._update_hot_spot_action()
         self.statusBar().showMessage(self.status_text())
 
     def _fit_field_panel_height(self) -> None:
@@ -1757,6 +2042,23 @@ class MainWindow(QMainWindow):
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
+        if isinstance(error, AnalysisTooLargeToStoreError):
+            size_text, limit_text = (
+                localize_number(text, self.decimal_point())
+                for text in format_megabytes(error.size_bytes, error.limit_bytes)
+            )
+            QMessageBox.warning(
+                self,
+                self.tr("Analysis could not be stored"),
+                self.tr(
+                    "The analysis finished, but its result is too large to store in the "
+                    "project file: the project would hold {size} MB, over the limit of "
+                    "{limit} MB. The project file is unchanged and the result is lost.\n"
+                    "Run the analysis again with a coarser analysis resolution (a larger "
+                    "voxel spacing)."
+                ).format(size=size_text, limit=limit_text),
+            )
+            return
         show_error_dialog(
             self,
             self.tr("Analysis failed"),
@@ -1770,6 +2072,7 @@ class MainWindow(QMainWindow):
         """Enable the actions that fit the state: nothing that changes it while a job runs."""
         idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
+        self._update_hot_spot_action()
         for action in (
             self.new_project_action,
             self.open_project_action,
@@ -1805,12 +2108,14 @@ class MainWindow(QMainWindow):
 
     def _clear_field(self) -> None:
         self._analysis_failed = False
+        self._clear_feeding_zones()
         self._shown = None
         self._shown_is_stored = False
         self.project_panel.select(None, notify=False)
         self._remove_slice()
         self.field_panel.set_result(None)
         self.field_panel.hide()
+        self._update_hot_spot_action()
 
     def _remove_slice(self) -> None:
         if self.plotter is None:
