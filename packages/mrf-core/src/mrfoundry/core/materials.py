@@ -32,7 +32,9 @@ from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningC
 
 __all__ = [
     "CONFIDENCE_CEILINGS",
+    "MATERIAL_FILE_SUFFIX",
     "PROPERTY_CATALOG",
+    "UNLOADED_PATH_MESSAGE",
     "AlloyFamily",
     "Layer",
     "Material",
@@ -52,6 +54,8 @@ __all__ = [
     "load_materials",
     "lowest_confidence",
     "material_file_name",
+    "material_files",
+    "unloaded_layer_paths",
 ]
 
 _ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
@@ -278,6 +282,16 @@ def _not_blank(value: str | None, field: str) -> str | None:
     return value
 
 
+def _require_number(value: object, field: str) -> object:
+    """Reject anything but a TOML integer or float before pydantic's lax coercion.
+
+    Without this, ``true`` would load as 1.0 and ``"500"`` as 500.0.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"{field} must be a number, not {value!r}")
+    return value
+
+
 def _check_domain(prop: str, values: Iterable[float]) -> None:
     domain = PROPERTY_CATALOG[prop].domain
     for value in values:
@@ -380,6 +394,11 @@ class _Entry(BaseModel):
             raise ValueError(f"unknown property {name!r}; known: {', '.join(PROPERTY_CATALOG)}")
         return name
 
+    @field_validator("at_temperature_k", mode="before")
+    @classmethod
+    def _temperature_is_number(cls, value: object) -> object:
+        return None if value is None else _require_number(value, "at_temperature_k")
+
     @field_validator("at_temperature_k")
     @classmethod
     def _positive_temperature(cls, value: float | None) -> float | None:
@@ -468,8 +487,15 @@ class ScalarProperty(_Entry):
     @field_validator("value", mode="before")
     @classmethod
     def _value_is_number(cls, value: object) -> object:
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ValueError("value must be a number")
+        return _require_number(value, "value")
+
+    @field_validator("valid_range", mode="before")
+    @classmethod
+    def _range_bounds_are_numbers(cls, value: object) -> object:
+        if isinstance(value, Mapping):
+            for bound in ("min", "max"):
+                if bound in value:
+                    _require_number(value[bound], f"valid_range {bound}")
         return value
 
     @field_validator("value")
@@ -555,6 +581,11 @@ class Material(BaseModel):
     def _strings_not_blank(cls, value: str | None, info: Any) -> str | None:
         return _not_blank(value, info.field_name)
 
+    @field_validator("reference_temperature_k", mode="before")
+    @classmethod
+    def _reference_is_number(cls, value: object) -> object:
+        return None if value is None else _require_number(value, "reference_temperature_k")
+
     @model_validator(mode="after")
     def _check_material(self) -> Self:
         is_alloy = self.kind is MaterialKind.ALLOY
@@ -630,11 +661,42 @@ class Material(BaseModel):
             math.isfinite(self.reference_temperature_k) and self.reference_temperature_k > 0.0
         ):
             raise ValueError("reference_temperature_k must be a finite temperature above 0 K")
+        enthalpy = next((table for table in self.tables if table.prop in _THERMAL_ENTHALPY), None)
+        if enthalpy is not None and self.reference_temperature_k is not None:
+            _check_enthalpy_table(enthalpy, self.reference_temperature_k)
 
     @property
     def entries(self) -> tuple[ScalarProperty | TableProperty, ...]:
         """Scalar properties and tables together."""
         return (*self.properties, *self.tables)
+
+
+def _check_enthalpy_table(table: TableProperty, reference_temperature_k: float) -> None:
+    """The enthalpy table must rise with temperature and be zero at its reference temperature.
+
+    The slope of H(T) is the specific heat, which is above 0, so H rises strictly. The reference
+    must be one of the table's points with H = 0 there: a zero between two points would depend on
+    rounding, and a point at the zero crossing does not change the interpolated curve.
+    """
+    pairs = zip(table.values, table.values[1:], strict=False)
+    if not all(later > earlier for earlier, later in pairs):
+        raise ValueError(
+            "enthalpy_j_per_kg must increase strictly with temperature "
+            "(its slope is the specific heat, which is above 0)"
+        )
+    points = dict(zip(table.temperature_k, table.values, strict=True))
+    if reference_temperature_k not in points:
+        raise ValueError(
+            f"reference_temperature_k {reference_temperature_k} K is not a point of the "
+            f"enthalpy_j_per_kg table ({table.temperature_k[0]} to {table.temperature_k[-1]} K); "
+            "the table needs the point where H = 0"
+        )
+    at_reference = points[reference_temperature_k]
+    if at_reference != 0.0:
+        raise ValueError(
+            f"enthalpy_j_per_kg is {at_reference} J/kg at reference_temperature_k "
+            f"{reference_temperature_k} K; it must be 0 there"
+        )
 
 
 class MaterialLoadError(Exception):
@@ -746,9 +808,16 @@ class ResolvedMaterial:
         provenance warnings only.
 
         Raises:
-            KeyError: if the material has no such property.
+            KeyError: if the material has no such property, or the property is always a scalar
+                (a liquidus, or a density given at its ``at_temperature_k``): returning it for
+                any requested temperature would hide the mismatch (rule 11). Use
+                :meth:`scalar` for those.
         """
         entry = self._require(prop, qualifiers).entry
+        if PROPERTY_CATALOG[prop].form is PropertyForm.SCALAR:
+            raise KeyError(
+                f"{prop} of {self.id!r} is a scalar, not a table over temperature; use scalar()"
+            )
         warnings = entry.warnings(material_id=self.id)
         quantity = f"{self.id}.{prop}"
         if isinstance(entry, TableProperty):
@@ -780,14 +849,48 @@ class MaterialRegistry(Mapping[str, ResolvedMaterial]):
 
 def material_file_name(material_id: str) -> str:
     """The file name a material must have in a layer directory: ``<id>.toml``."""
-    return f"{material_id}.toml"
+    return f"{material_id}{MATERIAL_FILE_SUFFIX}"
+
+
+MATERIAL_FILE_SUFFIX: Final = ".toml"
+"""The suffix of a material file, in lowercase."""
+
+UNLOADED_PATH_MESSAGE: Final = (
+    "looks like material data but is not a material file of this layer: material files must "
+    f"lie directly in the layer directory and end in {MATERIAL_FILE_SUFFIX!r} (lowercase)"
+)
+
+
+def material_files(directory: Path) -> tuple[Path, ...]:
+    """The material files of a layer directory: ``*.toml`` directly in it, sorted."""
+    return tuple(sorted(directory.glob(f"*{MATERIAL_FILE_SUFFIX}")))
+
+
+def unloaded_layer_paths(directory: Path) -> tuple[Path, ...]:
+    """Paths in a layer directory that look like material data but would not be loaded.
+
+    These are files whose suffix is ``.toml`` in another letter case (``STEEL.TOML``) and
+    subdirectories that hold a ``.toml`` file at any depth. Skipping them silently would leave
+    the public values in use while the foundry believes its own are, so they are errors
+    (rule 11).
+    """
+    unloaded: list[Path] = []
+    for path in sorted(directory.iterdir()):
+        if path.is_dir():
+            if any(item.suffix.lower() == MATERIAL_FILE_SUFFIX for item in path.rglob("*")):
+                unloaded.append(path)
+        elif path.suffix.lower() == MATERIAL_FILE_SUFFIX and path.suffix != MATERIAL_FILE_SUFFIX:
+            unloaded.append(path)
+    return tuple(unloaded)
 
 
 def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
     if not directory.is_dir():
         raise MaterialLoadError(directory, "materials directory does not exist")
+    for path in unloaded_layer_paths(directory):
+        raise MaterialLoadError(path, UNLOADED_PATH_MESSAGE)
     found: dict[str, tuple[Material, Path]] = {}
-    for path in sorted(directory.glob("*.toml")):
+    for path in material_files(directory):
         material = load_material_file(path)
         # File names are unique in a directory, so this also makes ids unique within a layer.
         if path.name != material_file_name(material.id):
@@ -800,8 +903,21 @@ def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
     return found
 
 
-_IDENTITY_FIELDS: Final = ("kind", "family", "alloy_id", "mold_id", "thermal_model")
+_IDENTITY_FIELDS: Final = ("kind", "family", "alloy_id", "mold_id")
 """Fields the user layer must repeat unchanged: they decide which checks and rules apply."""
+
+_ADDABLE_FIELDS: Final[Mapping[str, str]] = {
+    "binder": "a mold with another binder needs its own id",
+    "thermal_model": (
+        "leave thermal_model out to keep the public one; an alloy described by the other "
+        "thermal model needs its own id"
+    ),
+}
+"""Fields the user layer may leave out (the public value stays) or add, but never change.
+
+A mold's tables depend on its binder and an alloy's thermal entries on its thermal model. So a
+user layer may add thermal data to a public alloy that has none, but may not switch the model.
+"""
 
 _DESCRIPTIVE_FIELDS: Final = ("description", "designation", "standard")
 """Free-text fields the user layer may replace; a field it leaves out keeps the public value."""
@@ -817,36 +933,43 @@ def _merged_fields(
     """Material-level fields of a material defined in both layers (rule 11: never silent)."""
     fields = public[0].model_dump(exclude={"properties", "tables"})
 
-    def differs(name: str, note: str = "") -> MaterialLoadError:
+    def differs(name: str, note: str) -> MaterialLoadError:
         return MaterialLoadError(
             user[1],
-            f"{name} = {getattr(user[0], name)!r} differs from the public layer "
-            f"({getattr(public[0], name)!r}, {public[1]}){note}",
+            f"{name} = {_shown(getattr(user[0], name))} differs from the public layer "
+            f"({_shown(getattr(public[0], name))}, {public[1]}); {note}",
         )
 
     for name in _IDENTITY_FIELDS:
         if getattr(public[0], name) != getattr(user[0], name):
-            raise differs(name)
+            note = f"repeat it unchanged; a material with another {name} needs its own id"
+            raise differs(name, note)
     for name in _DESCRIPTIVE_FIELDS:
         if getattr(user[0], name) is not None:
             fields[name] = getattr(user[0], name)
-    # The mold tables depend on the binder: another binder is another mold material.
-    if user[0].binder is not None:
-        if public[0].binder is not None and public[0].binder != user[0].binder:
-            raise differs("binder", "; a mold with another binder needs its own id")
-        fields["binder"] = user[0].binder
-    # The reference temperature belongs to the enthalpy table in use. The user layer may change
-    # it only together with that table; otherwise the public table would be read against it.
+    for name, note in _ADDABLE_FIELDS.items():
+        value = getattr(user[0], name)
+        if value is not None:
+            if getattr(public[0], name) not in (None, value):
+                raise differs(name, note)
+            fields[name] = value
+    # The reference temperature belongs to the enthalpy table in use. The user layer may not
+    # change it next to the public table, which would then be read against another reference.
     if user[0].reference_temperature_k is not None:
         enthalpy = entries.get(_ENTHALPY_KEY)
-        if enthalpy is not None and enthalpy.layer is Layer.USER:
-            fields["reference_temperature_k"] = user[0].reference_temperature_k
-        elif user[0].reference_temperature_k != public[0].reference_temperature_k:
+        public_table = enthalpy is not None and enthalpy.layer is Layer.PUBLIC
+        if public_table and user[0].reference_temperature_k != public[0].reference_temperature_k:
             raise differs(
                 "reference_temperature_k",
-                "; it may change only together with the enthalpy_j_per_kg table",
+                "it may change only together with the enthalpy_j_per_kg table",
             )
+        fields["reference_temperature_k"] = user[0].reference_temperature_k
     return fields
+
+
+def _shown(value: object) -> str:
+    """A field value for an error message: an enum by its TOML value, not its Python repr."""
+    return repr(value.value) if isinstance(value, StrEnum) else repr(value)
 
 
 def _merge(
@@ -906,17 +1029,20 @@ def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRe
     """Load the public layer and, if given, the user/foundry layer on top of it.
 
     The user layer may add materials and override public ones per property (matched by the
-    property and its qualifiers). It may not change a material's kind, family, interface pair
-    or thermal model, nor a mold's binder, and the merged material must still pass every check
-    (for example, a user enthalpy table cannot be added to a public ``cp_latent`` alloy). Its
-    ``description``, ``designation`` and ``standard`` replace the public ones when given. Its
-    ``reference_temperature_k`` is used only together with its own enthalpy table; a different
-    value next to the public table is an error.
+    property and its qualifiers). It may not change a material's kind, family or interface pair.
+    It may leave out or add, but not change, an alloy's thermal model and a mold's binder, and
+    the merged material must still pass every check (for example, a user enthalpy table cannot
+    be added to a public ``cp_latent`` alloy). Its ``description``, ``designation`` and
+    ``standard`` replace the public ones when given. Its ``reference_temperature_k`` may not
+    differ from the public one while the public enthalpy table is in use.
+
+    A file or subdirectory that looks like material data but would not load (``STEEL.TOML``,
+    ``sub/steel.toml``) is an error, never skipped silently.
 
     Raises:
-        MaterialLoadError: if a directory does not exist, a file fails to load, a file is not
-            named after its material id, the layers are inconsistent, or an interface names an
-            alloy or mold that is not loaded.
+        MaterialLoadError: if a directory does not exist or holds such a file, a file fails to
+            load, a file is not named after its material id, the layers are inconsistent, or an
+            interface names an alloy or mold that is not loaded.
     """
     public = _load_layer(public_dir)
     user = _load_layer(user_dir) if user_dir is not None else {}

@@ -12,6 +12,8 @@ The check fails (exit code 1) when:
   temperatures not strictly increasing, both thermal models, missing provenance metadata,
   confidence above the ceiling of its origin, ...),
 - a file is not named ``<id>.toml``, or a material id is defined twice,
+- a file or subdirectory looks like material data but would not be loaded (``STEEL.TOML``,
+  ``sub/steel.toml``): the loader reads only ``*.toml`` directly in the directory,
 - the layers do not merge (a user layer changes a material's identity, a reference temperature
   without its enthalpy table, ...), or an interface names an alloy or mold that is not loaded,
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
@@ -34,11 +36,14 @@ from typing import TextIO
 from mrfoundry.core.bibtex import load_bibtex_keys
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import (
+    UNLOADED_PATH_MESSAGE,
     MaterialLoadError,
     Origin,
     load_material_file,
     load_materials,
     material_file_name,
+    material_files,
+    unloaded_layer_paths,
 )
 
 __all__ = [
@@ -106,8 +111,10 @@ def check_materials(
     except OSError as error:
         report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
 
+    for path in unloaded_layer_paths(materials_dir):
+        report.errors.append(f"{path}: {UNLOADED_PATH_MESSAGE}")
     origins: dict[str, Path] = {}
-    for path in sorted(materials_dir.glob("*.toml")):
+    for path in material_files(materials_dir):
         report.file_count += 1
         try:
             material = load_material_file(path)

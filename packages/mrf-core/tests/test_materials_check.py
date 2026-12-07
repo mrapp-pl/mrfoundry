@@ -251,3 +251,19 @@ def test_user_layer_is_checked_on_top_of_the_public_layer(
     capsys.readouterr()
     assert main(["--path", str(user), "--user-layer"], root=tmp_path) == 1
     assert "differs from the public layer" in capsys.readouterr().err
+
+
+def test_files_that_would_not_load_are_reported(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(GOOD))
+    (materials / "STEEL.TOML").write_text(GOOD, encoding="utf-8")
+    (materials / "sub").mkdir()
+    (materials / "sub" / "example_fictitious_alloy.toml").write_text(GOOD, encoding="utf-8")
+    (materials / "notes").mkdir()
+    (materials / "notes" / "notes.txt").write_text("Not material data.\n", encoding="utf-8")
+    report = check_materials(materials, bib)
+    unloaded = [e for e in report.errors if "looks like material data but is not" in e]
+    assert unloaded == [
+        f"{materials / name}: looks like material data but is not a material file of this layer: "
+        "material files must lie directly in the layer directory and end in '.toml' (lowercase)"
+        for name in ("STEEL.TOML", "sub")
+    ]

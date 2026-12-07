@@ -4,6 +4,7 @@ Every material, value and BibTeX key here is fictitious, made up for the tests. 
 real material data and none of it may be copied into data/materials.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -280,7 +281,7 @@ thermal_model = "enthalpy"
 [[tables]]
 property = "enthalpy_j_per_kg"
 unit = "J/kg"
-temperature_k = [300.0, 1100.0]
+temperature_k = [298.15, 1100.0]
 values = [0.0, 1.0]
 description = "Fictitious."
 confidence = "low"
@@ -678,28 +679,29 @@ def test_scalar_of_either_form_ignores_the_temperature(tmp_path: Path) -> None:
 
 
 def test_interface_pair_must_be_loaded_materials_of_the_right_kind(tmp_path: Path) -> None:
-    write(tmp_path, INTERFACE_FILE, interface())
-    write(tmp_path, ALLOY_FILE, ALLOY)
+    public = tmp_path / "public"
+    write(public, INTERFACE_FILE, interface())
+    write(public, ALLOY_FILE, ALLOY)
     with pytest.raises(MaterialLoadError, match="mold_id 'example_fictitious_sand' is not a"):
-        load_materials(tmp_path)
+        load_materials(public)
 
     # A material with the mold's id that is an alloy is the wrong kind.
     write(
-        tmp_path,
+        public,
         MOLD_FILE,
         replace(ALLOY, '"example_fictitious_alloy"', '"example_fictitious_sand"'),
     )
     with pytest.raises(MaterialLoadError, match="is of kind 'alloy', not 'mold'"):
-        load_materials(tmp_path)
+        load_materials(public)
 
-    write(tmp_path, MOLD_FILE, mold(description="Fictitious.", binder=None))
-    assert "example_fictitious_interface" in load_materials(tmp_path)
+    write(public, MOLD_FILE, mold(description="Fictitious.", binder=None))
+    assert "example_fictitious_interface" in load_materials(public)
 
     # The pair may come from the other layer.
     user = tmp_path / "user"
     other = "example_fictitious_other_interface"
     write(user, f"{other}.toml", interface(other))
-    assert other in load_materials(tmp_path, user)
+    assert other in load_materials(public, user)
 
 
 @pytest.mark.parametrize(
@@ -766,3 +768,186 @@ def test_user_layer_cannot_put_the_solidus_above_the_public_liquidus(tmp_path: P
     write(user, ALLOY_FILE, header + replace(solidus, "value = 1000.0", "value = 1050.0"))
     with pytest.raises(MaterialLoadError, match="is above liquidus"):
         load_materials(public, user)
+
+
+# Verifier review of PR #105: enthalpy reference, scalar lookups, unloaded files, strict
+# numbers and adding a thermal model in the user layer.
+def enthalpy_table(temperatures: str, values: str) -> str:
+    table = ENTHALPY_TABLE.format(start=0.0)
+    table = replace(table, "temperature_k = [0.0, 1100.0]", f"temperature_k = [{temperatures}]")
+    return replace(table, "values = [0.0, 1.0]", f"values = [{values}]")
+
+
+@pytest.mark.parametrize(
+    ("reference", "temperatures", "values", "message"),
+    [
+        # The reference lies outside the table, so H is never 0 in it.
+        (5000.0, "300.0, 1800.0", "7.0e5, 1.0e6", "5000.0 K is not a point of the enthalpy"),
+        # The reference is a point of the table, but H is not 0 there.
+        (300.0, "300.0, 1800.0", "7.0e5, 1.0e6", "is 700000.0 J/kg at reference_temperature_k"),
+        # H(T) must rise: its slope is the specific heat.
+        (300.0, "300.0, 700.0, 1800.0", "0.0, -5.0e5, 1.0e6", "must increase strictly"),
+        (300.0, "300.0, 700.0, 1800.0", "0.0, 0.0, 1.0e6", "must increase strictly"),
+        # A zero between two points is not accepted: the table needs the point itself.
+        (500.0, "300.0, 700.0", "-1.0, 1.0", "500.0 K is not a point of the enthalpy"),
+    ],
+)
+def test_enthalpy_table_is_zero_at_its_reference(
+    tmp_path: Path, reference: float, temperatures: str, values: str, message: str
+) -> None:
+    table = enthalpy_table(temperatures, values)
+    text = enthalpy_alloy(description="P.", reference=reference, table=table)
+    with pytest.raises(MaterialLoadError, match=re.escape(message)):
+        load_material_file(write(tmp_path, ENTHALPY_FILE, text))
+
+
+def test_enthalpy_reference_may_be_any_point_of_the_table(tmp_path: Path) -> None:
+    table = enthalpy_table("300.0, 700.0, 1800.0", "-5.0e5, 0.0, 1.0e6")
+    text = enthalpy_alloy(description="P.", reference=700.0, table=table)
+    assert load_material_file(write(tmp_path, ENTHALPY_FILE, text)).reference_temperature_k == 700
+
+
+def test_user_enthalpy_table_must_be_zero_at_the_merged_reference(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    public_table = ENTHALPY_TABLE.format(start=300.0)
+    write(
+        public, ENTHALPY_FILE, enthalpy_alloy(description="P.", reference=300.0, table=public_table)
+    )
+    # The user keeps the public reference but writes its table against H(500 K) = 0.
+    user_table = ENTHALPY_TABLE.format(start=500.0)
+    write(user, ENTHALPY_FILE, enthalpy_alloy(description="U.", reference=300.0, table=user_table))
+    with pytest.raises(MaterialLoadError, match=r"300\.0 K is not a point of the enthalpy"):
+        load_materials(public, user)
+
+
+def test_at_temperature_refuses_scalar_properties(tmp_path: Path) -> None:
+    write(tmp_path, ALLOY_FILE, ALLOY)
+    alloy = load_materials(tmp_path)["example_fictitious_alloy"]
+    # A density pinned to 1000 K must not answer for 1800 K.
+    with pytest.raises(KeyError, match="is a scalar, not a table over temperature"):
+        alloy.at_temperature("density_liquid_kg_per_m3", 1800.0, at_temperature_k=1000.0)
+    with pytest.raises(KeyError, match="use scalar"):
+        alloy.at_temperature("liquidus_temperature_k", float("nan"))
+    assert alloy.scalar("density_liquid_kg_per_m3", at_temperature_k=1000.0).value == 5000.0
+
+
+@pytest.mark.parametrize("name", ["sub/example_fictitious_alloy.toml", "EXAMPLE.TOML", "a.Toml"])
+def test_files_that_would_not_load_are_errors(tmp_path: Path, name: str) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    write(public, "README.md", "Not material data.\n")
+    write(public / "notes", "notes.txt", "Not material data either.\n")
+    load_materials(public)  # other files and folders without TOML are fine
+
+    # The user believes this overrides the public liquidus, but the loader would not read it.
+    override = replace(USER_OVERRIDE, "value = 990.0", "value = 995.0")
+    folder, _, file_name = name.rpartition("/")
+    write(user / folder, file_name, override)
+    with pytest.raises(MaterialLoadError, match="looks like material data but is not"):
+        load_materials(public, user)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("at_temperature_k = 1000.0", "at_temperature_k = true", "at_temperature_k must be a"),
+        ("at_temperature_k = 1000.0", 'at_temperature_k = "1000"', "at_temperature_k must be a"),
+        ("valid_range = { min = 900.0", 'valid_range = { min = "900"', "valid_range min must be"),
+        ('max = 1100.0, unit = "K" }', 'max = false, unit = "K" }', "valid_range max must be"),
+    ],
+)
+def test_numbers_are_never_coerced(tmp_path: Path, old: str, new: str, message: str) -> None:
+    with pytest.raises(MaterialLoadError, match=message):
+        load_material_file(write(tmp_path, "a.toml", replace(ALLOY, old, new)))
+
+
+@pytest.mark.parametrize("reference", ["true", '"300.0"'])
+def test_reference_temperature_must_be_a_number(tmp_path: Path, reference: str) -> None:
+    table = ENTHALPY_TABLE.format(start=1.0 if reference == "true" else 300.0)
+    text = ENTHALPY_ALLOY.format(description="P.", reference=reference, table=table)
+    with pytest.raises(MaterialLoadError, match="reference_temperature_k must be a number"):
+        load_material_file(write(tmp_path, ENTHALPY_FILE, text))
+
+
+PLAIN_ALLOY = (
+    """
+id = "example_fictitious_alloy"
+kind = "alloy"
+family = "cast_steel"
+description = "Fictitious alloy without thermal data."
+"""
+    + LIQUIDUS
+)
+USER_SPECIFIC_HEAT = """
+id = "example_fictitious_alloy"
+kind = "alloy"
+family = "cast_steel"
+description = "Foundry measurements of the fictitious alloy."
+thermal_model = "cp_latent"
+
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [300.0, 1100.0]
+values = [500.0, 700.0]
+description = "Fictitious laboratory measurement."
+confidence = "high"
+origin = "lab_measurement"
+method = "fictitious"
+laboratory = "fictitious"
+instrument = "fictitious"
+date = "2026-01-01"
+"""
+
+
+def test_user_layer_may_add_a_thermal_model(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, PLAIN_ALLOY)
+    write(user, ALLOY_FILE, USER_SPECIFIC_HEAT)
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    assert alloy.material.thermal_model == "cp_latent"
+    assert alloy.at_temperature("specific_heat_j_per_kg_k", 700.0).value == 600.0
+    assert alloy.scalar("liquidus_temperature_k").value == 1000.0
+
+
+def test_user_layer_may_leave_the_thermal_model_out(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    write(user, ALLOY_FILE, replace(USER_OVERRIDE, 'thermal_model = "cp_latent"\n', ""))
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    assert alloy.material.thermal_model == "cp_latent"
+    assert alloy.scalar("liquidus_temperature_k").value == 990.0
+
+    # The public enthalpy alloy keeps its reference when the user layer omits the model.
+    public_table = ENTHALPY_TABLE.format(start=300.0)
+    write(
+        public, ENTHALPY_FILE, enthalpy_alloy(description="P.", reference=300.0, table=public_table)
+    )
+    plain = replace(
+        PLAIN_ALLOY, '"example_fictitious_alloy"', '"example_fictitious_enthalpy_alloy"'
+    )
+    write(user, ENTHALPY_FILE, replace(plain, 'family = "cast_steel"', 'family = "other"'))
+    merged = load_materials(public, user)["example_fictitious_enthalpy_alloy"].material
+    assert (merged.thermal_model, merged.reference_temperature_k) == ("enthalpy", 300.0)
+
+
+def test_user_layer_may_not_switch_the_thermal_model(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    header = replace(
+        USER_OVERRIDE[: USER_OVERRIDE.index("[[properties]]")],
+        'thermal_model = "cp_latent"',
+        'thermal_model = "enthalpy"\nreference_temperature_k = 300.0',
+    )
+    write(user, ALLOY_FILE, header + ENTHALPY_TABLE.format(start=300.0))
+    with pytest.raises(MaterialLoadError) as raised:
+        load_materials(public, user)
+    message = raised.value.message
+    assert "thermal_model = 'enthalpy' differs from the public layer ('cp_latent'" in message
+    assert "leave thermal_model out to keep the public one" in message
+    assert "<ThermalModel" not in message
