@@ -2329,6 +2329,7 @@ def runtime_notices(
         found.append(bzip2_notice())
         found += cpython_internal_notices()
         found += vtk_notices()
+        found += _sibling_module("notices_qt").qt_notices(PackageNotice, LicenseFile)
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
