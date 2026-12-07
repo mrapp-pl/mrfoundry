@@ -1,6 +1,6 @@
 # The `.mrcast` project file format
 
-Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md).
+Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name or the current schema version is missing here. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
 
 ## 1. Container
 
@@ -14,7 +14,7 @@ A `.mrcast` file is a ZIP archive (`archive.py`, module docstring). Entries are 
 | `cad/...` | Solids, STEP files with the suffix `.step` or `.stp` (see below) | from the caller's `files` |
 | `results/...` | Analysis results, e.g. a distance field; "written by mrf-workflow" (`archive.py` docstring). `mrf-project` itself stores only the bytes | from the caller's `files` |
 
-The code does not say what format the files under `input/` and `results/` have; they are opaque bytes to `mrf-project`. The files under `cad/` are opaque bytes to `mrf-project` as well, but `mrf-cad` (`project_solids.py`) writes them as STEP (see below). No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
+`mrf-project` treats the files under `input/`, `cad/` and `results/` as opaque bytes. Their formats are set by the writers in other packages; see section 1.1 for `input/` and `results/`, and below for `cad/` (`mrf-cad`, `project_solids.py`, writes STEP). No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
 
 The `cad/` folder (`CAD_DIR` in `paths.py`):
 
@@ -24,6 +24,27 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 - `casting_model_to_cad` stores the solid of a STEP casting model under `input/` as `cad/<model file name>`. A model that is not a closed solid is refused (`NotClosedSolidError`), so an open shell is not stored.
 - `mrf import` of a STEP file calls `store_casting_solid` (`mrf-app`, `step_export.py`), which saves the project with the solid added. An STL import stores no solid.
 - `mrf info` lists each `cad/` file with its size and SHA-256 (`cli.py`). The desktop report shows one "CAD solid" row per `cad/` file (`mrf-report`).
+
+### 1.1 Content of `input/` and `results/` (written outside `mrf-project`)
+
+**`input/`**: `mrf-workflow` writes one member, the imported casting model, stored unchanged (the original bytes of the file, not converted).
+
+- Member name: `input/` plus the source file name, in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model` (`mrf-workflow`, `model_import.py`: `_UNSAFE_FILE_NAME_CHARS` line 46, `_safe_file_name` line 231, use at line 174). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`model_import.py:174-187`).
+- Source formats: `build_reader_registry` (used by the desktop app and `mrf`, `cli.py:68`) registers two readers: STL (`.stl`, `StlReader`, `mrf-geometry` `model_readers.py:171`) and STEP (`.step`, `.stp`, `StepReader`, `mrf-cad` `step_reader.py:68`), see `mrf-app` `model_readers.py:46-47`. The suffix of the stored name selects the reader on re-import (`model_import.py:214-217`, comment at line 235). The reader registry itself accepts other formats if a reader is registered (`model_readers.py:106-130`); `mrf-project` does not check the format.
+
+**`results/`**: one file per stored analysis that was run with `store_field` (`distance_analysis.py:333-336`); an analysis without it has `results_file` null.
+
+- Member name: `results/distance_field_NNN.npz`, `NNN` a three-digit counter starting at 001, the first name not yet in the archive (`next_results_file`, `distance_analysis.py:442-447`).
+- Format: a NumPy `.npz` (a ZIP of `.npy` arrays, deflate-compressed, every entry dated 1980-01-01 and mode `0o644`, so the same input gives the same bytes; `_distance_field_npz`, `distance_analysis.py:450-466`). It is read with `numpy.load(..., allow_pickle=False)` (`read_distance_field`, `distance_analysis.py:391-400`). The arrays (`DISTANCE_FIELD_ARRAYS`, line 124; written at lines 453-458):
+
+| Array | dtype | Unit | Shape | Content |
+|---|---|---|---|---|
+| `distance_m` | float32 | m | `(nx, ny, nz)`, the shape of the voxel grid, equal to `grid["shape"]` of the `AnalysisRecord` | Distance from each voxel inside the solid to the nearest voxel outside, 0 outside (`edt_field.py`, `DistanceField.values_m`). |
+| `origin_m` | float64 | m | `(3,)` | Minimum corner of voxel `(0, 0, 0)`, in the model coordinates in meters (`voxel_grid.py:50-56`). |
+| `spacing_m` | float64 | m | `(3,)` | Voxel edge lengths along x, y and z. |
+
+- The material mask is not stored. `load_distance_field` (`distance_analysis.py:403-434`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
+- Which arrays other versions of an analysis may add is not defined; a loader reads only the three names above.
 
 Properties of `save_project` (`archive.py`):
 
@@ -36,7 +57,7 @@ Properties of `save_project` (`archive.py`):
 
 - All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
-- `AnalysisInputRef`, `AnalysisWarning`, `AnalysisRecord`, `MoldOrientation` and `PartingPlane` also reject `NaN` and infinity, so they round-trip through JSON.
+- `AnalysisInputRef`, `AnalysisWarning`, `ModulusRecord`, `AnalysisRecord`, `MoldOrientation` and `PartingPlane` also reject `NaN` and infinity, so they round-trip through JSON.
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
 - Paths inside the archive use `/`, are relative, and must not contain empty, `.` or `..` components, backslashes, NUL characters or a drive letter (`paths.validate_member_name`).
 
@@ -104,7 +125,7 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
 | `thinnest_wall_m` | float or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
-| `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall and in analyses stored before it was recorded. |
+| `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall, for an estimate of fewer than four voxels (no uncertainty is stated), and in analyses stored before it was recorded. |
 | `voxels_across_thinnest_wall` | float or null | voxels | Thinnest wall over the largest voxel edge. |
 | `min_voxels_across_wall` | float, > 0 | voxels | Voxels required across the thinnest wall. |
 | `timings_s` | object (str to float >= 0) | s | Wall-clock time of each stage. Default empty. |
@@ -207,7 +228,7 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 |---|---|
 | `path` does not exist | `FileNotFoundError` |
 | Not a ZIP archive, or an entry cannot be read (CRC or decompression error) | `CorruptedProjectError` |
-| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is one this release understands (a newer version is reported first, see the row above) | `CorruptedProjectError` |
+| Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is one this release understands (a newer version is reported first, see the row below) | `CorruptedProjectError` |
 | `project.json` or `provenance.json` missing, not UTF-8, not valid JSON, or not a JSON object | `CorruptedProjectError` |
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
 | **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY | `UnsupportedSchemaVersionError` |
@@ -223,6 +244,6 @@ The archive is read fully into memory and never extracted to disk by this module
 
 ## 7. Unclear or unspecified in the code
 
-- Formats of the files under `input/` and `results/` (opaque to `mrf-project`). The files under `cad/` are STEP by `mrf-cad`, and `mrf-project` does not check that.
+- File formats under `input/`, `cad/` and `results/` are not checked by `mrf-project`; the writers' formats are in section 1.1 and the `cad/` list above (`results/` holds only the distance-field `.npz` of `mrf-workflow`; other result kinds are not defined in the code).
 - Content of `AnalysisRecord.grid` (defined by `mrfoundry.mesh`) and valid values of `name`, `alloy_id`, `original_units`, `source_unit`.
 - Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.

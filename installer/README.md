@@ -87,6 +87,36 @@ VTK-m (Viskores) accelerated filters (about 90 MB).
 
 CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
+## What uninstall leaves behind
+
+The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts
+and the `.mrcast` association). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
+on purpose (decision: document only). The app writes two per-user things at run time, and
+both stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+
+| What | Path (Windows, per-user) | Where it comes from |
+| --- | --- | --- |
+| Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
+| Settings (UI language, key `ui/language`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`) | `QSettings()` with no arguments (`main.py:83`): user scope, native format, names as above. Key: `languages.py:38` |
+
+The folder and key names were also checked by running the code on Windows
+(`QStandardPaths` and `QSettings.fileName()` after `configure_application()`), and
+`packages/mrf-app/tests/test_uninstall_leftovers.py` fails if the names in the code change.
+
+Qt documentation: the Windows location of `AppLocalDataLocation` is
+`C:/Users/<USER>/AppData/Local/<APPNAME>`, where `<APPNAME>` is "usually the organization
+name, the application name, or both"
+(<https://doc.qt.io/qt-6/qstandardpaths.html>; the page does not say which, so the
+`mrapp\mrFOUNDRY Cast Design` form is what the check above printed). `QSettings` with the
+default `NativeFormat` on Windows stores user settings under
+`HKEY_CURRENT_USER\Software\<organization>\<application>`
+(<https://doc.qt.io/qt-6/qsettings.html>).
+
+Manual cleanup after uninstall: delete the folder `%LOCALAPPDATA%\mrapp` and the registry key
+`HKEY_CURRENT_USER\Software\mrapp` (for example `reg delete "HKCU\Software\mrapp" /f`).
+Both are shared by every mrapp application; if other mrapp software is installed, delete only
+the `mrFOUNDRY Cast Design` subfolder and subkey.
+
 ## Release version
 
 The app version, the About dialog and the installer all use one number: the `version` of
@@ -95,6 +125,13 @@ The app version, the About dialog and the installer all use one number: the `ver
 (installer name `mrfoundry-cast-design-<version>-setup.exe`) and bundles the metadata for
 the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
 not read by the build.
+
+`mrfoundry.exe` and `mrf.exe` also carry this number in their Windows version resource
+(file Properties, Details): `FileVersion` and `ProductVersion` are the version, `ProductName`
+is "mrFOUNDRY Cast Design", `CompanyName` is "mrapp" (the app's organization name). The spec
+generates the resource with `tools/exe_version_info.py` and PyInstaller's `version=` argument;
+the "Check the version resource of the executables" step of `build-windows.yml` compares it
+with the expected version.
 
 `release.yml` is triggered by any tag `v*` and starts with `tools/check_release_version.py`,
 which fails the run, before anything is built, when the tag version differs from that
