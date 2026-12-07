@@ -240,18 +240,32 @@ def render_report_pdf_source(
 
 
 def export_step(
-    project: Path, output: Path, schema: StepSchema, report_stage: StageReporter
+    project: Path,
+    held: LoadedProject,
+    output: Path,
+    schema: StepSchema,
+    report_stage: StageReporter,
 ) -> Path:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
-    This is ``mrf export-step`` (``mrfoundry.app.step_export.export_project_solid``, schema
-    ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced.
+    This is ``mrf export-step`` (``mrfoundry.app.step_export.export_loaded_solid``, schema
+    ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced. ``held`` is the
+    project the window shows; the file must hold the same casting model
+    (:class:`ProjectReplacedError` otherwise, nothing is written).
     """
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
-    from mrfoundry.app.step_export import export_project_solid
+    from mrfoundry.app.step_export import check_step_arguments, export_loaded_solid
 
     report_stage(STAGE_PROJECT_FILE)
-    export_project_solid(project, output, schema, overwrite=True)
+    check_step_arguments(project, output, overwrite=True)
+    # The file is read once: the loaded project is compared with ``held`` and exported, so a
+    # file replaced meanwhile cannot yield the solid of another model.
+    loaded, _ = read_project_once(project)
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+    export_loaded_solid(loaded, output, schema)
     return output
 
 

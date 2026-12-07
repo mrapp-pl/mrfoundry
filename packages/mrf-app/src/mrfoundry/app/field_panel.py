@@ -230,7 +230,7 @@ class FieldPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Distance field"))
-        self.axis_label.setText(self.tr("Slice &axis:"))
+        self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
         self._update_position()
         self.info_label.setText(self.info_text())
