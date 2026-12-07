@@ -1020,6 +1020,74 @@ def test_rendered_notices_use_lf_and_decode_cp1252_but_copies_stay_byte_exact(
     assert b"\r" not in (out / tool.NOTICES_NAME).read_bytes()
 
 
+def _flat(text: str) -> str:
+    """``text`` with every run of white space (line breaks included) as one blank."""
+    return " ".join(text.split())
+
+
+def test_documentation_credits_quote_the_embedded_license_texts(tool: ModuleType) -> None:
+    ocp = tool._sibling_module("notices_ocp")
+    ftl = _flat(ocp._FREETYPE_FTL_TXT.text)
+    ijg = _flat(ocp._LIBJPEG_TURBO_README_IJG.text)
+    occt = _flat(ocp._OCCT_OCCT_LGPL_EXCEPTION_TXT.text)
+    # The clauses that require the statements, as written in the embedded texts.
+    assert (
+        "Redistribution in binary form must provide a disclaimer that states that the "
+        "software is based in part of the work of the FreeType Team, in the distribution "
+        "documentation." in ftl
+    )
+    template = (
+        "Portions of this software are copyright © <year> The FreeType Project "
+        "(www.freetype.org). All rights reserved."
+    )
+    assert template in ftl
+    assert (
+        "(2) If only executable code is distributed, then the accompanying documentation "
+        'must state that "this software is based in part on the work of the Independent '
+        'JPEG Group".' in ijg
+    )
+    assert (
+        "provided that you give prominent notice in supporting documentation to this code "
+        "that it makes use of or is based on facilities provided by the Open CASCADE "
+        "Technology software." in occt
+    )
+    statements = [statement for statement, _ in tool.DOCUMENTATION_CREDITS]
+    assert statements == [
+        "This software is based in part on the work of the FreeType Team.",
+        template.replace("<year>", "2022"),
+        template.replace("<year>", "2026"),
+        "This software is based in part on the work of the Independent JPEG Group.",
+        "This software makes use of facilities provided by the Open CASCADE Technology software.",
+    ]
+
+
+def test_documentation_credits_open_the_notices_and_match_the_docs_page(
+    tool: ModuleType,
+) -> None:
+    text = tool.render_notices([])
+    credits_end = text.index("ABOUT THIS FILE")
+    assert text.startswith("THIRD-PARTY NOTICES\n\nACKNOWLEDGEMENTS\n")
+    page = (TOOL.parents[1] / "docs" / "third-party-credits.md").read_text(encoding="utf-8")
+    bullets = [line[2:] for line in page.splitlines() if line.startswith("- ")]
+    statements = [statement for statement, _ in tool.DOCUMENTATION_CREDITS]
+    assert bullets == statements
+    for statement, required_by in tool.DOCUMENTATION_CREDITS:
+        assert f"  {statement}\n    Required by: {required_by}.\n" in text[:credits_end]
+    readme = (TOOL.parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "docs/third-party-credits.md" in readme
+
+
+def test_documentation_credit_years_name_the_bundled_freetype_versions(tool: ModuleType) -> None:
+    ocp = tool._sibling_module("notices_ocp")
+    qt = tool._sibling_module("notices_qt")
+    ocp_freetype = next(c for c in ocp.COMPONENTS if c.name == "FreeType")
+    qt_freetype = next(tp for tp in qt.THIRD_PARTY if tp.key == "freetype")
+    by_year = {s.split("© ")[1][:4]: r for s, r in tool.DOCUMENTATION_CREDITS if "©" in s}
+    assert f"FreeType {ocp_freetype.version} in cadquery-ocp-novtk" in by_year["2022"]
+    assert f"FreeType {qt_freetype.version} in Qt" in by_year["2026"]
+    assert "FreeType 2.14.3 vendored by VTK" in by_year["2026"]
+
+
 def test_pyside6_wheels_without_files_in_the_bundle_are_left_out(
     tool: ModuleType, notices: dict[str, Any]
 ) -> None:
