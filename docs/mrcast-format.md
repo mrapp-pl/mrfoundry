@@ -170,7 +170,7 @@ Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0
 
 ### 3.4.2 `FeedingZonesRecord` (schema 4)
 
-Hot spots, feeding zones and the necks between them, found in the distance field of the analysis (ADR 0011). Filled from `FeedingZoneAnalysis` of `mrfoundry.workflow.hot_spots`. Only scalars are stored here; the voxel labels of the zones are the file in `results_file` (section 1.2).
+Hot spots, feeding zones and the necks between them, found in the distance field of the analysis (ADR 0011, proposed). Filled from `FeedingZoneAnalysis` of `mrfoundry.workflow.hot_spots`. Only scalars are stored here; the voxel labels of the zones are the file in `results_file` (section 1.2).
 
 | Field | Type | Unit | Meaning |
 |---|---|---|---|

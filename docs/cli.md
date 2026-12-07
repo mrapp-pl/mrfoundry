@@ -223,7 +223,7 @@ options:
 ```text
 $ mrf info block.mrcast
 project: block
-schema version: 3
+schema version: 4
 units: SI
 created: 2026-12-07T00:24:46.908478+00:00
 modified: 2026-12-07T00:24:46.908478+00:00

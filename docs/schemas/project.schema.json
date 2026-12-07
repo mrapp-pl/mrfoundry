@@ -374,7 +374,7 @@
     },
     "FeedingZonesRecord": {
       "additionalProperties": false,
-      "description": "Hot spots, feeding zones and necks of one analysis (ADR 0011; schema 4).\n\nThe voxel labels of the zones are stored in a separate file under ``results/``\n(``results_file``, written by :mod:`mrfoundry.project.feeding_zones`): an array of the\ngrid shape of the analysis, 0 outside the solid, otherwise the ``zone`` of the voxel.",
+      "description": "Hot spots, feeding zones and necks of one analysis (ADR 0011, proposed; schema 4).\n\nThe voxel labels of the zones are stored in a separate file under ``results/``\n(``results_file``, written by :mod:`mrfoundry.project.feeding_zones`): an array of the\ngrid shape of the analysis, 0 outside the solid, otherwise the ``zone`` of the voxel.",
       "properties": {
         "connections": {
           "description": "Necks between touching zones, sorted by their labels.",

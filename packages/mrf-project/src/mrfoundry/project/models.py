@@ -12,7 +12,7 @@ written by :mod:`mrfoundry.project.feeding_zones`) are stored as separate files 
 ``results/``. This module does not import NumPy.
 
 Since schema version 4 an analysis may carry a :class:`FeedingZonesRecord`: the hot spots,
-feeding zones and necks found in its distance field (ADR 0011).
+feeding zones and necks found in its distance field (ADR 0011, proposed).
 
 The casting model may carry a :class:`MoldOrientation`: the direction of the mold top
 chosen by the technologist (workflow step 2, "Orientation"). It is ``None`` until one is
@@ -336,7 +336,7 @@ class ZoneConnectionRecord(_FiniteFrozenModel):
 
 
 class FeedingZonesRecord(_FiniteFrozenModel):
-    """Hot spots, feeding zones and necks of one analysis (ADR 0011; schema 4).
+    """Hot spots, feeding zones and necks of one analysis (ADR 0011, proposed; schema 4).
 
     The voxel labels of the zones are stored in a separate file under ``results/``
     (``results_file``, written by :mod:`mrfoundry.project.feeding_zones`): an array of the
