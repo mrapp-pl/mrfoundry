@@ -312,7 +312,7 @@ def test_a_project_that_cannot_be_written_shows_the_project_warning(
     assert _wait_until(lambda: not window.is_busy)
 
     assert shown == [
-        ("Cannot open project", "The project new.mrcast could not be opened:\n" + _OS_ERROR_TEXT)
+        ("Cannot save project", "The project new.mrcast could not be saved:\n" + _OS_ERROR_TEXT)
     ]
     assert window.project_path is None
 
