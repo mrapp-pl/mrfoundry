@@ -18,7 +18,9 @@
    the mesh volume and looks for surface with no inside, or no outside, voxel near it);
    when part of the surface lies on a section with fewer voxels across it than required
    that the estimate does not see (a short web between thicker sections; unless the
-   thinnest wall is given, or the estimate already has too few voxels); or when the model
+   thinnest wall is given, or the estimate already has too few voxels); when the surface
+   shows a section thinner than the estimate allows that has no ridge for the estimate to
+   take (a web shorter than it is thick; reported like a hidden ridge); or when the model
    lies so far from the origin, measured in voxels, that float32 rounding of its
    coordinates (an STL file) may change the mask (the coordinate band of
    :mod:`mrfoundry.mesh.alignment` exceeds its cap).
@@ -96,7 +98,12 @@ unreliable and that the thinnest wall or the spacing should be given explicitly,
 warning when that grid does not resolve the whole solid. A grid
 with fewer than ``N`` voxels across the estimate gets such a warning too, and so does an
 estimate with a hidden ridge that stayed rejected on a fine grid: that thinner section is
-not counted as a wall (see :mod:`mrfoundry.mesh.resolution`).
+not counted as a wall (see :mod:`mrfoundry.mesh.resolution`). A settled estimate ``t`` with
+the stated uncertainty ``u`` gets the same warning when more than the tolerated share of
+the surface lies on sections thinner than ``t - u``
+(:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`): such a section has no ridge at
+all, so no refinement shows it to the estimate (a 12 mm web 6 mm tall between two 30 mm
+flanges, or the 20 mm back wall of a C section where it joins the arms beside a slot).
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
@@ -153,16 +160,19 @@ from mrfoundry.mesh.fill_check import (
     FillCheck,
     check_fill,
     fill_check_warnings,
+    sections_thinner_than,
     thin_section_warnings,
 )
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
     EXPLICIT_INPUT_ADVICE,
+    HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
     estimate_thinnest_wall,
     hidden_section_warnings,
+    thinner_section_warning,
     wall_resolution_check,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
@@ -534,6 +544,52 @@ class _FillSource:
             thin_section_m=thin_section_m,
         )
 
+    def thinner_section(
+        self, grid: VoxelGrid, estimate: WallEstimate, min_voxels: float
+    ) -> float | None:
+        """A section thinner than the estimate allows, which its ridges do not show.
+
+        The estimate states that the thinnest wall lies within its uncertainty ``u`` of
+        ``t`` (:attr:`~mrfoundry.mesh.resolution.WallEstimate.uncertainty_m`). When more
+        than the tolerated share of the surface lies on sections thinner than ``t - u``
+        (:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`), a thinner section has no
+        ridge the estimate takes: a web shorter than it is thick between two thicker
+        sections has none, since the distance field rises from it into both (in the review
+        of #306 a 12 mm web 6 mm tall between two 30 mm flanges was reported as a 30.6 mm
+        thinnest wall without a warning).
+
+        The surface is sampled as for a grid with ``(t - u) / min_voxels`` voxels (but not
+        finer than ``grid``): the threshold then spans ``min_voxels`` of them, so the samples
+        are as dense relative to it as those of the thin-section measure of the fill check
+        relative to its threshold of ``min_voxels`` voxels of the grid. Sampling as densely
+        as the grid would only add cost: on the 0.3 mm grid of a 12 mm web it took 1.2 s.
+
+        Args:
+            grid: The grid the estimate was taken on.
+            estimate: The thinnest-wall estimate.
+            min_voxels: Required voxels across the thinnest wall.
+
+        Returns:
+            The section thickness at the tolerated share, or ``None`` when there is no such
+            section, the estimate states no uncertainty (it then has too few voxels and is
+            warned about) or the material side of the triangles is not known.
+        """
+        uncertainty = estimate.uncertainty_m
+        if self.inward_normals is None or uncertainty is None:
+            return None
+        lower = estimate.thickness_m - uncertainty
+        if not lower > 0.0:
+            return None
+        sample_m = max(lower / min_voxels, grid.max_spacing_m)
+        share = sections_thinner_than(
+            self.triangles_m,
+            self.inward_normals,
+            lower,
+            (sample_m, sample_m, sample_m),
+            on_boundary=self.on_boundary,
+        )
+        return None if share.within_tolerance else share.section_m
+
 
 def _pass_resolved(fill: FillCheck) -> bool:
     """Whether a pass grid resolves the whole solid and gives every section enough voxels."""
@@ -848,6 +904,14 @@ def generate_voxel_grid(
             # An unsettled automatic estimate already names a shallow hidden ridge.
             if not (stable is False and _hidden_ridge_open(estimate)):
                 warnings.extend(hidden_section_warnings(estimate))
+            # A section without a ridge of its own; an unsettled estimate is already
+            # reported as unreliable.
+            if stable is not False and not any(
+                w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings
+            ):
+                section = fill_source.thinner_section(grid, estimate, min_voxels_across_wall)
+                if section is not None:
+                    warnings.append(thinner_section_warning(section, estimate))
     count: float | None = None
     if thickness is not None and source is not None:
         check = wall_resolution_check(
