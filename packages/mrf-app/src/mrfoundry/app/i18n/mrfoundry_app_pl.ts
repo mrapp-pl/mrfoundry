@@ -447,6 +447,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>&amp;Third-party licenses</source>
+        <translation>Licencje &amp;innych firm</translation>
+    </message>
+    <message>
+        <source>About &amp;Qt</source>
+        <translation>O &amp;Qt</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -517,6 +525,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>Third-party licenses</source>
+        <translation>Licencje innych firm</translation>
+    </message>
+    <message>
+        <source>The third-party license notices are installed with the {app} setup (the licenses folder next to the program). They are not available in this run.</source>
+        <translation>Noty licencyjne innych firm są instalowane razem z programem {app} (folder licenses obok programu). W tym uruchomieniu nie są dostępne.</translation>
+    </message>
+    <message>
+        <source>The file could not be opened: {path}</source>
+        <translation>Nie udało się otworzyć pliku: {path}</translation>
     </message>
     <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
