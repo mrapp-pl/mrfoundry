@@ -21,7 +21,7 @@ BLOCK_M = np.array([0.12, 0.08, 0.04])
 
 # The shared QApplication of conftest.py: the PDF renderer reuses it, as it must in a process
 # that also runs the Qt window tests.
-pytestmark = pytest.mark.usefixtures("qapp")
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("qapp")]
 
 
 @pytest.fixture(scope="module")
@@ -112,6 +112,22 @@ def test_pdf_separates_labels_from_values_and_prints_exact_si(
         assert "(0.04 m)" in text
         assert "data-si" not in text
         assert "Grid provenance (stored, SI)" in text
+    buffer.close()
+
+
+def test_pdf_keeps_the_assumptions_and_the_sources_section(project: Path, tmp_path: Path) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        text = " ".join(" ".join(pages).split())
+        assert "Assumptions" in text
+        assert "Sources and validity ranges" in text
+        # A row of the sources table: the validity-range column of every method result.
+        assert "none recorded" in text
+        assert "Software and schema versions" in text
     buffer.close()
 
 
