@@ -10,6 +10,7 @@
 
 import importlib.util
 import sys
+from importlib.metadata import version as _dist_version
 from pathlib import Path
 
 from PyInstaller.utils.hooks import copy_metadata
@@ -19,6 +20,30 @@ I18N_DIR = REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n"
 RESOURCES_DIR = REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/resources"
 # Icon of both executables (built by tools/build_app_icon.py, like the PNG files below).
 ICON_ICO = RESOURCES_DIR / "mrfoundry.ico"
+
+# Windows version resource of both executables (file Properties > Details). The version is
+# the one the installer and the About dialog use: the installed metadata of mrf-app.
+# tools/exe_version_info.py formats it; the files go to build/.
+_ver_spec = importlib.util.spec_from_file_location(
+    "exe_version_info", REPO_ROOT / "tools" / "exe_version_info.py"
+)
+_ver_tool = importlib.util.module_from_spec(_ver_spec)
+sys.modules[_ver_spec.name] = _ver_tool
+_ver_spec.loader.exec_module(_ver_tool)
+BUILD_DIR = REPO_ROOT / "build"  # git-ignored; the spec has no WORKPATH
+APP_VERSION = _dist_version("mrf-app")
+GUI_VERSION_FILE = _ver_tool.write_version_file(
+    BUILD_DIR / "version_info_mrfoundry.txt",
+    APP_VERSION,
+    file_name="mrfoundry.exe",
+    description="mrFOUNDRY Cast Design",
+)
+CLI_VERSION_FILE = _ver_tool.write_version_file(
+    BUILD_DIR / "version_info_mrf.txt",
+    APP_VERSION,
+    file_name="mrf.exe",
+    description="mrFOUNDRY Cast Design command-line tool",
+)
 
 # Compiled UI translations, at the path mrfoundry.app.languages looks for them. Qt's own
 # translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook.
@@ -142,6 +167,7 @@ exe = EXE(
     console=False,  # a GUI app: no console window on Windows
     disable_windowed_traceback=False,
     icon=str(ICON_ICO),  # also the icon of .mrcast files (DefaultIcon in mrfoundry.iss)
+    version=str(GUI_VERSION_FILE),
 )
 
 # Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
@@ -180,6 +206,7 @@ cli_exe = EXE(
     upx=False,
     console=True,  # a command-line tool: keeps the console of the calling terminal
     icon=str(ICON_ICO),
+    version=str(CLI_VERSION_FILE),
 )
 
 coll = COLLECT(
