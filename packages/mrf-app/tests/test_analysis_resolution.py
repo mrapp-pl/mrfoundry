@@ -258,9 +258,9 @@ def test_dialog_remembers_the_last_choice_of_the_project(
         "mrfoundry.app.analysis_resolution", fromlist=["AnalysisResolutionDialog"]
     ).AnalysisResolutionDialog.__init__
 
-    def spy(self: Any, parent: Any = None, initial: Any = AUTOMATIC) -> None:
+    def spy(self: Any, parent: Any = None, initial: Any = AUTOMATIC, *rest: Any) -> None:
         shown.append(initial)
-        real_init(self, parent, initial)
+        real_init(self, parent, initial, *rest)
 
     monkeypatch.setattr("mrfoundry.app.analysis_resolution.AnalysisResolutionDialog.__init__", spy)
     monkeypatch.setattr(
@@ -328,6 +328,7 @@ def test_invalid_input_is_rejected(qapp: "QApplication", which: str, bad: str) -
     assert dialog.resolution == AUTOMATIC
     assert not dialog.error_label.isHidden() or sys.platform == "win32"
     assert dialog.error_label.text().startswith("Invalid length")
+    assert "not a number" not in dialog.error_label.text()
 
 
 def test_parse_length_uses_the_cli_check() -> None:
