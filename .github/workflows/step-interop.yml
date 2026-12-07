@@ -25,8 +25,8 @@ concurrency:
 
 jobs:
   freecad:
-    name: STEP <-> FreeCAD (ubuntu-latest)
-    runs-on: ubuntu-latest
+    name: STEP <-> FreeCAD (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       UV_PYTHON_DOWNLOADS: automatic
@@ -35,6 +35,8 @@ jobs:
         with:
           persist-credentials: false
 
+      # The runner is pinned to Ubuntu 24.04 (noble) because ubuntu-latest is 26.04 now, whose
+      # archive has no `freecad` package (seen in the first run, 2026-12-07).
       # FreeCAD comes from the Ubuntu archive (package `freecad`, binary `freecadcmd`), so no
       # binary is downloaded from outside the distribution. Package page, with the version for
       # each Ubuntu release: https://packages.ubuntu.com/noble/freecad
