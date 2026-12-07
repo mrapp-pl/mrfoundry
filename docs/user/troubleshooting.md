@@ -8,7 +8,9 @@ For a first walk through the app see [getting-started.md](getting-started.md).
 Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
 [Where the log file is](#where-the-log-file-is), [Opening a model](#opening-a-model),
 [Opening and saving a project](#opening-and-saving-a-project), [Analysis](#analysis),
-[Report](#report), [STEP and the command line](#step-and-the-command-line).
+[Report](#report), [Hot spots (`mrf hot-spots`)](#hot-spots-mrf-hot-spots),
+[STEP and the command line](#step-and-the-command-line). How large a model can be, and how much
+memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.md).
 
 ## Start-up and the 3D view
 
@@ -257,6 +259,68 @@ reason means the results file in the project is damaged (see above).
 
 The report shows the project as saved in its file. If it lacks something you just did (the mold
 top, the parting plane), save first.
+
+## Hot spots (`mrf hot-spots`)
+
+`mrf hot-spots` finds the hot spots and feeding zones of a stored analysis. The options, an
+example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the numbers mean is in
+[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). Only the command line runs this
+step; the desktop app does not. Errors are one line on stderr starting with `error:` and exit
+code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli.py`:
+`EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
+
+### No distance field (after `--no-field`)
+
+- **You see:** `error: no analysis of the project stored a distance field (it was run with
+  --no-field); run 'mrf analyze' without --no-field`. With `--analysis N` for such an analysis:
+  `error: analysis N stored no distance field (it was run with --no-field)`.
+- **Cause:** `mrf analyze --no-field` stores only the provenance, and the hot spot step needs the
+  field. Without `--analysis`, the command uses the last analysis that stored a field and skips
+  the ones without.
+- **What to do:** run `mrf analyze <project>` without `--no-field` (it adds a new analysis; the
+  old one stays). If the field is too large to store, see
+  [the entry above](#the-analysis-finished-but-its-result-is-too-large-to-store): use a coarser
+  `--spacing-mm`, because a project without the field cannot be used here.
+- **Code:** `cli_hot_spots.py` (`_select_analysis`).
+
+### No analysis, or no such analysis number
+
+- **You see:** `error: the project has no analysis; run 'mrf analyze' first`, or
+  `error: the project has N analyses, no analysis M`.
+- **Cause:** nothing was analyzed yet, or `--analysis` is beyond the list. The number is 1-based,
+  as `mrf info` lists the analyses (`analysis 1:`, ...).
+- **What to do:** run `mrf analyze`, or check the numbers with `mrf info <project>`.
+- **Code:** `cli_hot_spots.py` (`_select_analysis`).
+
+### A wrong option value, or a missing file
+
+- **You see:** exit code 2 and the usage text, for example `mrf hot-spots: error: argument
+  --min-prominence-mm: must be 0 or more and finite, got '-1'`; `argument --analysis: must be 1
+  or more, got '0'`; `argument --analysis: not a whole number: 'x'`; `argument
+  --min-prominence-mm: not a number: 'x'`. For a wrong path: `error: project file not found:
+  <path>` (exit code 1).
+- **What to do:** correct the option or the path. The project errors of
+  [Opening and saving a project](#opening-and-saving-a-project) also apply: the command opens the
+  file with the same code, and it reads the casting model of the project again, so the reasons
+  of [Opening a model](#opening-a-model) can appear too.
+
+### It takes long, or runs out of memory
+
+- **Cause:** the time grows with the number of inside voxels, and faster than that when the field
+  has many small spurious maxima (a tilted plate, for example). On the measured models the step
+  alone took 0.87 s at 1.0 x 10^6 inside voxels up to 12.50 s at 5.0 x 10^6 (tilted plate), on a
+  loaded development PC. Memory is about 73 to 592 bytes per inside voxel. Sources and more rows:
+  [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
+  prints no progress, and `total time:` in its output covers the step only.
+- **What to do:** wait; or analyze again with a coarser `--spacing-mm` (fewer voxels) and run
+  `mrf hot-spots` on that new analysis. A coarse spacing makes the hot spots less accurate; the
+  analysis warns when fewer voxels cross the thinnest wall than it needs. If the computer runs
+  out of memory, the command ends with `error:` and exit code 1, because the command catches
+  `MemoryError` (`cli.py`, `main`); the text after `error:` is Python's and is not quoted here.
+- **Not measured:** models above 1.0 x 10^7 inside voxels (plain block) or 5.0 x 10^6 (tilted
+  shapes), and the time of the whole command including loading the project.
+- **Not changed by the command:** it stores nothing, so the project file is the same after an
+  error.
 
 ## STEP and the command line
 
