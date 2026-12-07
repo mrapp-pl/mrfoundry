@@ -107,7 +107,7 @@ class _MemoryStatus(ctypes.Structure):
 
 
 def _kernel() -> Any:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
     kernel.GetCurrentProcess.restype = wintypes.HANDLE
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
@@ -116,7 +116,7 @@ def _kernel() -> Any:
 
 
 def _counters(handle: Any) -> _Counters | None:
-    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
     psapi.GetProcessMemoryInfo.argtypes = (
         wintypes.HANDLE,
         ctypes.POINTER(_Counters),
@@ -141,7 +141,7 @@ def free_physical_bytes() -> int:
     """Free physical memory of the machine."""
     status = _MemoryStatus()
     status.dwLength = ctypes.sizeof(_MemoryStatus)
-    ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status))
+    ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined,unused-ignore]
     return int(status.ullAvailPhys)
 
 
