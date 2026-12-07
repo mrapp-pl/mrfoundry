@@ -70,6 +70,16 @@ excludes = [
     "hypothesis",
     "mypy",
     "mypyc",
+    # setuptools is in the build environment only because PyInstaller requires it (installer
+    # group); the runtime closure of the app does not have it, and CI runs the tests without
+    # it. It still went into the bundle (_internal/setuptools, plus 131 setuptools and 2
+    # _distutils_hack entries in the PYZ of mrfoundry.exe and of mrf.exe, run 47739817206):
+    # on Python 3.12+ PyInstaller resolves an `import distutils` to setuptools._distutils
+    # (PyInstaller/hooks/pre_safe_import_module/hook-distutils.py).
+    "setuptools",
+    "distutils",
+    "pkg_resources",
+    "_distutils_hack",
     # VTK-m (Viskores) accelerated filters: about 90 MB, not used by the app.
     "vtkmodules.vtkAcceleratorsVTKmCore",
     "vtkmodules.vtkAcceleratorsVTKmDataModel",
