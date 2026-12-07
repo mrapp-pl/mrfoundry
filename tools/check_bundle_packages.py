@@ -97,6 +97,17 @@ def forbidden_internal_entries(names: Iterable[str]) -> list[str]:
     return sorted(found)
 
 
+def group_by_top_level(modules: Iterable[str]) -> str:
+    """Summarize module names by top-level package, e.g. ``setuptools: 131 modules``."""
+    counts: dict[str, int] = {}
+    for module in modules:
+        name = top_level(module)
+        counts[name] = counts.get(name, 0) + 1
+    return ", ".join(
+        f"{name}: {n} module{'' if n == 1 else 's'}" for name, n in sorted(counts.items())
+    )
+
+
 def pyz_modules(executable: Path) -> dict[str, list[str]]:
     """Return the module names of every PYZ archive embedded in ``executable``.
 
@@ -137,18 +148,15 @@ def check_bundle(bundle: Path) -> list[str]:
             continue
         for archive, modules in archives.items():
             found = forbidden_modules(modules)
-            print(
-                f"{exe_name} {archive}: {len(modules)} modules checked, "
-                f"forbidden: {len(found)}{' (' + ', '.join(found) + ')' if found else ''}"
-            )
+            print(f"{exe_name} {archive}: {len(modules)} modules checked, forbidden: {len(found)}")
             if not modules:
                 problems.append(f"{exe_name} {archive}: the PYZ archive is empty")
             elif not any(top_level(m) == EXPECTED_TOP_LEVEL for m in modules):
                 problems.append(f"{exe_name} {archive}: no {EXPECTED_TOP_LEVEL} module in the PYZ")
             if found:
-                listed = ", ".join(found)
                 where = f"{exe_name} {archive}"
-                problems.append(f"{where}: dev or build-only modules in the PYZ: {listed}")
+                summary = group_by_top_level(found)
+                problems.append(f"{where}: dev or build-only modules in the PYZ ({summary})")
     return problems
 
 
@@ -157,9 +165,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("bundle", type=Path, help="onedir bundle folder (dist/mrfoundry)")
     args = parser.parse_args(argv)
     problems = check_bundle(args.bundle)
-    for problem in problems:
-        print(f"error: {problem}", file=sys.stderr)
     if problems:
+        # Each problem is printed once, on stderr (the lines above only give counts).
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
         return 1
     print(f"OK: none of {', '.join(FORBIDDEN)} is in {args.bundle}")
     return 0

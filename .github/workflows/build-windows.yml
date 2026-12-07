@@ -17,6 +17,7 @@ on:
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
       - "tools/check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
@@ -111,8 +112,9 @@ jobs:
       # substituted into this step (the expressions below give ''), so a pull request or a push to
       # main is never signed, whatever secrets exist. The secrets are read only by this step and by
       # "Import the signing certificate"; no command line gets the PFX or its password. With no
-      # secret set the job builds the same unsigned bundle and setup as before and every signing
-      # step is skipped.
+      # secret set (a run where signing is not requested) the job builds the same unsigned bundle
+      # and setup as before and every signing step is skipped; a v* tag release with empty secrets
+      # fails here instead.
       - name: Detect the code-signing configuration
         id: sign-config
         env:
@@ -125,10 +127,11 @@ jobs:
             Write-Host "Signing not requested ($env:GITHUB_EVENT_NAME, $env:GITHUB_REF): this build is not code-signed and reads no signing secret."
             exit 0
           }
+          # Here SIGN_REQUESTED is true: a v* tag release. Empty secrets then mean the setup is
+          # wrong (environment, secret name or forwarding), and a green but unsigned release
+          # would hide that, so the job fails.
           if (-not $env:PFX_BASE64) {
-            "enabled=false" >> $env:GITHUB_OUTPUT
-            Write-Host "No WINDOWS_SIGN_PFX_BASE64 secret: this build is not code-signed."
-            exit 0
+            throw "Signing was requested for this tag release ($env:GITHUB_REF) but WINDOWS_SIGN_PFX_BASE64 is empty. Check the windows-signing environment and its secrets (installer/README.md, 'When signing runs'); this build is not published unsigned."
           }
           # A certificate without a password or a timestamp server is a misconfiguration, not a
           # reason to ship unsigned files silently.
@@ -390,6 +393,15 @@ jobs:
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
+      - name: Compare the CPython notices with the native files in the bundle (backlog H9)
+        run: |
+          # Fails on an ownerless .dll/.pyd of the bundle without a CPython notice assignment
+          # (CPYTHON_BUNDLE_FILES in tools/third_party_licenses.py) and on an assignment for a
+          # file that is not shipped. Reads the inventory written by the step above; the
+          # notices go to a temporary folder (the bundled ones were checked earlier).
+          uv run --no-sync python tools/third_party_licenses.py "$env:RUNNER_TEMP\licenses-native-check" --native-inventory "$env:RUNNER_TEMP\native-binaries\native-binaries.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
           # The guard also flags Qt Data Visualization (GPL-only, not on Qt's licensing page).
@@ -444,6 +456,15 @@ jobs:
           # names is in tools/check_bundle_packages.py; it reads the executables with
           # PyInstaller's archive reader, so it runs in the build environment.
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test the bundle package check against real PyInstaller archives
+        run: |
+          # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
+          # (the checks job in ci.yml syncs without the installer group and skips them). The
+          # build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment).
+          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory
@@ -709,10 +730,31 @@ jobs:
           if (-not (Test-Path $lnk)) { throw "no Start-menu shortcut before the uninstall: $lnk" }
           if (-not (Test-Path $uninstallKey)) { throw "no Uninstall key before the uninstall: $uninstallKey" }
           if (-not (Test-Path $appKey)) { throw "no Applications\mrfoundry.exe key before the uninstall" }
+          # Per-user app data (log folder, QSettings key) that the uninstaller must remove, and a
+          # sibling of the shared "mrapp" parent and a user project that it must keep.
+          $dataDir = "$env:LOCALAPPDATA\mrapp\mrFOUNDRY Cast Design"
+          $dataKey = 'HKCU:\Software\mrapp\mrFOUNDRY Cast Design'
+          $otherDir = "$env:LOCALAPPDATA\mrapp\other-mrapp-software"
+          $otherKey = 'HKCU:\Software\mrapp\other-mrapp-software'
+          $project = "$env:RUNNER_TEMP\keep-me.mrcast"
+          New-Item -ItemType Directory "$dataDir\cache" -Force | Out-Null
+          "log" | Set-Content "$dataDir\mrfoundry.log"
+          New-Item -ItemType Directory $otherDir -Force | Out-Null
+          "x" | Set-Content "$otherDir\data.txt"
+          New-Item -Path $otherKey -Force | Out-Null
+          New-ItemProperty -Path $dataKey -Name 'ui' -Value 'x' -Force | Out-Null
+          "project" | Set-Content $project
           $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
           $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          Write-Host "after uninstall: data folder=$(Test-Path $dataDir) settings key=$(Test-Path $dataKey) other folder=$(Test-Path $otherDir) other key=$(Test-Path $otherKey) project=$(Test-Path $project)"
+          if (Test-Path $dataDir) { throw "uninstall left the app data folder in LOCALAPPDATA" }
+          if (Test-Path $dataKey) { throw "uninstall left the QSettings key in HKCU" }
+          if (-not (Test-Path $otherDir)) { throw "uninstall removed the shared mrapp folder content" }
+          if (-not (Test-Path $otherKey)) { throw "uninstall removed the shared mrapp registry key content" }
+          if (-not (Test-Path $project)) { throw "uninstall removed a user project" }
+          Remove-Item $otherDir -Recurse -Force; Remove-Item $otherKey -Recurse -Force; Remove-Item $project
           $prog = Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project'
           Write-Host "ProgID key present after uninstall: $prog"
           if ($prog) { throw "uninstall left the ProgID key" }

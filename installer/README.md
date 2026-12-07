@@ -129,13 +129,34 @@ list.
 
 CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
-## What uninstall leaves behind
+## What uninstall removes and what stays
 
-The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
-the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
-stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
-on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
-all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+The uninstaller removes what Inno Setup installed (the install folder contents, shortcuts, the
+Uninstall entry and the `.mrcast` association) and, by decision of 2026-12-07, the per-user data
+the app writes at run time (table below): the application folder in `%LOCALAPPDATA%` (log and Qt
+shader cache) and the application's `QSettings` key in `HKCU`. Stays: files of the user in the
+install folder (as with an upgrade, CI checks this) and the user's projects (`.mrcast` files),
+which live wherever the user saved them and are never touched.
+
+How: `[UninstallDelete]` has `Type: filesandordirs` for
+`{localappdata}\mrapp\mrFOUNDRY Cast Design`
+(<https://jrsoftware.org/ishelp/topic_uninstalldeletesection.htm>; `{localappdata}`:
+<https://jrsoftware.org/ishelp/topic_consts.htm>), and `[Registry]` has an entry with
+`Root: HKCU`, `Flags: uninsdeletekey` for `Software\mrapp\mrFOUNDRY Cast Design`
+(<https://jrsoftware.org/ishelp/topic_registrysection.htm>; the flag is for keys private to the
+application). `HKCU`, not `HKA`, because `QSettings` always writes to `HKCU`. The shared parent
+folder `%LOCALAPPDATA%\mrapp` and parent key `HKCU\Software\mrapp` are not touched, so other mrapp
+software keeps its data (an empty `mrapp` folder or key may remain). Because the key entry creates
+the (empty) key at install, the uninstaller can delete it. `tools/tests/test_installer_uninstall_cleanup.py`
+checks the entries and CI checks the removal ("[installer checks] uninstall").
+
+Limitation: only the data of the user who runs the uninstaller is removed (`{localappdata}` and
+`HKCU` are that user's). After an all-users install, data of other Windows users stays. If the
+uninstaller is elevated as a different administrator account, that account's profile is used
+instead (not tested).
+
+The app (and Qt) write three per-user things at run time (code references are in
+`packages/mrf-app/src/mrfoundry/app/`):
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
@@ -156,10 +177,9 @@ default `NativeFormat` on Windows stores user settings under
 `HKEY_CURRENT_USER\Software\<organization>\<application>`
 (<https://doc.qt.io/qt-6/qsettings.html>).
 
-Manual cleanup after uninstall: delete the folder `%LOCALAPPDATA%\mrapp` and the registry key
-`HKEY_CURRENT_USER\Software\mrapp` (for example `reg delete "HKCU\Software\mrapp" /f`).
-Both are shared by every mrapp application; if other mrapp software is installed, delete only
-the `mrFOUNDRY Cast Design` subfolder and subkey.
+Data of other Windows users (all-users install) can be removed by hand: the folder
+`%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design` and the registry key
+`HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` in each profile.
 
 ## Release version
 
@@ -226,8 +246,11 @@ step only; it is not shipped), and after a silent install of the setup `.exe`.
 are open decisions (sprint 0 report, SmartScreen section). The build is prepared so that adding
 a certificate later is a configuration change, not a code change. A build is signed only when
 `release.yml` calls `build-windows.yml` for a push of a `v*` tag (see "When signing runs");
-without a certificate every signing step is skipped and the setup `.exe` has the same content as before (CI checks that the
-installed file list equals the bundle file list).
+in every other run (pull request, push to `main`, manual run, dry run) every signing step is
+skipped and the setup `.exe` has the same content as before (CI checks that the installed file
+list equals the bundle file list). A `v*` tag release with empty signing secrets fails; it is
+never published unsigned silently. Until a certificate exists, a tag release therefore cannot
+pass.
 
 ### What is signed, and in what order
 
@@ -275,16 +298,24 @@ ref (in a called workflow these are the caller's values), enters the GitHub Envi
 changes a workflow), a push to `main`, a manual run and the `release.yml` dry run are never
 signed, whatever secrets exist, and their steps do not receive the secrets.
 
-Recommended setup, done by the maintainer in the repository settings (not done by any commit):
-create the Environment `windows-signing` (Settings > Environments) with required reviewers,
-"Deployment branches and tags" limited to the tag pattern `v*`, and the two secrets below stored
-in that environment, not as repository secrets
+Setup, done by the maintainer in the repository settings (not done by any commit). Before the
+first `v*` tag run, the Environment `windows-signing` must exist (Settings > Environments) with
+"Deployment branches and tags" limited to the tag pattern `v*` (required reviewers are
+optional), and the two secrets below must be stored in that environment, not as repository
+secrets
 (<https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment>).
+A tag ruleset that restricts who may create `v*` tags is recommended, because anyone who can
+push such a tag starts a run that is allowed to use the environment.
+
 `release.yml` forwards `secrets.WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PFX_PASSWORD` to the
-called workflow. Not verified, because no environment or secret exists: whether those forwarded
-expressions resolve to the environment's secrets when the environment is entered only by the
-called job. Check it with the first signed run; if they come out empty the signing build fails
-on purpose (a missing password), it never signs with a wrong certificate.
+called workflow by name. GitHub's documentation for reusable workflows says that the caller
+workflow must still pass the secret, that a secret can be passed by name even if it only exists
+in the environment, and that an environment secret takes precedence over a repository or
+organization secret of the same name
+(<https://docs.github.com/en/actions/sharing-automations/reusing-workflows>, "Reuse workflows").
+In a `v*` tag release, if `WINDOWS_SIGN_PFX_BASE64` is empty, or is set without the password or
+the timestamp variable, the "Detect the code-signing configuration" step fails the job on
+purpose; it never signs with a wrong certificate and never ships a silently unsigned release.
 
 ### Configuring it (what the maintainer has to provide)
 
