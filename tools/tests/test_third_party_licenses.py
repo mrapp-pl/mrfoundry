@@ -247,6 +247,12 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
         "bzip2 (libbzip2)",
         *[component[0] for component in tool.CPYTHON_INTERNAL_COMPONENTS],
         *[n.name for n in tool.vtk_notices()],
+        *[
+            n.name
+            for n in tool._sibling_module("notices_qt").qt_notices(
+                tool.PackageNotice, tool.LicenseFile
+            )
+        ],
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]
@@ -1012,3 +1018,13 @@ def test_rendered_notices_use_lf_and_decode_cp1252_but_copies_stay_byte_exact(
     assert (base / "win.txt").read_bytes() == cp1252
     assert tool.check_output([notice], out) == []
     assert b"\r" not in (out / tool.NOTICES_NAME).read_bytes()
+
+
+def test_pyside6_wheels_without_files_in_the_bundle_are_left_out(
+    tool: ModuleType, notices: dict[str, Any]
+) -> None:
+    assert {"pyside6-pdf", "pyside6-webengine"} == tool.NOT_IN_BUNDLE
+    assert "pyside6_pdf" not in notices
+    assert "pyside6_webengine" not in notices
+    assert "pyside6_essentials" in notices
+    assert "pyside6" in notices
