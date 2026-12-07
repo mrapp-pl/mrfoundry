@@ -114,8 +114,56 @@ Reading, against the PyInstaller section cited above:
 - **`uv_cache.json` and `RECORD`: remain.** uv writes these files when it installs the workspace
   packages, before PyInstaller runs, and the PyInstaller documentation does not cover them. The
   `RECORD` difference is the line for `uv_cache.json`, as before. The files now also differ in
-  size (194 against 192 bytes), which they did not in the unseeded run. TODO(source): which field
-  of `uv_cache.json` changes length was not inspected.
+  size (194 against 192 bytes), which they did not in the unseeded run. The PR run's files were
+  not inspected, so the length difference there is not explained; the field that differs is
+  shown in "Seeded run on main" below.
+
+## Seeded run on main
+
+Run: [47739986767](https://github.com/mrapp-pl/mrfoundry/actions/runs/47739986767)
+(event `workflow_dispatch` with `seeded=true`, commit `748073a`, 2026-12-07). Both build jobs
+recorded `PYTHONHASHSEED: 0` and `SOURCE_DATE_EPOCH: 1796612737`, runner image `win25-vs2026`
+20261129.326.1, Python 3.13.17, PyInstaller 6.22.3, uv 0.13.13 (f213d1e48 2026-12-04). All equal
+the unseeded and PR runs except the epoch, which here is the timestamp of the dispatched commit,
+not of a merge commit. One run only.
+
+Comparison: 1883 files in both bundles, **1877 identical, 6 different**, none missing from B,
+none extra in B. Same count as the PR run, and the same kind of files: three `uv_cache.json` and
+their three `RECORD` files.
+
+| File (under `_internal/`) | Size A / B | Differing bytes | First difference at |
+| --- | --- | ---: | ---: |
+| `mrf_app-0.0.0.dist-info/uv_cache.json` | 194 / 194 | 20 | 40 |
+| `mrf_mesh-0.0.0.dist-info/uv_cache.json` | 194 / 194 | 18 | 40 |
+| `mrf_report-0.0.0.dist-info/uv_cache.json` | 194 / 194 | 18 | 40 |
+| `mrf_app-0.0.0.dist-info/RECORD` | 995 / 995 | 43 | 947 |
+| `mrf_mesh-0.0.0.dist-info/RECORD` | 747 / 747 | 42 | 700 |
+| `mrf_report-0.0.0.dist-info/RECORD` | 765 / 765 | 41 | 717 |
+
+Difference from the PR run: there the `uv_cache.json` files were 194 bytes in A and 192 in B;
+here all six are 194 bytes in both builds. `mrf.exe`, `mrfoundry.exe` and `base_library.zip` are
+identical again, so the seeded result does not depend on the epoch being a merge commit.
+
+### Which field of `uv_cache.json` differs
+
+Read from the `repro-bundle-a` and `repro-bundle-b` artifacts of this run. The file is
+`{"timestamp":{secs,nanos},"commit":null,"tags":null,"env":{},"directories":{"src":{secs,nanos}}}`
+(`secs_since_epoch`, `nanos_since_epoch`). `commit`, `tags` and `env` are identical in A and B;
+only the two timestamps differ:
+
+| Package | `timestamp` A | `timestamp` B | `directories.src` A | `directories.src` B |
+| --- | --- | --- | --- | --- |
+| `mrf_app` | 1796612913.391500100 | 1796612769.503693000 | 1796612913.391500100 | 1796612769.503693000 |
+| `mrf_mesh` | 1796612913.421112300 | 1796612769.523357700 | 1796612913.421112300 | 1796612769.525379000 |
+| `mrf_report` | 1796612913.428898700 | 1796612769.529421800 | 1796612913.428898700 | 1796612769.529421800 |
+
+The values are about 144 seconds apart between A and B and later than `SOURCE_DATE_EPOCH`, so the
+seed does not reach them. They look like file times of the checked-out sources taken when uv
+installs the workspace packages (consistent with the unseeded reading above; the uv code was not
+inspected). `RECORD` differs only through this: for `mrf_app`, the two `RECORD` files are
+identical once the SHA-256 on the `uv_cache.json` line is masked (checked for `mrf_app` only; the
+other two `RECORD` files were not diffed). TODO(source): why only `mrf_app`, `mrf_mesh` and
+`mrf_report` have the file in the bundle.
 
 ## Not measured
 
