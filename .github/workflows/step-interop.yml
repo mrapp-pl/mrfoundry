@@ -62,7 +62,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/$f"
           mkdir -p "$RUNNER_TEMP/freecad"
           (cd "$RUNNER_TEMP/freecad" && "$RUNNER_TEMP/$f" --appimage-extract >/dev/null)
-          ls "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" | head -30
+          find "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" -maxdepth 1 -printf '%f\n' | sort | head -30
           echo "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" >> "$GITHUB_PATH"
 
       - name: FreeCAD version
