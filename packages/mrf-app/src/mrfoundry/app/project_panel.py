@@ -58,12 +58,19 @@ MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
 """Display names of the axis-aligned mold-top directions (axis names; not translated)."""
 
 
-def mold_top_label(orientation: MoldOrientation) -> str:
-    """Return the display name of a mold-top direction: its axis, or its vector."""
+def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Return the display name of a mold-top direction: its axis, or its vector.
+
+    The components of a vector use ``decimal_point`` (the UI language's).
+    """
     axis = orientation.axis
     if axis is not None:
         return MOLD_TOP_LABELS[axis]
-    return "({}, {}, {})".format(*(format_significant(value, 3) for value in orientation.up))
+    separator = ", " if decimal_point == C_DECIMAL_POINT else "; "  # a comma would be ambiguous
+    parts = (
+        localize_number(format_significant(value, 3), decimal_point) for value in orientation.up
+    )
+    return f"({separator.join(parts)})"
 
 
 _PANEL_MIN_WIDTH_PX = 370
@@ -240,7 +247,9 @@ class ProjectPanel(QDockWidget):
                 lines.append(self.tr("Mold top: not set"))
             else:
                 lines.append(
-                    self.tr("Mold top: {direction}").format(direction=mold_top_label(orientation))
+                    self.tr("Mold top: {direction}").format(
+                        direction=mold_top_label(orientation, self.decimal_point())
+                    )
                 )
             plane = model.parting_plane
             if plane is None:
