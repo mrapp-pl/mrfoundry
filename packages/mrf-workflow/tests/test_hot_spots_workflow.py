@@ -309,6 +309,26 @@ def test_an_inverted_mesh_cannot_be_checked_and_warns() -> None:
     assert result.zones[0].warnings == (warning,)
 
 
+def test_an_open_mesh_cannot_be_checked_and_warns() -> None:
+    # An open mesh still has a positive signed volume, but it is not the volume of the
+    # solid: the zone moduli must not be checked against it without a warning.
+    solid = SHAPE_SOLIDS["sphere"]
+    casting = analyze_casting_model(solid.mesh, 0.01)
+    faces = solid.mesh.faces[1:]
+    opened = SurfaceMesh.from_arrays(solid.mesh.vertices_m, faces, merge_vertices=False)
+    assert not opened.is_watertight
+    assert opened.volume_m3 > 0.0
+
+    result = analyze_hot_spots(casting, opened)
+
+    (warning,) = result.warnings
+    assert warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY
+    assert "not watertight" in warning.message
+    assert result.reference_volume_m3 is None
+    assert result.volume_deviation is None
+    assert result.zones[0].warnings == (warning,)
+
+
 @pytest.mark.parametrize("shape", ["sphere", "cylinder"])
 def test_inscribed_radius_between_voxel_centers_is_biased_low(shape: Shape) -> None:
     # The documented bias of k (module docstring, "Accuracy of k"): with an even number of

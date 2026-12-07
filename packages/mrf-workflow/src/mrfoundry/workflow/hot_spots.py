@@ -40,9 +40,10 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   same value, as the warning of the whole-casting modulus of
   :func:`~mrfoundry.workflow.analyze_casting_model`, so a caller that passes only the
   distance field gets it too. It also catches a mesh of another size whose bounding box
-  holds the solid voxels. A mesh that encloses no positive volume (open or inverted)
-  cannot be checked: that gives a warning with the quantity
-  :data:`ZONE_REFERENCE_VOLUME_QUANTITY`.
+  holds the solid voxels. A mesh that is not watertight, or that encloses no positive
+  volume (inverted), cannot be checked: its volume is not the volume of a solid. That gives
+  a warning with the quantity :data:`ZONE_REFERENCE_VOLUME_QUANTITY`, and the zones have no
+  reference volume.
 
 Shape-factor descriptor
 -----------------------
@@ -62,21 +63,30 @@ Accuracy of ``k`` on the grid. The values above are those of the solids; the rep
 carries two grid errors, with no warning beyond those of the inscribed radius (too few
 voxels across) and of the voxel volume:
 
-* ``r`` is the distance field at a voxel center, the peak of the zone. The field
-  overestimates the distance of that center to the surface by up to half a voxel diagonal
-  ``e`` (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"), and the center can miss the
-  true center of the inscribed sphere by up to ``e``. So ``r`` lies within ``e`` of the
-  true inscribed radius. Where the true center falls between voxel centers (a sphere, or
-  the axis of a cylinder, with an even number of voxels across, which the default
-  bounding-box placement gives for a symmetric part) the second error dominates, and
-  ``r``, and with it ``k``, is biased **low** by up to ``e / r``. Where the voxel centers
-  hit the center (the mid-plane of a plate with an odd number of voxels across) ``r`` is
-  exact.
+* ``r`` is the distance field at a voxel center, the peak of the zone. Two grid errors
+  act on it, in opposite directions:
+
+  - The field overestimates the distance of a voxel center to the surface by up to one
+    voxel diagonal ``e`` (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"); along one axis
+    alone this reaches almost a full voxel edge, when a face lies just beyond the outer
+    voxel centers. This makes ``r``, and ``k``, too **high**.
+  - The peak voxel center can miss the true center of the inscribed sphere by up to half a
+    diagonal, which makes ``r`` too **low**.
+
+  So ``r`` lies within ``e`` of the true inscribed radius, and the sign of the error
+  depends on where the grid falls. With the default bounding-box placement of a symmetric
+  part the faces sit half a voxel beyond the outer voxel centers, and where the true center
+  falls between voxel centers (a sphere, or the axis of a cylinder, with an even number of
+  voxels across) the second error dominates: ``r`` and ``k`` are biased low. Where the
+  voxel centers hit the center (the mid-plane of a plate with an odd number of voxels
+  across) ``r`` is exact. A plate whose faces lie just beyond its outer voxel centers gives
+  ``r`` too high by about one voxel edge.
 * The zone modulus carries the voxel-volume error of its zone (see the volume check
   above).
 
 So ``k`` lies between ``(1 - e/r) / (1 + d)`` and ``(1 + e/r) / (1 - d)`` times the ``k`` of
-the solid, with ``d`` the relative voxel-volume error of the zone. Measured with the
+the solid, with ``d`` the relative voxel-volume error of the zone and ``e`` one voxel
+diagonal. Measured with the
 default placement at 10 voxels per inscribed radius (``e / r = 8.7 %``, no warning):
 sphere of radius 50 mm, ``r`` -7.3 % and ``k = 2.76`` against 3.0; cylinder of radius
 20 mm and length 400 mm, ``r`` -5.7 % and ``k = 1.97`` against 2.1; plate 20 mm thick,
@@ -377,6 +387,20 @@ def _volume_check(
 ) -> tuple[float | None, tuple[RuleWarning, ...]]:
     """The reference volume and the warnings of the voxel-volume check (module docstring)."""
     volume = mesh.volume_m3
+    if not mesh.is_watertight:
+        return None, (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=ZONE_REFERENCE_VOLUME_QUANTITY,
+                value=volume if math.isfinite(volume) else None,
+                valid_range=ValidityRange(min=0.0, max=math.inf, unit="m3"),
+                message=(
+                    "the zone moduli cannot be checked: the surface mesh is not watertight, "
+                    "so the volume it encloses is not the volume of the solid, and the voxel "
+                    "volume of the zones has no reference"
+                ),
+            ),
+        )
     if not (math.isfinite(volume) and volume > 0.0):
         return None, (
             RuleWarning(

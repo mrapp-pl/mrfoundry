@@ -22,6 +22,7 @@ from mrfoundry.workflow.distance_analysis import (
 from mrfoundry.workflow.hot_spots import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
+    ZONE_REFERENCE_VOLUME_QUANTITY,
     FeedingZone,
     FeedingZoneAnalysis,
     analyze_hot_spots,
@@ -51,6 +52,7 @@ __all__ = [
     "STAGE_MODULUS",
     "STAGE_RESULTS_FILE",
     "STAGE_ZONE_MODULI",
+    "ZONE_REFERENCE_VOLUME_QUANTITY",
     "AnalysisTooLargeToStoreError",
     "CastingModelAnalysis",
     "DistanceAnalysisRun",
