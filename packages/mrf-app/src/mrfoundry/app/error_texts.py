@@ -85,7 +85,7 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
     if isinstance(error, ProjectReplacedError):
         return QCoreApplication.translate(
             "ErrorTexts",
-            "The project file was replaced by another program. Reopen it, then export the report.",
+            "The project file was replaced by another program. Reopen it, then export again.",
         )
     if isinstance(error, OpenSurfaceError):
         return QCoreApplication.translate(
@@ -145,6 +145,12 @@ def _describe_step_error(error: BaseException) -> str | None:
     if isinstance(error, step_export.InvalidShapeError):
         return QCoreApplication.translate(
             "ErrorTexts", "The solid fails the geometry validity check."
+        )
+    if isinstance(error, step_export.StepVerificationError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The exported STEP file failed the read-back check, so it was discarded and "
+            "an existing file was kept.",
         )
     if isinstance(error, step_export.StepError):
         return QCoreApplication.translate(

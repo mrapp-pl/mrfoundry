@@ -220,6 +220,78 @@ def test_export_step_writes_a_readable_step_file(
     assert window.export_step_action.isEnabled()
 
 
+def _file_schema(path: Path) -> str:
+    text = path.read_text(encoding="ascii", errors="replace")
+    start = text.find("FILE_SCHEMA")
+    assert start >= 0
+    return text[start : text.index(";", start)]
+
+
+_AP214_MARK = "AUTOMOTIVE_DESIGN"
+_AP242_MARK = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING"
+
+
+def test_export_step_dialog_filter_chooses_the_schema(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    filters = window.step_file_filters()
+    assert filters[0].startswith("STEP AP214")
+    assert filters[1].startswith("STEP AP242")
+    offered: list[str] = []
+    chosen: list[tuple[str, str]] = []
+
+    def save_dialog(_parent: object, _title: str, _start: str, joined: str) -> tuple[str, str]:
+        offered.append(joined)
+        return chosen[-1]
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
+
+    # AP242 first, then AP214 in the same window: AP214 is also the default, so a mapping that
+    # ignored the filter would fail the first export or the second one.
+    for name, filter_index, expected, other in [
+        ("first.step", 1, _AP242_MARK, _AP214_MARK),
+        ("second.step", 0, _AP214_MARK, _AP242_MARK),
+        ("third.step", 1, _AP242_MARK, _AP214_MARK),
+    ]:
+        chosen.append((str(tmp_path / name), filters[filter_index]))
+        assert window.export_step_dialog()
+        _finish_job(window)
+        header = _file_schema(tmp_path / name)
+        assert expected in header
+        assert other not in header
+
+    assert offered == [";;".join(filters)] * 3
+
+
+def test_export_step_typed_stp_name_with_the_ap242_filter_writes_ap242(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    ap242_filter = window.step_file_filters()[1]
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName", lambda *_args: (str(tmp_path / "x.stp"), ap242_filter)
+    )
+
+    assert window.export_step_dialog()
+    _finish_job(window)
+
+    assert _AP242_MARK in _file_schema(tmp_path / "x.stp")
+    assert not (tmp_path / "x.stp.step").exists()
+    assert not (tmp_path / "x.step").exists()
+
+
+def test_export_step_defaults_to_ap214(window: "MainWindow", tmp_path: Path) -> None:
+    _create(window, _step_model(tmp_path), tmp_path / "casting.mrcast")
+    assert window.export_step(tmp_path / "default.step")
+    _finish_job(window)
+    assert "AUTOMOTIVE_DESIGN" in _file_schema(tmp_path / "default.step")
+
+
 def test_export_step_adds_the_suffix_and_cancel_writes_nothing(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -337,3 +409,31 @@ def test_export_step_of_an_invalid_solid_shows_the_specific_text(
     assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
     assert "The solid fails the geometry validity check." in warnings_shown[0][1]
     assert not (tmp_path / "out.step").exists()
+
+
+def test_export_step_refuses_a_project_file_replaced_after_loading(
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+) -> None:
+    import shutil
+
+    import trimesh
+
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+    other_model = tmp_path / "other.stl"
+    trimesh.creation.box(extents=[10.0, 20.0, 30.0]).export(other_model, file_type="stl")
+    other = tmp_path / "other.mrcast"
+    assert window.create_project(other_model, "mm", other)
+    _finish_job(window)
+    assert window.open_project(project)  # the window shows the STEP project again
+    _finish_job(window)
+    assert window.export_step_action.isEnabled()
+    shutil.copyfile(other, project)  # another program replaces the file
+
+    assert window.export_step(tmp_path / "out.step")
+    _finish_job(window)
+
+    assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
+    assert "replaced by another program" in warnings_shown[0][1]
+    assert not (tmp_path / "out.step").exists()
+    assert window.export_step_action.isEnabled()

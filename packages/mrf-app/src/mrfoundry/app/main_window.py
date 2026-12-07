@@ -66,7 +66,7 @@ from mrfoundry.app.analysis_worker import (
     analyze_model,
     analyze_project,
 )
-from mrfoundry.app.background_jobs import Job, JobWorker
+from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
@@ -446,7 +446,7 @@ class MainWindow(QMainWindow):
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
         self.export_report_action.setText(self.tr("&Export report..."))
         self.export_report_action.setStatusTip(
-            self.tr("Write an HTML report of the open project as saved in its file")
+            self.tr("Write an HTML or PDF report of the open project as saved in its file")
         )
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
@@ -1292,8 +1292,15 @@ class MainWindow(QMainWindow):
         self._on_report_written(output)
 
     def step_file_filters(self) -> list[str]:
-        """Return the file dialog filters of exported STEP files."""
-        return [self.tr("STEP files (*.step *.STEP *.stp *.STP)")]
+        """Return the file dialog filters of exported STEP files: AP214 (the default), AP242."""
+        return [
+            self.tr("STEP AP214 (*.step *.STEP *.stp *.STP)"),
+            self.tr("STEP AP242 (*.step *.STEP *.stp *.STP)"),
+        ]
+
+    def step_schema_for_filter(self, selected_filter: str) -> StepSchema:
+        """Return the STEP schema of the selected file dialog filter (AP214 when unknown)."""
+        return "AP242" if selected_filter == self.step_file_filters()[1] else "AP214"
 
     @property
     def has_step_solid(self) -> bool:
@@ -1312,13 +1319,19 @@ class MainWindow(QMainWindow):
         path = self._project_path
         if path is None or not self.has_step_solid or self.is_busy:
             return False
+        schemas: list[StepSchema] = []
+
+        def finalize(chosen: Path, selected_filter: str) -> Path:
+            schemas.append(self.step_schema_for_filter(selected_filter))
+            return self.step_output_path(chosen)
+
         output = self._ask_save_path(
             self.tr("Export STEP"),
             self.step_suggested_path(path),
             self.step_file_filters(),
-            lambda chosen, _selected_filter: self.step_output_path(chosen),
+            finalize,
         )
-        return output is not None and self.export_step(output)
+        return output is not None and self.export_step(output, schemas[-1])
 
     @staticmethod
     def step_suggested_path(project: Path) -> Path:
@@ -1332,22 +1345,24 @@ class MainWindow(QMainWindow):
             return target
         return target.with_name(target.name + STEP_EXPORT_SUFFIX)
 
-    def export_step(self, output: Path) -> bool:
+    def export_step(self, output: Path, schema: StepSchema = "AP214") -> bool:
         """Write the solid of the open project to the STEP file ``output`` in a background job.
 
-        This is ``mrf export-step`` (AP214): the solid is read from the project file as
-        saved, checked and written. The suffix ``.step`` is added when ``output`` has none
-        of the STEP suffixes. The file dialog has already confirmed overwriting an existing
-        file. Errors are shown in a message box. Returns whether the job started: ``False``
-        without a solid or while another job runs.
+        This is ``mrf export-step`` with ``schema`` (``"AP214"`` or ``"AP242"``): the solid is
+        read from the project file as saved, checked and written. The suffix ``.step`` is
+        added when ``output`` has none of the STEP suffixes. The file dialog has already
+        confirmed overwriting an existing file. Errors are shown in a message box; so is a
+        project file replaced by another program after it was loaded (nothing is written).
+        Returns whether the job started: ``False`` without a solid or while another job runs.
         """
         path = self._project_path
-        if path is None or not self.has_step_solid or self.is_busy:
+        held = self._loaded_project
+        if path is None or held is None or not self.has_step_solid or self.is_busy:
             return False
         output = self.step_output_path(output)
         return self._start_job(
             JOB_EXPORT_STEP,
-            partial(background_jobs.export_step, path, output),
+            partial(background_jobs.export_step, path, held, output, schema),
             on_success=self._on_step_written,
             on_failure=partial(self._show_step_export_error, output),
         )
