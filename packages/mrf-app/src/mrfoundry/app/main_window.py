@@ -1306,18 +1306,19 @@ class MainWindow(QMainWindow):
         while another job runs.
         """
         path = self._project_path
-        if path is None or self._loaded_project is None or self.is_busy:
+        held = self._loaded_project
+        if path is None or held is None or self.is_busy:
             return False
         if report_format(output) == "pdf":
             return self._start_job(
                 JOB_EXPORT_REPORT,
-                partial(background_jobs.render_report_pdf_source, path, output),
+                partial(background_jobs.render_report_pdf_source, path, held, output),
                 on_success=self._write_report_pdf,
                 on_failure=partial(self._show_export_error, output),
             )
         return self._start_job(
             JOB_EXPORT_REPORT,
-            partial(background_jobs.export_report, path, output),
+            partial(background_jobs.export_report, path, held, output),
             on_success=self._on_report_written,
             on_failure=partial(self._show_export_error, output),
         )
