@@ -114,21 +114,50 @@ The reported **position** is therefore taken at the peak, not from the whole cor
    index).
 
 No tolerance enters: the position depends only on the order of the field values. Measured
-on the T0 solids of ``tests/test_hot_spots.py`` at the default grid and at a requested
-spacing of 5, 4.5, 4, 3.3, 3, 2.5, 2 and 1.5 mm: the position of the L and T junction lies
-within 3.6 mm of the axis of the largest inscribed sphere (the largest, 3.6 mm, for the L
-at 4.35 mm), also for an L with 400 mm legs at 4 mm; at the default grid and at 5, 2.5 and
-2 mm the cube, sphere, cylinder, plate and X junction keep the position of version 2. The
-tests check the L and T junctions at the default grid and at 2.5 mm.
+on the T0 solids of ``tests/test_hot_spots.py``:
 
-Where the grid does not resolve a flat maximum (the mid-plane of a tilted plate, the axis
-of a tilted cylinder or of a long junction), the candidates are a few voxels where the
-sampling happens to give the highest value, and the position lies on the flat maximum but
-not necessarily in its middle: on the T0 cylinder, plate and junctions rotated against the
-grid it was up to 43 mm from the middle of the axis of the cylinder and up to 16 mm from
-the center of the plate, while the core centroid stays in the middle there. Both are
-reported, with the peak voxel; ADR 0011 (open question 2) asks which one counts for the
-M1 acceptance.
+* L and T junction, at the default grid and at every requested spacing from 1.5 to 5 mm in
+  steps of 0.05 mm: the position lies within 3.6 mm (L) and 4.3 mm (T, at a requested
+  4.9 mm) of the axis of the largest inscribed spheres, at most 0.52 voxel diagonals,
+  against 15 to 21 mm for version 2. At 4 mm, an L with 400 mm legs: 2.9 mm, a T with a
+  300 mm web: 2.5 mm (version 2: 94 mm for both). The slow test
+  ``test_position_on_junctions_over_a_sweep_of_spacings`` repeats this; the fast tests
+  check the default grid and 2.5 mm.
+* Cube, sphere, cylinder, plate and X junction, at the default grid and at 5, 2.5 and 2 mm:
+  the position lies as far from the center as in version 2. In 8 of these 20 cases it is
+  another voxel at that distance (for example the sphere at 5 mm: version 2 reported the
+  voxel centered at (+2.5, +2.5, +2.5) mm from the center, this version the one at
+  (-2.5, -2.5, -2.5) mm), because the voxels at equal distance are now ordered differently.
+
+**Limitation: a flat maximum tilted against the grid.** Where the grid does not sample a
+flat maximum evenly (the mid-plane of a plate, the axis of a cylinder, the junction line of
+plates, tilted against the grid axes; a tilt of 1 or 2 degrees is enough), only a few
+voxels hold the peak value, where the sampling happens to come closest to the flat maximum,
+and the position is one of them: it lies on the flat maximum, but anywhere along it.
+Measured on the T0 cylinder, plate, L, T and X junction rotated about the center of their
+bounding box by the extrinsic x, y, z angles (1, 2, 0), (5, 3, 0), (33, -12, 7) and
+(10, 20, 30) degrees, at the default grid and at 2.5 mm (``test_position_on_tilted_solids``,
+slow; one case, the plate rotated by (1, 2, 0) degrees at 2.5 mm, holds an unresolved
+maximum and warns, and is left out):
+
+* The position lies within 4.7 mm of the axis of the cylinder (at its default grid, 15.8 mm
+  voxels) and within 2.0 mm of the mid-plane of the plate and of the junction lines.
+* It lies up to 53 mm from the middle of the axis of the cylinder, 55 mm from the center of
+  the plate and 38, 34 and 31 mm from the middle of the junction line of the L, T and X
+  junction. The rule of version 2 (the core voxel nearest to the core centroid) gives 14,
+  3, 22, 18 and 3 mm on the same cores.
+* The convergence check h vs h/2 at 4 mm (:mod:`.hot_spot_convergence`;
+  ``test_convergence_on_tilted_solids``, slow): the position moves by up to 67 mm (the
+  cylinder), against 30 mm (the L) with the rule of version 2. The coarse position still
+  lies in the fine core, so the check does not warn.
+* The core centroid lies at the middle of the cylinder, the plate and the X junction
+  (within 0.1 mm), but 14.5 to 27.6 mm from the junction line of the L and T junction.
+
+So none of the three reported points (position, peak voxel, core centroid) is the middle
+of the hot spot on all of these solids. No warning is given for this case: it would fire on
+almost every casting with a wall that is not parallel to the grid axes. ADR 0011 (open
+question 2) asks which point, or which distance to the core, counts for the M1
+acceptance.
 
 Warnings (rule 11)
 ------------------
