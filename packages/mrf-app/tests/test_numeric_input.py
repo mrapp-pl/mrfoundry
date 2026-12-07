@@ -1,0 +1,139 @@
+"""``DecimalSpinBox``: both ``.`` and ``,`` are decimal separators, in any UI locale."""
+
+from __future__ import annotations
+
+import pytest
+
+from mrfoundry.app.numeric_input import DecimalSpinBox, parse_decimal
+
+pytestmark = pytest.mark.gui
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("12.5", 12.5),
+        ("12,5", 12.5),
+        ("1,234", 1.234),  # decided: a separator is always decimal, never a group separator
+        ("1.234", 1.234),
+        ("-0,5", -0.5),
+        ("+3", 3.0),
+        (" 7,25 ", 7.25),
+        (".5", 0.5),
+        (",5", 0.5),
+        ("5.", 5.0),
+    ],
+)
+def test_parse_decimal_accepts_both_separators(text: str, expected: float) -> None:
+    assert parse_decimal(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "abc",
+        "-",
+        ".",
+        "1.234,5",
+        "1,234.5",
+        "1,2,3",
+        "1..2",
+        "1e3",
+        "1E-2",
+        "inf",
+        "nan",
+        "1 234",
+        "1_0",
+        "--1",
+        "12 mm",
+    ],
+)
+def test_parse_decimal_rejects_ambiguous_or_invalid_text(text: str) -> None:
+    assert parse_decimal(text) is None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _app() -> object:
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+def _spin(language: str, decimals: int = 2) -> DecimalSpinBox:
+    from PySide6.QtCore import QLocale
+
+    spin = DecimalSpinBox()
+    spin.setRange(-5000.0, 5000.0)
+    spin.setDecimals(decimals)
+    spin.setSuffix(" mm")
+    spin.setLocale(QLocale(language))
+    spin.setValue(10.0)
+    return spin
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("12.5", 12.5), ("12,5", 12.5), ("-3,5", -3.5), ("12,5 mm", 12.5)],
+)
+def test_typed_number_is_read_the_same_in_every_locale(
+    language: str, typed: str, expected: float
+) -> None:
+    spin = _spin(language)
+    spin.lineEdit().setText(typed)
+    spin.interpretText()
+    assert spin.value() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("typed", ["abc", "1.234,5", "1e3", "1,2,3", "9999", "1,2345", "1,234"])
+def test_rejected_text_keeps_the_previous_value(language: str, typed: str) -> None:
+    spin = _spin(language)
+    spin.lineEdit().setText(typed)
+    spin.interpretText()
+    assert spin.value() == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize(("language", "shown"), [("en", "12.50"), ("pl", "12,50")])
+def test_display_follows_the_locale_without_exponent_or_grouping(language: str, shown: str) -> None:
+    spin = _spin(language)
+    spin.setValue(12.5)
+    assert spin.text() == f"{shown} mm"
+    spin.setValue(0.01)
+    assert "e" not in spin.text().lower().replace("mm", "")
+    spin.setValue(1234.5)
+    assert spin.text() == f"1234{shown[2]}50 mm"
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_editing_finished_is_emitted_with_the_typed_value(language: str) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    spin = _spin(language)
+    seen: list[float] = []
+    spin.editingFinished.connect(lambda: seen.append(spin.value()))
+    spin.lineEdit().setText("12,5")
+    QTest.keyClick(spin.lineEdit(), Qt.Key.Key_Return)
+    assert seen == [pytest.approx(12.5)]
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_three_decimals_box_reads_1_comma_234_as_1_234(language: str) -> None:
+    spin = _spin(language, decimals=3)
+    spin.lineEdit().setText("1,234")
+    spin.interpretText()
+    assert spin.value() == pytest.approx(1.234)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_qt_internal_interpretation_also_rejects_a_group_separated_reading(
+    language: str,
+) -> None:
+    from PySide6.QtWidgets import QDoubleSpinBox
+
+    spin = _spin(language)
+    spin.lineEdit().setText("1,2,3")
+    QDoubleSpinBox.interpretText(spin)  # the C++ path, bypassing any Python override
+    assert spin.value() == pytest.approx(10.0)

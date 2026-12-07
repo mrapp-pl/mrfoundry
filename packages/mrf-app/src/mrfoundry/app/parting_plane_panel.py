@@ -17,7 +17,6 @@ from PySide6.QtCore import QEvent, QLocale, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
-    QDoubleSpinBox,
     QLabel,
     QPushButton,
     QSlider,
@@ -25,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.numeric_input import DecimalSpinBox
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import m_to_mm, mm_to_m
 
@@ -74,7 +74,7 @@ class PartingPlanePanel(QDockWidget):
         self.offset_slider = QSlider(Qt.Orientation.Horizontal, body)
         self.offset_slider.setRange(0, _SLIDER_STEPS)
         layout.addWidget(self.offset_slider)
-        self.offset_spin = QDoubleSpinBox(body)
+        self.offset_spin = DecimalSpinBox(body)
         self.offset_spin.setDecimals(_SPIN_DECIMALS)
         self.offset_spin.setSingleStep(_SPIN_STEP_MM)
         self.offset_spin.setKeyboardTracking(False)
@@ -96,7 +96,10 @@ class PartingPlanePanel(QDockWidget):
         self.retranslate_ui()
 
     def set_ui_language(self, language: str) -> None:
-        """Show and read the spin box number with the decimal separator of the UI language."""
+        """Show the spin box number with the decimal separator of the UI language.
+
+        Typing accepts both ``.`` and ``,`` (see :class:`DecimalSpinBox`).
+        """
         self.offset_spin.setLocale(QLocale(language))
 
     def commit_pending_input(self) -> None:
