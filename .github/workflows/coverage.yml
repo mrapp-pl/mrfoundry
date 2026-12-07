@@ -1,0 +1,142 @@
+name: Coverage
+
+# Line and branch coverage of the fast test suite (pytest -m "not slow"), once a week and on
+# demand. A measurement, not a gate: no threshold, the job fails only when a test fails.
+# The per-package table goes to the job summary; the HTML report and the JSON data are kept
+# as an artifact. First numbers and how to read them: docs/measurements/coverage.md.
+#
+# coverage is added with `uv run --with coverage`, so neither pyproject.toml nor uv.lock
+# changes. The coverage settings are written to a file in the runner temp directory.
+#
+# It also runs on a pull request that changes this file, so that a change to the job is
+# tested before it lands (scheduled runs use the default branch only). That run also
+# registers the workflow with GitHub, which a manual dispatch from a branch needs before
+# the workflow is on the default branch.
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"  # Monday 03:23 UTC, an off-peak minute
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/coverage.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage:
+    name: coverage of the fast tests (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
+            libdbus-1-3 libfontconfig1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
+            libxcb-xinerama0 libxcb-xkb1
+          echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install the workspace
+        run: uv sync --all-packages --locked
+
+      # Measured: the source of the workspace packages and tools/. Not measured: the tests
+      # themselves (they are always 100 % and would inflate every figure).
+      - name: Coverage settings
+        run: |
+          cat > "$RUNNER_TEMP/coveragerc" <<'RC'
+          [run]
+          branch = True
+          data_file = .coverage
+          include =
+              packages/*/src/*
+              tools/*
+          omit =
+              */tests/*
+              */conftest.py
+          [report]
+          skip_empty = True
+          RC
+
+      - name: pytest (not slow) under coverage
+        run: |
+          uv run --with coverage coverage run --rcfile "$RUNNER_TEMP/coveragerc" \
+            -m pytest -m "not slow"
+
+      - name: Reports
+        if: ${{ !cancelled() }}
+        run: |
+          uv run --with coverage coverage json --rcfile "$RUNNER_TEMP/coveragerc" \
+            -o "$RUNNER_TEMP/coverage-report/coverage.json"
+          uv run --with coverage coverage html --rcfile "$RUNNER_TEMP/coveragerc" \
+            -d "$RUNNER_TEMP/coverage-report/html"
+          uv run --with coverage coverage report --rcfile "$RUNNER_TEMP/coveragerc" \
+            > "$RUNNER_TEMP/coverage-report/coverage.txt"
+          python3 - "$RUNNER_TEMP/coverage-report/coverage.json" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import os
+          import sys
+          from collections import defaultdict
+
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          groups = defaultdict(lambda: [0, 0, 0, 0])  # statements, missing, branches, partial
+          for path, info in data["files"].items():
+              parts = path.replace("\\", "/").split("/")
+              name = parts[1] if parts[0] == "packages" else parts[0]
+              s = info["summary"]
+              g = groups[name]
+              g[0] += s["num_statements"]
+              g[1] += s["missing_lines"]
+              g[2] += s["num_branches"]
+              g[3] += s["num_partial_branches"]
+
+          def pct(num: int, den: int) -> str:
+              return f"{100 * num / den:.1f} %" if den else "n/a"
+
+          print("## Coverage of the fast tests (not a gate)")
+          print()
+          print(f"Commit {os.environ['GITHUB_SHA']}, `coverage run -m pytest -m \"not slow\"`, "
+                "line and branch coverage; the tests themselves are not measured.")
+          print()
+          print("| Package | Statements | Missing | Branches | Partial | Line | Line + branch |")
+          print("|---|---:|---:|---:|---:|---:|---:|")
+          total = [0, 0, 0, 0]
+          for name in sorted(groups):
+              st, miss, br, part = groups[name]
+              total = [a + b for a, b in zip(total, (st, miss, br, part), strict=True)]
+              covered = (st - miss) + (br - part)
+              print(f"| {name} | {st} | {miss} | {br} | {part} | {pct(st - miss, st)} "
+                    f"| {pct(covered, st + br)} |")
+          st, miss, br, part = total
+          covered = (st - miss) + (br - part)
+          print(f"| **total** | {st} | {miss} | {br} | {part} | {pct(st - miss, st)} "
+                f"| {pct(covered, st + br)} |")
+          PY
+
+      - name: Upload the coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: ${{ runner.temp }}/coverage-report/
+          if-no-files-found: error
+          retention-days: 30
