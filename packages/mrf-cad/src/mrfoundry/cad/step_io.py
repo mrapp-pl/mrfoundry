@@ -255,8 +255,9 @@ def write_step(
             time, so exporting the same shape twice gives identical bytes.
         verify: read the written file back (before it is moved into place) and compare it
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
-            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the same centre of
-            mass and inertia matrix (position and orientation). On a mismatch
+            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the centre of
+            mass and inertia matrix (position and orientation) within the tolerances described at
+            :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
             :class:`StepVerificationError` is raised and the target is left untouched.
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
@@ -283,7 +284,8 @@ def write_step(
         ValueError: unsupported schema, malformed time stamp or empty shape.
         InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
-        StepVerificationError: ``verify`` is true and the file read back differs from ``shape``.
+        StepVerificationError: ``verify`` is true and the file cannot be read back or differs
+            from ``shape``.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")

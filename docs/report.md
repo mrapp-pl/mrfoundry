@@ -226,7 +226,7 @@ it also equals the hash recorded for the source file in the `import` workflow st
 ## Not yet
 
 - **PDF** output: not yet, a later milestone. The report is HTML only.
-- **Real source keys and validity ranges**: the sources table exists but every key is still
-  `TODO(source)`; keys come with the entries of `refs.bib`. A recorded **constants hash**: not
+- **Real source keys and validity ranges**: the sources table exists but `SOURCE_KEYS` is empty, so every
+  literature source is still `TODO(source)` (the thinnest-wall rows are our own method and say so); keys come with the entries of `refs.bib`. A recorded **constants hash**: not
   yet; it comes with the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.
