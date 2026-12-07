@@ -2270,19 +2270,20 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
     """Notices for the libraries in ``vtk.libs`` of the vtk wheel (texts in notices_vtk.py).
 
     The texts and versions are those of the VTK version named in ``notices_vtk``; when the
-    installed vtk differs, every version says so with a TODO.
+    installed vtk differs, every note says so with a TODO (not the version: it is part of a
+    directory name).
     """
     vtk = _sibling_module("notices_vtk")
     installed = installed_version("vtk") if installed_vtk is None else installed_vtk
     found: list[PackageNotice] = []
     for lib in vtk.LIBRARIES:
-        version = lib.version
+        note = ""
         if installed != vtk.VTK_VERSION:
-            version += (
-                f" (as in VTK {vtk.VTK_VERSION}; TODO(source) - the installed vtk {installed} "
-                "was not checked)"
+            note = (
+                f"TODO(source): the installed vtk is {installed}, not {vtk.VTK_VERSION}; the "
+                f"version and the texts below are those of VTK {vtk.VTK_VERSION}. "
             )
-        note = (
+        note += (
             f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)} (DLL names "
             f"without the version suffix). Version: {lib.version_source}."
         )
@@ -2301,7 +2302,7 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
         found.append(
             PackageNotice(
                 name=lib.name,
-                version=version,
+                version=lib.version,
                 license_expression=None,
                 license_field=lib.license_name,
                 classifiers=[],

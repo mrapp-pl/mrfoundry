@@ -84,7 +84,8 @@ def _vtk_libs() -> Path | None:
         folder = Path(str(distribution("vtk").locate_file("vtk.libs")))
     except PackageNotFoundError:
         return None
-    return folder if folder.is_dir() else None
+    # Only the Windows wheel has DLLs there; other platforms have no vtk.libs or .so files.
+    return folder if folder.is_dir() and any(folder.glob("*.dll")) else None
 
 
 @pytest.mark.skipif(_vtk_libs() is None, reason="the installed vtk wheel has no vtk.libs")
@@ -124,7 +125,10 @@ def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) 
 
 def test_vtk_notices_flag_an_installed_vtk_of_another_version(tool: ModuleType) -> None:
     found = tool.vtk_notices("9.9.9")
-    assert all("TODO(source)" in n.version and "9.9.9" in n.version for n in found)
+    for notice in found:
+        assert (notice.license_note or "").startswith("TODO(source): the installed vtk is 9.9.9")
+    same = tool.vtk_notices(tool._sibling_module("notices_vtk").VTK_VERSION)
+    assert not [n for n in same if (n.license_note or "").startswith("TODO(source): the installed")]
 
 
 def test_vtk_notices_names_do_not_collide_with_the_cpython_libraries(
