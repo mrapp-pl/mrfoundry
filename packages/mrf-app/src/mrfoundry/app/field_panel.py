@@ -76,6 +76,20 @@ def _fixed_significant(value: float, digits: int = 2) -> str:
     return f"{value:.{decimals}f}"
 
 
+def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str:
+    """Return ``value`` in fixed-point notation, with enough digits to read as above ``limit``.
+
+    A value just above the limit would round to the limit itself ("0.0100" for a limit of 0.01),
+    so digits are added until the shown number is larger than ``limit``.
+    """
+    text = _fixed_significant(value, digits)
+    for extra in range(1, 7):
+        if not (value > limit) or float(text) > limit:
+            break
+        text = _fixed_significant(value, digits + extra)
+    return text
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
@@ -453,7 +467,11 @@ class FieldPanel(QDockWidget):
                 "face to the other side of a voxel center, so the same model stored with other "
                 "precision may give a different voxel mask. Move the model nearer the origin."
             ).format(
-                band=self.number(_fixed_significant(warning.value, 3)),
+                band=self.number(
+                    _fixed_significant(warning.value, 3)
+                    if limit is None
+                    else _fixed_significant_above(warning.value, limit)
+                ),
                 limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
             )
         return warning.message
