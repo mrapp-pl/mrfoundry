@@ -78,15 +78,57 @@ it, and a warning points to it when its prominence is larger than half the thres
 Core and position
 -----------------
 
-The field around a hot spot can be flat (the mid-plane of a plate, the axis of a
-cylinder), so its single highest voxel says little. The **core** of a hot spot is the set
-of voxels of its zone, connected to the peak within the zone, whose distance is within
-``min_prominence_m`` of the peak: the voxels that cannot be told from the peak on this
-grid. When the zone holds an unresolved maximum (see "Warnings") whose saddle lies in that
-range, the core keeps only the voxels above the saddle, so it does not reach across the
-neck to that maximum and the position stays at the higher one, not in the neck. The
-reported position is the core voxel nearest to the core centroid; the peak voxel and the
-core centroid are reported too.
+The **core** of a hot spot is the set of voxels of its zone, connected to the peak within
+the zone, whose distance is within ``min_prominence_m`` of the peak: the voxels that cannot
+be told from the peak on this grid. When the zone holds an unresolved maximum (see
+"Warnings") whose saddle lies in that range, the core keeps only the voxels above the
+saddle, so it does not reach across the neck to that maximum. Its voxel count and centroid
+are reported.
+
+The core is not a good place to look for the position. Next to a junction of plates the
+true distance over the mid-planes of the plates is lower than at the junction by much less
+than the threshold (by ``0.086 t`` for an L junction and ``0.125 t`` for a T junction of
+plates of thickness ``t``, against one voxel diagonal, ``0.22 t`` to ``0.43 t`` at 8 to 4
+voxels across the plate), so the core holds the mid-planes of all the plates, as far as
+they reach. Its centroid then lies down one of the plates or outside the solid, and the
+core voxel nearest to it, the position of method version 2, was 15 to 21 mm from the
+junction on the T0 L and T junctions at every spacing from 2 to 5 mm, and 94 mm for an L
+with 400 mm legs (review of ``main`` at 8481fe6, issue #241).
+
+The reported **position** is therefore taken at the peak, not from the whole core:
+
+1. The candidates are the core voxels with the peak value. On a flat maximum that the grid
+   samples evenly (the mid-plane of a plate or the axis of a cylinder parallel to the grid
+   axes, the corner line of an L junction along the extrusion) they are the whole flat
+   part. On a coarse grid they can also be separate places with the same value, for
+   example the corner of an L junction and points on the mid-planes of its legs.
+2. Among them, those with the largest sum of the field over their 26 neighbors (outside
+   the solid counts as 0) are kept: of two voxels with the same value, the one with more
+   of the thick section around it lies deeper in the solid. At an L junction this is the
+   corner and not the mid-plane of a leg, where the field falls off on both sides. The
+   field of :func:`.edt_field.distance_field_m` carries single-precision values, so their
+   sum in double precision is exact and equal neighborhoods tie exactly, in any order (a
+   plate's mid-plane stays whole, a symmetric junction stays symmetric); a field of
+   double-precision values can break such a tie by a rounding error.
+3. The position is the kept voxel nearest to their centroid (ties to the lower voxel
+   index).
+
+No tolerance enters: the position depends only on the order of the field values. Measured
+on the T0 solids of ``tests/test_hot_spots.py`` at the default grid and at a requested
+spacing of 5, 4.5, 4, 3.3, 3, 2.5, 2 and 1.5 mm: the position of the L and T junction lies
+within 3.6 mm of the axis of the largest inscribed sphere (the largest, 3.6 mm, for the L
+at 4.35 mm), also for an L with 400 mm legs at 4 mm; at the default grid and at 5, 2.5 and
+2 mm the cube, sphere, cylinder, plate and X junction keep the position of version 2. The
+tests check the L and T junctions at the default grid and at 2.5 mm.
+
+Where the grid does not resolve a flat maximum (the mid-plane of a tilted plate, the axis
+of a tilted cylinder or of a long junction), the candidates are a few voxels where the
+sampling happens to give the highest value, and the position lies on the flat maximum but
+not necessarily in its middle: on the T0 cylinder, plate and junctions rotated against the
+grid it was up to 43 mm from the middle of the axis of the cylinder and up to 16 mm from
+the center of the plate, while the core centroid stays in the middle there. Both are
+reported, with the peak voxel; ADR 0011 (open question 2) asks which one counts for the
+M1 acceptance.
 
 Warnings (rule 11)
 ------------------
@@ -158,7 +200,7 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "2"
+HOT_SPOT_METHOD_VERSION: Final = "3"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
@@ -204,8 +246,9 @@ class HotSpot:
     Attributes:
         zone: Label of the feeding zone in :attr:`HotSpotAnalysis.zones` (1, 2, ... in the
             order of decreasing ``inscribed_radius_m``).
-        index: Voxel index of the reported position: the core voxel nearest to the core
-            centroid.
+        index: Voxel index of the reported position: among the core voxels with the peak
+            value, those with the largest field sum over their neighbors, the one nearest
+            to their centroid (module docstring, "Core and position").
         position_m: Center of that voxel, in meters.
         inscribed_radius_m: Distance field at the peak: the radius of the largest sphere
             inscribed at the hot spot.
@@ -214,7 +257,8 @@ class HotSpot:
             highest hot spot of a connected body.
         core_voxel_count: Number of voxels in the core (module docstring).
         core_centroid_m: Centroid of the core voxel centers, in meters (it can lie outside
-            the core when the core is curved).
+            the core when the core is curved, and far from the hot spot when the core
+            follows the mid-planes of plates that meet at a junction).
         zone_voxel_count: Number of voxels in the feeding zone.
         zone_volume_m3: Voxel volume of the feeding zone.
         warnings: Warnings (rule 11).
@@ -474,6 +518,20 @@ def _spread(
         frontier = np.concatenate(reached)
 
 
+def _zone_centroids(
+    centers: NDArray[np.float64], zone: NDArray[np.integer[Any]], zone_count: int
+) -> NDArray[np.float64]:
+    """Centroid of the voxel centers of every zone, shape ``(zone_count, 3)``; every zone
+    must hold at least one voxel."""
+    count = np.bincount(zone, minlength=zone_count)
+    sums = np.stack(
+        [np.bincount(zone, weights=centers[:, axis], minlength=zone_count) for axis in range(3)],
+        axis=1,
+    )
+    centroid: NDArray[np.float64] = sums / count[:, None]
+    return centroid
+
+
 def find_hot_spots(
     field: DistanceField, *, min_prominence_m: float | None = None
 ) -> HotSpotAnalysis:
@@ -679,6 +737,23 @@ def find_hot_spots(
     core_ids = candidates[~open_[candidates]]
     del open_, candidates
 
+    # Position candidates (module docstring, "Core and position"): the core voxels with the
+    # peak value, and among them those with the largest sum of the field over their 26
+    # neighbors (outside the solid 0).
+    summit_ids = core_ids[values[core_ids] == zone_peak[zone[core_ids]]]
+    summit_zone = zone[summit_ids]
+    around = np.zeros(summit_ids.size, dtype=np.float64)
+    for offset in _OFFSETS:
+        other = neighbors(summit_ids, offset)
+        around += np.where(other >= 0, values[other], 0.0)  # other = -1 is masked out
+    del other
+    most_around = np.full(zone_count, -np.inf)
+    np.maximum.at(most_around, summit_zone, around)
+    kept = around == most_around[summit_zone]
+    summit_ids = summit_ids[kept]
+    summit_zone = summit_zone[kept]
+    del around, most_around, kept
+
     origin = np.asarray(grid.origin_m, dtype=np.float64)
 
     def index_of(ids: NDArray[np.integer[Any]]) -> NDArray[np.int64]:
@@ -690,21 +765,18 @@ def find_hot_spots(
     centers = origin + (core_index + 0.5) * spacing
     core_zone = zone[core_ids]
     core_count = np.bincount(core_zone, minlength=zone_count)
-    centroid = (
-        np.stack(
-            [
-                np.bincount(core_zone, weights=centers[:, axis], minlength=zone_count)
-                for axis in range(3)
-            ],
-            axis=1,
-        )
-        / core_count[:, None]
-    )
-    distance = np.linalg.norm(centers - centroid[core_zone], axis=1)
-    order = np.lexsort((core_ids, distance, core_zone))
-    first = order[np.flatnonzero(np.r_[True, core_zone[order][1:] != core_zone[order][:-1]])]
-    position_index = core_index[first]
-    position = centers[first]
+    centroid = _zone_centroids(centers, core_zone, zone_count)
+
+    # Position: the kept candidate nearest to the centroid of the kept candidates.
+    summit_index = index_of(summit_ids)
+    summit_centers = origin + (summit_index + 0.5) * spacing
+    summit_centroid = _zone_centroids(summit_centers, summit_zone, zone_count)
+    distance = np.linalg.norm(summit_centers - summit_centroid[summit_zone], axis=1)
+    order = np.lexsort((summit_ids, distance, summit_zone))
+    first = order[np.flatnonzero(np.r_[True, summit_zone[order][1:] != summit_zone[order][:-1]])]
+    position_index = summit_index[first]
+    position = summit_centers[first]
+    del summit_ids, summit_zone, summit_index, summit_centers
     peak_index = index_of(peak_voxel)
     absorbed_index = index_of(roots[[b for b, _ in absorbed]])
 
