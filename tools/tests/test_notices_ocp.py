@@ -136,3 +136,58 @@ def test_written_output_holds_exact_copies(
         for f in component.files:
             copy = tmp_path / "out" / tool.PACKAGES_DIRNAME / notice.directory / f.name
             assert hashlib.sha256(copy.read_bytes()).hexdigest() == f.sha256
+
+
+def test_binding_license_files_are_the_upstream_bytes(ocp: ModuleType) -> None:
+    assert [p.distribution for p in ocp.BINDING_PACKAGES] == [ocp.WHEEL, "cadquery-ocp-proxy"]
+    blobs = {}
+    for package in ocp.BINDING_PACKAGES:
+        assert package.version == ocp.WHEEL_VERSION
+        for f in package.files:
+            content = f.content
+            assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
+            assert ocp.git_blob_sha(content) == f.git_blob, f.url
+            assert f.url.endswith("/" + f.name)
+            assert content.startswith(b" " * 33 + b"Apache License\n")
+            blobs[f.url] = f.git_blob
+    assert blobs == {
+        "https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE": (
+            "973d76657112f210a900b1e6986cff0963747753"
+        ),
+        "https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.1.0/LICENSE": (
+            "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+        ),
+    }
+    ocp_license, build_system_license = (p.files[0] for p in ocp.BINDING_PACKAGES)
+    assert b"Copyright 2020 OCP contributors" in ocp_license.content
+    assert b"Copyright [yyyy] [name of copyright owner]" in build_system_license.content
+    assert "TODO(source)" in ocp.BINDING_PACKAGES[0].note
+    assert "pybind11" in ocp.BINDING_PACKAGES[0].note
+
+
+def test_binding_package_matches_only_the_checked_version(ocp: ModuleType) -> None:
+    assert ocp.binding_package("cadquery-ocp-novtk", "8.0.1.1.0") is ocp.BINDING_PACKAGES[0]
+    assert ocp.binding_package("cadquery_ocp_novtk", "8.0.1.1.0") is ocp.BINDING_PACKAGES[0]
+    assert ocp.binding_package("CadQuery-OCP-Proxy", "8.0.1.1.0") is ocp.BINDING_PACKAGES[1]
+    assert ocp.binding_package("cadquery-ocp-novtk", "8.0.1.2.0") is None
+    assert ocp.binding_package("cadquery-ocp", "8.0.1.1.0") is None
+
+
+@pytest.mark.parametrize("name", ["cadquery-ocp-novtk", "cadquery-ocp-proxy"])
+def test_installed_binding_wheel_gets_the_upstream_license(
+    ocp: ModuleType, tool: ModuleType, name: str
+) -> None:
+    try:
+        dist = distribution(name)
+    except PackageNotFoundError:
+        pytest.skip(f"{name} is not installed")
+    package = ocp.binding_package(name, dist.version)
+    if package is None:
+        pytest.skip(f"{name} {dist.version} installed, the table is for {ocp.WHEEL_VERSION}")
+    notice = tool.collect_notice(dist)
+    assert notice.declared.startswith("Apache-2.0")
+    assert [(lf.relative_path, lf.content) for lf in notice.license_files] == [
+        (f.name, f.content) for f in package.files
+    ]
+    assert notice.license_note == package.note
+    assert "ships no license file" in tool.render_notices([notice])

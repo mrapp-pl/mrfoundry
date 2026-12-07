@@ -174,7 +174,11 @@ top: not set`).
 | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelize.py` |
 | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`) |
 | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` |
-| `Invalid length: enter a positive number, for example 2.5.` | A field in "Analysis resolution" is not a positive, finite number. | `mrf-app/src/mrfoundry/app/analysis_resolution.py` |
+
+Not an "Analysis failed" reason: if a field of the "Analysis resolution" dialog is not a
+positive, finite number, the dialog stays open and shows "Invalid length: enter a positive
+number, for example 2.5." under the fields; no analysis starts. Correct the number or press
+Cancel (`mrf-app/src/mrfoundry/app/analysis_resolution.py`).
 
 ### Analysis warnings
 

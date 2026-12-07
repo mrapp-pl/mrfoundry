@@ -53,6 +53,8 @@ MSVC_RE = re.compile(
     r"^(msvcp|vcruntime|vcomp|concrt|vccorlib)\d+(_\d+)?(-[0-9a-f]{32})?\.dll$", re.I
 )
 CPYTHON_RE = re.compile(r"^python3\d*\.dll$", re.I)
+# delvewheel renames the DLLs it vendors to "<stem>-<32 hex>.dll" (content hash).
+DELVEWHEEL_HASH = r"-[0-9a-f]{32}"
 UNOWNED = ("(none)", "(ambiguous)")
 Entry = dict[str, Any]  # one file of the inventory: path, size, sha256, owner
 
@@ -126,13 +128,17 @@ def vtk_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
     for lib in notices_vtk.LIBRARIES:
         found: list[Entry] = []
         for dll in lib.dlls:
+            # VTK's own DLLs are "<stem>-<vtk version>.dll"; those delvewheel copied in
+            # (openxr_loader) are "<stem>-<hash>.dll" (see VendoredLibrary.dlls).
             hits = [
                 f
-                for f in _by_dll(files, dll, rf"-{re.escape(notices_vtk.VTK_VERSION)}")
+                for f in _by_dll(
+                    files, dll, rf"(?:-{re.escape(notices_vtk.VTK_VERSION)}|{DELVEWHEEL_HASH})"
+                )
                 if "vtk.libs/" in f["path"]
             ]
             if not hits:
-                missing.append(f"{lib.name}: {dll}-{notices_vtk.VTK_VERSION}.dll")
+                missing.append(f"{lib.name}: {dll}-<{notices_vtk.VTK_VERSION} or hash>.dll")
             found += hits
         props = [
             ("source", "tools/notices_vtk.py"),
@@ -174,7 +180,7 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
         for dll in comp.dlls:
             hits = [
                 f
-                for f in _by_dll(files, dll, r"-[0-9a-f]{32}")
+                for f in _by_dll(files, dll, DELVEWHEEL_HASH)
                 if f"{notices_ocp.LIBS_DIRNAME}/" in f["path"]
             ]
             if not hits:
