@@ -35,7 +35,7 @@ def tool() -> ModuleType:
 
 def test_every_license_file_is_the_upstream_bytes(ocp: ModuleType) -> None:
     files = [f for c in ocp.COMPONENTS for f in c.files]
-    assert len(files) == 31
+    assert len(files) == 32
     for f in files:
         content = f.content
         assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
@@ -74,7 +74,7 @@ def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
 
 def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
     notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
-    assert len(notices) == len(ocp.COMPONENTS) == 18
+    assert len(notices) == len(ocp.COMPONENTS) == 19
     by_name = {n.name: n for n in notices}
     assert len(by_name) == len(notices)
     occt = by_name["Open CASCADE Technology (in cadquery-ocp-novtk)"]
@@ -191,3 +191,81 @@ def test_installed_binding_wheel_gets_the_upstream_license(
     ]
     assert notice.license_note == package.note
     assert "ships no license file" in tool.render_notices([notice])
+
+
+def test_pybind11_is_compiled_into_the_module_with_its_upstream_license(
+    ocp: ModuleType, tool: ModuleType
+) -> None:
+    pybind11 = next(c for c in ocp.COMPONENTS if c.name == "pybind11")
+    assert pybind11.version == "2.13.6"
+    assert pybind11.dlls == ()
+    assert pybind11.compiled_into == "OCP/OCP.cp313-win_amd64.pyd"
+    assert pybind11.license_expression == "BSD-3-Clause"
+    (license_file,) = pybind11.files
+    assert license_file.url == "https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE"
+    assert license_file.git_blob == "e466b0dfda14f3a7c8ece512937eb99c8b7b6d68"
+    assert license_file.content.startswith(b"Copyright (c) 2016 Wenzel Jakob")
+    assert b"3. Neither the name of the copyright holder" in license_file.content
+    # The evidence for the version: the strings in the module and the recipe's pin.
+    assert "__pybind11_internals_v5_msvc_mscver1951__" in pybind11.version_source
+    assert "_pybind11_conduit_v1_" in pybind11.version_source
+    assert "v2.12.1" in pybind11.version_source
+    notice = next(
+        n
+        for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
+        if n.name == f"pybind11 (in {ocp.WHEEL})"
+    )
+    assert notice.license_note.startswith("Compiled into OCP/OCP.cp313-win_amd64.pyd")
+    assert "<hash>.dll" not in notice.license_note
+    assert "TODO(source)" in notice.license_note  # other header code is still unreviewed
+
+
+def test_installed_module_has_the_pybind11_strings(ocp: ModuleType) -> None:
+    """The installed OCP module carries the pybind11 internals ID the version rests on."""
+    try:
+        dist = distribution(ocp.WHEEL)
+    except PackageNotFoundError:
+        pytest.skip(f"{ocp.WHEEL} is not installed")
+    if dist.version != ocp.WHEEL_VERSION:
+        pytest.skip(f"{ocp.WHEEL} {dist.version} installed, table is for {ocp.WHEEL_VERSION}")
+    pybind11 = next(c for c in ocp.COMPONENTS if c.name == "pybind11")
+    module = Path(str(dist.locate_file(pybind11.compiled_into)))
+    if not module.is_file():
+        pytest.skip(f"no {pybind11.compiled_into} (not the Windows wheel)")
+    data = module.read_bytes()
+    assert b"__pybind11_internals_v5_msvc_mscver1951__" in data
+    assert b"_pybind11_conduit_v1_" in data
+    assert hashlib.sha256(data).hexdigest() in pybind11.version_source
+
+
+@pytest.mark.parametrize(
+    ("name", "upstream", "conda"),
+    [
+        ("LibRaw", "LGPL-2.1-only OR CDDL-1.0", '"LGPL-2.1-only"'),
+        ("FreeType", "FTL OR GPL-2.0-or-later", '"GPL-2.0-only OR FTL"'),
+        ("Zstandard", "BSD-3-Clause OR GPL-2.0-only", '"BSD-3-Clause"'),
+    ],
+)
+def test_upstream_license_is_the_label_and_conda_field_a_note(
+    ocp: ModuleType, tool: ModuleType, name: str, upstream: str, conda: str
+) -> None:
+    component = next(c for c in ocp.COMPONENTS if c.name == name)
+    assert component.license_expression == upstream
+    assert component.conda_license.startswith(conda + " (the license field of conda-forge")
+    assert "upstream" in component.license_source
+    assert "conda-forge" not in component.license_source
+    notice = next(
+        n
+        for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
+        if n.name == f"{name} (in {ocp.WHEEL})"
+    )
+    assert notice.declared == upstream
+    assert f"The conda-forge package declares {conda} (the license field" in notice.license_note
+
+
+def test_conda_field_note_only_where_it_differs(ocp: ModuleType) -> None:
+    with_note = [c.name for c in ocp.COMPONENTS if c.conda_license]
+    assert with_note == ["LibRaw", "FreeType", "Zstandard"]
+    for c in ocp.COMPONENTS:
+        if c.conda_license:
+            assert f'"{c.license_expression}"' not in c.conda_license
