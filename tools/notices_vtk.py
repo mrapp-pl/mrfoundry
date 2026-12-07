@@ -29,7 +29,12 @@ Where everything comes from:
   ``docs/GPLv2.TXT``, kissfft ``LICENSES/BSD-3-Clause``, xz ``COPYING.0BSD``): copied
   verbatim from Kitware's fork of the project at the tag that ``update.sh`` pins, see
   ``UPSTREAM_SOURCES``; ``UPSTREAM_BLOB_SHA1`` holds their git blob SHA-1, which the tests
-  recompute.
+  recompute;
+* the OpenXR loader (``openxr_loader-<hash>.dll``), which VTK does not vendor: VTK's Windows
+  wheel job downloads a prebuilt loader (``.gitlab/ci/download_openxr.cmake`` at ``v9.7.2``)
+  and ``delvewheel repair`` copies it into ``vtk.libs``. Its license files are copied verbatim
+  from ``KhronosGroup/OpenXR-SDK`` at the tag of that version, see ``OPENXR_SOURCES``;
+  ``OPENXR_BLOB_SHA1`` holds their git blob SHA-1, which the tests recompute.
 
 Nothing here says which license applies to the application or how the LGPL terms are met
 (issue #30, ADR 0002). ``license_name`` repeats only what the license file itself states.
@@ -47,6 +52,21 @@ VTK_VERSION = "9.7.2"
 VTK_COMMIT = "0558d4d4e4bc86c4b4bf7af2f2488011a4de9e0f"  # what the tag v9.7.2 points to
 VTK_TREE_URL = f"https://github.com/Kitware/VTK/tree/v{VTK_VERSION}"
 INVENTORY_RUN = 47721625519  # build-windows run whose native-binaries-inventory was read
+# The prebuilt OpenXR loader of VTK's Windows wheel job (.gitlab/ci/download_openxr.cmake).
+OPENXR_VERSION = "1.1.45"
+OPENXR_REPOSITORY = "https://github.com/KhronosGroup/OpenXR-SDK"
+OPENXR_COMMIT = "b0f74cf999bae471d22c94985ff8ec03bb56ac07"  # what release-1.1.45 points to
+# The license files for what the loader DLL is built from: the root LICENSE and COPYING.adoc,
+# the LICENSES/ text of each SPDX identifier in its sources (Apache-2.0 OR MIT), and the
+# license of the jsoncpp copy compiled into it (its LICENSE and the LicenseRef of .reuse/dep5).
+OPENXR_LICENSE_PATHS: tuple[str, ...] = (
+    "LICENSE",
+    "COPYING.adoc",
+    "LICENSES/Apache-2.0.txt",
+    "LICENSES/MIT.txt",
+    "src/external/jsoncpp/LICENSE",
+    "LICENSES/LicenseRef-jsoncpp-public-domain.txt",
+)
 
 
 @dataclass(frozen=True)
@@ -55,7 +75,9 @@ class VendoredLibrary:
 
     name: str  # entry name in THIRD-PARTY-NOTICES
     folder: str  # folder of the vendored copy in the VTK source tree ("" when not vendored)
-    dlls: tuple[str, ...]  # own DLL names in vtk.libs, without the "-9.7.2.dll" suffix
+    # Own DLL names in vtk.libs, without the "-9.7.2.dll" suffix (or, for DLLs that delvewheel
+    # copied in, such as openxr_loader, without the "-<hash>.dll" suffix).
+    dlls: tuple[str, ...]
     version: str
     version_source: str
     license_name: str
@@ -66,11 +88,14 @@ class VendoredLibrary:
     compiled_into: tuple[str, ...] = ()
     evidence: str = ""
     upstream_texts: tuple[str, ...] = ()  # keys of UPSTREAM_SOURCES / UPSTREAM_TEXTS
+    # Not vendored by VTK (folder == ""): the project's own repository and license files.
+    upstream_home: str = ""
+    openxr_texts: tuple[str, ...] = ()  # keys of OPENXR_SOURCES / OPENXR_TEXTS
 
     @property
     def home_page(self) -> str:
         if not self.folder:
-            return "TODO(source) - not vendored in the VTK source tree"
+            return self.upstream_home or "TODO(source) - not vendored in the VTK source tree"
         return f"{VTK_TREE_URL}/{self.folder}"
 
 
@@ -87,6 +112,21 @@ class UpstreamText:
     @property
     def url(self) -> str:
         return f"{self.repository.removesuffix('.git')}/-/blob/{self.ref}/{self.path}"
+
+
+@dataclass(frozen=True)
+class GitHubText:
+    """A license file of a library that VTK does not vendor, fetched from its GitHub repo."""
+
+    path: str  # path in the repository; also the file name in the notices
+    repository: str  # https://github.com/<owner>/<name>
+    ref: str  # the release tag
+    commit: str  # the commit the (annotated) tag points to
+    cross_check: str  # where the same blob was also found
+
+    @property
+    def url(self) -> str:
+        return f"{self.repository}/blob/{self.ref}/{self.path}"
 
 
 def _tag(lib: str, tag: str) -> str:
@@ -135,7 +175,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "the upstream version of DICOMParser is not stated in the VTK source tree",
     ),
     VendoredLibrary(
-        "Exodus II (SEACAS, vendored by VTK)",
+        "Exodus II (SEACAS) (vendored by VTK)",
         "ThirdParty/exodusII",
         ("vtkexodusII",),
         "v2025-02-27",
@@ -219,7 +259,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         ("ThirdParty/hdf5/vtkhdf5/COPYING", "ThirdParty/hdf5/vtkhdf5/COPYING_LBNL_HDF5"),
     ),
     VendoredLibrary(
-        "IOSS (SEACAS, vendored by VTK)",
+        "IOSS (SEACAS) (vendored by VTK)",
         "ThirdParty/ioss",
         ("vtkioss",),
         "v2025-08-28",
@@ -257,7 +297,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         upstream_texts=("kissfft/LICENSES/BSD-3-Clause",),
     ),
     VendoredLibrary(
-        "Haru Free PDF Library (libharu, vendored by VTK)",
+        "Haru Free PDF Library (libharu) (vendored by VTK)",
         "ThirdParty/libharu",
         ("vtklibharu",),
         "2.4.6",
@@ -632,15 +672,27 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "OpenXR Loader (in vtk.libs)",
         "",
         ("openxr_loader",),
-        "1.1.45",
-        "FileVersion 1.1.45.0 and ProductName OpenXR Loader in the version resource of "
+        OPENXR_VERSION,
+        f"openxr_version {OPENXR_VERSION} in .gitlab/ci/download_openxr.cmake of VTK "
+        f"v{VTK_VERSION}, which the Windows wheel job (.cmake_build_wheel_windows in "
+        ".gitlab/os-windows.yml) runs before the build, with .gitlab/openxr/x64/bin on PATH for "
+        "delvewheel repair (which gives the DLL its hashed name); FileVersion 1.1.45.0 and "
+        "ProductName OpenXR Loader in the version resource of "
         "openxr_loader-47d29b2f0e7df7fb367af5ce36fd428d.dll of the installed vtk 9.7.2 wheel",
-        "TODO(source) - license not confirmed; the DLL's version resource says "
-        '"Copyright (C) 2017-2025 The Khronos Group Inc. and others"',
+        "LICENSE: Apache License 2.0; loader sources and COPYING.adoc: Apache-2.0 OR MIT; "
+        "compiled-in jsoncpp (.reuse/dep5): MIT OR LicenseRef-jsoncpp-public-domain; "
+        "texts below",
         (),
-        "the OpenXR loader is not vendored in the VTK source tree, so VTK holds no license "
-        "file for it; its license text and the source the wheel built it from are not "
-        "confirmed",
+        "the loader is not built from source by VTK: VTK's CI downloads the prebuilt "
+        f"openxr_loader_windows-{OPENXR_VERSION}.zip from https://paraview.org/files/dependencies/ "
+        "(SHA-256 b4806737309ed09ecda0b03eb11d037b6f00d83d0458c8f08f9f38ad6042171f in "
+        "download_openxr.cmake). KhronosGroup/OpenXR-SDK-Source publishes an asset of that name "
+        f"in its release release-{OPENXR_VERSION}, and the DLL's PDB path "
+        "D:\\a\\_temp\\src\\loader\\RelWithDebInfo\\openxr_loader.pdb fits that project's "
+        "msvc-build-preset workflow (build folder $RUNNER_TEMP, RelWithDebInfo), but the "
+        "mirrored zip has not been compared byte for byte with the Khronos asset",
+        upstream_home=f"https://github.com/KhronosGroup/OpenXR-SDK/tree/release-{OPENXR_VERSION}",
+        openxr_texts=tuple(f"OpenXR-SDK/{path}" for path in OPENXR_LICENSE_PATHS),
     ),
 )
 
@@ -718,6 +770,31 @@ UPSTREAM_SOURCES: dict[str, UpstreamText] = {
         "ab0f322f7cfaaef9d2b3c1feaa0a17571e49701e",
         "the same blob as COPYING.0BSD at the tag v5.6.4 of github.com/tukaani-project/xz",
     ),
+}
+
+# The OpenXR loader's license files (GitHub contents API of KhronosGroup/OpenXR-SDK at the tag
+# release-1.1.45, which also gave the blob SHA-1).
+_OPENXR_CROSS_CHECK = (
+    "the same blob as at the tag release-1.1.45 of github.com/KhronosGroup/OpenXR-SDK-Source, "
+    "whose release has the openxr_loader_windows-1.1.45.zip asset"
+)
+OPENXR_SOURCES: dict[str, GitHubText] = {
+    f"OpenXR-SDK/{path}": GitHubText(
+        path,
+        OPENXR_REPOSITORY,
+        f"release-{OPENXR_VERSION}",
+        OPENXR_COMMIT,
+        _OPENXR_CROSS_CHECK
+        + (
+            "; the same blob as ThirdParty/jsoncpp/vtkjsoncpp/LICENSE of VTK v9.7.2. The loader "
+            "compiles this jsoncpp copy (src/loader/CMakeLists.txt, unless "
+            "BUILD_WITH_SYSTEM_JSONCPP; .reuse/dep5 calls it an unmodified copy of jsoncpp "
+            '1.9.5), and the DLL holds its "in Json::Value::" messages'
+            if path == "src/external/jsoncpp/LICENSE"
+            else ""
+        ),
+    )
+    for path in OPENXR_LICENSE_PATHS
 }
 
 
@@ -4541,5 +4618,648 @@ CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
 LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
 NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+""",
+}
+
+# Git blob SHA-1 of each OpenXR-SDK file at the tag release-1.1.45 (GitHub contents API
+# of KhronosGroup/OpenXR-SDK; recomputed from the fetched bytes).
+OPENXR_BLOB_SHA1: dict[str, str] = {
+    "OpenXR-SDK/LICENSE": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+    "OpenXR-SDK/COPYING.adoc": "4dfd6e26cc7ae0eca6c8d6ac6353ffe7f4868a1d",
+    "OpenXR-SDK/LICENSES/Apache-2.0.txt": "527a83a230cd01d7ff033e7bcb2d19d66ab2c956",
+    "OpenXR-SDK/LICENSES/MIT.txt": "204b93da48d02900098ced21c54062ffbff36b9c",
+    "OpenXR-SDK/src/external/jsoncpp/LICENSE": "c41a1d1c77489b0f4a72e6443e530bf34751f1f3",
+    "OpenXR-SDK/LICENSES/LicenseRef-jsoncpp-public-domain.txt": "01681784f46335e39e3e7380302b0771be2b09b5",
+}
+
+OPENXR_TEXTS: dict[str, str] = {
+    "OpenXR-SDK/LICENSE": r"""
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+""",
+    "OpenXR-SDK/COPYING.adoc": r"""= COPYING.adoc for the Khronos Group OpenXR projects
+
+// Copyright (c) 2020-2025 The Khronos Group Inc.
+//
+// SPDX-License-Identifier: CC-BY-4.0
+
+This document is shared across a number of OpenXR GitHub projects, as the
+set of files in those projects is partially overlapping.
+(There is a single "source of truth" internal Khronos GitLab monorepo these
+GitHub repositories interact with.)
+
+== Licenses
+
+The OpenXR GitHub projects use several licenses.
+In general, we work to maintain compliance with the
+https://reuse.software/spec/[REUSE 3.0 specification] with clear copyright
+holders and license identifier listed for each file, preferably in each
+file.
+Where this is not possible, or e.g. when we are using files unmodified from
+other open source projects, license data is listed:
+
+* in an adjacent file of the same name, with the additional extension
+  "`.license`"
+* in the repository-wide "`.reuse/dep5`" copyright description
+  https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/["DEP5"
+  machine-readable copyright data] file.
+
+The https://github.com/fsfe/reuse-tool["`reuse`" command line tool] can be
+used to create a software bill of materials in SPDX format from this data.
+Note that this tool will typically exclude the generated files, so if the
+BOM is important to you, you may consider using the
+https://github.com/KhronosGroup/OpenXR-SDK[OpenXR-SDK] repository that
+contains the API headers and the loader source with all generated files
+pre-generated.
+
+The data in/adjacent to each file is the authoritative license and copyright
+data.
+However, for ease of understanding, the following general practices can be
+observed.
+(If in doubt, or if the following summary conflicts with the per-file data,
+the per-file data remains authoritative.)
+
+* The source files (in asciidoctor and other formats) for the OpenXR
+  Specification, reference pages, and supporting documentation are licensed
+  under the Creative Commons Attribution 4.0 International License (SPDX
+  license identifier "`CC-BY-4.0`").
+* Header files, scripts, programs, XML files, and other tooling used or
+  generated as part of the build process is licensed under the Apache
+  License, Version 2.0.
+* For compatibility with external developers working in GPLed projects who
+  have requested it, the main OpenXR headers, XML registry, and loader
+  source are licensed under a dual license with the SPDX license identifier
+  "`Apache-2.0 OR MIT`" .
+  Relevant files include:
+** "`specification/registry/xr.xml`"
+** "`include/openxr/openxr_platform_defines.h`"
+** The generated OpenXR headers "`openxr.h`", "`openxr_platform.h`", and
+   "`openxr_reflection.h`".
+** Source files in "`src/loader/`", and a few files in "`src/common/`".
+** Generated source files used by the loader (including pre-generated in
+   OpenXR-SDK): "`common_config.h`", "`xr_generated_loader.cpp`", and
+   "`xr_generated_loader.hpp`".
+* There are a few files adopted from other open source projects.
+  Such files continue under their original licenses, and appropriately
+  annotated in accordance with REUSE.
+* Some generated, transient files produced during the course of building the
+  specification, headers, or other targets may not have copyrights.
+  These are typically very short asciidoc fragments describing parts of the
+  OpenXR API, and are incorporated by reference into specification or
+  reference page builds.
+
+Users outside Khronos who create and post OpenXR Specifications, whether
+modified or not, should use the CC-BY-4.0 license on the output documents
+(HTML, PDF, etc.) they generate.
+
+
+== Frequently Asked Questions
+
+Q: Why are the HTML and PDF Specifications posted on Khronos' website under
+a license which is neither CC-BY-4.0 nor Apache 2.0?
+
+A: The Specifications posted by Khronos in the OpenXR Registry are licensed
+under the proprietary Khronos Specification License.
+Only these Specifications are Ratified by the Khronos Board of Promoters,
+and therefore they are the only Specifications covered by the Khronos
+Intellectual Property Rights Policy.
+
+
+Q: Does Khronos allow the creation and distribution of modified versions of
+the OpenXR Specification, such as translations to other languages?
+
+A: Yes.
+Such modified Specifications, since they are not created by Khronos, should
+be placed under the CC-BY-4.0 license.
+If you believe your modifications are of general interest, consider
+contributing them back by making a pull request (PR) on the OpenXR-Docs
+project.
+
+
+Q: Can I contribute changes to the OpenXR Specification?
+
+A: Yes, by opening an Issue or Pull Request (PR) on the
+link:https://github.com/KhronosGroup/OpenXR-Docs/[OpenXR-Docs] GitHub
+project.
+You must execute a click-through Contributor License Agreement, which brings
+your changes under the umbrella of the Khronos IP policy.
+
+
+Q: Can you change the license on your files so they're compatible with my
+license?
+
+A: We are using a dual license license on `xr.xml`, the main API headers,
+and the loader source files, to make them compatible with GPL-2.0- and
+LGPL-2.0/2.1-licensed projects.
+This replaces earlier approaches of an MIT-like license on the XML and
+Apache 2.0 on all headers, and allows use of the SPDX license identifier
+"`Apache-2.0 OR MIT`" to denote the license.
+
+If you *require* this same compatibility for use of other Apache-2.0
+licensed files in our repository, please raise an issue identifying the
+files and we will consider changing those specific files to the dual license
+as well.
+
+""",
+    "OpenXR-SDK/LICENSES/Apache-2.0.txt": r"""Apache License
+
+Version 2.0, January 2004
+
+http://www.apache.org/licenses/ TERMS AND CONDITIONS FOR USE, REPRODUCTION,
+AND DISTRIBUTION
+
+   1. Definitions.
+
+
+
+"License" shall mean the terms and conditions for use, reproduction, and distribution
+as defined by Sections 1 through 9 of this document.
+
+
+
+"Licensor" shall mean the copyright owner or entity authorized by the copyright
+owner that is granting the License.
+
+
+
+"Legal Entity" shall mean the union of the acting entity and all other entities
+that control, are controlled by, or are under common control with that entity.
+For the purposes of this definition, "control" means (i) the power, direct
+or indirect, to cause the direction or management of such entity, whether
+by contract or otherwise, or (ii) ownership of fifty percent (50%) or more
+of the outstanding shares, or (iii) beneficial ownership of such entity.
+
+
+
+"You" (or "Your") shall mean an individual or Legal Entity exercising permissions
+granted by this License.
+
+
+
+"Source" form shall mean the preferred form for making modifications, including
+but not limited to software source code, documentation source, and configuration
+files.
+
+
+
+"Object" form shall mean any form resulting from mechanical transformation
+or translation of a Source form, including but not limited to compiled object
+code, generated documentation, and conversions to other media types.
+
+
+
+"Work" shall mean the work of authorship, whether in Source or Object form,
+made available under the License, as indicated by a copyright notice that
+is included in or attached to the work (an example is provided in the Appendix
+below).
+
+
+
+"Derivative Works" shall mean any work, whether in Source or Object form,
+that is based on (or derived from) the Work and for which the editorial revisions,
+annotations, elaborations, or other modifications represent, as a whole, an
+original work of authorship. For the purposes of this License, Derivative
+Works shall not include works that remain separable from, or merely link (or
+bind by name) to the interfaces of, the Work and Derivative Works thereof.
+
+
+
+"Contribution" shall mean any work of authorship, including the original version
+of the Work and any modifications or additions to that Work or Derivative
+Works thereof, that is intentionally submitted to Licensor for inclusion in
+the Work by the copyright owner or by an individual or Legal Entity authorized
+to submit on behalf of the copyright owner. For the purposes of this definition,
+"submitted" means any form of electronic, verbal, or written communication
+sent to the Licensor or its representatives, including but not limited to
+communication on electronic mailing lists, source code control systems, and
+issue tracking systems that are managed by, or on behalf of, the Licensor
+for the purpose of discussing and improving the Work, but excluding communication
+that is conspicuously marked or otherwise designated in writing by the copyright
+owner as "Not a Contribution."
+
+
+
+"Contributor" shall mean Licensor and any individual or Legal Entity on behalf
+of whom a Contribution has been received by Licensor and subsequently incorporated
+within the Work.
+
+2. Grant of Copyright License. Subject to the terms and conditions of this
+License, each Contributor hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable copyright license to reproduce, prepare
+Derivative Works of, publicly display, publicly perform, sublicense, and distribute
+the Work and such Derivative Works in Source or Object form.
+
+3. Grant of Patent License. Subject to the terms and conditions of this License,
+each Contributor hereby grants to You a perpetual, worldwide, non-exclusive,
+no-charge, royalty-free, irrevocable (except as stated in this section) patent
+license to make, have made, use, offer to sell, sell, import, and otherwise
+transfer the Work, where such license applies only to those patent claims
+licensable by such Contributor that are necessarily infringed by their Contribution(s)
+alone or by combination of their Contribution(s) with the Work to which such
+Contribution(s) was submitted. If You institute patent litigation against
+any entity (including a cross-claim or counterclaim in a lawsuit) alleging
+that the Work or a Contribution incorporated within the Work constitutes direct
+or contributory patent infringement, then any patent licenses granted to You
+under this License for that Work shall terminate as of the date such litigation
+is filed.
+
+4. Redistribution. You may reproduce and distribute copies of the Work or
+Derivative Works thereof in any medium, with or without modifications, and
+in Source or Object form, provided that You meet the following conditions:
+
+(a) You must give any other recipients of the Work or Derivative Works a copy
+of this License; and
+
+(b) You must cause any modified files to carry prominent notices stating that
+You changed the files; and
+
+(c) You must retain, in the Source form of any Derivative Works that You distribute,
+all copyright, patent, trademark, and attribution notices from the Source
+form of the Work, excluding those notices that do not pertain to any part
+of the Derivative Works; and
+
+(d) If the Work includes a "NOTICE" text file as part of its distribution,
+then any Derivative Works that You distribute must include a readable copy
+of the attribution notices contained within such NOTICE file, excluding those
+notices that do not pertain to any part of the Derivative Works, in at least
+one of the following places: within a NOTICE text file distributed as part
+of the Derivative Works; within the Source form or documentation, if provided
+along with the Derivative Works; or, within a display generated by the Derivative
+Works, if and wherever such third-party notices normally appear. The contents
+of the NOTICE file are for informational purposes only and do not modify the
+License. You may add Your own attribution notices within Derivative Works
+that You distribute, alongside or as an addendum to the NOTICE text from the
+Work, provided that such additional attribution notices cannot be construed
+as modifying the License.
+
+You may add Your own copyright statement to Your modifications and may provide
+additional or different license terms and conditions for use, reproduction,
+or distribution of Your modifications, or for any such Derivative Works as
+a whole, provided Your use, reproduction, and distribution of the Work otherwise
+complies with the conditions stated in this License.
+
+5. Submission of Contributions. Unless You explicitly state otherwise, any
+Contribution intentionally submitted for inclusion in the Work by You to the
+Licensor shall be under the terms and conditions of this License, without
+any additional terms or conditions. Notwithstanding the above, nothing herein
+shall supersede or modify the terms of any separate license agreement you
+may have executed with Licensor regarding such Contributions.
+
+6. Trademarks. This License does not grant permission to use the trade names,
+trademarks, service marks, or product names of the Licensor, except as required
+for reasonable and customary use in describing the origin of the Work and
+reproducing the content of the NOTICE file.
+
+7. Disclaimer of Warranty. Unless required by applicable law or agreed to
+in writing, Licensor provides the Work (and each Contributor provides its
+Contributions) on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied, including, without limitation, any warranties
+or conditions of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR
+A PARTICULAR PURPOSE. You are solely responsible for determining the appropriateness
+of using or redistributing the Work and assume any risks associated with Your
+exercise of permissions under this License.
+
+8. Limitation of Liability. In no event and under no legal theory, whether
+in tort (including negligence), contract, or otherwise, unless required by
+applicable law (such as deliberate and grossly negligent acts) or agreed to
+in writing, shall any Contributor be liable to You for damages, including
+any direct, indirect, special, incidental, or consequential damages of any
+character arising as a result of this License or out of the use or inability
+to use the Work (including but not limited to damages for loss of goodwill,
+work stoppage, computer failure or malfunction, or any and all other commercial
+damages or losses), even if such Contributor has been advised of the possibility
+of such damages.
+
+9. Accepting Warranty or Additional Liability. While redistributing the Work
+or Derivative Works thereof, You may choose to offer, and charge a fee for,
+acceptance of support, warranty, indemnity, or other liability obligations
+and/or rights consistent with this License. However, in accepting such obligations,
+You may act only on Your own behalf and on Your sole responsibility, not on
+behalf of any other Contributor, and only if You agree to indemnify, defend,
+and hold each Contributor harmless for any liability incurred by, or claims
+asserted against, such Contributor by reason of your accepting any such warranty
+or additional liability. END OF TERMS AND CONDITIONS
+
+APPENDIX: How to apply the Apache License to your work.
+
+To apply the Apache License to your work, attach the following boilerplate
+notice, with the fields enclosed by brackets "[]" replaced with your own identifying
+information. (Don't include the brackets!) The text should be enclosed in
+the appropriate comment syntax for the file format. We also recommend that
+a file or class name and description of purpose be included on the same "printed
+page" as the copyright notice for easier identification within third-party
+archives.
+
+Copyright [yyyy] [name of copyright owner]
+
+Licensed under the Apache License, Version 2.0 (the "License");
+
+you may not use this file except in compliance with the License.
+
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+
+distributed under the License is distributed on an "AS IS" BASIS,
+
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+See the License for the specific language governing permissions and
+
+limitations under the License.
+""",
+    "OpenXR-SDK/LICENSES/MIT.txt": r"""MIT License Copyright (c) <year> <copyright holders>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished
+to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice (including the next
+paragraph) shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+""",
+    "OpenXR-SDK/src/external/jsoncpp/LICENSE": r"""The JsonCpp library's source code, including accompanying documentation,
+tests and demonstration applications, are licensed under the following
+conditions...
+
+Baptiste Lepilleur and The JsonCpp Authors explicitly disclaim copyright in all
+jurisdictions which recognize such a disclaimer. In such jurisdictions,
+this software is released into the Public Domain.
+
+In jurisdictions which do not recognize Public Domain property (e.g. Germany as of
+2010), this software is Copyright (c) 2007-2010 by Baptiste Lepilleur and
+The JsonCpp Authors, and is released under the terms of the MIT License (see below).
+
+In jurisdictions which recognize Public Domain property, the user of this
+software may choose to accept it either as 1) Public Domain, 2) under the
+conditions of the MIT License (see below), or 3) under the terms of dual
+Public Domain/MIT License conditions described here, as they choose.
+
+The MIT License is about as close to Public Domain as a license can get, and is
+described in clear, concise terms at:
+
+   http://en.wikipedia.org/wiki/MIT_License
+
+The full text of the MIT License follows:
+
+========================================================================
+Copyright (c) 2007-2010 Baptiste Lepilleur and The JsonCpp Authors
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy,
+modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+========================================================================
+(END LICENSE TEXT)
+
+The MIT license is compatible with both the GPL and commercial
+software, affording one all of the rights of Public Domain with the
+minor nuisance of being required to keep the above copyright notice
+and license text in the source code. Note also that by accepting the
+Public Domain "license" you can re-license your copy using whatever
+license you like.
+""",
+    "OpenXR-SDK/LICENSES/LicenseRef-jsoncpp-public-domain.txt": r"""The JsonCpp library's source code, including accompanying documentation,
+tests and demonstration applications, are licensed under the following
+conditions...
+
+The author (Baptiste Lepilleur) explicitly disclaims copyright in all
+jurisdictions which recognize such a disclaimer. In such jurisdictions,
+this software is released into the Public Domain.
+
+In jurisdictions which do not recognize Public Domain property (e.g. Germany as of
+2010), this software is Copyright (c) 2007-2010 by Baptiste Lepilleur, and is
+released under the terms of the MIT License (see below).
+
+In jurisdictions which recognize Public Domain property, the user of this
+software may choose to accept it either as 1) Public Domain, 2) under the
+conditions of the MIT License (see below), or 3) under the terms of dual
+Public Domain/MIT License conditions described here, as they choose.
 """,
 }
