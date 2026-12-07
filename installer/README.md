@@ -61,7 +61,12 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
   listed with the note "license file not found in package metadata". When a package ships only `LicenseRef-*` files that its declared license does not name (the Qt wheels ship only `LicenseRef-Qt-Commercial.txt`), the entry says so plainly. CI regenerates the
   notices, compares them with the bundle and checks the installed copy. To list them without
-  a build: `uv run python tools/third_party_licenses.py build/licenses --check`.
+  a build: `uv run python tools/third_party_licenses.py build/licenses --check`. The file
+  starts with the acknowledgements that bundled licenses require in the documentation
+  (FreeType, IJG, Open CASCADE; `DOCUMENTATION_CREDITS`, also in
+  [docs/third-party-credits.md](../docs/third-party-credits.md)). The OCP bindings
+  (`cadquery-ocp-novtk`, `cadquery-ocp-proxy`) ship no license file; their upstream Apache-2.0
+  LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
 
 Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
 In the install folder they are separate files (Qt's DLLs and the Python extension modules

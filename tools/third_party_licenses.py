@@ -1048,6 +1048,13 @@ def collect_notice(dist: Distribution) -> PackageNotice:
                 home_page = url.strip()
                 break
     license_files = _license_files(dist) or _override_license_files(meta["Name"], meta["Version"])
+    note = None
+    if not license_files:
+        # The OCP bindings ship no license file; notices_ocp.py has the upstream one.
+        binding = _sibling_module("notices_ocp").binding_package(meta["Name"], meta["Version"])
+        if binding is not None:
+            license_files = [LicenseFile(f.name, f.content) for f in binding.files]
+            note = binding.note
     return PackageNotice(
         name=meta["Name"],
         version=meta["Version"],
@@ -1056,6 +1063,7 @@ def collect_notice(dist: Distribution) -> PackageNotice:
         classifiers=classifiers,
         home_page=home_page or None,
         license_files=license_files,
+        note=note,
     )
 
 
@@ -2391,11 +2399,70 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     return sorted(notices, key=lambda n: n.name.lower()), problems
 
 
+# Statements that licenses of bundled libraries require in the documentation of a binary
+# distribution: (statement, who and which clause requires it). Only clauses whose text is
+# embedded in these notices are listed; docs/third-party-credits.md repeats them (a test
+# checks that it does). Listing a statement does not choose a license where a library
+# offers a choice (FreeType: FTL or GPL-2.0-or-later; issue #30, ADR 0002).
+DOCUMENTATION_CREDITS: tuple[tuple[str, str], ...] = (
+    (
+        "This software is based in part on the work of the FreeType Team.",
+        "FreeType, under the FreeType License (FTL.TXT, section 2: a binary "
+        "distribution must state this in the distribution documentation)",
+    ),
+    (
+        "Portions of this software are copyright © 2022 The FreeType Project "
+        "(www.freetype.org). All rights reserved.",
+        "FreeType 2.12.1 in cadquery-ocp-novtk: the credit text that FTL.TXT encourages, "
+        "with the year from the copyright line of include/freetype/freetype.h at the tag "
+        "VER-2-12-1 (1996-2022)",
+    ),
+    (
+        "Portions of this software are copyright © 2026 The FreeType Project "
+        "(www.freetype.org). All rights reserved.",
+        "FreeType 2.14.3 vendored by VTK: the same credit text, with the year from the "
+        "copyright line of ThirdParty/freetype/vtkfreetype/include/freetype/freetype.h in VTK "
+        "9.7.2 (1996-2026)",
+    ),
+    (
+        "This software is based in part on the work of the Independent JPEG Group.",
+        "libjpeg-turbo (in cadquery-ocp-novtk, VTK and Pillow): condition (2) of the IJG "
+        "license in README.ijg, for distributions of executable code only",
+    ),
+    (
+        "This software makes use of facilities provided by the Open CASCADE Technology software.",
+        "Open CASCADE Technology: OCCT_LGPL_EXCEPTION.txt, for object code that incorporates "
+        "material from OCCT header files (the OCP bindings in cadquery-ocp-novtk)",
+    ),
+)
+# TODO(source): the FreeType copies in Qt (qtbase), Pillow and matplotlib have no
+# "Portions of this software are copyright" line here: their FreeType versions are not
+# established in these notices yet. The required statement above covers every copy.
+
+
+def render_credits() -> list[str]:
+    """The acknowledgements section at the top of the notices file."""
+    out = [
+        "ACKNOWLEDGEMENTS",
+        "",
+        "The licenses of some bundled libraries require these statements in the documentation",
+        "of a binary distribution (the clause is named under each one). Where a library offers",
+        "a choice of licenses, listing a statement does not choose one.",
+        "",
+    ]
+    for statement, required_by in DOCUMENTATION_CREDITS:
+        out += [f"  {statement}", f"    Required by: {required_by}.", ""]
+    return out
+
+
 def render_notices(notices: list[PackageNotice]) -> str:
-    """Render the notices file: an index, then every package with its license texts."""
+    """Render the notices file: acknowledgements, an index, then every package's texts."""
     rule = "=" * 78
     out: list[str] = [
         "THIRD-PARTY NOTICES",
+        "",
+        *render_credits(),
+        "ABOUT THIS FILE",
         "",
         "This file lists the third-party Python distributions that the application depends",
         "on at run time, generated from the metadata of the installed packages. For each one",
