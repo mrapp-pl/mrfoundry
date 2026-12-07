@@ -21,7 +21,8 @@ LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma), bzip2 (whose te
 does quote; its entry names the file it covers), plus the third-party
 components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
 Unicode database and others). They get their own entries,
-see ``runtime_notices``.
+see ``runtime_notices``. So do the libraries in ``vtk.libs`` of the vtk wheel (HDF5,
+netCDF, libxml2, SQLite, zlib and others), whose texts are in ``notices_vtk.py``.
 
 Usage (from the repository root)::
 
@@ -2245,14 +2246,72 @@ def cpython_internal_notices(python_version: str | None = None) -> list[PackageN
 
 
 def _sibling_module(name: str) -> ModuleType:
-    """Load ``tools/<name>.py`` by path (this tool also runs as ``__main__`` or by path)."""
+    """Load ``tools/<name>.py``: the tools folder is not a package."""
+    if name in sys.modules:
+        return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
     if spec is None or spec.loader is None:
-        raise ImportError(f"cannot load tools/{name}.py")
+        raise ImportError(f"cannot load {name}.py next to {__file__}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses looks the module up
     spec.loader.exec_module(module)
     return module
+
+
+def installed_version(name: str) -> str | None:
+    """The version of the installed distribution ``name``, or None."""
+    try:
+        return distribution(name).version
+    except PackageNotFoundError:
+        return None
+
+
+def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
+    """Notices for the libraries in ``vtk.libs`` of the vtk wheel (texts in notices_vtk.py).
+
+    The texts and versions are those of the VTK version named in ``notices_vtk``; when the
+    installed vtk differs, every note says so with a TODO (not the version: it is part of a
+    directory name).
+    """
+    vtk = _sibling_module("notices_vtk")
+    installed = installed_version("vtk") if installed_vtk is None else installed_vtk
+    found: list[PackageNotice] = []
+    for lib in vtk.LIBRARIES:
+        note = ""
+        if installed != vtk.VTK_VERSION:
+            note = (
+                f"TODO(source): the installed vtk is {installed}, not {vtk.VTK_VERSION}; the "
+                f"version and the texts below are those of VTK {vtk.VTK_VERSION}. "
+            )
+        note += (
+            f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)} (DLL names "
+            f"without the version suffix). Version: {lib.version_source}."
+        )
+        if lib.text_paths:
+            note += (
+                f" The license files are copied verbatim from the VTK source tree at the tag "
+                f"v{vtk.VTK_VERSION}."
+            )
+        if lib.todo:
+            note += f" TODO(source): {lib.todo}."
+        prefix = f"{lib.folder}/"
+        files = [
+            LicenseFile(path.removeprefix(prefix), vtk.TEXTS[path].encode("utf-8"))
+            for path in lib.text_paths
+        ]
+        found.append(
+            PackageNotice(
+                name=lib.name,
+                version=lib.version,
+                license_expression=None,
+                license_field=lib.license_name,
+                classifiers=[],
+                home_page=lib.home_page,
+                license_files=files,
+                note=note,
+            )
+        )
+    return found
 
 
 def runtime_notices(
@@ -2269,7 +2328,8 @@ def runtime_notices(
         found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
         found.append(bzip2_notice())
         found += cpython_internal_notices()
-        found += _sibling_module("notices_ocp").ocp_notices(PackageNotice, LicenseFile)
+        found += vtk_notices()
+        found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems

@@ -172,33 +172,24 @@ def note(component: Component) -> str:
     return " ".join(parts)
 
 
-def installed_wheel_version() -> str | None:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version(WHEEL)
-    except PackageNotFoundError:
-        return None
-
-
-def ocp_notices(notice_cls: Any, license_file_cls: Any, installed: str | None = None) -> list[Any]:
+def ocp_notices(tool: Any, installed: str | None = None) -> list[Any]:
     """Entries for the libraries of ``cadquery_ocp_novtk.libs``.
 
-    ``notice_cls`` and ``license_file_cls`` are ``PackageNotice`` and ``LicenseFile`` of
-    ``tools/third_party_licenses.py``, passed in so that this module does not import it
-    (that tool also runs as ``__main__``). ``installed`` defaults to the installed version
-    of the wheel.
+    ``tool`` is the loaded ``tools/third_party_licenses.py`` module (passed in, because that
+    tool also runs as ``__main__``); its ``PackageNotice``, ``LicenseFile`` and
+    ``installed_version`` are used. ``installed`` defaults to the installed version of the
+    wheel.
     """
-    running = installed_wheel_version() if installed is None else installed
+    running = tool.installed_version(WHEEL) if installed is None else installed
     return [
-        notice_cls(
+        tool.PackageNotice(
             name=f"{c.name} (in {WHEEL})",
             version=version_label(c, running),
             license_expression=c.license_expression,
             license_field=None,
             classifiers=[],
             home_page=c.home_page,
-            license_files=[license_file_cls(f.name, f.content) for f in c.files],
+            license_files=[tool.LicenseFile(f.name, f.content) for f in c.files],
             note=note(c),
         )
         for c in COMPONENTS

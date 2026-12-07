@@ -73,7 +73,7 @@ def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
 
 
 def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
-    notices = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed=ocp.WHEEL_VERSION)
+    notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
     assert len(notices) == len(ocp.COMPONENTS) == 18
     by_name = {n.name: n for n in notices}
     assert len(by_name) == len(notices)
@@ -99,9 +99,9 @@ def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleTyp
 
 
 def test_version_label_flags_another_wheel_version(ocp: ModuleType, tool: ModuleType) -> None:
-    other = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed="9.0.0.0.0")
+    other = ocp.ocp_notices(tool, installed="9.0.0.0.0")
     assert all("TODO(source)" in n.version and "9.0.0.0.0" in n.version for n in other)
-    missing = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed="")
+    missing = ocp.ocp_notices(tool, installed="")
     assert all("installed none" in n.version for n in missing)
 
 
@@ -129,7 +129,7 @@ def test_runtime_notices_include_the_ocp_libraries_only_on_windows(
 def test_written_output_holds_exact_copies(
     ocp: ModuleType, tool: ModuleType, tmp_path: Path
 ) -> None:
-    notices = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed=ocp.WHEEL_VERSION)
+    notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
     tool.write_output(notices, tmp_path / "out")
     assert tool.check_output(notices, tmp_path / "out") == []
     for component, notice in zip(ocp.COMPONENTS, notices, strict=True):
