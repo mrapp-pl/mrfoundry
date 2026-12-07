@@ -167,6 +167,14 @@
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie zawiera ani jednego woksela.</translation>
     </message>
     <message>
+        <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
+        <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
+    </message>
+    <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
