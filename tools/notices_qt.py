@@ -14,15 +14,15 @@ The PySide6 wheels declare ``LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only`` but
 Facts only: this file states what the sources say and draws no legal conclusion.
 
 Which files are in the bundle: the ``native-binaries-inventory`` artifact of Build Windows run
-47725509004 (PR #192 at 0ce4e1e, which leaves unused Qt modules out of the bundle; Build Windows
-has no runs on main itself). The Qt files listed in ``UNITS`` and opengl32sw.dll are exactly the
-PySide6 and shiboken6 native files of that inventory (apart from the VC++ runtime DLLs, see the
+47731828601 (main at f2e38fc, after PR #192 left unused Qt modules out of the bundle and PR #205
+left out Qt Data Visualization). The Qt files listed in ``UNITS`` and opengl32sw.dll are exactly
+the PySide6 and shiboken6 native files of that inventory (apart from the VC++ runtime DLLs, see the
 Microsoft Visual C++ Runtime entry). The SHA-256 of Qt6Core.dll, Qt6Gui.dll and opengl32sw.dll in
 the inventory equal those of the files in the locked PySide6 6.12.1 wheels.
 
 Which Qt sources: the SPDX SBOMs inside the wheels (``pyside6_essentials-6.12.1.dist-info/
 sboms/*.spdx``) name qtbase ``5af1a37e`` and qtsvg ``ce2d978``; on the GitHub mirrors these are
-the ``v6.12.1`` tags. qtdatavis3d is not named in the SBOMs; its ``v6.12.1`` tag is used.
+the ``v6.12.1`` tags.
 
 Leaving a group of files out of the bundle is a one-line removal from ``UNITS``: third-party
 entries are only emitted for the groups that remain.
@@ -34,13 +34,14 @@ Pixman ("Used in Qt GUI on ARM NEON."), SQLite ("Used in Qt SQL Lite plugin."), 
 ("Used for WebAssembly platform."), XCB-XInput (XCB platform plugin), QEventDispatcher on macOS,
 Cocoa Platform Plugin (macOS), libdbus-1 headers (Qt D-Bus), LibJPEG-turbo (qjpeg plugin), The
 Public Suffix List and libpsl (Qt Network), and the Wayland, testlib and build-tool
-(cmake/3rdparty) entries. qtsvg and qtdatavis3d have no qt_attribution.json outside examples;
+(cmake/3rdparty) entries. qtsvg has no qt_attribution.json outside examples;
 the one third-party statement of qtsvg (src/svg/REUSE.toml, for qsvghandler.cpp) has an entry.
 
-Not covered: Qt's own translation files (``PySide6/translations/qtbase_*.qm``, collected by
-PyInstaller's PySide6 hook; the native-binaries inventory does not list them). TODO(source):
-which .qm files the bundle ships was not checked; qttranslations v6.12.1 licenseRule.json gives
-its files the default expression of the Qt module entries.
+Not covered: Qt's own translation files. The onedir artifact of Build Windows run 47728632079
+has 99 of them in ``_internal/PySide6/translations`` (``qt_*.qm``, ``qt_help_*.qm``,
+``qtbase_*.qm``; collected by PyInstaller's PySide6 hook). TODO(source): their license was not
+checked file by file; qttranslations v6.12.1 licenseRule.json gives its files the default
+expression of the Qt module entries.
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ from typing import Any
 
 PYSIDE6_VERSION = "6.12.1"  # the version all facts below were checked for
 QT_VERSION = "6.12.1"
-INVENTORY_RUN_URL = "https://github.com/mrapp-pl/mrfoundry/actions/runs/47725509004"
+INVENTORY_RUN_URL = "https://github.com/mrapp-pl/mrfoundry/actions/runs/47731828601"
 QT_LICENSING_PAGE = "https://doc.qt.io/qt-6/licensing.html"
 QT_THIRD_PARTY_PAGE = "https://doc.qt.io/qt-6/licenses-used-in-qt.html"
 
@@ -116,7 +117,6 @@ _REFS = {
     "qtdeclarative": "v6.12.1",
     "qtsvg": "v6.12.1",
     "qtimageformats": "v6.12.1",
-    "qtdatavis3d": "v6.12.1",
     "qtwebengine": "3a2e0225bb1a65795dcbd4b150279085d19d956a",
 }
 _PYSIDE = "https://code.qt.io/cgit/pyside/pyside-setup.git/tree/{}?h=v6.12.1"
@@ -129,7 +129,7 @@ _PLUGINS = "PySide6/plugins/"
 # carry the expression of the Qt source named in ``spdx_source``.
 UNITS: tuple[Unit, ...] = (
     Unit(
-        "Qt for Python runtime (PySide6, Shiboken6)",
+        "Qt for Python runtime (PySide6 and Shiboken6)",
         (_P + "pyside6.abi3.dll", "shiboken6/shiboken6.abi3.dll", "shiboken6/Shiboken.pyd"),
         _LGPL_OR_GPL,
         _PYSIDE.format("sources/pyside6/libpyside/pyside.cpp"),
@@ -197,7 +197,7 @@ UNITS: tuple[Unit, ...] = (
         ),
     ),
     Unit(
-        "Qt GUI platform plugins windows, minimal, offscreen",
+        "Qt GUI platform plugins (windows minimal offscreen)",
         (
             _PLUGINS + "platforms/qwindows.dll",
             _PLUGINS + "platforms/qminimal.dll",
@@ -231,20 +231,6 @@ UNITS: tuple[Unit, ...] = (
         _LGPL_OR_GPL,
         _qt("qtsvg", "src/svg/qsvgrenderer.cpp"),
         ("qtsvg-usc-isi",),
-    ),
-    Unit(
-        "Qt Data Visualization",
-        (_P + "Qt6DataVisualization.dll", _P + "QtDataVisualization.pyd"),
-        "LicenseRef-Qt-Commercial OR GPL-3.0-only",
-        _qt("qtdatavis3d", "src/datavisualization/axis/qabstract3daxis.cpp"),
-        remark=(
-            "The Qt sources of this module state 'LicenseRef-Qt-Commercial OR GPL-3.0-only' "
-            "(no LGPL-3.0-only), and the LICENSES folder of qtdatavis3d v6.12.1 has no LGPL "
-            "text. The PySide6 binding (typesystem_datavisualization.xml) states "
-            f"'{_LGPL_OR_GPL}'. Qt's licensing page ({QT_LICENSING_PAGE}, qtdoc v6.12.1) does "
-            "not list Qt Data Visualization among the modules available under the GPL only. "
-            "This file does not decide which license applies (issue #30, ADR 0002)."
-        ),
     ),
 )
 
@@ -310,8 +296,7 @@ def qt_notices(notice_cls: Any, license_file_cls: Any, installed: str | None = N
                 f"{todo}The license texts that the Qt module entries below refer to "
                 "('Qt 6 - ...'). The LGPL-3.0 text incorporates the GPL-3.0 text by reference. "
                 "The files are byte-identical in the LICENSES folders of qtbase and qtsvg "
-                "v6.12.1 and pyside-setup v6.12.1; qtdatavis3d v6.12.1 has the same "
-                "GPL-3.0-only.txt and no LGPL text. " + _texts_note(QT_LICENSE_TEXTS)
+                "v6.12.1 and pyside-setup v6.12.1. " + _texts_note(QT_LICENSE_TEXTS)
             ),
         )
     )
@@ -1047,7 +1032,7 @@ OPENGL32SW_COMPONENTS: tuple[ThirdParty, ...] = (
         usage=(
             "Qt's software OpenGL renderer, shipped in the bundle as PySide6/opengl32sw.dll "
             "(SHA-256 f1bc949f81f758f4c22357cf157e30409caf104d3c6b7293c15bd27c79434b9b, inventory "
-            "of https://github.com/mrapp-pl/mrfoundry/actions/runs/47725509004). Qt documents it "
+            "of https://github.com/mrapp-pl/mrfoundry/actions/runs/47731828601). Qt documents it "
             "on the page Mesa llvmpipe (https://doc.qt.io/qt-6/qt-attribution-llvmpipe.html): "
             "'Shipped as part of the binary packages for Windows (opengl32sw.dll).'"
         ),

@@ -97,13 +97,10 @@ def test_units_list_each_bundle_file_once(qt: ModuleType) -> None:
         assert unit.spdx.startswith("LicenseRef-Qt-Commercial OR "), unit.name
 
 
-def test_data_visualization_states_its_gpl_only_sources(qt: ModuleType) -> None:
-    by_name = {unit.name: unit for unit in qt.UNITS}
-    datavis = by_name["Qt Data Visualization"]
-    assert datavis.spdx == "LicenseRef-Qt-Commercial OR GPL-3.0-only"
-    assert "does not decide" in datavis.remark
-    others = [u for u in qt.UNITS if u is not datavis]
-    assert all("LGPL-3.0-only" in u.spdx for u in others)
+def test_every_unit_is_lgpl_3_or_gpl(qt: ModuleType) -> None:
+    # Qt Data Visualization (LicenseRef-Qt-Commercial OR GPL-3.0-only) left the bundle in #205.
+    assert not [u.name for u in qt.UNITS if "LGPL-3.0-only" not in u.spdx]
+    assert not [f for u in qt.UNITS for f in u.files if "DataVisualization" in f]
 
 
 def test_notices_render_with_texts_and_safe_directories(tool: ModuleType, qt: ModuleType) -> None:
