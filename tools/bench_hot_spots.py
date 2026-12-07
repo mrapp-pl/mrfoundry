@@ -74,7 +74,7 @@ from typing import Any
 if sys.platform == "win32":
     from ctypes import wintypes
 
-SHAPES = ("block", "tilted_plate", "tilted_cylinder")
+SHAPES = ("block", "tilted_plate", "tilted_cylinder", "bulbs_row")
 STEPS = ("zones", "convergence", "routes")
 DEFAULT_VOXELS = (1e6, 1e7, 3e7)
 DEFAULT_LIMIT_GB = 2.0
@@ -90,6 +90,15 @@ _BLOCK_EXTENTS_MM = (200.0, 150.0, 100.0)
 _PLATE_EXTENTS_MM = (240.0, 240.0, 80.0)
 _CYLINDER_RADIUS_MM = 50.0
 _CYLINDER_HEIGHT_MM = 200.0
+_BULBS_ROW_BOXES_MM = (
+    ((0.0, 0.0, 0.0), (100.0, 100.0, 100.0)),
+    ((100.0, 40.0, 40.0), (200.0, 60.0, 60.0)),
+    ((200.0, 15.0, 15.0), (270.0, 85.0, 85.0)),
+    ((270.0, 40.0, 40.0), (340.0, 60.0, 60.0)),
+    ((340.0, 25.0, 25.0), (390.0, 75.0, 75.0)),
+)
+"""``bulbs_row``: cubes of 100, 70 and 50 mm joined by 20 mm x 20 mm bars, a row along x
+(the dumbbell of the workflow tests, extended). Three thick zones joined by thin necks."""
 _TILT_DEGREES = (23.0, 31.0)
 """Rotation about x and y of the tilted shapes: generic angles, not multiples of 90."""
 
@@ -373,6 +382,16 @@ def make_mesh_mm(shape: str) -> Any:
 
     if shape == "block":
         return trimesh.creation.box(extents=list(_BLOCK_EXTENTS_MM))
+    if shape == "bulbs_row":
+        from mrfoundry.geometry import t0
+
+        boxes = [
+            (tuple(v * 1e-3 for v in lo), tuple(v * 1e-3 for v in hi))
+            for lo, hi in _BULBS_ROW_BOXES_MM
+        ]
+        mesh = t0.boxes_union_mesh(boxes)  # type: ignore[arg-type]
+        mesh.apply_scale(1e3)  # type: ignore[no-untyped-call]
+        return mesh
     if shape == "tilted_plate":
         mesh = trimesh.creation.box(extents=list(_PLATE_EXTENTS_MM))
     elif shape == "tilted_cylinder":
@@ -397,10 +416,12 @@ def run_child(shape: str, target_voxels: float, repeat: int, step: str = "zones"
     """Build, analyze and measure one case; report through stdout lines (module docstring).
 
     ``zones`` times ``analyze_hot_spots`` on a finished distance-field analysis. ``routes``
-    times ``feeding_routes`` (the first zone as the only riser zone) on the hot spots of one
-    untimed ``analyze_hot_spots``. ``convergence`` times ``hot_spot_convergence`` (grids at h
-    and h/2, both hot-spot sets, comparison) from the mesh, with h set by ``target_voxels``;
-    nothing upstream is built, so its memory includes both grids and distance fields.
+    times ``feeding_routes`` (the first zone, the largest, as the only riser zone; on
+    ``bulbs_row`` it is the end bulb, so the other zones are fed through the bars) on the hot
+    spots of one untimed ``analyze_hot_spots``. ``convergence`` times ``hot_spot_convergence``
+    (grids at h and h/2, both hot-spot sets, comparison) from the mesh, with h set by
+    ``target_voxels``; nothing upstream is built, so its memory includes both grids and
+    distance fields.
     """
     import numpy as np
 
