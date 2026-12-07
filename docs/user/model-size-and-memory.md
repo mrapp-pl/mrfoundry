@@ -195,8 +195,9 @@ Measured on a shared CI runner, not on a PC of a user
 - Any PC like the one a casting engineer uses (TODO(source), see the first paragraph).
 - Real casting models, and models larger than the sizes above, in the app and in `mrf`.
 - Rotating and zooming the 3D view.
-- The convergence step and the feeding routes (not in the app yet) of
-  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md), and a hot spot run on an
-  unloaded machine.
+- The convergence check at h/2 and the feeding routes of
+  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md), which the app runs from the
+  Feeding zones panel: their time and memory, apart from the hot-spot step at h/2 that the
+  question before a large check estimates, and a hot spot run on an unloaded machine.
 
 If something is slow or stops with an error, see [troubleshooting.md](troubleshooting.md).

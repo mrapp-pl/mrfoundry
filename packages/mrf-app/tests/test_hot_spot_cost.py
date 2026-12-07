@@ -3,6 +3,7 @@
 import pytest
 
 from mrfoundry.app.hot_spot_cost import (
+    BLOCK_ONLY_MAX_VOXELS,
     DEFAULT_MEMORY_BYTES_PER_VOXEL,
     DEFAULT_TIME_WARNING_VOXELS,
     MEASURED_VOXELS_RANGE,
@@ -17,7 +18,9 @@ def test_defaults_are_the_measurement_page_values() -> None:
     assert DEFAULT_TIME_WARNING_VOXELS == 5_000_000
     assert DEFAULT_MEMORY_BYTES_PER_VOXEL == 592
     assert TIME_RANGE_AT_WARNING_S == (5.66, 12.50)
-    assert MEASURED_VOXELS_RANGE == (1_009_714, 10_091_250)
+    # Every shape of the table: smallest row .. smallest of the shapes' largest rows (plate).
+    assert MEASURED_VOXELS_RANGE == (1_009_714, 5_023_517)
+    assert BLOCK_ONLY_MAX_VOXELS == 10_091_250
 
 
 def test_time_range_covers_every_measured_row_at_or_above_the_threshold() -> None:
@@ -72,11 +75,24 @@ def test_zero_voxels_is_outside_the_measured_range() -> None:
         (MEASURED_VOXELS_RANGE[0] - 1, True),
         (MEASURED_VOXELS_RANGE[0], False),
         (MEASURED_VOXELS_RANGE[1], False),
+        (5_037_498, True),  # tilted cylinder row: the plate was not measured that far
         (MEASURED_VOXELS_RANGE[1] + 1, True),
     ],
 )
 def test_measured_range_flag(voxels: int, outside: bool) -> None:
     assert hot_spot_step_cost(voxels).outside_measured_range is outside
+
+
+def test_band_above_the_tilted_shapes_is_flagged_block_only() -> None:
+    # 8e6 was measured only for no shape; only the block reached 1.0e7. It must not read as
+    # "in range" with the time range of the tilted rows.
+    cost = hot_spot_step_cost(8_000_000)
+    assert cost.outside_measured_range
+    assert cost.only_block_measured
+    for voxels in (MEASURED_VOXELS_RANGE[1] + 1, BLOCK_ONLY_MAX_VOXELS):
+        assert hot_spot_step_cost(voxels).only_block_measured
+    for voxels in (MEASURED_VOXELS_RANGE[1], BLOCK_ONLY_MAX_VOXELS + 1, 0):
+        assert not hot_spot_step_cost(voxels).only_block_measured
 
 
 def test_thresholds_are_parameters() -> None:
