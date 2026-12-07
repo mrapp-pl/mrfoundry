@@ -129,13 +129,34 @@ list.
 
 CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
-## What uninstall leaves behind
+## What uninstall removes and what stays
 
-The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
-the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
-stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
-on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
-all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+The uninstaller removes what Inno Setup installed (the install folder contents, shortcuts, the
+Uninstall entry and the `.mrcast` association) and, by decision of 2026-12-07, the per-user data
+the app writes at run time (table below): the application folder in `%LOCALAPPDATA%` (log and Qt
+shader cache) and the application's `QSettings` key in `HKCU`. Stays: files of the user in the
+install folder (as with an upgrade, CI checks this) and the user's projects (`.mrcast` files),
+which live wherever the user saved them and are never touched.
+
+How: `[UninstallDelete]` has `Type: filesandordirs` for
+`{localappdata}\mrapp\mrFOUNDRY Cast Design`
+(<https://jrsoftware.org/ishelp/topic_uninstalldeletesection.htm>; `{localappdata}`:
+<https://jrsoftware.org/ishelp/topic_consts.htm>), and `[Registry]` has an entry with
+`Root: HKCU`, `Flags: uninsdeletekey` for `Software\mrapp\mrFOUNDRY Cast Design`
+(<https://jrsoftware.org/ishelp/topic_registrysection.htm>; the flag is for keys private to the
+application). `HKCU`, not `HKA`, because `QSettings` always writes to `HKCU`. The shared parent
+folder `%LOCALAPPDATA%\mrapp` and parent key `HKCU\Software\mrapp` are not touched, so other mrapp
+software keeps its data (an empty `mrapp` folder or key may remain). Because the key entry creates
+the (empty) key at install, the uninstaller can delete it. `tools/tests/test_installer_uninstall_cleanup.py`
+checks the entries and CI checks the removal ("[installer checks] uninstall").
+
+Limitation: only the data of the user who runs the uninstaller is removed (`{localappdata}` and
+`HKCU` are that user's). After an all-users install, data of other Windows users stays. If the
+uninstaller is elevated as a different administrator account, that account's profile is used
+instead (not tested).
+
+The app (and Qt) write three per-user things at run time (code references are in
+`packages/mrf-app/src/mrfoundry/app/`):
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
@@ -156,10 +177,9 @@ default `NativeFormat` on Windows stores user settings under
 `HKEY_CURRENT_USER\Software\<organization>\<application>`
 (<https://doc.qt.io/qt-6/qsettings.html>).
 
-Manual cleanup after uninstall: delete the folder `%LOCALAPPDATA%\mrapp` and the registry key
-`HKEY_CURRENT_USER\Software\mrapp` (for example `reg delete "HKCU\Software\mrapp" /f`).
-Both are shared by every mrapp application; if other mrapp software is installed, delete only
-the `mrFOUNDRY Cast Design` subfolder and subkey.
+Data of other Windows users (all-users install) can be removed by hand: the folder
+`%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design` and the registry key
+`HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` in each profile.
 
 ## Release version
 

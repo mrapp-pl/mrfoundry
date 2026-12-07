@@ -1170,3 +1170,32 @@ def test_main_warns_when_the_interpreter_is_not_the_one_the_notices_were_written
     err = capsys.readouterr().err
     assert "warning: running CPython 3.13.99" in err
     assert tool.CPYTHON_NOTICES_FOR_PYTHON in err
+
+
+def _inventory(names: list[str]) -> dict[str, Any]:
+    files = [{"path": f"_internal/{name}"} for name in names]
+    return {"groups": [{"owner": "(none)", "files": files}, {"owner": "numpy 2", "files": []}]}
+
+
+def test_cpython_bundle_files_match_when_every_file_is_assigned(tool: ModuleType) -> None:
+    names = [n.upper() if n.endswith(".dll") else n for n in tool.CPYTHON_BUNDLE_FILES]
+    assert tool.cpython_bundle_file_problems(_inventory(names)) == []
+
+
+def test_cpython_bundle_file_without_a_notice_is_reported(tool: ModuleType) -> None:
+    names = [*tool.CPYTHON_BUNDLE_FILES, "_newmodule.pyd", "libnew-1.dll"]
+    problems = tool.cpython_bundle_file_problems(_inventory(names))
+    assert len(problems) == 2
+    assert any("_newmodule.pyd" in p and "no notice assigned" in p for p in problems)
+    assert any("libnew-1.dll" in p for p in problems)
+
+
+def test_cpython_bundle_notice_for_a_file_not_shipped_is_reported(tool: ModuleType) -> None:
+    names = [n for n in tool.CPYTHON_BUNDLE_FILES if n != "_lzma.pyd"]
+    problems = tool.cpython_bundle_file_problems(_inventory(names))
+    assert problems == ["_lzma.pyd: assigned a notice but not in the bundle inventory"]
+
+
+def test_cpython_bundle_ownerless_file_outside_internal_is_reported(tool: ModuleType) -> None:
+    sub = {"groups": [{"owner": "(none)", "files": [{"path": "_internal/sub/x.dll"}]}]}
+    assert any("outside _internal" in p for p in tool.cpython_bundle_file_problems(sub))

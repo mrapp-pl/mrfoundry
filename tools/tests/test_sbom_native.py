@@ -213,3 +213,46 @@ def test_vtk_dll_outside_vtk_libs_or_with_other_suffix_does_not_match(sbom: Modu
     xr = next(c for c in bom["components"] if c["name"] == "OpenXR Loader (in vtk.libs)")
     assert "components" not in xr
     assert any("OpenXR" in m for m in missing)
+
+
+def _carrier_rel(sbom: ModuleType) -> dict[str, str]:
+    """Component name -> bundle path of its ``compiled_into`` carrier (hash filled in)."""
+    return {
+        c.name: f"_internal/{c.compiled_into.replace('<hash>', '0' * 32)}"
+        for c in sbom.notices_ocp.COMPONENTS
+        if c.compiled_into and not c.dlls
+    }
+
+
+def _props(sbom: ModuleType, bom: dict[str, Any], name: str) -> list[tuple[str, str]]:
+    lib = next(c for c in bom["components"] if c["bom-ref"] == f"native:ocp:{name}")
+    return [(p["name"], p["value"]) for p in lib["properties"]]
+
+
+def test_compiled_into_carriers_present_are_found(sbom: ModuleType) -> None:
+    owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
+    carriers = _carrier_rel(sbom)
+    assert len(carriers) >= 2  # pybind11 (.pyd) and RapidJSON (hashed DLL)
+    bom, missing = sbom.build_bom([_entry(p, owner) for p in carriers.values()])
+    for name, path in carriers.items():
+        assert not any(m.startswith(f"{name}:") for m in missing)
+        assert (sbom.PROP + "compiled-into-file", path) in _props(sbom, bom, name)
+    refs = [c["bom-ref"] for c in _walk(bom["components"])]
+    assert len(refs) == len(set(refs))
+
+
+def test_compiled_into_carrier_removed_is_missing(sbom: ModuleType) -> None:
+    owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
+    carriers = _carrier_rel(sbom)
+    for name, removed in carriers.items():
+        rest = [_entry(p, owner) for p in carriers.values() if p != removed]
+        bom, missing = sbom.build_bom(rest)
+        assert any(m.startswith(f"{name}:") and "compiled into" in m for m in missing)
+        assert not any(k.endswith("compiled-into-file") for k, _ in _props(sbom, bom, name))
+
+
+def test_carrier_hash_placeholder_needs_a_32_hex_hash(sbom: ModuleType) -> None:
+    rel = f"{sbom.notices_ocp.LIBS_DIRNAME}/TKDEGLTF-<hash>.dll"
+    good = _entry(f"_internal/{rel.replace('<hash>', 'a' * 32)}", "x")
+    bad = _entry(f"_internal/{rel.replace('<hash>', 'zz')}", "x")
+    assert sbom._find_carrier([good, bad], rel) == [good]
