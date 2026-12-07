@@ -21,7 +21,8 @@ LICENSE.txt does not cover (expat, mpdecimal, zlib, xz/liblzma), bzip2 (whose te
 does quote; its entry names the file it covers), plus the third-party
 components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
 Unicode database and others). They get their own entries,
-see ``runtime_notices``.
+see ``runtime_notices``. So do the libraries in ``vtk.libs`` of the vtk wheel (HDF5,
+netCDF, libxml2, SQLite, zlib and others), whose texts are in ``notices_vtk.py``.
 
 Usage (from the repository root)::
 
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import platform
 import re
@@ -45,6 +47,7 @@ import sys
 from dataclasses import dataclass, field
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
+from types import ModuleType
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -60,6 +63,29 @@ _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNOREC
 _LICENSE_TEXT_MIN_CHARS = 200
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+_SAFE_DIRNAME = re.compile(r"[A-Za-z0-9._+() -]+")
+_MAX_DIRNAME = 80
+
+
+def safe_directory_name(label: str) -> str:
+    """A folder name for ``label`` that is valid on every platform, whatever the label says.
+
+    Labels that are already plain and short are returned unchanged. Anything else (path
+    separators, ``:``, ``*``, control characters, very long text) is reduced to safe characters
+    and bounded in length, with a short hash of the full label so different labels stay apart.
+    """
+    plain = _SAFE_DIRNAME.fullmatch(label) and not label.endswith((".", " "))
+    if plain and len(label) <= _MAX_DIRNAME:
+        return label
+    digest = hashlib.sha256(label.encode("utf-8")).hexdigest()[:8]
+    cleaned = re.sub(r"[^A-Za-z0-9._+-]+", "_", label).strip("._")
+    return f"{cleaned[: _MAX_DIRNAME - 9].rstrip('._')}-{digest}"
+
+
 @dataclass
 class LicenseFile:
     """One license file of a distribution: its path inside the ``.dist-info`` and its text."""
@@ -69,8 +95,26 @@ class LicenseFile:
     source: Path | None = None  # the file inside the .dist-info this was read from
 
     @property
+    def encoding(self) -> str:
+        """The encoding the bytes are read as: UTF-8 when they are valid UTF-8, else cp1252."""
+        try:
+            self.content.decode("utf-8")
+        except UnicodeDecodeError:
+            return "cp1252"
+        return "utf-8"
+
+    @property
     def text(self) -> str:
-        return self.content.decode("utf-8", errors="replace")
+        """The text for the rendered notices file: decoded, with LF line endings.
+
+        Only files that are not valid UTF-8 are read as Windows-1252 (the license texts of some
+        Windows libraries); the verbatim copies in ``packages/`` are written from ``content``.
+        """
+        if self.encoding == "utf-8":
+            text = self.content.decode("utf-8")
+        else:
+            text = self.content.decode("cp1252", errors="replace")
+        return _normalize_newlines(text.removeprefix("\ufeff"))
 
 
 @dataclass
@@ -130,7 +174,7 @@ class PackageNotice:
 
     @property
     def directory(self) -> str:
-        return f"{self.name}-{self.version}"
+        return safe_directory_name(f"{self.name}-{self.version}")
 
 
 def _is_license_text(value: str) -> bool:
@@ -2242,6 +2286,75 @@ def cpython_internal_notices(python_version: str | None = None) -> list[PackageN
     ]
 
 
+def _sibling_module(name: str) -> ModuleType:
+    """Load ``tools/<name>.py``: the tools folder is not a package."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {name}.py next to {__file__}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def installed_version(name: str) -> str | None:
+    """The version of the installed distribution ``name``, or None."""
+    try:
+        return distribution(name).version
+    except PackageNotFoundError:
+        return None
+
+
+def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
+    """Notices for the libraries in ``vtk.libs`` of the vtk wheel (texts in notices_vtk.py).
+
+    The texts and versions are those of the VTK version named in ``notices_vtk``; when the
+    installed vtk differs, every note says so with a TODO (not the version: it is part of a
+    directory name).
+    """
+    vtk = _sibling_module("notices_vtk")
+    installed = installed_version("vtk") if installed_vtk is None else installed_vtk
+    found: list[PackageNotice] = []
+    for lib in vtk.LIBRARIES:
+        note = ""
+        if installed != vtk.VTK_VERSION:
+            note = (
+                f"TODO(source): the installed vtk is {installed}, not {vtk.VTK_VERSION}; the "
+                f"version and the texts below are those of VTK {vtk.VTK_VERSION}. "
+            )
+        note += (
+            f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)} (DLL names "
+            f"without the version suffix). Version: {lib.version_source}."
+        )
+        if lib.text_paths:
+            note += (
+                f" The license files are copied verbatim from the VTK source tree at the tag "
+                f"v{vtk.VTK_VERSION}."
+            )
+        if lib.todo:
+            note += f" TODO(source): {lib.todo}."
+        prefix = f"{lib.folder}/"
+        files = [
+            LicenseFile(path.removeprefix(prefix), vtk.TEXTS[path].encode("utf-8"))
+            for path in lib.text_paths
+        ]
+        found.append(
+            PackageNotice(
+                name=lib.name,
+                version=lib.version,
+                license_expression=None,
+                license_field=lib.license_name,
+                classifiers=[],
+                home_page=lib.home_page,
+                license_files=files,
+                note=note,
+            )
+        )
+    return found
+
+
 def runtime_notices(
     base_prefix: str | None = None, windows: bool | None = None
 ) -> tuple[list[PackageNotice], list[str]]:
@@ -2256,6 +2369,8 @@ def runtime_notices(
         found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
         found.append(bzip2_notice())
         found += cpython_internal_notices()
+        found += vtk_notices()
+        found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -2319,13 +2434,16 @@ def render_notices(notices: list[PackageNotice]) -> str:
         else:
             out.append(f"License files: {NO_LICENSE_FILE_NOTE}")
         for lf in n.license_files:
-            out += ["", f"--- {lf.relative_path} ---", "", lf.text.rstrip(), ""]
+            heading = f"--- {lf.relative_path} ---"
+            if lf.encoding != "utf-8":
+                heading += f" (file is {lf.encoding}-encoded, shown here as UTF-8)"
+            out += ["", heading, "", lf.text.rstrip(), ""]
         if n.license_field and _is_license_text(n.license_field):
             out += [
                 "",
                 "--- text of the License field of the package metadata ---",
                 "",
-                n.license_field,
+                _normalize_newlines(n.license_field),
                 "",
             ]
     return "\n".join(out).rstrip() + "\n"

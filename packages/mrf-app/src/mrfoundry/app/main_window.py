@@ -296,6 +296,7 @@ class MainWindow(QMainWindow):
         # The panels show numbers with the decimal separator of the current UI language.
         for panel in (self.project_panel, self.model_panel, self.field_panel):
             panel.decimal_point = self.decimal_point
+        self.parting_plane_panel.set_ui_language(switcher.language)
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
@@ -331,7 +332,9 @@ class MainWindow(QMainWindow):
         self.file_menu.addAction(self.open_project_action)
         self.save_project_action = QAction(self)
         self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
-        self.save_project_action.triggered.connect(self.save_current_project)
+        self.save_project_action.triggered.connect(
+            lambda _checked=False: self.save_current_project()
+        )
         self.file_menu.addAction(self.save_project_action)
         self.export_report_action = QAction(self)
         self.export_report_action.triggered.connect(self.export_report_dialog)
@@ -409,6 +412,7 @@ class MainWindow(QMainWindow):
         self.model_panel.retranslate_ui()
         self.field_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
+        self.parting_plane_panel.set_ui_language(language)
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -874,6 +878,7 @@ class MainWindow(QMainWindow):
         ``then``, if given, is called on the GUI thread once the save has succeeded and the
         job has ended (so it may start another job); not when the save fails.
         """
+        self.parting_plane_panel.commit_pending_input()
         loaded, path = self._loaded_project, self._project_path
         if loaded is None or path is None or self.is_busy:
             return False
@@ -917,6 +922,7 @@ class MainWindow(QMainWindow):
         once. Returns whether ``then`` was called or will be after the save: ``False`` when
         the user cancels or the save cannot start.
         """
+        self.parting_plane_panel.commit_pending_input()
         if not self._modified or self._project_path is None:
             then()
             return True
@@ -1322,7 +1328,7 @@ class MainWindow(QMainWindow):
         """Ask for the analysis resolution; ``None`` when the user cancels."""
         loaded = self._loaded_project
         initial = AUTOMATIC if loaded is None else last_resolution(loaded.provenance)
-        dialog = AnalysisResolutionDialog(self, initial)
+        dialog = AnalysisResolutionDialog(self, initial, self.decimal_point())
         if dialog.exec() != AnalysisResolutionDialog.DialogCode.Accepted:
             return None
         return dialog.resolution
@@ -1350,6 +1356,7 @@ class MainWindow(QMainWindow):
         project are saved first (:meth:`save_current_project`), and the analysis starts when
         the save has succeeded; when it fails, no analysis starts.
         """
+        self.parting_plane_panel.commit_pending_input()
         if self.is_busy or self._surface_mesh is None:
             return False
         if self._modified:
@@ -1771,6 +1778,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.statusBar().showMessage(self.close_refused_text())
             return
+        self.parting_plane_panel.commit_pending_input()
         if self._modified and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:

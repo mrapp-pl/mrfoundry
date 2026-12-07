@@ -1,0 +1,575 @@
+{
+  "$defs": {
+    "AnalysisInputRef": {
+      "additionalProperties": false,
+      "description": "The casting model an analysis ran on.",
+      "properties": {
+        "path": {
+          "description": "Archive path of the model file, e.g. 'input/part.stl'.",
+          "title": "Path",
+          "type": "string"
+        },
+        "scale_to_m": {
+          "description": "Length of one source unit in meters.",
+          "exclusiveMinimum": 0.0,
+          "title": "Scale To M",
+          "type": "number"
+        },
+        "sha256": {
+          "description": "SHA-256 of the model file, hex-encoded.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "source_unit": {
+          "description": "Length unit the model was read in.",
+          "minLength": 1,
+          "title": "Source Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "source_unit",
+        "scale_to_m"
+      ],
+      "title": "AnalysisInputRef",
+      "type": "object"
+    },
+    "AnalysisRecord": {
+      "additionalProperties": false,
+      "description": "Provenance of one analysis run on the project.",
+      "properties": {
+        "created_at": {
+          "description": "When the analysis ran, in UTC.",
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "grid": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "description": "Provenance of the voxel grid (mrfoundry.mesh to_provenance()).",
+          "title": "Grid",
+          "type": "object"
+        },
+        "input_model": {
+          "$ref": "#/$defs/AnalysisInputRef",
+          "description": "The casting model analyzed."
+        },
+        "max_distance_m": {
+          "description": "Largest value of the distance field.",
+          "minimum": 0.0,
+          "title": "Max Distance M",
+          "type": "number"
+        },
+        "min_voxels_across_wall": {
+          "description": "Voxels required across the thinnest wall.",
+          "exclusiveMinimum": 0.0,
+          "title": "Min Voxels Across Wall",
+          "type": "number"
+        },
+        "modulus": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModulusRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Solidification modulus of the whole casting; None in analyses stored before it was computed."
+        },
+        "name": {
+          "description": "Analysis name, e.g. 'mrfoundry.analysis...'.",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "results_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Archive path of the results file under 'results/', if any.",
+          "title": "Results File"
+        },
+        "spacing_m": {
+          "description": "Voxel edge lengths along x, y and z.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            }
+          ],
+          "title": "Spacing M",
+          "type": "array"
+        },
+        "thinnest_wall_m": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Thinnest-wall thickness used for the resolution check.",
+          "title": "Thinnest Wall M"
+        },
+        "thinnest_wall_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "given",
+                "estimated"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether the thinnest wall was given or estimated.",
+          "title": "Thinnest Wall Source"
+        },
+        "thinnest_wall_uncertainty_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels (not stated), and in analyses stored before it was recorded.",
+          "title": "Thinnest Wall Uncertainty M"
+        },
+        "timings_s": {
+          "additionalProperties": {
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "description": "Wall-clock time of each stage in seconds.",
+          "title": "Timings S",
+          "type": "object"
+        },
+        "version": {
+          "description": "Version of the analysis.",
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        },
+        "voxels_across_thinnest_wall": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Thinnest wall over the largest voxel edge.",
+          "title": "Voxels Across Thinnest Wall"
+        },
+        "warnings": {
+          "description": "Warnings of the analysis (rule 11).",
+          "items": {
+            "$ref": "#/$defs/AnalysisWarning"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "created_at",
+        "input_model",
+        "grid",
+        "spacing_m",
+        "max_distance_m",
+        "min_voxels_across_wall"
+      ],
+      "title": "AnalysisRecord",
+      "type": "object"
+    },
+    "AnalysisWarning": {
+      "additionalProperties": false,
+      "description": "A warning of an analysis (rule 11), with the values it refers to.\n\nAn open end of the validity range is stored as ``None``.",
+      "properties": {
+        "code": {
+          "description": "Machine-readable warning code.",
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "description": "Human-readable explanation.",
+          "minLength": 1,
+          "title": "Message",
+          "type": "string"
+        },
+        "quantity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Name of the checked quantity.",
+          "title": "Quantity"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SI unit of the value and the range.",
+          "title": "Unit"
+        },
+        "valid_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Upper end of the valid range.",
+          "title": "Valid Max"
+        },
+        "valid_min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lower end of the valid range.",
+          "title": "Valid Min"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Value of the quantity (SI).",
+          "title": "Value"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "AnalysisWarning",
+      "type": "object"
+    },
+    "CastingModelRef": {
+      "additionalProperties": false,
+      "description": "Reference to the imported casting model stored under ``input/``.",
+      "properties": {
+        "mold_orientation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MoldOrientation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chosen direction of the mold top in model coordinates; None if not set."
+        },
+        "original_units": {
+          "description": "Length unit the model was drawn in, e.g. 'mm'.",
+          "minLength": 1,
+          "title": "Original Units",
+          "type": "string"
+        },
+        "parting_plane": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartingPlane"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chosen flat parting plane, perpendicular to the mold-top direction; None if not set. Requires mold_orientation."
+        },
+        "path": {
+          "description": "Archive path of the model file, e.g. 'input/part.stl'.",
+          "title": "Path",
+          "type": "string"
+        },
+        "scale_to_m": {
+          "description": "Factor that converts the original model units to meters.",
+          "exclusiveMinimum": 0.0,
+          "title": "Scale To M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "path",
+        "original_units",
+        "scale_to_m"
+      ],
+      "title": "CastingModelRef",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "ModulusRecord": {
+      "additionalProperties": false,
+      "description": "Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).\n\nIn M0 the region is the whole casting (``region`` ``\"whole_casting\"``): ``V`` is the\nvoxel volume of the casting and ``A`` the area of its surface mesh. Analyses stored\nbefore the modulus was computed have no such record.",
+      "properties": {
+        "contact_area_m2": {
+          "default": 0.0,
+          "description": "Contact area with neighboring regions (not cooling).",
+          "minimum": 0.0,
+          "title": "Contact Area M2",
+          "type": "number"
+        },
+        "cooling_area_m2": {
+          "description": "Area of the casting surface attributed to the region.",
+          "minimum": 0.0,
+          "title": "Cooling Area M2",
+          "type": "number"
+        },
+        "method": {
+          "description": "Name of the modulus method.",
+          "minLength": 1,
+          "title": "Method",
+          "type": "string"
+        },
+        "modulus_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "V/A; None when the region has no voxel or no cooling surface.",
+          "title": "Modulus M"
+        },
+        "reference_volume_m3": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Volume enclosed by the surface mesh, for the check.",
+          "title": "Reference Volume M3"
+        },
+        "region": {
+          "const": "whole_casting",
+          "default": "whole_casting",
+          "description": "The region the modulus is computed for.",
+          "title": "Region",
+          "type": "string"
+        },
+        "unattributed_area_m2": {
+          "default": 0.0,
+          "description": "Casting surface area with no region voxel near it.",
+          "minimum": 0.0,
+          "title": "Unattributed Area M2",
+          "type": "number"
+        },
+        "version": {
+          "description": "Version of the modulus method.",
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        },
+        "volume_m3": {
+          "description": "Voxel volume of the region.",
+          "minimum": 0.0,
+          "title": "Volume M3",
+          "type": "number"
+        }
+      },
+      "required": [
+        "method",
+        "version",
+        "volume_m3",
+        "cooling_area_m2"
+      ],
+      "title": "ModulusRecord",
+      "type": "object"
+    },
+    "MoldOrientation": {
+      "additionalProperties": false,
+      "description": "How the casting model sits in the mold: the direction of the mold top.\n\n``up`` is a unit vector in the coordinates of the casting model that points to the\nmold top, that is against gravity while pouring. Any unit vector is accepted; the\naxis-aligned ones offered by the app are reported by :attr:`axis`.",
+      "properties": {
+        "up": {
+          "description": "Unit vector in model coordinates pointing to the mold top (against gravity).",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Up",
+          "type": "array"
+        }
+      },
+      "required": [
+        "up"
+      ],
+      "title": "MoldOrientation",
+      "type": "object"
+    },
+    "PartingPlane": {
+      "additionalProperties": false,
+      "description": "A flat parting plane perpendicular to the mold-top direction (MVP: flat only).\n\nThe plane holds the points ``p`` of the casting model, in model coordinates in meters\n(the original coordinates times ``scale_to_m``), for which ``dot(up, p) == offset_m``,\nwhere ``up`` is the unit vector of the casting model's :class:`MoldOrientation`. Its\nnormal is therefore ``up``, and ``offset_m`` is its signed distance from the model\norigin along ``up``. The meaning of the offset depends on ``up``, so a parting plane\nonly exists together with a mold orientation.",
+      "properties": {
+        "offset_m": {
+          "description": "Signed distance in meters from the model origin to the plane, along the mold-top direction.",
+          "title": "Offset M",
+          "type": "number"
+        }
+      },
+      "required": [
+        "offset_m"
+      ],
+      "title": "PartingPlane",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Content of ``project.json``.",
+  "properties": {
+    "alloy_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Alloy identifier (placeholder until the alloy catalog).",
+      "title": "Alloy Id"
+    },
+    "analyses": {
+      "description": "Analyses run on the project, oldest first.",
+      "items": {
+        "$ref": "#/$defs/AnalysisRecord"
+      },
+      "title": "Analyses",
+      "type": "array"
+    },
+    "casting_model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CastingModelRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The imported casting model, if any."
+    },
+    "created_at": {
+      "description": "When the project was created.",
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "modified_at": {
+      "description": "When the project was last modified.",
+      "format": "date-time",
+      "title": "Modified At",
+      "type": "string"
+    },
+    "name": {
+      "description": "Human-readable project name.",
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": 3,
+      "description": "Version of the project schema.",
+      "minimum": 0,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "units": {
+      "const": "SI",
+      "default": "SI",
+      "description": "Internal unit system.",
+      "title": "Units",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "created_at",
+    "modified_at"
+  ],
+  "title": "Project",
+  "type": "object",
+  "x-mrcast-schema-version": 3
+}
