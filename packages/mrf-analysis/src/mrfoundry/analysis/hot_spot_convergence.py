@@ -8,24 +8,40 @@ distance fields with :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` and co
 two sets with :func:`compare_hot_spots`:
 
 * the number of hot spots at both spacings;
-* the matched pairs, with the shift of the reported position and the change of the
-  inscribed radius;
+* the matched pairs, with the shift of the reported position, whether the coarse position
+  lies where the fine grid places the hot spot, and the change of the inscribed radius;
 * the hot spots without a match on either grid.
 
-When the counts differ or a hot spot is unmatched, the hot-spot set depends on the grid,
-and the comparison carries a warning (rule 11).
+When the counts differ, a hot spot is unmatched or the position of a matched hot spot
+moves out of the place the fine grid gives it, the hot-spot set depends on the grid, and
+the comparison carries a warning (rule 11).
+
+Grids
+-----
+
+The two analyses must be a coarse and a fine grid of the same casting: the fine voxel
+edge is not longer than the coarse one on any axis and shorter on at least one, and the
+boxes of the solid voxels of the two grids overlap. :func:`compare_hot_spots` raises a
+``ValueError`` otherwise (two equal grids, swapped arguments, or two castings that do not
+share a point). It cannot tell two overlapping castings apart; that is up to the caller,
+and :func:`hot_spot_convergence` builds both grids from one surface mesh.
 
 Matching
 --------
 
-Every hot spot of the coarse grid is paired with the hot spot of the fine grid whose
-reported position (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.position_m`) is nearest.
-The pair is a match only when the distance between the two positions is at most the
-**match tolerance** of the pair (see below). A fine hot spot can be matched once: when two
-coarse hot spots have the same nearest fine hot spot, the closer one gets it (ties go to
-the lower zone label), and the other is unmatched; it is not moved on to its second
-nearest, because then it would not be paired with the nearest one. Every fine hot spot that
-no coarse hot spot matched is unmatched.
+A coarse and a fine hot spot can be a pair only when the distance between their reported
+positions (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.position_m`) is at most the
+**match tolerance** of the pair (see below): a larger distance means that the two cannot
+be the same hot spot. Among the admissible pairs, every hot spot is matched at most once,
+and the matching takes as many pairs as possible and, among those, the smallest sum of the
+distances (an optimal assignment, :func:`scipy.optimize.linear_sum_assignment`). A coarse
+hot spot whose nearest fine hot spot is taken by a closer one is therefore still matched
+to another fine hot spot within its tolerance, if one is left, and neither grid is
+preferred: the same pairs come out with the roles of the two grids exchanged (up to ties
+in the sum). Every hot
+spot that is not matched is unmatched: either no hot spot of the other grid is within the
+tolerance, or all those within it are matched to others, so this grid has more hot spots
+there than the other one.
 
 Match tolerance
 ---------------
@@ -66,6 +82,31 @@ geometry either. The bound inherits the "about" of step 3 (an approximate bound 
 the hot spot and is connected to its peak above ``D_peak - g``. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
+Position convergence
+--------------------
+
+The match tolerance only decides whether two hot spots can be the same one. Where a
+position region is large, so is the tolerance: two grids that merge a bar and the blocks at
+its ends into one hot spot can report positions tens of millimeters apart and still be a
+pair. Whether the position has converged is a separate, finer test, with the fine grid as
+the reference (as in the M0 study):
+
+* By step 4, every true location of the fine hot spot lies within half a fine diagonal of
+  a voxel center of its position region (the **fine position region**). Where the
+  geometry does not fix one point (the mid-plane of a plate), the region spans all of
+  them.
+* The coarse grid can report a position only at a voxel center; at best, the center of
+  the voxel that holds a true location, within half a coarse diagonal of it (step 1).
+
+So a coarse position that agrees with the fine grid lies within ``(g_coarse + g_fine) / 2``
+(:data:`CELL_REACH_DIAGONALS` times the sum of the two diagonals, the **offset limit**) of a
+voxel center of the fine position region. The distance from the coarse position to the
+nearest such center is the **offset** of the pair. A larger offset means that the coarse
+grid puts the hot spot where the fine grid shows it is not, and the pair carries a
+warning. The test does not ask a plate's hot spot to sit at one point of the mid-plane,
+which the geometry does not determine, but it does catch a coarse position in the middle
+of a bar whose fine hot spot sits in the block at its end.
+
 The inscribed radius of a pair is reported as a change, not checked against a bound: the
 convergence of the maximum of the distance field is the M0 study.
 
@@ -80,6 +121,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
 from scipy import ndimage
+from scipy.optimize import linear_sum_assignment
 
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
 from mrfoundry.analysis.hot_spots import (
@@ -100,6 +142,7 @@ __all__ = [
     "HOT_SPOT_CONVERGENCE_NAME",
     "HOT_SPOT_CONVERGENCE_VERSION",
     "HOT_SPOT_COUNT_CHANGE_QUANTITY",
+    "HOT_SPOT_POSITION_OFFSET_QUANTITY",
     "HOT_SPOT_UNMATCHED_QUANTITY",
     "POSITION_REGION_DEPTH_DIAGONALS",
     "GridName",
@@ -136,6 +179,11 @@ HOT_SPOT_COUNT_CHANGE_QUANTITY: Final = "hot_spot_count_change"
 HOT_SPOT_UNMATCHED_QUANTITY: Final = "hot_spot_unmatched"
 """Quantity name of the warning about a hot spot without a match on the other grid."""
 
+HOT_SPOT_POSITION_OFFSET_QUANTITY: Final = "hot_spot_position_offset"
+"""Quantity name of the warning about a matched hot spot whose coarse position lies outside
+the place the fine grid gives it (the offset of the pair, valid up to its offset limit;
+module docstring, "Position convergence")."""
+
 GridName = Literal["coarse", "fine"]
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
@@ -143,6 +191,43 @@ _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
 
 def _voxel_diagonal_m(analysis: HotSpotAnalysis) -> float:
     return math.sqrt(math.fsum(step * step for step in analysis.field.grid.spacing_m))
+
+
+def _position_regions_m(
+    analysis: HotSpotAnalysis,
+) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
+    """Voxel centers of the position region of every hot spot (module docstring, "Match
+    tolerance", step 4), one ``(n, 3)`` array per hot spot, in the order of the zone labels.
+    """
+    grid = analysis.field.grid
+    values = analysis.field.values_m
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    depth = POSITION_REGION_DEPTH_DIAGONALS * _voxel_diagonal_m(analysis)
+    boxes = ndimage.find_objects(analysis.zones)
+    regions: list[np.ndarray[Any, np.dtype[np.float64]]] = []
+    for spot in analysis.hot_spots:
+        box = boxes[spot.zone - 1]
+        assert box is not None  # every zone holds at least its peak voxel
+        start = np.array([s.start for s in box], dtype=np.int64)
+        candidate = (analysis.zones[box] == spot.zone) & (
+            values[box] >= spot.inscribed_radius_m - depth
+        )
+        labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
+        peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
+        region = np.argwhere(labels == labels[peak]) + start
+        regions.append(origin + (region + 0.5) * spacing)
+    return regions
+
+
+def _reach_m(
+    analysis: HotSpotAnalysis, regions_m: list[np.ndarray[Any, np.dtype[np.float64]]]
+) -> tuple[float, ...]:
+    half_diagonal = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis)
+    return tuple(
+        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + half_diagonal
+        for spot, centers in zip(analysis.hot_spots, regions_m, strict=True)
+    )
 
 
 def position_reach_m(analysis: HotSpotAnalysis) -> tuple[float, ...]:
@@ -155,28 +240,7 @@ def position_reach_m(analysis: HotSpotAnalysis) -> tuple[float, ...]:
     Returns:
         One reach in meters per hot spot, in the order of the zone labels.
     """
-    grid = analysis.field.grid
-    values = analysis.field.values_m
-    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
-    origin = np.asarray(grid.origin_m, dtype=np.float64)
-    diagonal = _voxel_diagonal_m(analysis)
-    depth = POSITION_REGION_DEPTH_DIAGONALS * diagonal
-    boxes = ndimage.find_objects(analysis.zones)
-    reach: list[float] = []
-    for spot in analysis.hot_spots:
-        box = boxes[spot.zone - 1]
-        assert box is not None  # every zone holds at least its peak voxel
-        start = np.array([s.start for s in box], dtype=np.int64)
-        candidate = (analysis.zones[box] == spot.zone) & (
-            values[box] >= spot.inscribed_radius_m - depth
-        )
-        labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
-        peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
-        region = np.argwhere(labels == labels[peak]) + start
-        centers = origin + (region + 0.5) * spacing
-        farthest = float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max())
-        reach.append(farthest + CELL_REACH_DIAGONALS * diagonal)
-    return tuple(reach)
+    return _reach_m(analysis, _position_regions_m(analysis))
 
 
 @dataclass(frozen=True)
@@ -193,6 +257,13 @@ class HotSpotMatch:
         fine_reach_m: Reach of the fine hot spot.
         coarse_inscribed_radius_m: Inscribed radius on the coarse grid.
         fine_inscribed_radius_m: Inscribed radius on the fine grid.
+        offset_m: Distance from the coarse position to the nearest voxel center of the
+            position region of the fine hot spot (module docstring, "Position
+            convergence").
+        offset_limit_m: The largest offset of a coarse position that agrees with the fine
+            grid: half the sum of the two voxel diagonals.
+        warning: The warning about the position (rule 11) when the offset exceeds its
+            limit, otherwise ``None``.
     """
 
     coarse_zone: int
@@ -204,6 +275,9 @@ class HotSpotMatch:
     fine_reach_m: float
     coarse_inscribed_radius_m: float
     fine_inscribed_radius_m: float
+    offset_m: float
+    offset_limit_m: float
+    warning: RuleWarning | None = None
 
     @property
     def tolerance_m(self) -> float:
@@ -214,6 +288,12 @@ class HotSpotMatch:
     def radius_change_m(self) -> float:
         """Inscribed radius on the fine grid minus the one on the coarse grid."""
         return self.fine_inscribed_radius_m - self.coarse_inscribed_radius_m
+
+    @property
+    def position_converged(self) -> bool:
+        """Whether the coarse position lies where the fine grid places the hot spot: the
+        offset is within its limit."""
+        return self.offset_m <= self.offset_limit_m
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the match."""
@@ -226,6 +306,9 @@ class HotSpotMatch:
             "shift_m": self.shift_m,
             "reach_m": {"coarse": self.coarse_reach_m, "fine": self.fine_reach_m},
             "tolerance_m": self.tolerance_m,
+            "offset_m": self.offset_m,
+            "offset_limit_m": self.offset_limit_m,
+            "position_converged": self.position_converged,
             "inscribed_radius_m": {
                 "coarse": self.coarse_inscribed_radius_m,
                 "fine": self.fine_inscribed_radius_m,
@@ -248,8 +331,8 @@ class UnmatchedHotSpot:
             the other grid has none.
         nearest_distance_m: Distance to that hot spot.
         nearest_tolerance_m: Match tolerance with that hot spot (the sum of the reaches).
-            A distance within it means that the nearest hot spot was matched to a closer
-            one.
+            A distance within it means that the nearest hot spot, and every other one
+            within the tolerance, is matched to another hot spot.
         warning: The warning about the hot spot (rule 11).
     """
 
@@ -299,8 +382,8 @@ class HotSpotComparison:
         unmatched_coarse: Coarse hot spots without a match, in the order of the zone labels.
         unmatched_fine: Fine hot spots without a match, in the order of the zone labels.
         warnings: Warnings of the comparison (rule 11): the count change first, then the
-            unmatched hot spots, coarse first. The warnings of the two analyses are not
-            repeated here.
+            unmatched hot spots, coarse first, then the matches whose position did not
+            converge. The warnings of the two analyses are not repeated here.
     """
 
     coarse: HotSpotAnalysis
@@ -329,8 +412,13 @@ class HotSpotComparison:
 
     @property
     def agrees(self) -> bool:
-        """Whether every hot spot of each grid is matched to one of the other."""
-        return not self.unmatched_coarse and not self.unmatched_fine
+        """Whether every hot spot of each grid is matched to one of the other and the
+        position of every match converged (:attr:`HotSpotMatch.position_converged`)."""
+        return (
+            not self.unmatched_coarse
+            and not self.unmatched_fine
+            and all(m.position_converged for m in self.matches)
+        )
 
     @property
     def has_warnings(self) -> bool:
@@ -399,7 +487,9 @@ def _unmatched(
         )
     else:
         why = (
-            f"the nearest hot spot on the {other} grid ({nearest_zone}) is matched to a closer one"
+            f"every hot spot on the {other} grid within the match tolerance, the nearest "
+            f"({nearest_zone}) {nearest_distance:.6g} m away, is matched to another one, so "
+            f"the {grid} grid has more hot spots here"
         )
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
@@ -419,8 +509,91 @@ def _unmatched(
     )
 
 
+def _solid_box_m(
+    analysis: HotSpotAnalysis,
+) -> tuple[np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]]]:
+    """Lower and upper corner of the box of the solid voxels (their faces, not centers)."""
+    grid = analysis.field.grid
+    occupied = np.argwhere(grid.mask)
+    if occupied.size == 0:
+        raise ValueError("compare_hot_spots needs grids with at least one solid voxel")
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    return origin + occupied.min(axis=0) * spacing, origin + (occupied.max(axis=0) + 1) * spacing
+
+
+def _check_pair(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> None:
+    """Raise unless the two analyses can be a coarse and a fine grid of one casting (module
+    docstring, "Grids")."""
+    for name, analysis in (("coarse", coarse), ("fine", fine)):
+        if not isinstance(analysis, HotSpotAnalysis):
+            raise TypeError(
+                f"compare_hot_spots takes a HotSpotAnalysis as {name}, "
+                f"got {type(analysis).__name__}"
+            )
+    coarse_spacing = coarse.field.grid.spacing_m
+    fine_spacing = fine.field.grid.spacing_m
+    pairs = list(zip(fine_spacing, coarse_spacing, strict=True))
+    if any(f > c for f, c in pairs) or not any(f < c for f, c in pairs):
+        raise ValueError(
+            f"the fine grid (spacing {fine_spacing} m) must be finer than the coarse grid "
+            f"(spacing {coarse_spacing} m): no longer voxel edge on any axis and a shorter "
+            "one on at least one axis"
+        )
+    coarse_low, coarse_high = _solid_box_m(coarse)
+    fine_low, fine_high = _solid_box_m(fine)
+    if np.any(coarse_low > fine_high) or np.any(fine_low > coarse_high):
+        raise ValueError(
+            "the solid voxels of the two grids do not overlap, so they cannot be grids of the "
+            f"same casting: coarse box {coarse_low.tolist()} to {coarse_high.tolist()} m, "
+            f"fine box {fine_low.tolist()} to {fine_high.tolist()} m"
+        )
+
+
+def _match(
+    distance: np.ndarray[Any, np.dtype[np.float64]],
+    tolerance: np.ndarray[Any, np.dtype[np.float64]],
+) -> list[tuple[int, int]]:
+    """Pairs ``(i, j)`` within the tolerance, each index at most once, as many as possible and
+    then with the smallest sum of distances (module docstring, "Matching")."""
+    admissible = distance <= tolerance
+    if not admissible.any():
+        return []
+    # An inadmissible pair costs more than all admissible distances together, so one more
+    # admissible pair always lowers the total cost: the assignment first maximizes the
+    # number of admissible pairs, then minimizes their total distance. The added 1 m only
+    # keeps the cost above that sum when every admissible distance is 0; any positive
+    # length would do.
+    excluded = math.fsum(distance[admissible].tolist()) + 1.0
+    cost = np.where(admissible, distance, excluded)
+    rows, cols = linear_sum_assignment(cost)
+    return sorted((int(i), int(j)) for i, j in zip(rows, cols, strict=True) if admissible[i, j])
+
+
+def _position_warning(
+    coarse_spot: HotSpot, fine_spot: HotSpot, shift_m: float, offset_m: float, limit_m: float
+) -> RuleWarning | None:
+    if offset_m <= limit_m:
+        return None
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
+        value=offset_m,
+        valid_range=ValidityRange(min=0.0, max=limit_m, unit="m"),
+        message=(
+            f"hot spot {coarse_spot.zone} on the coarse grid at "
+            f"{_position_text(coarse_spot.position_m)} is matched to hot spot "
+            f"{fine_spot.zone} on the fine grid at {_position_text(fine_spot.position_m)} "
+            f"({shift_m:.6g} m away), but lies {offset_m:.6g} m from the position region of "
+            f"the fine hot spot, beyond the {limit_m:.6g} m that the two voxel sizes allow; "
+            "the position of the hot spot depends on the grid"
+        ),
+    )
+
+
 def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpotComparison:
-    """Match the hot spots of two grids of the same casting (module docstring, "Matching").
+    """Match the hot spots of two grids of the same casting (module docstring, "Matching")
+    and check the positions of the pairs ("Position convergence").
 
     Args:
         coarse: Hot spots on the grid with spacing h.
@@ -432,48 +605,47 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     Raises:
         TypeError: If an argument is not a
             :class:`~mrfoundry.analysis.hot_spots.HotSpotAnalysis`.
+        ValueError: If the fine grid is not finer than the coarse one, or the solid voxels
+            of the two grids do not overlap (module docstring, "Grids").
     """
-    for name, analysis in (("coarse", coarse), ("fine", fine)):
-        if not isinstance(analysis, HotSpotAnalysis):
-            raise TypeError(
-                f"compare_hot_spots takes a HotSpotAnalysis as {name}, "
-                f"got {type(analysis).__name__}"
-            )
-    coarse_reach = position_reach_m(coarse)
-    fine_reach = position_reach_m(fine)
+    _check_pair(coarse, fine)
+    coarse_regions = _position_regions_m(coarse)
+    fine_regions = _position_regions_m(fine)
+    coarse_reach = _reach_m(coarse, coarse_regions)
+    fine_reach = _reach_m(fine, fine_regions)
     coarse_positions = _positions(coarse.hot_spots)
     fine_positions = _positions(fine.hot_spots)
     distance = np.linalg.norm(coarse_positions[:, None, :] - fine_positions[None, :, :], axis=-1)
+    tolerance = np.add.outer(
+        np.asarray(coarse_reach, dtype=np.float64), np.asarray(fine_reach, dtype=np.float64)
+    ).reshape(distance.shape)
+    pairs = _match(distance, tolerance)
+    matched_coarse = {i for i, _ in pairs}
+    matched_fine = {j for _, j in pairs}
+    offset_limit = CELL_REACH_DIAGONALS * (_voxel_diagonal_m(coarse) + _voxel_diagonal_m(fine))
 
-    # Each coarse hot spot claims its nearest fine hot spot (ties: lower zone) when the pair
-    # is within its tolerance; the closest claim wins (ties: lower coarse zone).
-    claims: list[tuple[float, int, int]] = []
-    if fine_positions.shape[0]:
-        for i in range(coarse_positions.shape[0]):
-            j = int(np.argmin(distance[i]))
-            if distance[i, j] <= coarse_reach[i] + fine_reach[j]:
-                claims.append((float(distance[i, j]), i, j))
-    matched_coarse: dict[int, int] = {}
-    taken: set[int] = set()
-    for _, i, j in sorted(claims):
-        if j not in taken:
-            matched_coarse[i] = j
-            taken.add(j)
-
-    matches = tuple(
-        HotSpotMatch(
-            coarse_zone=i + 1,
-            fine_zone=j + 1,
-            coarse_position_m=coarse.hot_spots[i].position_m,
-            fine_position_m=fine.hot_spots[j].position_m,
-            shift_m=float(distance[i, j]),
-            coarse_reach_m=coarse_reach[i],
-            fine_reach_m=fine_reach[j],
-            coarse_inscribed_radius_m=coarse.hot_spots[i].inscribed_radius_m,
-            fine_inscribed_radius_m=fine.hot_spots[j].inscribed_radius_m,
+    matches: list[HotSpotMatch] = []
+    for i, j in pairs:
+        coarse_spot = coarse.hot_spots[i]
+        fine_spot = fine.hot_spots[j]
+        shift = float(distance[i, j])
+        offset = float(np.linalg.norm(fine_regions[j] - coarse_positions[i], axis=1).min())
+        matches.append(
+            HotSpotMatch(
+                coarse_zone=coarse_spot.zone,
+                fine_zone=fine_spot.zone,
+                coarse_position_m=coarse_spot.position_m,
+                fine_position_m=fine_spot.position_m,
+                shift_m=shift,
+                coarse_reach_m=coarse_reach[i],
+                fine_reach_m=fine_reach[j],
+                coarse_inscribed_radius_m=coarse_spot.inscribed_radius_m,
+                fine_inscribed_radius_m=fine_spot.inscribed_radius_m,
+                offset_m=offset,
+                offset_limit_m=offset_limit,
+                warning=_position_warning(coarse_spot, fine_spot, shift, offset, offset_limit),
+            )
         )
-        for i, j in sorted(matched_coarse.items())
-    )
     unmatched_coarse = tuple(
         _unmatched("coarse", spot, coarse_reach[i], distance[i], fine_reach)
         for i, spot in enumerate(coarse.hot_spots)
@@ -482,7 +654,7 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     unmatched_fine = tuple(
         _unmatched("fine", spot, fine_reach[j], distance[:, j], coarse_reach)
         for j, spot in enumerate(fine.hot_spots)
-        if j not in taken
+        if j not in matched_fine
     )
 
     warnings: list[RuleWarning] = []
@@ -505,12 +677,13 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
         )
     warnings.extend(u.warning for u in unmatched_coarse)
     warnings.extend(u.warning for u in unmatched_fine)
+    warnings.extend(m.warning for m in matches if m.warning is not None)
     return HotSpotComparison(
         coarse=coarse,
         fine=fine,
         coarse_reach_m=coarse_reach,
         fine_reach_m=fine_reach,
-        matches=matches,
+        matches=tuple(matches),
         unmatched_coarse=unmatched_coarse,
         unmatched_fine=unmatched_fine,
         warnings=tuple(warnings),
@@ -600,8 +773,9 @@ def hot_spot_convergence(
         The study with the comparison of the hot spots.
 
     Raises:
-        ValueError: For an invalid spacing or threshold, or for any error of the grid
-            generator.
+        ValueError: For an invalid spacing or threshold, for any error of the grid
+            generator, or when the grid at h/2 is not finer than the one at h on any axis (a
+            casting smaller than the spacing; module docstring, "Grids").
     """
     if min_prominence_m is not None and not (
         math.isfinite(min_prominence_m) and min_prominence_m >= 0.0
