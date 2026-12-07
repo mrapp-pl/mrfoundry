@@ -13,11 +13,10 @@ starting point for the technologist to move, not a proposal of the program.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QLocale, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
-    QDoubleSpinBox,
     QLabel,
     QPushButton,
     QSlider,
@@ -25,8 +24,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.numeric_input import DecimalSpinBox
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
-from mrfoundry.core.units import m_to_mm, mm_to_m
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
 
 __all__ = ["PartingPlanePanel", "mid_height_m"]
 
@@ -74,7 +74,7 @@ class PartingPlanePanel(QDockWidget):
         self.offset_slider = QSlider(Qt.Orientation.Horizontal, body)
         self.offset_slider.setRange(0, _SLIDER_STEPS)
         layout.addWidget(self.offset_slider)
-        self.offset_spin = QDoubleSpinBox(body)
+        self.offset_spin = DecimalSpinBox(body)
         self.offset_spin.setDecimals(_SPIN_DECIMALS)
         self.offset_spin.setSingleStep(_SPIN_STEP_MM)
         self.offset_spin.setKeyboardTracking(False)
@@ -94,6 +94,21 @@ class PartingPlanePanel(QDockWidget):
         self.mid_height_button.clicked.connect(self._on_mid_height)
         self._sync_widgets()
         self.retranslate_ui()
+
+    def set_ui_language(self, language: str) -> None:
+        """Show the spin box number with the decimal separator of the UI language.
+
+        Typing accepts both ``.`` and ``,`` (see :class:`DecimalSpinBox`).
+        """
+        self.offset_spin.setLocale(QLocale(language))
+
+    def commit_pending_input(self) -> None:
+        """Commit a value typed into the spin box but not yet confirmed (no Enter, no focus-out).
+
+        The spin box does not track the keyboard, so without this a value typed just before
+        a job starts (for example Ctrl+S) would be lost when the panel is disabled.
+        """
+        self.offset_spin.interpretText()
 
     # -- state -------------------------------------------------------------------------
 
@@ -149,7 +164,9 @@ class PartingPlanePanel(QDockWidget):
             if controls is not None:
                 self.offset_spin.setRange(*controls)
             if on and self._offset_m is not None:
-                self.offset_spin.setValue(m_to_mm(self._offset_m))
+                self.offset_spin.setValue(
+                    m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
+                )
                 self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
         finally:
             for widget in widgets:

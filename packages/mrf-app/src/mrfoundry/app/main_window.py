@@ -92,6 +92,7 @@ from mrfoundry.app.legend_labels import (
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
+from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
@@ -111,8 +112,10 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
+    AnalysisTooLargeToStoreError,
     CastingModelAnalysis,
     ImportResult,
+    format_megabytes,
     load_distance_field,
 )
 
@@ -288,6 +291,7 @@ class MainWindow(QMainWindow):
         # The panels show numbers with the decimal separator of the current UI language.
         for panel in (self.project_panel, self.model_panel, self.field_panel):
             panel.decimal_point = self.decimal_point
+        self.parting_plane_panel.set_ui_language(switcher.language)
 
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
@@ -323,7 +327,9 @@ class MainWindow(QMainWindow):
         self.file_menu.addAction(self.open_project_action)
         self.save_project_action = QAction(self)
         self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
-        self.save_project_action.triggered.connect(self.save_current_project)
+        self.save_project_action.triggered.connect(
+            lambda _checked=False: self.save_current_project()
+        )
         self.file_menu.addAction(self.save_project_action)
         self.export_report_action = QAction(self)
         self.export_report_action.triggered.connect(self.export_report_dialog)
@@ -398,6 +404,7 @@ class MainWindow(QMainWindow):
         self.model_panel.retranslate_ui()
         self.field_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
+        self.parting_plane_panel.set_ui_language(language)
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -801,6 +808,7 @@ class MainWindow(QMainWindow):
         ``then``, if given, is called on the GUI thread once the save has succeeded and the
         job has ended (so it may start another job); not when the save fails.
         """
+        self.parting_plane_panel.commit_pending_input()
         loaded, path = self._loaded_project, self._project_path
         if loaded is None or path is None or self.is_busy:
             return False
@@ -844,6 +852,7 @@ class MainWindow(QMainWindow):
         once. Returns whether ``then`` was called or will be after the save: ``False`` when
         the user cancels or the save cannot start.
         """
+        self.parting_plane_panel.commit_pending_input()
         if not self._modified or self._project_path is None:
             then()
             return True
@@ -1176,7 +1185,7 @@ class MainWindow(QMainWindow):
         """Ask for the analysis resolution; ``None`` when the user cancels."""
         loaded = self._loaded_project
         initial = AUTOMATIC if loaded is None else last_resolution(loaded.provenance)
-        dialog = AnalysisResolutionDialog(self, initial)
+        dialog = AnalysisResolutionDialog(self, initial, self.decimal_point())
         if dialog.exec() != AnalysisResolutionDialog.DialogCode.Accepted:
             return None
         return dialog.resolution
@@ -1204,6 +1213,7 @@ class MainWindow(QMainWindow):
         project are saved first (:meth:`save_current_project`), and the analysis starts when
         the save has succeeded; when it fails, no analysis starts.
         """
+        self.parting_plane_panel.commit_pending_input()
         if self.is_busy or self._surface_mesh is None:
             return False
         if self._modified:
@@ -1424,6 +1434,24 @@ class MainWindow(QMainWindow):
     def _on_analysis_failed(self, reason: str) -> None:
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
+        error = self._worker.error if self._worker is not None else None
+        if isinstance(error, AnalysisTooLargeToStoreError):
+            size_text, limit_text = (
+                localize_number(text, self.decimal_point())
+                for text in format_megabytes(error.size_bytes, error.limit_bytes)
+            )
+            QMessageBox.warning(
+                self,
+                self.tr("Analysis could not be stored"),
+                self.tr(
+                    "The analysis finished, but its result is too large to store in the "
+                    "project file: the project would hold {size} MB, over the limit of "
+                    "{limit} MB. The project file is unchanged and the result is lost.\n"
+                    "Run the analysis again with a coarser analysis resolution (a larger "
+                    "voxel spacing)."
+                ).format(size=size_text, limit=limit_text),
+            )
+            return
         QMessageBox.warning(
             self,
             self.tr("Analysis failed"),
@@ -1616,6 +1644,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.statusBar().showMessage(self.close_refused_text())
             return
+        self.parting_plane_panel.commit_pending_input()
         if self._modified and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:

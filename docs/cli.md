@@ -223,28 +223,26 @@ options:
 ```text
 $ mrf info block.mrcast
 project: block
-schema version: 2
+schema version: 3
 units: SI
-created: 2026-12-05T20:31:30.096474+00:00
-modified: 2026-12-05T20:31:53.362745+00:00
+created: 2026-12-07T00:24:46.908478+00:00
+modified: 2026-12-07T00:24:46.908478+00:00
 casting model: input/block.stl
 original unit: mm
 scale to m: 0.001
+mold top: not set
+parting plane: not set
 reader: stl
 source unit: mm
 size: 0.12 x 0.08 x 0.04 m
 triangles: 12
 watertight: yes
 volume: 0.000384 m3
-provenance: import at 2026-12-05T20:31:30.095752+00:00
-provenance: analysis at 2026-12-05T20:31:53.362745+00:00
-analyses: 1
-analysis 1:
-  analysis: mrfoundry.analysis.distance_field v4
-  ...
+provenance: import at 2026-12-07T00:24:46.907844+00:00
+analyses: 0
 ```
 
-The analysis lines are those of `mrf analyze`, indented by two spaces; shortened here.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
 
 ### `mrf report`
 
@@ -373,6 +371,18 @@ usage: mrf analyze [-h] [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
 mrf analyze: error: argument --spacing-mm: must be positive and finite, got '-1'
 (exit 2)
 ```
+
+When `mrf analyze` or `mrf run` has computed the distance field but storing it would take the
+project over its size limit (2 GiB of uncompressed content), the result is lost, the project
+file is unchanged and the error says so, with sizes in MB (10^6 bytes) and the remedy. Exit code 1:
+
+```text
+$ mrf analyze big.mrcast --spacing-mm 0.5
+error: the analysis finished, but its result is too large to store in the project file: the project content would be 2301.9 MB, over the limit of 2147.5 MB (the project file is unchanged); use a coarser voxel spacing (--spacing-mm), or --no-field to store no distance field
+(exit 1)
+```
+
+(The sizes in this example are illustrative, not measured.)
 
 `mrf import`, `mrf report` and `mrf export-step` refuse to overwrite an existing output file unless `--force` is
 given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the

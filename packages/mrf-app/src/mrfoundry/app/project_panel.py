@@ -36,7 +36,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
@@ -58,12 +58,23 @@ MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
 """Display names of the axis-aligned mold-top directions (axis names; not translated)."""
 
 
-def mold_top_label(orientation: MoldOrientation) -> str:
-    """Return the display name of a mold-top direction: its axis, or its vector."""
+def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Return the display name of a mold-top direction: its axis, or its vector.
+
+    The components of a vector use ``decimal_point`` (the UI language's). A rounding residue
+    (``6.1e-17``) and negative zero are shown as ``0``, as in ``mrf info`` and the report.
+    """
     axis = orientation.axis
     if axis is not None:
         return MOLD_TOP_LABELS[axis]
-    return "({}, {}, {})".format(*(format_significant(value, 3) for value in orientation.up))
+    separator = ", " if decimal_point == C_DECIMAL_POINT else "; "  # a comma would be ambiguous
+    parts = (
+        localize_number(
+            format_significant(display_zero(value, VECTOR_COMPONENT_ZERO_BELOW), 3), decimal_point
+        )
+        for value in orientation.up
+    )
+    return f"({separator.join(parts)})"
 
 
 _PANEL_MIN_WIDTH_PX = 370
@@ -240,7 +251,9 @@ class ProjectPanel(QDockWidget):
                 lines.append(self.tr("Mold top: not set"))
             else:
                 lines.append(
-                    self.tr("Mold top: {direction}").format(direction=mold_top_label(orientation))
+                    self.tr("Mold top: {direction}").format(
+                        direction=mold_top_label(orientation, self.decimal_point())
+                    )
                 )
             plane = model.parting_plane
             if plane is None:

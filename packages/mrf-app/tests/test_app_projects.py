@@ -7,6 +7,7 @@ file without recomputing it.
 """
 
 import io
+import re
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -575,6 +576,82 @@ sizeHint 28, as under offscreen Qt on Windows 11).
 """
 _MAX_LAYOUT_PASSES = 20
 """How many event-loop passes the layout may take to settle (a test limit)."""
+
+
+def _analysis_over_the_size_limit(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    limit_bytes: int,
+) -> tuple[list[tuple[str, str]], Path]:
+    """Analyze with the project size limit lowered; return the dialogs shown and the project."""
+    from functools import partial
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.project import save_project
+    from mrfoundry.workflow import distance_analysis
+
+    project = _new_project(window, step_file, tmp_path)
+    monkeypatch.setattr(
+        distance_analysis, "save_project", partial(save_project, max_uncompressed_bytes=limit_bytes)
+    )
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [False]
+    return shown, project
+
+
+def test_analysis_over_the_size_limit_says_it_could_not_be_stored(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before_limit = 1_000
+    shown, project = _analysis_over_the_size_limit(
+        window, step_file, tmp_path, wait_until, monkeypatch, before_limit
+    )
+
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == "Analysis could not be stored"
+    assert text.startswith("The analysis finished, but its result is too large to store")
+    assert re.search(r"would hold \d+\.\d+ MB, over the limit of \d+\.\d+ MB", text)
+    assert "coarser analysis resolution" in text
+    assert "could not be computed" not in text
+    assert "e+" not in text
+    from mrfoundry.project import load_project
+
+    assert load_project(project).project.analyses == []  # the project file is unchanged
+
+
+def test_analysis_too_large_to_store_uses_the_polish_decimal_comma(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+) -> None:
+    window.language_actions["pl"].trigger()
+    shown, _project = _analysis_over_the_size_limit(
+        window, step_file, tmp_path, wait_until, monkeypatch, 1_000
+    )
+
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == ui_translation("pl", "MainWindow", "Analysis could not be stored")
+    assert re.search(r"zajmowałby \d+,\d+ MB, a limit wynosi \d+,\d+ MB", text)
 
 
 def _settle_layout(qapp: "QApplication", widgets: "list[QWidget]") -> None:
@@ -1393,3 +1470,144 @@ def test_parting_plane_is_refused_while_a_job_runs(window: "MainWindow", tmp_pat
     assert plane is not None
     assert plane.offset_m == pytest.approx(0.0)
     assert not window.is_modified
+
+
+# -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------
+
+
+def test_save_action_does_not_pass_its_checked_flag_on(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``triggered(bool)`` must not end up as the ``then`` callback of the save."""
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    reported: list[object] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: reported.append(args))
+
+    window.save_project_action.trigger()
+    assert window._after_save is None
+    _finish_job(window)
+
+    assert reported == []
+    assert not window.is_modified
+
+
+def test_value_typed_into_the_parting_plane_spin_is_saved_with_ctrl_s(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    assert window.save_current_project()
+    _finish_job(window)
+    spin = window.parting_plane_panel.offset_spin
+
+    spin.lineEdit().setText("20")  # typed, not yet committed (no Enter, no focus-out)
+    window.save_project_action.trigger()
+    _finish_job(window)
+
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.parting_plane is not None
+    assert stored.parting_plane.offset_m == pytest.approx(0.020)
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.020)
+    assert spin.value() == pytest.approx(20.0)
+    assert not window.is_modified
+
+
+def _type_pending_offset(window: "MainWindow", tmp_path: Path) -> None:
+    """Leave "20" typed (not committed) in the parting-plane spin of a saved project."""
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    assert window.save_current_project()
+    _finish_job(window)
+    window.parting_plane_panel.offset_spin.lineEdit().setText("20")
+    assert not window.is_modified
+
+
+def test_typed_parting_plane_value_makes_maybe_save_changes_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _type_pending_offset(window, tmp_path)
+    asked: list[object] = []
+
+    def answer(*args: object) -> "QMessageBox.StandardButton":
+        asked.append(args)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    called: list[bool] = []
+
+    assert not window.maybe_save_changes(lambda: called.append(True))
+    assert len(asked) == 1
+    assert called == []
+    assert window.is_modified
+
+
+def test_typed_parting_plane_value_makes_close_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _type_pending_offset(window, tmp_path)
+    asked: list[object] = []
+
+    def answer(*args: object) -> "QMessageBox.StandardButton":
+        asked.append(args)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+
+    assert not window.close()
+    assert len(asked) == 1
+
+
+def test_start_analysis_commits_the_typed_parting_plane_value(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    _type_pending_offset(window, tmp_path)
+
+    assert window.start_analysis()  # saves first because the typed value is a change
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.020)
+    assert window.is_modified or window.is_busy
+    _finish_job(window)
+
+
+def test_parting_plane_spin_follows_the_ui_language(window: "MainWindow", tmp_path: Path) -> None:
+    from PySide6.QtCore import QLocale
+
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    spin = window.parting_plane_panel.offset_spin
+    window.set_language("pl")
+    assert spin.locale().decimalPoint() == QLocale("pl").decimalPoint() == ","
+    assert spin.text().startswith("12,50")
+    window.set_language("en")
+    assert spin.text().startswith("12.50")
+
+
+def test_oblique_mold_top_label_uses_the_ui_decimal_separator() -> None:
+    from mrfoundry.app.project_panel import mold_top_label
+    from mrfoundry.project import MoldOrientation
+
+    orientation = MoldOrientation(up=(0.5, 0.0, 0.8660254037844386))
+    assert mold_top_label(orientation) == "(0.5, 0, 0.866)"
+    assert mold_top_label(orientation, ",") == "(0,5; 0; 0,866)"
+
+
+def test_resolution_dialog_prefill_uses_ui_separator_and_no_exponent() -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
+
+    initial = AnalysisResolution(spacing_mm=2.5, thinnest_wall_mm=0.00001)
+    dialog = AnalysisResolutionDialog(None, initial, ",")
+    assert dialog.spacing_edit.text() == "2,5"
+    assert dialog.wall_edit.text() == "0,00001"
+    assert AnalysisResolutionDialog(None, initial).spacing_edit.text() == "2.5"

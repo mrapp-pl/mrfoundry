@@ -7,6 +7,7 @@ for display only (rule 1).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -20,10 +21,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.hot_spot_convergence import (
+    HOT_SPOT_COUNT_CHANGE_QUANTITY,
+    HOT_SPOT_POSITION_OFFSET_QUANTITY,
+    HOT_SPOT_UNMATCHED_QUANTITY,
+)
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
@@ -39,6 +50,7 @@ from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIAT
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -55,10 +67,37 @@ _PANEL_MIN_WIDTH_PX = 260
 # Quantity names that mrf-mesh uses in its warnings, with the matching translated message.
 _SPACING_QUANTITY = "spacing_m"
 _INSIDE_CELLS_QUANTITY = "inside_cells"
+_COORDINATE_BAND_QUANTITY = "coordinate_band_voxels"
 # Quantity of the import warnings that a stored analysis carries (mrfoundry.workflow).
 _IMPORT_QUANTITY = "import"
 _TIMES = " \u00d7 "
 _EN_DASH = "\u2013"
+
+
+def _fixed_significant(value: float, digits: int = 2) -> str:
+    """Return ``value`` with ``digits`` significant digits in fixed-point notation.
+
+    Never uses an exponent: 0.0123 gives ``0.012`` and 123.4 gives ``123``. Only a positive
+    value is expected; any other value is shown with two decimals.
+    """
+    if value <= 0 or not math.isfinite(value):
+        return f"{value:.2f}"
+    decimals = max(0, digits - 1 - math.floor(math.log10(value)))
+    return f"{value:.{decimals}f}"
+
+
+def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str:
+    """Return ``value`` in fixed-point notation, with enough digits to read as above ``limit``.
+
+    A value just above the limit would round to the limit itself ("0.0100" for a limit of 0.01),
+    so digits are added until the shown number is larger than ``limit``.
+    """
+    text = _fixed_significant(value, digits)
+    for extra in range(1, 7):
+        if not (value > limit) or float(text) > limit:
+            break
+        text = _fixed_significant(value, digits + extra)
+    return text
 
 
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -416,6 +455,12 @@ class FieldPanel(QDockWidget):
                 deviation=self.number(f"{100.0 * warning.value:+.1f}"),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
+        if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The moduli of the feeding zones cannot be checked: the surface mesh is open or "
+                "inverted, so it gives no reference volume for the voxel volume of the zones. "
+                "Repair the model."
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
@@ -425,5 +470,59 @@ class FieldPanel(QDockWidget):
         if warning.quantity == MODULUS_SURFACE_QUANTITY:
             return self.tr(
                 "The solidification modulus is undefined: the region touches no casting surface."
+            )
+        if warning.quantity == MODULUS_VOLUME_QUANTITY:
+            return self.tr("The solidification modulus is undefined: the region contains no voxel.")
+        if warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "A hot spot has an inscribed diameter of only {count} voxels (at least "
+                "{minimum} are needed); its position and its existence depend on the grid. "
+                "Give a finer voxel spacing."
+            ).format(
+                count=self.number(f"{warning.value:.2f}"),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if (
+            warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "A feeding zone holds a local maximum {prominence} mm high that is below the "
+                "hot spot threshold; it may be a separate hot spot that the grid does not "
+                "resolve. Repeat the analysis with a finer voxel spacing."
+            ).format(prominence=self.mm(warning.value))
+        if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
+            return self.tr(
+                "The number of hot spots changes when the voxel spacing is halved; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_UNMATCHED_QUANTITY:
+            return self.tr(
+                "A hot spot found at one voxel spacing has no counterpart at the other; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
+                "finer grid places it, more than the two voxel sizes allow; its position "
+                "depends on the grid. Use the finer voxel spacing."
+            ).format(offset=self.mm(warning.value))
+        if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
+            limit = warning.valid_max
+            return self.tr(
+                "The model lies far from the origin compared with the voxel spacing: the "
+                "rounding band of its coordinates is {band} (more than {limit}), in units of the "
+                "voxel spacing. "
+                "Rounding the coordinates to float32, as an STL file stores them, may move a "
+                "face to the other side of a voxel center, so the same model stored with other "
+                "precision may give a different voxel mask. Move the model nearer the origin."
+            ).format(
+                band=self.number(
+                    _fixed_significant(warning.value, 3)
+                    if limit is None
+                    else _fixed_significant_above(warning.value, limit)
+                ),
+                limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
             )
         return warning.message

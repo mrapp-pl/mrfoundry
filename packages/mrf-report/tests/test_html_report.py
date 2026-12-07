@@ -349,3 +349,12 @@ def test_unreadable_constants_directory_is_reported_not_raised(tmp_path: Path) -
     (constants / "sub.toml").mkdir(parents=True)  # a directory named like a constants file
     report = render_html(load_project(path), project_sha256=sha, constants_dir=constants)
     assert "not checked (constants directory unreadable:" in report
+
+
+def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path, [], orientation=MoldOrientation(up=(6.123233995736766e-17, -0.0, 1.0))
+    )
+    row = _row(render_project_file(path), "Mold top direction")
+    assert "unit vector (0, 0, 1)" in row
+    assert "e-" not in row

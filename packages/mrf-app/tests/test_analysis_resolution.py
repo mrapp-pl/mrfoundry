@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QLineEdit
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -28,15 +28,6 @@ _POLL_INTERVAL_S = 0.001
 _WALL_MM = 40.0
 _SPACING_MM = 8.0
 _MM_PER_M = 1000.0
-
-
-@pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
 
 
 @pytest.fixture
@@ -267,9 +258,9 @@ def test_dialog_remembers_the_last_choice_of_the_project(
         "mrfoundry.app.analysis_resolution", fromlist=["AnalysisResolutionDialog"]
     ).AnalysisResolutionDialog.__init__
 
-    def spy(self: Any, parent: Any = None, initial: Any = AUTOMATIC) -> None:
+    def spy(self: Any, parent: Any = None, initial: Any = AUTOMATIC, *rest: Any) -> None:
         shown.append(initial)
-        real_init(self, parent, initial)
+        real_init(self, parent, initial, *rest)
 
     monkeypatch.setattr("mrfoundry.app.analysis_resolution.AnalysisResolutionDialog.__init__", spy)
     monkeypatch.setattr(
@@ -337,13 +328,81 @@ def test_invalid_input_is_rejected(qapp: "QApplication", which: str, bad: str) -
     assert dialog.resolution == AUTOMATIC
     assert not dialog.error_label.isHidden() or sys.platform == "win32"
     assert dialog.error_label.text().startswith("Invalid length")
+    assert "not a number" not in dialog.error_label.text()
+
+
+def _type_into(edit: "QLineEdit", typed: str) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    edit.clear()
+    for character in typed:
+        if character.isascii():
+            QTest.keyClicks(edit, character)  # crashes on non-ASCII characters
+        else:
+            for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                event = QKeyEvent(
+                    kind, Qt.Key.Key_unknown, Qt.KeyboardModifier.NoModifier, character
+                )
+                QApplication.sendEvent(edit, event)
+
+
+@pytest.mark.parametrize("which", ["wall", "spacing"])
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("12.5", 12.5), ("12,5", 12.5), ("+3,5", 3.5)],
+)
+def test_keystrokes_in_the_dialog_fields_are_read(
+    qapp: "QApplication", which: str, typed: str, expected: float
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    check, edit = (
+        (dialog.wall_check, dialog.wall_edit)
+        if which == "wall"
+        else (dialog.spacing_check, dialog.spacing_edit)
+    )
+    check.setChecked(True)
+    _type_into(edit, typed)
+    dialog.accept()
+    chosen = dialog.resolution.thinnest_wall_mm if which == "wall" else dialog.resolution.spacing_mm
+    assert chosen == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("which", ["wall", "spacing"])
+@pytest.mark.parametrize("typed", ["1 234,5", "12 5", "\u221212,5", "\u0661\u0662", "\uff11\uff12"])
+def test_keystrokes_that_are_not_a_plain_number_are_refused_not_cut(
+    qapp: "QApplication", which: str, typed: str
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from mrfoundry.app.analysis_resolution import AUTOMATIC, AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    check, edit = (
+        (dialog.wall_check, dialog.wall_edit)
+        if which == "wall"
+        else (dialog.spacing_check, dialog.spacing_edit)
+    )
+    check.setChecked(True)
+    _type_into(edit, typed)
+    assert edit.text() == typed  # the field keeps what was typed: nothing is dropped silently
+    dialog.accept()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    assert dialog.resolution == AUTOMATIC
+    assert dialog.error_label.text().startswith("Invalid length")
 
 
 def test_parse_length_uses_the_cli_check() -> None:
     from mrfoundry.app.analysis_resolution import parse_length_mm
 
     assert parse_length_mm("0.5") == 0.5
-    for bad in ("0", "-2", "nan", "x"):
+    assert parse_length_mm("12.5") == parse_length_mm("12,5") == 12.5
+    assert parse_length_mm("1,234") == 1.234  # a separator is always decimal
+    for bad in ("0", "-2", "nan", "x", "abc", "1.234,5", "1,2,3", "1e3"):
         with pytest.raises(ValueError, match=r"positive|number"):
             parse_length_mm(bad)
 
