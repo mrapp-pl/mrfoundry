@@ -18,7 +18,11 @@ own STEP translation code and its own OCCT build, which catches regressions of t
 
 Test solids (built with `mrf-cad`, all in meters): the demo box with a cylinder
 (`make_box_with_cylinder`) and three T0 solids (`make_t0_solid`): an L junction, a cylinder and a
-sphere. The input STEP file of each is written with `write_step(verify=True)`.
+sphere. A fifth solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
+`fuse_with_casting`): a 0.2 x 0.15 x 0.1 m box, riser 0.06 m in diameter and 0.09 m high, neck
+0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The input STEP file of
+each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
+measure validity, solids, faces and volume.
 
 1. `mrf import` the file into a `.mrcast` project, then `mrf export-step` it as AP214 and as
    AP242 (two files per solid).
