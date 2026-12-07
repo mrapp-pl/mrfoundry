@@ -247,6 +247,12 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
         "bzip2 (libbzip2)",
         *[component[0] for component in tool.CPYTHON_INTERNAL_COMPONENTS],
         *[n.name for n in tool.vtk_notices()],
+        *[
+            n.name
+            for n in tool._sibling_module("notices_qt").qt_notices(
+                tool.PackageNotice, tool.LicenseFile
+            )
+        ],
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]
@@ -1069,3 +1075,24 @@ def test_documentation_credits_open_the_notices_and_match_the_docs_page(
         assert f"  {statement}\n    Required by: {required_by}.\n" in text[:credits_end]
     readme = (TOOL.parents[1] / "README.md").read_text(encoding="utf-8")
     assert "docs/third-party-credits.md" in readme
+
+
+def test_documentation_credit_years_name_the_bundled_freetype_versions(tool: ModuleType) -> None:
+    ocp = tool._sibling_module("notices_ocp")
+    qt = tool._sibling_module("notices_qt")
+    ocp_freetype = next(c for c in ocp.COMPONENTS if c.name == "FreeType")
+    qt_freetype = next(tp for tp in qt.THIRD_PARTY if tp.key == "freetype")
+    by_year = {s.split("© ")[1][:4]: r for s, r in tool.DOCUMENTATION_CREDITS if "©" in s}
+    assert f"FreeType {ocp_freetype.version} in cadquery-ocp-novtk" in by_year["2022"]
+    assert f"FreeType {qt_freetype.version} in Qt" in by_year["2026"]
+    assert "FreeType 2.14.3 vendored by VTK" in by_year["2026"]
+
+
+def test_pyside6_wheels_without_files_in_the_bundle_are_left_out(
+    tool: ModuleType, notices: dict[str, Any]
+) -> None:
+    assert {"pyside6-pdf", "pyside6-webengine"} == tool.NOT_IN_BUNDLE
+    assert "pyside6_pdf" not in notices
+    assert "pyside6_webengine" not in notices
+    assert "pyside6_essentials" in notices
+    assert "pyside6" in notices

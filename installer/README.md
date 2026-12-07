@@ -77,7 +77,11 @@ terms; the project's own license decision is still open (ADR 0002).
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
 VTK-m (Viskores) accelerated filters (about 90 MB). The spec also filters files out of the
-collected bundle: Qt Virtual Keyboard (GPL only), the stray OpenSSL DLLs, the UCRT copies, and
+collected bundle: Qt Virtual Keyboard and Qt Data Visualization (both GPL only; Data
+Visualization is not on Qt's licensing page list, its sources say
+`LicenseRef-Qt-Commercial OR GPL-3.0-only`, see `tools/check_qt_gpl_only.py`; qtpy imports it
+at start-up only inside `contextlib.suppress`, the app does not use it), the stray OpenSSL DLLs,
+the UCRT copies, and
 the Qt modules and plugins the app never loads on Windows (`UNUSED_QT`: Qt Quick, QML, PDF,
 Network with its TLS plugins, image format and SVG icon plugins, Direct2D). That last list
 comes from a measurement of the DLLs loaded by the running app (the spec comment says which
@@ -92,7 +96,10 @@ list.
   in the install folder is deleted.
 - **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
   default per-user install (no administrator rights), `HKLM` when the user picks an all-users
-  install. `ChangesAssociations=yes` refreshes Explorer. The open command is
+  install (CI installs with `/ALLUSERS` into a temp folder and checks the `HKLM` entries and
+  their removal on uninstall). The `Applications\mrfoundry.exe` key is removed on uninstall
+  too (`uninsdeletekey`; it survived before, found by CI run 47733530535).
+  `ChangesAssociations=yes` refreshes Explorer. The open command is
   `mrfoundry.exe "%1"`; the app opens a `.mrcast` path given on its command line.
 - **`mrf.exe`:** the command-line tool (`mrf --help`), a console executable in the same folder.
   It is not added to `PATH`.
@@ -101,15 +108,17 @@ CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
 ## What uninstall leaves behind
 
-The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts
-and the `.mrcast` association). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
-on purpose (decision: document only). The app writes two per-user things at run time, and
-both stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
+the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
+stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
+on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
+all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
 | Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
 | Settings (UI language, key `ui/language`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`) | `QSettings()` with no arguments (`main.py:83`): user scope, native format, names as above. Key: `languages.py:38` |
+| Qt shader cache, folder `cache\qtshadercache-*` (seen: `cache\qtshadercache-x86_64-little_endian-llp64`) | inside the same folder: `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\cache\` | Written by Qt itself (OpenGL program-binary cache), not by our code; it uses the same organization and application name. Seen on a development machine, not derived from Qt documentation |
 
 The folder and key names were also checked by running the code on Windows
 (`QStandardPaths` and `QSettings.fileName()` after `configure_application()`), and

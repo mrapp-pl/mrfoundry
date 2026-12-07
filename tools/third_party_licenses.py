@@ -57,6 +57,13 @@ NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
 PACKAGES_DIRNAME = "packages"
 OWN_OUTPUTS = frozenset({NOTICES_NAME, PACKAGES_DIRNAME})
 NO_LICENSE_FILE_NOTE = "license file not found in package metadata"
+# Distributions in the runtime closure of mrf-app (PySide6 requires them) that put no file into
+# the Windows bundle: the onedir artifact of Build Windows run 47728632079 has no Qt WebEngine or
+# Qt PDF file (Qt6Pdf is left out by installer/mrfoundry.spec, UNUSED_QT), and the only Python
+# files these wheels have (PySide6/__init__.py, _config.py, _git_pyside_version.py) are the same
+# files that PySide6_Essentials ships (same RECORD hash for __init__.py). License audit
+# 2026-12-07, N3. Their entries are left out of the notices of mrf-app.
+NOT_IN_BUNDLE = frozenset({"pyside6-pdf", "pyside6-webengine"})
 # Top-level .dist-info files that older build backends use for license texts.
 _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNORECASE)
 # A ``License`` metadata field this long (or multi-line) holds a license text, not a name.
@@ -2332,14 +2339,27 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
                 f"TODO(source): the installed vtk is {installed}, not {vtk.VTK_VERSION}; the "
                 f"version and the texts below are those of VTK {vtk.VTK_VERSION}. "
             )
-        note += (
-            f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)} (DLL names "
-            f"without the version suffix). Version: {lib.version_source}."
-        )
+        if lib.dlls:
+            note += f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)}"
+        else:
+            note += (
+                f"Header-only, no DLL of its own: compiled into {', '.join(lib.compiled_into)} "
+                f"in vtk.libs of the vtk wheel (the bundled VTK modules that depend on it; "
+                f"evidence: {lib.evidence})"
+            )
+        note += f" (DLL names without the version suffix). Version: {lib.version_source}."
         if lib.text_paths:
             note += (
                 f" The license files are copied verbatim from the VTK source tree at the tag "
-                f"v{vtk.VTK_VERSION}."
+                f"v{vtk.VTK_VERSION}"
+            )
+            note += "." if not lib.upstream_texts else ", except:"
+        for key in lib.upstream_texts:
+            source = vtk.UPSTREAM_SOURCES[key]
+            note += (
+                f" {source.path}, named in a license file but not in the VTK source tree, is "
+                f"copied verbatim from {source.url} (the repository and tag of its update.sh; "
+                f"commit {source.commit}; {source.cross_check})."
             )
         if lib.todo:
             note += f" TODO(source): {lib.todo}."
@@ -2347,6 +2367,10 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
         files = [
             LicenseFile(path.removeprefix(prefix), vtk.TEXTS[path].encode("utf-8"))
             for path in lib.text_paths
+        ]
+        files += [
+            LicenseFile(vtk.UPSTREAM_SOURCES[key].path, vtk.UPSTREAM_TEXTS[key].encode("utf-8"))
+            for key in lib.upstream_texts
         ]
         found.append(
             PackageNotice(
@@ -2379,6 +2403,7 @@ def runtime_notices(
         found += cpython_internal_notices()
         found += vtk_notices()
         found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
+        found += _sibling_module("notices_qt").qt_notices(PackageNotice, LicenseFile)
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -2388,9 +2413,11 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     """Notices of the runtime closure of ``root``, sorted by name, and the problems found.
 
     For the real application (``mrf-app``) the bundled CPython and VC++ runtime entries are
-    included as well.
+    included as well, and the distributions in ``NOT_IN_BUNDLE`` are left out.
     """
     dists, problems = runtime_closure(root)
+    if root == ROOT_DISTRIBUTION:
+        dists = [d for d in dists if canonicalize_name(d.metadata["Name"]) not in NOT_IN_BUNDLE]
     notices = [collect_notice(d) for d in dists]
     if root == ROOT_DISTRIBUTION:
         extra, extra_problems = runtime_notices()
@@ -2420,9 +2447,11 @@ DOCUMENTATION_CREDITS: tuple[tuple[str, str], ...] = (
     (
         "Portions of this software are copyright © 2026 The FreeType Project "
         "(www.freetype.org). All rights reserved.",
-        "FreeType 2.14.3 vendored by VTK: the same credit text, with the year from the "
-        "copyright line of ThirdParty/freetype/vtkfreetype/include/freetype/freetype.h in VTK "
-        "9.7.2 (1996-2026)",
+        "FreeType 2.14.3 vendored by VTK and FreeType 2.15.0 in Qt: the same credit text, with "
+        "the year from the copyright line of "
+        "ThirdParty/freetype/vtkfreetype/include/freetype/freetype.h in VTK 9.7.2 (1996-2026) "
+        "and of src/3rdparty/freetype/include/freetype/freetype.h in qtbase at the tag v6.12.1 "
+        "(1996-2026; version 2.15.0 as in tools/notices_qt.py)",
     ),
     (
         "This software is based in part on the work of the Independent JPEG Group.",
@@ -2435,7 +2464,7 @@ DOCUMENTATION_CREDITS: tuple[tuple[str, str], ...] = (
         "material from OCCT header files (the OCP bindings in cadquery-ocp-novtk)",
     ),
 )
-# TODO(source): the FreeType copies in Qt (qtbase), Pillow and matplotlib have no
+# TODO(source): the FreeType copies in Pillow and matplotlib have no
 # "Portions of this software are copyright" line here: their FreeType versions are not
 # established in these notices yet. The required statement above covers every copy.
 

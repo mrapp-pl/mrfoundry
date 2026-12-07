@@ -11,7 +11,12 @@ from typing import Any
 import jsonschema
 import pytest
 
-from mrfoundry.project import save_project
+from mrfoundry.project import (
+    CorruptedProjectError,
+    UnsupportedSchemaVersionError,
+    load_project,
+    save_project,
+)
 from mrfoundry.project.models import (
     CURRENT_SCHEMA_VERSION,
     CastingModelRef,
@@ -136,6 +141,47 @@ def test_invalid_documents_fail_validation(tmp_path: Path) -> None:
             _committed("provenance.schema.json"),
             cls=validator,
         )
+
+
+def _write_project_with(tmp_path: Path, project_doc: dict[str, Any], name: str) -> Path:
+    """Copy the saved sample archive, replacing ``project.json`` with ``project_doc``."""
+    source = tmp_path / "sample.mrcast"
+    target = tmp_path / name
+    with zipfile.ZipFile(source) as old, zipfile.ZipFile(target, "w") as new:
+        for item in old.infolist():
+            data = old.read(item.filename)
+            if item.filename == "project.json":
+                data = json.dumps(project_doc).encode("utf-8")
+            new.writestr(item.filename, data)
+    return target
+
+
+def test_schema_version_matches_what_load_project_accepts(tmp_path: Path) -> None:
+    project_doc, _ = _saved_documents(tmp_path)
+    schema = _committed("project.schema.json")
+    validator = jsonschema.Draft202012Validator
+    assert "schema_version" in schema["required"]
+
+    without_version = {k: v for k, v in project_doc.items() if k != "schema_version"}
+    newer = {**project_doc, "schema_version": CURRENT_SCHEMA_VERSION + 1}
+    cases: list[tuple[str, dict[str, Any], type[Exception] | None]] = [
+        ("missing", without_version, CorruptedProjectError),
+        ("newer", newer, UnsupportedSchemaVersionError),
+        ("zero", {**project_doc, "schema_version": 0}, UnsupportedSchemaVersionError),
+        ("boolean", {**project_doc, "schema_version": True}, CorruptedProjectError),
+        ("current", project_doc, None),
+        ("oldest", {**project_doc, "schema_version": 1}, None),
+    ]
+    for label, document, error in cases:
+        archive = _write_project_with(tmp_path, document, f"{label}.mrcast")
+        schema_errors = list(validator(schema).iter_errors(document))
+        if error is None:
+            load_project(archive)
+            assert schema_errors == [], label
+        else:
+            with pytest.raises(error):
+                load_project(archive)
+            assert schema_errors, label
 
 
 def test_missing_file_is_stale_and_crlf_checkout_is_not(tmp_path: Path) -> None:

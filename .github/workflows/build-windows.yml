@@ -251,6 +251,7 @@ jobs:
 
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
+          # The guard also flags Qt Data Visualization (GPL-only, not on Qt's licensing page).
           uv run --no-sync python tools/check_qt_gpl_only.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -273,9 +274,14 @@ jobs:
             'qsvgicon.dll', 'qdirect2d.dll')
           $found = @(Get-ChildItem dist\mrfoundry\_internal\PySide6 -Recurse -File | Where-Object { $names -contains $_.Name.ToLower() })
           if ($found.Count -gt 0) { throw "Unused Qt files in the bundle: $($found.FullName -join ', ')" }
+          # Qt Data Visualization: GPL-only, removed by without_gpl_only_qt in the spec. qtpy imports
+          # it at start-up inside contextlib.suppress(ImportError, ...); the smoke tests run without it.
+          $gplOnly = @('qt6datavisualization.dll', 'qtdatavisualization.pyd')
+          $found = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { $gplOnly -contains $_.Name.ToLower() })
+          if ($found.Count -gt 0) { throw "Qt Data Visualization files in the bundle: $($found.FullName -join ', ')" }
           # The modules the app loads must still be there (same measurement).
           $needed = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6OpenGL.dll', 'Qt6OpenGLWidgets.dll',
-            'Qt6DataVisualization.dll', 'Qt6Svg.dll', 'opengl32sw.dll', 'plugins\platforms\qwindows.dll',
+            'Qt6Svg.dll', 'opengl32sw.dll', 'plugins\platforms\qwindows.dll',
             'plugins\styles\qmodernwindowsstyle.dll')
           $missing = @($needed | Where-Object { -not (Test-Path "dist\mrfoundry\_internal\PySide6\$_") })
           if ($missing.Count -gt 0) { throw "Qt files missing from the bundle: $($missing -join ', ')" }
@@ -437,9 +443,17 @@ jobs:
           if (Test-Path 'HKLM:\Software\Classes\.mrcast') { throw "unexpected machine-wide association" }
           Write-Host "association check passed (HKCU only, no administrator rights used)"
 
-      - name: "[installer checks] uninstall removes the association"
+      - name: "[installer checks] uninstall removes the association, files, shortcut and Uninstall key"
         run: |
           $dir = "$env:RUNNER_TEMP\installed"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\mrFOUNDRY Cast Design.lnk"
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9EDE1AB1-7F25-46F4-99B4-D0934C815D3D}_is1'
+          $appKey = 'HKCU:\Software\Classes\Applications\mrfoundry.exe'
+          # Before: everything the uninstaller is expected to remove is really there.
+          Write-Host "before uninstall: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal=$(Test-Path "$dir\_internal") shortcut=$(Test-Path $lnk) Uninstall key=$(Test-Path $uninstallKey) Applications key=$(Test-Path $appKey)"
+          if (-not (Test-Path $lnk)) { throw "no Start-menu shortcut before the uninstall: $lnk" }
+          if (-not (Test-Path $uninstallKey)) { throw "no Uninstall key before the uninstall: $uninstallKey" }
+          if (-not (Test-Path $appKey)) { throw "no Applications\mrfoundry.exe key before the uninstall" }
           $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
           $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
@@ -449,7 +463,61 @@ jobs:
           if ($prog) { throw "uninstall left the ProgID key" }
           $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
           if ($ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project') { throw "uninstall left the .mrcast default value" }
+          # Before the fix in mrfoundry.iss this key survived (run 47733530535); now it must not.
+          Write-Host "HKCU\Software\Classes\Applications\mrfoundry.exe present after uninstall: $(Test-Path $appKey)"
+          if (Test-Path $appKey) {
+            Get-ChildItem $appKey -Recurse | ForEach-Object { Write-Host "leftover subkey $($_.Name)"; $_.GetValueNames() | ForEach-Object { Write-Host "  value '$_'" } }
+            throw "uninstall left the Applications\mrfoundry.exe key"
+          }
+          $exe = Test-Path "$dir\mrfoundry.exe"; $int = Test-Path "$dir\_internal"
+          $lnkLeft = Test-Path $lnk; $uninLeft = Test-Path $uninstallKey; $userLeft = Test-Path "$dir\user-file.txt"
+          Write-Host "after uninstall: mrfoundry.exe=$exe _internal=$int shortcut=$lnkLeft Uninstall key=$uninLeft user file=$userLeft"
+          if ($exe) { throw "uninstall left mrfoundry.exe" }
+          if ($int) { throw "uninstall left _internal" }
+          if ($lnkLeft) { throw "uninstall left the Start-menu shortcut" }
+          if ($uninLeft) { throw "uninstall left the Uninstall key" }
+          if (-not $userLeft) { throw "uninstall removed the user file in the install folder" }
           Write-Host "uninstall check passed"
+
+      - name: "[installer checks] /ALLUSERS install and uninstall (HKLM)"
+        run: |
+          # The runner is an administrator. A fresh folder: the per-user one above still holds a user file.
+          $dir = "$env:RUNNER_TEMP\installed-allusers"
+          $log = "$env:RUNNER_TEMP\setup-allusers.log"
+          $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\mrFOUNDRY Cast Design.lnk"
+          $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9EDE1AB1-7F25-46F4-99B4-D0934C815D3D}_is1'
+          $appKey = 'HKLM:\Software\Classes\Applications\mrfoundry.exe'
+          $progKey = 'HKLM:\Software\Classes\mrFOUNDRY.Project'
+          $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', "/DIR=$dir", "/LOG=$log")
+          if ($p.ExitCode -ne 0) { throw "/ALLUSERS setup exited with $($p.ExitCode)" }
+          Get-Content $log | Select-String -Pattern 'install mode|privileges|Administrative|HKLM|HKCU' | Select-Object -First 15 | ForEach-Object { Write-Host "setup log: $($_.Line)" }
+          Write-Host "after /ALLUSERS install: exe=$(Test-Path "$dir\mrfoundry.exe") HKLM ProgID=$(Test-Path $progKey) HKLM Applications key=$(Test-Path $appKey) HKLM Uninstall key=$(Test-Path $uninstallKey) HKCU ProgID=$(Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project') common shortcut=$(Test-Path $lnk)"
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "/ALLUSERS install did not write mrfoundry.exe" }
+          if (-not (Test-Path $progKey)) { throw "/ALLUSERS install: no ProgID in HKLM (Inno ignored /ALLUSERS?)" }
+          $cmd = (Get-ItemProperty "$progKey\shell\open\command").'(default)'
+          if ($cmd -ne "`"$dir\mrfoundry.exe`" `"%1`"") { throw "HKLM open command differs: $cmd" }
+          if (-not (Test-Path $appKey)) { throw "/ALLUSERS install: no Applications key in HKLM" }
+          if ((Get-ItemProperty 'HKLM:\Software\Classes\.mrcast').'(default)' -ne 'mrFOUNDRY.Project') { throw "HKLM .mrcast is not associated" }
+          if (-not (Test-Path $uninstallKey)) { throw "/ALLUSERS install: no Uninstall key in HKLM" }
+          if (-not (Test-Path $lnk)) { throw "/ALLUSERS install: no common Start-menu shortcut" }
+          if (Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project') { throw "/ALLUSERS install wrote the ProgID to HKCU too" }
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "/ALLUSERS uninstaller exited with $($p.ExitCode)" }
+          $prog = Test-Path $progKey; $app = Test-Path $appKey; $unin = Test-Path $uninstallKey
+          $lnkLeft = Test-Path $lnk; $exe = Test-Path "$dir\mrfoundry.exe"
+          $ext = Get-ItemProperty 'HKLM:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
+          $extLeft = $ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project'
+          Write-Host "after /ALLUSERS uninstall: exe=$exe HKLM ProgID=$prog Applications key=$app Uninstall key=$unin .mrcast default=$extLeft shortcut=$lnkLeft"
+          if ($exe) { throw "/ALLUSERS uninstall left mrfoundry.exe" }
+          if ($prog) { throw "/ALLUSERS uninstall left the HKLM ProgID" }
+          if ($app) { throw "/ALLUSERS uninstall left the HKLM Applications key" }
+          if ($extLeft) { throw "/ALLUSERS uninstall left the HKLM .mrcast default value" }
+          if ($unin) { throw "/ALLUSERS uninstall left the HKLM Uninstall key" }
+          if ($lnkLeft) { throw "/ALLUSERS uninstall left the common Start-menu shortcut" }
+          Write-Host "/ALLUSERS check passed"
 
       # ---- end of the installer checks ----------------------------------------------
 

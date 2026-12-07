@@ -6,6 +6,11 @@ GNU General Public License v3" (for open-source Qt, these modules are not offere
 LGPL): https://doc.qt.io/qt-6/licensing.html (page "Qt Licensing | Qt 6.12", read 2026-12-06;
 PySide6 6.12.1 wraps Qt 6.12). Re-read the page when PySide6 moves to another Qt minor version.
 
+The page is not complete. ``GPL_ONLY_QT_MODULES_NOT_ON_PAGE`` adds modules that the page does
+not list but whose own sources offer no LGPL: their SPDX headers say
+``LicenseRef-Qt-Commercial OR GPL-3.0-only`` and their ``LICENSES/`` folder has no LGPL text.
+Each entry names the file it was read from. Check these again on a Qt minor version change too.
+
 The page names modules, not files. ``GPL_ONLY_QT_MODULES`` maps each module name from the page
 to the file-name stem that Qt uses for it (``Qt6<stem>*.dll``, ``Qt<stem>*.pyd`` and plugins named
 ``qt<stem>*``). The stem is a naming convention, not text from the page.
@@ -44,6 +49,18 @@ GPL_ONLY_QT_MODULES: dict[str, str] = {
     "Qt Wayland Compositor": "waylandcompositor",
 }
 
+# GPL-only modules that the licensing page does not list (see the module docstring).
+# Module name -> lowercase file-name stem, same convention as above.
+GPL_ONLY_QT_MODULES_NOT_ON_PAGE: dict[str, str] = {
+    # "SPDX-License-Identifier: LicenseRef-Qt-Commercial OR GPL-3.0-only" in
+    # https://github.com/qt/qtdatavis3d/blob/v6.12.1/src/datavisualization/axis/qabstract3daxis.cpp
+    # (read 2026-12-07); LICENSES/ at that tag has BSD-3-Clause, GFDL-1.3-no-invariants-only,
+    # GPL-3.0-only, LicenseRef-Qt-Commercial and Qt-GPL-exception-1.0, no LGPL.
+    "Qt Data Visualization": "datavisualization",
+}
+
+ALL_GPL_ONLY_QT_MODULES: dict[str, str] = GPL_ONLY_QT_MODULES | GPL_ONLY_QT_MODULES_NOT_ON_PAGE
+
 NATIVE_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
 
 
@@ -58,7 +75,7 @@ def gpl_only_module(filename: str) -> str | None:
             rest = stem[len(prefix) :]
             matches = [
                 (len(module_stem), module)
-                for module, module_stem in GPL_ONLY_QT_MODULES.items()
+                for module, module_stem in ALL_GPL_ONLY_QT_MODULES.items()
                 if rest.startswith(module_stem)
             ]
             if matches:
@@ -87,7 +104,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     found = find_gpl_only_files(args.bundle)
     if not found:
-        print(f"OK: no GPL-only Qt module in {args.bundle} (list: {QT_LICENSING_URL})")
+        print(
+            f"OK: no GPL-only Qt module in {args.bundle} "
+            f"(list: {QT_LICENSING_URL} plus {', '.join(GPL_ONLY_QT_MODULES_NOT_ON_PAGE)})"
+        )
         return 0
     level = "warning" if args.warn_only else "error"
     print(
@@ -95,7 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     for rel, module in found:
         print(f"  {rel}  ({module})")
-    print(f"Source of the module list: {QT_LICENSING_URL}")
+    print(
+        f"Source of the module list: {QT_LICENSING_URL}, plus modules it does not list "
+        "(GPL_ONLY_QT_MODULES_NOT_ON_PAGE in tools/check_qt_gpl_only.py)"
+    )
     return 0 if args.warn_only else 1
 
 

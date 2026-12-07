@@ -48,11 +48,88 @@ def test_texts_are_the_files_of_the_vtk_tag(vtk: ModuleType) -> None:
         assert text.strip(), path
 
 
+def test_upstream_texts_are_the_files_fetched_at_the_update_sh_tag(vtk: ModuleType) -> None:
+    used = [key for lib in vtk.LIBRARIES for key in lib.upstream_texts]
+    assert len(used) == len(set(used)) == 3
+    assert set(used) == set(vtk.UPSTREAM_SOURCES) == set(vtk.UPSTREAM_TEXTS)
+    assert set(used) == set(vtk.UPSTREAM_BLOB_SHA1)
+    for key, text in vtk.UPSTREAM_TEXTS.items():
+        assert _blob_sha1(text.encode("utf-8")) == vtk.UPSTREAM_BLOB_SHA1[key], key
+        source = vtk.UPSTREAM_SOURCES[key]
+        assert key == f"{source.repository.split('/')[-1].removesuffix('.git')}/{source.path}"
+        assert source.repository.startswith("https://gitlab.kitware.com/third-party/")
+        assert source.ref.startswith("for/vtk-")
+        assert re.fullmatch(r"[0-9a-f]{40}", source.commit), key
+        assert source.url.endswith(f"/-/blob/{source.ref}/{source.path}")
+    by_name = {lib.name: lib for lib in vtk.LIBRARIES}
+    for name, key in [
+        ("FreeType (vendored by VTK)", "freetype/docs/GPLv2.TXT"),
+        ("KISS FFT (vendored by VTK)", "kissfft/LICENSES/BSD-3-Clause"),
+        ("XZ Utils liblzma (vendored by VTK)", "xz/COPYING.0BSD"),
+    ]:
+        lib = by_name[name]
+        assert lib.upstream_texts == (key,)
+        assert lib.todo is None  # the missing companion text was the only open point
+        # The tag is the one update.sh pins, quoted in the version source.
+        assert vtk.UPSTREAM_SOURCES[key].ref in lib.version_source
+    assert "GNU GENERAL PUBLIC LICENSE" in vtk.UPSTREAM_TEXTS["freetype/docs/GPLv2.TXT"]
+    assert "\x0c" in vtk.UPSTREAM_TEXTS["freetype/docs/GPLv2.TXT"]  # form feeds kept
+
+
+def test_header_only_entries_name_modules_and_evidence(vtk: ModuleType) -> None:
+    header_only = [lib for lib in vtk.LIBRARIES if not lib.dlls]
+    assert len(header_only) == 8
+    for lib in header_only:
+        assert "header-only" in lib.name
+        assert lib.compiled_into, lib.name
+        assert lib.evidence, lib.name
+        assert lib.text_paths, lib.name
+        if lib.name in vtk.BINARY_MARKERS:
+            dll, marker = vtk.BINARY_MARKERS[lib.name]
+            assert dll in lib.compiled_into, lib.name
+            assert marker in lib.evidence, lib.name
+        else:
+            assert lib.evidence.startswith("source only"), lib.name
+            assert "inferred" in (lib.todo or "") or "macros" in lib.evidence, lib.name
+    for lib in vtk.LIBRARIES:
+        if lib.dlls:
+            assert not lib.compiled_into, lib.name
+            assert not lib.evidence, lib.name
+    # Every ThirdParty folder of the VTK tag has an entry or a reason for having none.
+    folders = {f"ThirdParty/{name}" for name in vtk.THIRD_PARTY_FOLDERS}
+    covered = {lib.folder for lib in vtk.LIBRARIES}
+    assert folders - covered == {f for f in vtk.NOT_BUNDLED if f.startswith("ThirdParty/")}
+    assert not covered & set(vtk.NOT_BUNDLED)
+
+
+def test_branch_pins_record_the_imported_upstream_commit(vtk: ModuleType) -> None:
+    by_name = {lib.name: lib for lib in vtk.LIBRARIES}
+    for name in [
+        "KWSys (vendored by VTK)",
+        "MetaIO (vendored by VTK)",
+        "token (vendored by VTK)",
+        "KWIML (header-only code vendored by VTK)",
+    ]:
+        lib = by_name[name]
+        short = re.fullmatch(r"\d{4}-\d{2}-\d{2} \(([0-9a-f]{8})\)", lib.version)
+        assert short, name
+        upstream = re.search(r"imported upstream commit ([0-9a-f]{40})", lib.version_source)
+        assert upstream, name
+        assert upstream.group(1).startswith(short.group(1)), name
+        assert "same git tree" in lib.version_source
+        assert lib.todo is None
+    for name in ["DICOMParser (vendored by VTK)", "VPIC reader (vendored by VTK)"]:
+        assert "TODO(source)" in by_name[name].version
+    xdmf2 = by_name["XDMF2 (vendored by VTK)"]
+    assert "TODO(source)" in xdmf2.version
+    assert "24470abd4314e60d2b8838447c75c7f7ea4d4132" in xdmf2.version_source
+
+
 def test_every_library_has_texts_or_says_what_is_missing(vtk: ModuleType) -> None:
     names = [lib.name for lib in vtk.LIBRARIES]
     assert len(names) == len(set(names))
     for lib in vtk.LIBRARIES:
-        assert lib.dlls, lib.name
+        assert lib.dlls or lib.compiled_into, lib.name
         assert lib.version_source, lib.name
         assert lib.text_paths or lib.todo, lib.name
         if "TODO(source)" in lib.version:
@@ -99,6 +176,17 @@ def test_every_third_party_dll_in_vtk_libs_has_an_entry(vtk: ModuleType) -> None
     own_modules = {s for s in stems if re.match(r"vtk[A-Z]", s)} - covered
     elsewhere = {s for s in stems if s.startswith(tuple(vtk.NOT_COVERED_HERE))}
     assert stems - covered - own_modules - elsewhere == set()
+    # Header-only code is compiled into DLLs the wheel has.
+    assert {dll for lib in vtk.LIBRARIES for dll in lib.compiled_into} <= stems
+
+
+@pytest.mark.skipif(_vtk_libs() is None, reason="the installed vtk wheel has no vtk.libs")
+def test_header_only_binary_markers_are_in_the_dlls(vtk: ModuleType) -> None:
+    folder = _vtk_libs()
+    assert folder is not None
+    for name, (dll, marker) in vtk.BINARY_MARKERS.items():
+        path = folder / f"{dll}-{vtk.VTK_VERSION}.dll"
+        assert marker.encode("ascii") in path.read_bytes(), name
 
 
 def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) -> None:
@@ -111,9 +199,15 @@ def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) 
     for notice, lib in zip(found, vtk.LIBRARIES, strict=True):
         assert notice.version == lib.version
         assert f"{notice.name} {notice.version}" in text
-        assert ", ".join(lib.dlls) in (notice.license_note or "")
-        assert len(notice.license_files) == len(lib.text_paths)
+        assert ", ".join(lib.dlls or lib.compiled_into) in (notice.license_note or "")
+        assert len(notice.license_files) == len(lib.text_paths) + len(lib.upstream_texts)
+        if not lib.dlls:
+            assert "Header-only, no DLL of its own" in (notice.license_note or "")
+        for key in lib.upstream_texts:
+            assert vtk.UPSTREAM_SOURCES[key].url in (notice.license_note or "")
     assert "GNU LIBRARY GENERAL PUBLIC LICENSE" in text  # gl2ps COPYING.LGPL
+    assert "Mozilla Public License Version 2.0" in text  # eigen COPYING.MPL2
+    assert vtk.UPSTREAM_TEXTS["xz/COPYING.0BSD"] in text  # fetched upstream
     assert "Copyright Notice and License Terms for" in text  # hdf5 COPYING
     assert "May you do good and not evil." in text  # sqlite
     assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in text
@@ -145,4 +239,12 @@ def test_vtk_notices_names_do_not_collide_with_the_cpython_libraries(
     tool.write_output(on_windows, out)
     assert tool.check_output(on_windows, out) == []
     copy = out / tool.PACKAGES_DIRNAME
-    assert list(copy.glob("HDF5 (vendored by VTK)-*/vtkhdf5/COPYING_LBNL_HDF5"))
+    folder = {n.name: copy / n.directory for n in on_windows}
+    assert (folder["HDF5 (vendored by VTK)"] / "vtkhdf5" / "COPYING_LBNL_HDF5").is_file()
+    assert (folder["KISS FFT (vendored by VTK)"] / "LICENSES" / "BSD-3-Clause").is_file()
+    eigen = folder["Eigen (header-only code vendored by VTK)"]
+    assert (eigen / "vtkeigen" / "COPYING.MPL2").is_file()
+    # The header-only names keep readable folder names (no sanitizing hash).
+    for lib in tool._sibling_module("notices_vtk").LIBRARIES:
+        if not lib.dlls:
+            assert folder[lib.name].name == f"{lib.name}-{lib.version}", lib.name
