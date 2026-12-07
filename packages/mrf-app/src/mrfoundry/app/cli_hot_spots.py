@@ -65,7 +65,10 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
         "--analysis",
         type=_analysis_number,
         metavar="N",
-        help="number of the stored analysis as 'mrf info' lists it (default: the last one)",
+        help=(
+            "number of the stored analysis as 'mrf info' lists it "
+            "(default: the last one that stored a distance field)"
+        ),
     )
     parser.add_argument(
         "--min-prominence-mm",
@@ -138,7 +141,8 @@ def _select_analysis(
             "--no-field); run 'mrf analyze' without --no-field"
         )
     if requested > len(analyses):
-        raise ValueError(f"the project has {len(analyses)} analyses, no analysis {requested}")
+        noun = "analysis" if len(analyses) == 1 else "analyses"
+        raise ValueError(f"the project has {len(analyses)} {noun}, no analysis {requested}")
     record = analyses[requested - 1]
     if record.results_file is None:
         raise ValueError(

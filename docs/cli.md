@@ -270,7 +270,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --analysis N          number of the stored analysis as 'mrf info' lists it
-                        (default: the last one)
+                        (default: the last one that stored a distance field)
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
                         (default: one voxel diagonal)
@@ -318,7 +318,7 @@ command line.
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --analysis 5
-error: the project has 1 analyses, no analysis 5
+error: the project has 1 analysis, no analysis 5
 (exit 1)
 
 $ mrf hot-spots dumbbell.mrcast --min-prominence-mm -1

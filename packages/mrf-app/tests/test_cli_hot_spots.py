@@ -52,10 +52,19 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
     assert "zones: 2" in out
     assert "zone 1:" in out
     assert "zone 2:" in out
-    assert " mm" in out
-    assert "cm3" in out
-    assert "necks: 1" in out
-    assert "comparison only" in out
+    # the values of the example in docs/cli.md (the last line, the time, varies)
+    assert out.splitlines()[:-1] == [
+        f"hot spots of {dumbbell} (analysis 1, geometric method)",
+        "min prominence: 6.928 mm",
+        "zones: 2",
+        "zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, "
+        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0",
+        "zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, "
+        "M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0",
+        "necks: 1",
+        "neck: zones 1-2, radius 4 mm",
+        "k = r / M is a number for comparison only, not a classification",
+    ]
     assert out.isascii()  # safe for the Windows console code pages
     assert dumbbell.read_bytes() == before  # nothing is stored
 
@@ -115,7 +124,7 @@ def test_analysis_number_out_of_range_is_an_error(
     dumbbell: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert cli.main(["hot-spots", str(dumbbell), "--analysis", "5"]) == cli.EXIT_ERROR
-    assert "no analysis 5" in capsys.readouterr().err
+    assert "the project has 1 analysis, no analysis 5" in capsys.readouterr().err
 
 
 def test_missing_project_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

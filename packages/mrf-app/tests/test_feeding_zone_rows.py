@@ -167,4 +167,4 @@ def test_length_mm_text_and_picometre_residue() -> None:
     assert length_mm_text(0.0069282) == "6.928"
     assert length_mm_text(None) == MISSING
     assert length_mm_text(1e-19) == "0"
-    assert zone_row(_zone(position_m=(1e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")
+    assert zone_row(_zone(position_m=(4.3e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")
