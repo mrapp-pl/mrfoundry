@@ -6,11 +6,8 @@ Commands::
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
-<<<<<<< HEAD
-=======
     mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
->>>>>>> step-cad
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
@@ -88,15 +85,11 @@ from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
-<<<<<<< HEAD
-from mrfoundry.app.report_export import REPORT_FORMATS, write_project_report
-=======
 from mrfoundry.app.report_export import (
     REPORT_FORMATS,
     PdfFontsMissingError,
     write_project_report,
 )
->>>>>>> step-cad
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -675,14 +668,10 @@ def _check_parting_range(
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
-<<<<<<< HEAD
-    write_project_report(project, output, overwrite=args.force, fmt=args.format)
-=======
     try:
         write_project_report(project, output, overwrite=args.force, fmt=args.format)
     except PdfFontsMissingError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
->>>>>>> step-cad
     print(f"wrote {output}", file=out)
     return EXIT_OK
 
