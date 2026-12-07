@@ -25,6 +25,101 @@
     </message>
 </context>
 <context>
+    <name>ErrorTexts</name>
+    <message>
+        <source>Not enough memory. Try a coarser resolution or close other programs.</source>
+        <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>The project was created by an unsupported version of mrFOUNDRY.</source>
+        <translation>Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file contains unsafe paths and was not opened.</source>
+        <translation>Plik projektu zawiera niebezpieczne ścieżki i nie został otwarty.</translation>
+    </message>
+    <message>
+        <source>The project would be too large when unpacked.</source>
+        <translation>Projekt byłby zbyt duży po rozpakowaniu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid mrFOUNDRY project.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file could not be read or written.</source>
+        <translation>Nie można odczytać ani zapisać pliku projektu.</translation>
+    </message>
+    <message>
+        <source>This file format is not supported.</source>
+        <translation>Ten format pliku nie jest obsługiwany.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid casting model.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+    </message>
+    <message>
+        <source>The file on disk now holds another casting model, so it was not overwritten.</source>
+        <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
+        <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
+        <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.</source>
+        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać rozmiar woksela ręcznie.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the project file.</source>
+        <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or incomplete.</source>
+        <translation>Plik jest uszkodzony lub niekompletny.</translation>
+    </message>
+    <message>
+        <source>The file already exists.</source>
+        <translation>Plik już istnieje.</translation>
+    </message>
+    <message>
+        <source>The file was not found.</source>
+        <translation>Nie znaleziono pliku.</translation>
+    </message>
+    <message>
+        <source>Access to the file was denied.</source>
+        <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>A file operation failed (disk, permissions, or the file is in use).</source>
+        <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
+    </message>
+    <message>
+        <source>The stored data is incomplete.</source>
+        <translation>Zapisane dane są niekompletne.</translation>
+    </message>
+    <message>
+        <source>The data is not valid for this operation.</source>
+        <translation>Dane są nieprawidłowe dla tej operacji.</translation>
+    </message>
+    <message>
+        <source>An internal error occurred.</source>
+        <translation>Wystąpił błąd wewnętrzny.</translation>
+    </message>
+    <message>
+        <source>An unexpected error occurred.</source>
+        <translation>Wystąpił nieoczekiwany błąd.</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
@@ -177,6 +272,14 @@
     <message>
         <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
+        <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
+        <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
     </message>
     <message>
         <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>

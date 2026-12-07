@@ -393,7 +393,7 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
 
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
+        QMessageBox, "exec", lambda box: warnings.append((box.windowTitle(), box.text()))
     )
     surface_before = window.surface_mesh
     actors_before = list(_plotter(window).renderer.actors) if window.plotter else []
@@ -416,7 +416,8 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
         assert window.import_result is None
         if window.plotter is not None:
             assert list(window.plotter.renderer.actors) == actors_before
-    assert "no reader for '.igs' files" in warnings[-1][1]
+    assert warnings[-1][1].endswith("This file format is not supported.")
+    assert "no reader for" not in warnings[-1][1]
     assert len(warnings) == 4
 
 

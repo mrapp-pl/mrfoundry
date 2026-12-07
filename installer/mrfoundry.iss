@@ -45,6 +45,17 @@ UninstallDisplayIcon={app}\{#AppExeName}
 ; Tells Explorer to refresh its file-type links after the .mrcast association is written.
 ChangesAssociations=yes
 ShowLanguageDialog=auto
+#ifdef SignToolName
+; Code signing (installer/README.md, "Signing"). Active only when the build passes
+; /DSignToolName=<name> and defines that tool with ISCC's -s<name>=<command>; without it the
+; script, and the setup it builds, are the same as without these lines. SignTool signs the setup;
+; the uninstaller and Setup's temporary self-copies are signed too unless SignedUninstaller=no,
+; whose default is yes when SignTool is set (written out here to make it explicit).
+; https://jrsoftware.org/ishelp/topic_setup_signtool.htm
+; https://jrsoftware.org/ishelp/topic_setup_signeduninstaller.htm
+SignTool={#SignToolName}
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

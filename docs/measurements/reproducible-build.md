@@ -6,8 +6,8 @@ measurement. The first run changes nothing in the build; the second run sets `PY
 
 Workflow: [`.github/workflows/build-reproducibility.yml`](../../.github/workflows/build-reproducibility.yml).
 Two independent jobs (`build a`, `build b`) run the same steps as `build-windows.yml` up to the
-bundle (`uv sync --all-packages --locked --group installer`, then
-`pyinstaller installer/mrfoundry.spec --noconfirm`), without a uv cache. A third job compares the
+bundle (`uv sync --all-packages --locked --no-dev --group installer` since PR #229, before that
+without `--no-dev`; then `pyinstaller installer/mrfoundry.spec --noconfirm`), without a uv cache. A third job compares the
 two `dist/mrfoundry/` folders with [`tools/compare_bundles.py`](../../tools/compare_bundles.py)
 and writes `bundle-comparison.json` and `bundle-comparison.md` (artifact `bundle-comparison`).
 `build-windows.yml` is not called twice through `workflow_call`, because both calls would upload
@@ -170,3 +170,25 @@ other two `RECORD` files were not diffed). TODO(source): why only `mrf_app`, `mr
 Other runner images or dates, other Python patch versions, the Inno Setup installer, a second run
 of either variant, and the effect of `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` separately (they
 were set together).
+
+## Seeded run with `uv_cache.json` left out
+
+Change: `installer/mrfoundry.spec` drops every `*.dist-info/uv_cache.json` from the collected data
+files and rewrites each `RECORD` without the row of that file (copies under `build/`, the
+installed files are not touched); after `COLLECT` the spec fails the build if a `uv_cache.json` is
+left in `dist/mrfoundry/` (`tools/bundle_metadata.py`, unit tests in
+`tools/tests/test_bundle_metadata.py`). Not needed at runtime: the file holds uv's own
+`timestamp` and `directories.src` for the source directory (see above), Python's
+`importlib.metadata` does not read it, and nothing in this repo references it (`grep uv_cache`
+over `tools/` and `packages/` before the change: no hit). The uv source was not inspected. A local
+`uv sync` creates the file for all 11 workspace packages, so which of them reach the bundle is
+decided by PyInstaller's metadata collection, not by uv; TODO(source): why only three did.
+
+Run: [47847856189](https://github.com/mrapp-pl/mrfoundry/actions/runs/47847856189)
+(event `workflow_dispatch` with `seeded=true`, branch `fix/bundle-no-uv-cache-json`, commit
+`6b25e3b`, 2026-12-07). All three jobs succeeded.
+
+Comparison: 1787 files in both bundles, **1787 identical, 0 different**, none missing or extra.
+The bundles are byte-identical. The file count differs from the earlier runs (1883) because
+`main` changed in between; the cause was not investigated. One run only: it shows that this
+build was reproducible, not how often it is.
