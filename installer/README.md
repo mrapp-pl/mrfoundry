@@ -30,6 +30,26 @@ The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`),
 quick way to check the spec without Windows; run the bundle's smoke test there under
 `xvfb-run -a`.
 
+## Bumping the build interpreter
+
+The CI build pins the CPython patch version (`PYTHON_BUILD_VERSION` and `UV_PYTHON` in the
+`env:` of `.github/workflows/build-windows.yml`; `.python-version` stays `3.13` for everything
+else). It uses the python.org build that the `windows-latest` image provides, and
+`UV_PYTHON_DOWNLOADS` is `never` there, so uv does not substitute a downloaded
+python-build-standalone interpreter. The step "Check that the bundled interpreter is the pinned
+one" requires the FileVersion of `python313.dll` in the bundle to equal the pin, and the pin to
+equal `CPYTHON_NOTICES_FOR_PYTHON` in `tools/third_party_licenses.py`.
+
+To bump it (for example when the runner image moves to a newer 3.13.x and the build fails with
+"No interpreter found"), in one PR:
+
+1. Read the version the image now provides in the log of a Build Windows run ("Using CPython ...").
+2. Re-check the CPython-dependent notices in `tools/third_party_licenses.py` against the new tag
+   (`Doc/license.rst`, `PCbuild/get_externals.bat` for libffi, xz and bzip2) and update the
+   texts, URLs and pins there, then `CPYTHON_NOTICES_FOR_PYTHON`.
+3. Set `PYTHON_BUILD_VERSION` and `UV_PYTHON` to the same version.
+4. Update the tests in `tools/tests/test_third_party_licenses.py` that name the old version.
+
 ## What the bundle contains
 
 - The app and its dependencies found by PyInstaller's import analysis, with the hooks of
