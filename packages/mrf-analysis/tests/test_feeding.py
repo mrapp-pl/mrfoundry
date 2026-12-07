@@ -472,3 +472,23 @@ def test_the_widest_route_may_go_around_a_direct_neck_to_the_riser_zone() -> Non
     assert route.zones == (other, right, near, riser)
     assert route.bottleneck_radius_m == _neck_radius(analysis, other, right)
     assert route.bottleneck_radius_m > _neck_radius(analysis, other, riser)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_a_non_finite_hot_spot_radius_is_refused(bad: float) -> None:
+    # max(0, nan - neck) is 0, so a NaN radius would silently give no deficit and no warning.
+    analysis = _analyze(DUMBBELL)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    with pytest.raises(ValueError, match=f"inscribed radius of zone {small}"):
+        feeding_routes(_with_radius(analysis, small, bad), {big})
+
+
+def test_a_neck_radius_that_is_not_on_the_zone_boundary_is_refused() -> None:
+    analysis = _analyze(DUMBBELL)
+    big = _zone_at(analysis, 0.0, 0.1)
+    (connection,) = analysis.connections
+    wrong = dataclasses.replace(connection, neck_radius_m=connection.neck_radius_m + 1e-6)
+    broken = dataclasses.replace(analysis, connections=(wrong,))
+    with pytest.raises(ValueError, match="is not the smaller distance of any voxel pair"):
+        feeding_routes(broken, {big})

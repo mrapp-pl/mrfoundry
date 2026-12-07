@@ -109,6 +109,7 @@ All quantities are SI.
 from __future__ import annotations
 
 import itertools
+import math
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -442,6 +443,22 @@ def _neck_voxels(
     return best
 
 
+def _check_finite(analysis: HotSpotAnalysis) -> None:
+    """Raise ``ValueError`` for a non-finite radius or threshold: a NaN radius would give a
+    deficit of 0 and no warning (``max(0, nan)`` is 0)."""
+    values = [("the hot spot threshold", analysis.min_prominence_m)]
+    values += [
+        (f"the inscribed radius of zone {s.zone}", s.inscribed_radius_m) for s in analysis.hot_spots
+    ]
+    values += [
+        (f"the neck radius between zones {c.zone_a} and {c.zone_b}", c.neck_radius_m)
+        for c in analysis.connections
+    ]
+    for name, value in values:
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value!r}")
+
+
 def _triple(flat_index: int, shape: tuple[int, ...]) -> tuple[int, int, int]:
     i, j, k = np.unravel_index(flat_index, shape)
     return (int(i), int(j), int(k))
@@ -481,12 +498,16 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
     Raises:
         TypeError: If ``analysis`` is not a :class:`HotSpotAnalysis` or a riser zone is not
             an integer.
-        ValueError: If a riser zone is not a zone label of the analysis.
+        ValueError: If a riser zone is not a zone label of the analysis, if a hot spot
+            radius, a neck radius or the threshold is not finite, or if a neck radius is
+            not found on the boundary of its two zones (an analysis that was not built by
+            :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` from its own zones).
     """
     if not isinstance(analysis, HotSpotAnalysis):
         raise TypeError(f"feeding_routes takes a HotSpotAnalysis, got {type(analysis).__name__}")
     zone_count = len(analysis.hot_spots)
     risers = _riser_zone_labels(riser_zones, zone_count)
+    _check_finite(analysis)
     inversion_tolerance_m = analysis.min_prominence_m
     radius = {spot.zone: spot.inscribed_radius_m for spot in analysis.hot_spots}
     parent, tree = _feeding_forest(analysis, risers)
@@ -501,6 +522,14 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         paths[zone] = tuple(walk)
     used = {(min(a, b), max(a, b)) for path in paths.values() for a, b in itertools.pairwise(path)}
     voxels = _neck_voxels(analysis, {edge: tree[edge] for edge in sorted(used)})
+    missing = sorted(used - voxels.keys())
+    if missing:
+        a, b = missing[0]
+        raise ValueError(
+            f"the neck radius {tree[(a, b)]!r} m between zones {a} and {b} is not the smaller "
+            f"distance of any voxel pair on their boundary; the analysis does not match its "
+            f"zones and distance field"
+        )
 
     grid = analysis.field.grid
     shape = grid.shape
