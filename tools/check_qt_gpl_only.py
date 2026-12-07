@@ -1,0 +1,103 @@
+"""Check that the Windows bundle ships no Qt module that is available only under the GPL.
+
+PLAN section 4 (PySide6 row): "LGPL-3.0 / GPL ... without Qt modules available only under GPL".
+The module list below comes from Qt's own licensing page, section "Modules available under
+GNU General Public License v3" (for open-source Qt, these modules are not offered under the
+LGPL): https://doc.qt.io/qt-6/licensing.html (page "Qt Licensing | Qt 6.12", read 2026-12-06;
+PySide6 6.12.1 wraps Qt 6.12). Re-read the page when PySide6 moves to another Qt minor version.
+
+The page names modules, not files. ``GPL_ONLY_QT_MODULES`` maps each module name from the page
+to the file-name stem that Qt uses for it (``Qt6<stem>*.dll``, ``Qt<stem>*.pyd`` and plugins named
+``qt<stem>*``). The stem is a naming convention, not text from the page.
+
+Usage (from the repository root)::
+
+    uv run --no-sync python tools/check_qt_gpl_only.py BUNDLE_DIR [--warn-only]
+
+Exit code 1 when a GPL-only module file is in the bundle (0 with ``--warn-only``, which prints a
+GitHub Actions warning instead).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+QT_LICENSING_URL = "https://doc.qt.io/qt-6/licensing.html"
+
+# Module name as printed on the page -> lowercase file-name stem.
+GPL_ONLY_QT_MODULES: dict[str, str] = {
+    "Qt Canvas Painter": "canvaspainter",
+    "Qt CoAP": "coap",
+    "Qt Graphs": "graphs",
+    "Qt GRPC": "grpc",
+    "Qt HTTP Server": "httpserver",
+    "Qt Lottie Animation": "lottie",
+    "Qt MQTT": "mqtt",
+    "Qt Network Authorization": "networkauth",
+    "Qt Qml Compiler": "qmlcompiler",
+    "Qt Quick 3D": "quick3d",
+    "Qt Quick 3D Physics": "quick3dphysics",
+    "Qt Quick Timeline": "quicktimeline",
+    "Qt Virtual Keyboard": "virtualkeyboard",
+    "Qt Wayland Compositor": "waylandcompositor",
+}
+
+NATIVE_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
+
+
+def gpl_only_module(filename: str) -> str | None:
+    """The GPL-only module a native file belongs to, else ``None``."""
+    name = filename.lower()
+    if not name.endswith(NATIVE_SUFFIXES):
+        return None
+    stem = name.split(".", 1)[0]
+    for prefix in ("qt6", "qt"):
+        if stem.startswith(prefix):
+            rest = stem[len(prefix) :]
+            matches = [
+                (len(module_stem), module)
+                for module, module_stem in GPL_ONLY_QT_MODULES.items()
+                if rest.startswith(module_stem)
+            ]
+            if matches:
+                return max(matches)[1]  # longest stem: quick3dphysics before quick3d
+    return None
+
+
+def find_gpl_only_files(bundle: Path) -> list[tuple[str, str]]:
+    """``(posix path relative to bundle, module name)`` for each offending file, sorted."""
+    found = []
+    for path in sorted(bundle.rglob("*")):
+        if path.is_file():
+            module = gpl_only_module(path.name)
+            if module:
+                found.append((path.relative_to(bundle).as_posix(), module))
+    return found
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
+    parser.add_argument("bundle", type=Path, help="onedir bundle directory (dist/mrfoundry)")
+    parser.add_argument("--warn-only", action="store_true", help="report but exit 0")
+    args = parser.parse_args(argv)
+    if not args.bundle.is_dir():
+        print(f"error: {args.bundle} is not a directory", file=sys.stderr)
+        return 1
+    found = find_gpl_only_files(args.bundle)
+    if not found:
+        print(f"OK: no GPL-only Qt module in {args.bundle} (list: {QT_LICENSING_URL})")
+        return 0
+    level = "warning" if args.warn_only else "error"
+    print(
+        f"::{level}::{len(found)} file(s) of Qt modules available only under the GPL in the bundle"
+    )
+    for rel, module in found:
+        print(f"  {rel}  ({module})")
+    print(f"Source of the module list: {QT_LICENSING_URL}")
+    return 0 if args.warn_only else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

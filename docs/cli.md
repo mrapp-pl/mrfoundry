@@ -1,8 +1,8 @@
 # The `mrf` command-line tool
 
 `mrf` runs the Cast Design workflow without the desktop app: import a casting model into a
-`.mrcast` project, run the distance-field analysis, read the stored results and write an HTML
-report. It needs no display. It uses the same reading and analysis code as the desktop app.
+`.mrcast` project, run the distance-field analysis (or the whole pipeline with `mrf run`),
+read the stored results and write an HTML report. It needs no display. It uses the same reading and analysis code as the desktop app.
 
 In a checkout of the repository, run it with `uv run mrf ...`. In the Windows installer it is
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
@@ -23,6 +23,8 @@ positional arguments:
     import       import a casting model (STL or STEP) into a new .mrcast
                  project
     analyze      run the distance-field analysis and store it in the project
+    run          run the project's whole pipeline and store the results in the
+                 project
     info         show the content of a .mrcast project
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
@@ -68,9 +70,11 @@ is no option for it, because a STEP import has one. An STL file has only a surfa
 no solid is stored. Only a closed solid is stored: a STEP model that is an open shell or a
 surface (OCCT accepts it as valid, but it has no volume) is imported with its mesh as usual,
 but nothing goes to `cad/` and a `warning:` on stderr ends with `the STEP model is not a
-closed solid`. In every such case (also when the solid fails the OCCT validity check, or the
-project with the solid cannot be saved) the project is still created without
-it, the exit code is 0 and a `warning:` on stderr says so. `--force` replaces the whole
+closed solid`. The solid is also read back after it is written, with the same check as
+`mrf export-step` (see below); a solid that comes back different fails it. In every such case
+(also when the solid fails the OCCT validity check, or the project with the solid cannot be
+saved) the project is still created without it, the exit code is 0 and a `warning:` on stderr
+says so. `--force` replaces the whole
 project, `cad/` included.
 
 ```text
@@ -145,6 +149,57 @@ until it settles; when the grid does not resolve the whole solid it prints
 a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help. Warnings do not change the
 exit code.
 
+### `mrf run`
+
+Runs the project's pipeline and stores the results in the project (the file is updated in
+place). The only pipeline step today is the distance-field analysis, so `mrf run` calls the
+same code as `mrf analyze` with the same options and stores the same analysis. It differs only
+in its output: it names the steps that ran and prints the summary with the total time. Steps
+that come later are added to the pipeline.
+
+```text
+$ mrf run --help
+usage: mrf run [-h] [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+               project
+
+Run the pipeline of the project: every step available today (the distance-
+field analysis, the one 'mrf analyze' runs), store the results in the project
+and print a short summary. Exit code 0: every step finished (warnings
+allowed); 1: an error; 2: invalid command line.
+
+positional arguments:
+  project               the .mrcast project file (updated in place)
+
+options:
+  -h, --help            show this help message and exit
+  --spacing-mm X        voxel edge length in mm (default: chosen from the
+                        thinnest wall)
+  --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
+                        given instead of the estimate (for the spacing, unless
+                        --spacing-mm is given, and for the check)
+  --no-field            store only the provenance, not the distance field
+```
+
+```text
+$ mrf run block.mrcast
+pipeline: analysis
+ran block.mrcast
+analysis: mrfoundry.analysis.distance_field v4
+created: 2026-12-05T20:58:23.278141+00:00
+grid: 21 x 15 x 9 voxels
+spacing: 6.31579 x 6.15385 x 5.71429 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 3 grid passes, 6.33 voxels across; at least 4 needed)
+max distance: 22.86 mm
+modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
+modulus voxel volume deviation: +0.0 % from the model volume (the modulus carries this error; tolerance 8 %)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 22.86 mm (plate), r/2 = 11.43 mm (cylinder), r/3 = 7.619 mm (sphere)
+warnings: 0
+results file: results/distance_field_001.npz
+total time: 0.092 s
+```
+
+Warnings and hints go to stderr and do not change the exit code, as with `mrf analyze`.
+
 ### `mrf info`
 
 Prints the project: name, schema version, units, dates, the casting model reference and its
@@ -168,28 +223,26 @@ options:
 ```text
 $ mrf info block.mrcast
 project: block
-schema version: 2
+schema version: 3
 units: SI
-created: 2026-12-05T20:31:30.096474+00:00
-modified: 2026-12-05T20:31:53.362745+00:00
+created: 2026-12-07T00:24:46.908478+00:00
+modified: 2026-12-07T00:24:46.908478+00:00
 casting model: input/block.stl
 original unit: mm
 scale to m: 0.001
+mold top: not set
+parting plane: not set
 reader: stl
 source unit: mm
 size: 0.12 x 0.08 x 0.04 m
 triangles: 12
 watertight: yes
 volume: 0.000384 m3
-provenance: import at 2026-12-05T20:31:30.095752+00:00
-provenance: analysis at 2026-12-05T20:31:53.362745+00:00
-analyses: 1
-analysis 1:
-  analysis: mrfoundry.analysis.distance_field v4
-  ...
+provenance: import at 2026-12-07T00:24:46.907844+00:00
+analyses: 0
 ```
 
-The analysis lines are those of `mrf analyze`, indented by two spaces; shortened here.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
 
 ### `mrf report`
 
@@ -252,10 +305,12 @@ usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
                        project output
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
-OCCT validity check (BRepCheck). A project imported from an STL file has no
-solid, nor has a STEP import whose solid could not be stored (mrf import warns
-then). AP242 is written as AP242DIS, the Draft International Standard version
-of AP242.
+OCCT validity check (BRepCheck). The new file is read back and compared with
+the solid (validity, numbers of solids, shells and faces, volume, area, centre
+of mass, inertia); on a mismatch nothing is written. A project imported from
+an STL file has no solid, nor has a STEP import whose solid could not be
+stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
+International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file

@@ -36,6 +36,7 @@ def qapp() -> "QApplication":
 @pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.main import create_main_window
 
@@ -43,9 +44,13 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     created = create_main_window(qapp, settings, language="en", view_3d=False)
     qapp.processEvents()
     yield created
-    created.set_language("en")
-    created.close()
-    qapp.processEvents()
+    # A test that fails before saving leaves unsaved changes: closing would then open the
+    # modal "Unsaved changes" question and block the run. Answer it with Discard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        created.set_language("en")
+        created.close()
+        qapp.processEvents()
 
 
 @pytest.fixture

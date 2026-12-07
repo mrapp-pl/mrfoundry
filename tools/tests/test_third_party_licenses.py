@@ -1,5 +1,6 @@
 """Tests for ``tools/third_party_licenses.py``."""
 
+import hashlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -55,10 +56,9 @@ def test_rendered_notices_contain_every_package_and_the_missing_file_note(
     text = tool.render_notices(list(notices.values()))
     for notice in notices.values():
         assert f"{notice.name} {notice.version}" in text
-    # edt ships no license file: the note must be there, nothing guessed.
-    edt = notices["edt"]
-    assert not edt.license_files
-    assert tool.NO_LICENSE_FILE_NOTE in text
+    # edt's wheel ships no license file; its text comes from PACKAGE_LICENSE_OVERRIDES.
+    assert notices["edt"].license_files
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in text
 
 
 def test_write_and_check_output(tool: ModuleType, tmp_path: Path) -> None:
@@ -234,17 +234,19 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
     (tmp_path / "LICENSE.txt").write_text("psf text\n")
     on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
     elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
-    assert [n.name for n in on_windows] == [
+    # The wheel-library entries (tools/notices_*.py) have their own tests.
+    assert [n.name for n in on_windows if "(in cadquery-ocp-novtk)" not in n.name] == [
         "CPython",
         "Microsoft Visual C++ Runtime",
-        "Microsoft Universal C Runtime",
         "OpenSSL",
         "libffi",
         "expat",
         "mpdecimal",
         "zlib",
         "xz (liblzma)",
+        "bzip2 (libbzip2)",
         *[component[0] for component in tool.CPYTHON_INTERNAL_COMPONENTS],
+        *[n.name for n in tool.vtk_notices()],
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]
@@ -306,33 +308,23 @@ def test_real_collect_includes_the_bundled_runtime(tool: ModuleType, tmp_path: P
     )
 
 
-def test_runtime_notices_list_ucrt_and_cpython_static_libraries_on_windows(
+def test_runtime_notices_list_cpython_static_libraries_on_windows(
     tool: ModuleType, tmp_path: Path
 ) -> None:
     (tmp_path / "LICENSE.txt").write_text("psf text\n")
     on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
     names = [n.name for n in on_windows]
-    for expected in ("Microsoft Universal C Runtime", "expat", "mpdecimal", "zlib", "xz (liblzma)"):
+    for expected in ("expat", "mpdecimal", "zlib", "xz (liblzma)"):
         assert expected in names
+    assert "bzip2 (libbzip2)" in names
+    assert "Microsoft Universal C Runtime" not in names
     elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
     assert [n.name for n in elsewhere] == ["CPython"]
 
 
-def test_ucrt_notice_is_a_note_without_license_text(tool: ModuleType) -> None:
-    ucrt = tool.ucrt_notice()
-    assert ucrt.license_files == []
-    assert ucrt.license_note is not None
-    assert "ucrtbase.dll" in ucrt.license_note
-    assert "universal-crt-deployment" in ucrt.license_note
-    assert "Visual Studio" not in ucrt.license_note  # no claim about which terms apply
-    assert "Microsoft Software License Terms" not in ucrt.declared
-    assert "Microsoft Windows component" in ucrt.declared
-    assert not any(c in ucrt.directory for c in r"*/\:")
-    rendered = tool.render_notices([ucrt])
-    assert "NOTE: " + ucrt.license_note in rendered
-    assert "License files: none included" in rendered
-    # The MSVC entry keeps its own declared line.
+def test_msvc_notice_keeps_its_declared_line(tool: ModuleType) -> None:
     assert "Software License Terms" in tool.msvc_notice().declared
+    assert not hasattr(tool, "ucrt_notice")  # the UCRT is not bundled (Windows 10+ system copy)
 
 
 @pytest.mark.parametrize(
@@ -358,6 +350,21 @@ def test_xz_version_is_the_cpython_pin_and_flags_other_interpreters(tool: Module
     assert other.startswith("5.2.5")
     assert "TODO(source)" in other
     assert "3.13.99" in other
+
+
+def test_bzip2_notice_carries_the_upstream_license_and_the_cpython_pin(tool: ModuleType) -> None:
+    bzip2 = tool.bzip2_notice("3.13.17")
+    assert (bzip2.name, bzip2.version) == (
+        "bzip2 (libbzip2)",
+        "1.0.8 (as pinned by CPython 3.13.17)",
+    )
+    (text,) = [lf.text for lf in bzip2.license_files]
+    assert "copyright (C) 1996-2019 Julian R Seward" in text
+    assert "bzip2/libbzip2 version 1.0.8 of 13 July 2019" in text
+    assert "not be misrepresented as being the original software" in text
+    assert not any(c in bzip2.directory for c in r"*/\:")
+    assert "TODO(source)" in tool.bzip2_version("3.13.99")
+    assert "License files: 1" in tool.render_notices([bzip2])
 
 
 def test_static_library_notices_carry_the_upstream_texts(tool: ModuleType) -> None:
@@ -656,7 +663,7 @@ def test_license_text_is_copied_byte_for_byte_and_decoded_leniently(
     monkeypatch.syspath_prepend(str(site))
     found, _ = tool.collect_notices("enc")
     assert found[0].license_files[0].content == raw
-    assert "\ufffd" in found[0].license_files[0].text  # invalid bytes never raise
+    assert found[0].license_files[0].encoding == "cp1252"  # not valid UTF-8
     out = tmp_path / "out"
     tool.write_output(found, out)
     copy = out / tool.PACKAGES_DIRNAME / "enc-1.0" / "licenses" / "LICENSE"
@@ -664,9 +671,12 @@ def test_license_text_is_copied_byte_for_byte_and_decoded_leniently(
     assert tool.check_output(found, out) == []
     data = (out / tool.NOTICES_NAME).read_bytes()
     data.decode("utf-8")  # the notices file is valid UTF-8
-    assert "Copyright \u00a9 Zo\u00eb".encode() in data
-    assert "two �� bad".encode() in data  # invalid bytes become U+FFFD
-    assert b"\r\n" in data  # interior line endings of a license text are kept as they are
+    # The raw text is not valid UTF-8, so it is shown decoded as Windows-1252 (and says so).
+    assert "Copyright \u00c2\u00a9 Zo\u00c3\u00ab".encode() in data
+    assert "two \u00ff\u00fe bad".encode() in data
+    assert b"\xef\xbf\xbd" not in data  # no U+FFFD
+    assert b"\r" not in data  # CRLF is normalized to LF in the notices file only
+    assert b"cp1252-encoded" in data
 
 
 def test_notices_file_is_utf8_with_lf_newlines_and_ends_with_one_newline(
@@ -898,3 +908,107 @@ def test_cpython_notice_falls_back_to_the_license_file_without_extension(
     assert problems == []
     assert notice is not None
     assert notice.license_files[0].relative_path == "LICENSE"
+
+
+def _blob_sha1(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def test_edt_license_files_are_the_upstream_texts_of_tag_3_1_2(notices: dict[str, Any]) -> None:
+    # Blob SHAs of COPYING and COPYING.LESSER at the tag 3.1.2 of
+    # seung-lab/euclidean-distance-transform-3d (GitHub contents API).
+    expected = {
+        "COPYING": "94a9ed024d3859793618152ea559a168bbcbb5e2",
+        "COPYING.LESSER": "79b8aa7944ba5a287091d0263b35de89dcb80d1f",
+    }
+    notice = notices["edt"]
+    got = {lf.relative_path: _blob_sha1(lf.content) for lf in notice.license_files}
+    assert got == expected
+    assert "GNU LESSER GENERAL PUBLIC LICENSE" in notice.license_files[1].text
+
+
+def test_license_override_is_used_only_without_own_files_and_for_the_exact_version(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = tmp_path / "site"
+    _make_dist(site, "root-pkg", ["Requires-Dist: bare", "Requires-Dist: own"], {})
+    _make_dist(site, "bare", ["License: LGPL-3.0"], {})
+    _make_dist(site, "own", ["License-File: LICENSE"], {"licenses/LICENSE": "own text\n"})
+    monkeypatch.syspath_prepend(str(site))
+    text = (("COPYING", "override text\n"),)
+    overrides = {("bare", "1.0"): text, ("own", "1.0"): text, ("other", "9.9"): text}
+    monkeypatch.setattr(tool, "PACKAGE_LICENSE_OVERRIDES", overrides)
+    found, problems = tool.collect_notices("root-pkg")
+    assert problems == []
+    by_name = {n.name: n for n in found}
+    assert [lf.text for lf in by_name["bare"].license_files] == ["override text\n"]
+    assert [lf.text for lf in by_name["own"].license_files] == ["own text\n"]
+    monkeypatch.setattr(tool, "PACKAGE_LICENSE_OVERRIDES", {("bare", "2.0"): text})
+    found, _ = tool.collect_notices("root-pkg")
+    assert {n.name: n for n in found}["bare"].license_files == []
+
+
+def test_openssl_notice_names_the_cpython_dlls_not_the_x64_pair(tool: ModuleType) -> None:
+    # PR #164 (CI runs 47696240829, 47697757220): the bundle's libcrypto-3.dll / libssl-3.dll
+    # come from CPython's DLLs folder; the -x64 pair is MySQL's, not CPython's, and not covered.
+    doc = tool.openssl_notice.__doc__ or ""
+    assert "libcrypto-3.dll" in doc
+    assert "libssl-3.dll" in doc
+    assert "-x64" not in doc
+    assert "libcrypto-3*" not in (tool.__doc__ or "")
+
+
+def test_directory_name_is_sanitized_whatever_the_version_label_says(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    label = 'TODO(source): as in 3.13.17, Doc/license.rst, section "x" ' + "y" * 300
+    lf = tool.LicenseFile("LICENSE", b"text")
+    notice = _notice(tool, "demo", label, license_files=[lf])
+    assert not any(c in notice.directory for c in '*/\\:"<>|?')
+    assert len(notice.directory) <= 80
+    assert _notice(tool, "demo", label + "z").directory != notice.directory
+    assert _notice(tool, "demo", "1.2.3").directory == "demo-1.2.3"  # plain names unchanged
+    out = tmp_path / "out"
+    tool.write_output([notice], out)
+    assert tool.check_output([notice], out) == []
+
+
+def test_slash_in_label_does_not_crash_write_and_check(tool: ModuleType, tmp_path: Path) -> None:
+    lf = tool.LicenseFile("LICENSE", b"a")
+    version = "TODO(source): CPython 3.13.18 differs, see Doc/license.rst"
+    notice = _notice(tool, "mimalloc", version, license_files=[lf])
+    assert "/" not in notice.directory
+    out = tmp_path / "out"
+    tool.write_output([notice], out)
+    assert tool.check_output([notice], out) == []
+    assert "Doc/license.rst" in tool.render_notices([notice])  # label text is kept as is
+
+
+def test_rendered_notices_use_lf_and_decode_cp1252_but_copies_stay_byte_exact(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    crlf = b"line one\r\nline two\r\n"
+    cp1252 = "Copyright © Café \u20acquoted\u20ac\r\n".encode("cp1252")
+    utf8 = "Café — ok\n".encode()
+    files = [
+        tool.LicenseFile("crlf.txt", crlf),
+        tool.LicenseFile("win.txt", cp1252),
+        tool.LicenseFile("utf8.txt", utf8),
+    ]
+    assert [f.encoding for f in files] == ["utf-8", "cp1252", "utf-8"]
+    notice = _notice(tool, "demo", license_files=files)
+    rendered = tool.render_notices([notice])
+    assert "\r" not in rendered
+    assert "�" not in rendered
+    assert "line one\nline two" in rendered
+    assert "Copyright © Café \u20acquoted\u20ac" in rendered
+    assert "Café — ok" in rendered
+    assert "--- win.txt --- (file is cp1252-encoded" in rendered
+    assert "--- utf8.txt ---\n" in rendered
+    out = tmp_path / "out"
+    tool.write_output([notice], out)
+    base = out / tool.PACKAGES_DIRNAME / notice.directory
+    assert (base / "crlf.txt").read_bytes() == crlf
+    assert (base / "win.txt").read_bytes() == cp1252
+    assert tool.check_output([notice], out) == []
+    assert b"\r" not in (out / tool.NOTICES_NAME).read_bytes()

@@ -38,7 +38,8 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.cli import positive_length
-from mrfoundry.core.units import m_to_mm, mm_to_m
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import Provenance
 from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
@@ -122,7 +123,10 @@ class AnalysisResolutionDialog(QDialog):
     """Modal dialog that asks for the analysis resolution."""
 
     def __init__(
-        self, parent: QWidget | None = None, initial: AnalysisResolution = AUTOMATIC
+        self,
+        parent: QWidget | None = None,
+        initial: AnalysisResolution = AUTOMATIC,
+        decimal_point: str = C_DECIMAL_POINT,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("analysisResolutionDialog")
@@ -154,12 +158,17 @@ class AnalysisResolutionDialog(QDialog):
         layout.addWidget(self.buttons)
         if initial.thinnest_wall_mm is not None:
             self.wall_check.setChecked(True)
-            self.wall_edit.setText(f"{initial.thinnest_wall_mm:.12g}")
+            self.wall_edit.setText(self._prefill(initial.thinnest_wall_mm, decimal_point))
         if initial.spacing_mm is not None:
             self.spacing_check.setChecked(True)
-            self.spacing_edit.setText(f"{initial.spacing_mm:.12g}")
+            self.spacing_edit.setText(self._prefill(initial.spacing_mm, decimal_point))
         self._sync_inputs()
         self.retranslate_ui()
+
+    @staticmethod
+    def _prefill(value_mm: float, decimal_point: str) -> str:
+        """Return ``value_mm`` as text with the UI decimal separator and no exponent."""
+        return localize_number(format_significant(value_mm, 12), decimal_point)
 
     @property
     def resolution(self) -> AnalysisResolution:
@@ -183,7 +192,7 @@ class AnalysisResolutionDialog(QDialog):
             # The reason is the CLI's English text: it goes to the log, not to the dialog.
             _log.info("invalid analysis resolution input: %s", error)
             self.error_label.setText(
-                self.tr("Invalid length: enter a positive number of millimeters, e.g. 2.5.")
+                self.tr("Invalid length: enter a positive number, for example 2.5.")
             )
             self.error_label.show()
             return
