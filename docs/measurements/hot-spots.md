@@ -188,6 +188,33 @@ part of the time. In every case `analyze_hot_spots` returned 1 zone, so the call
 Peak +MiB is 0 in all 18 runs (no change in working set seen at the 5 ms poll during a call of about 0.1 ms).
 Process peak MiB is the whole child process, dominated by the untimed input build.
 
+### Result: `--step routes` and `--step zones` on `bulbs_row` (several zones)
+
+The single-zone shapes above give no route. The shape `bulbs_row` (added to the tool) is a row along x of five boxes:
+cubes of 100, 70 and 50 mm joined by 20 mm x 20 mm bars (100 mm, 70 mm and 50 mm long; 390 mm in total), built with
+`mrfoundry.geometry.t0.boxes_union_mesh`. The geometry is fixed in millimeters; the target voxel count sets the voxel
+edge, so the zones grow in voxels with the target. `analyze_hot_spots` returned 3 zones in every case. The riser zone is
+`zones[0]`, the largest zone, the end bulb at x = 0 (the tool's method); the other two zones are then fed through the
+bars, giving 2 routes and 0 unfed zones. The input of `routes` is built before the timer. The `zones` rows are the
+same shape and sizes, for context. Measured with `origin/main` at f41b455 plus the `bulbs_row` shape, same machine
+and settings as above (3 runs, `--limit-gb 2.0`, `--min-free-gb 3`; no case skipped or aborted).
+
+| Step | Inside voxels | Cells | Zones | Routes / unfed | Total (ms) | Peak +MiB | Process peak MiB | Load at start (python / pytest procs, free MiB) |
+|---|---:|---:|---:|---|---|---:|---:|---|
+| routes | 105 197 | 293 991 | 3 | 2 / 0 | 11.6 [11.5-14.9] | 0 | 149 | 8 / 4, 6304 |
+| routes | 307 187 | 852 109 | 3 | 2 / 0 | 27.4 [26.5-29.2] | 0 | 220 | 8 / 4, 6195 |
+| routes | 1 007 763 | 2 701 061 | 3 | 2 / 0 | 56.0 [52.2-60.3] | 0 | 388 | 8 / 4, 6116 |
+| routes | 3 001 744 | 7 903 210 | 3 | 2 / 0 | 158.6 [103.7-171.9] | 0 | 772 | 6 / 4, 6146 |
+| zones | 105 197 | 293 991 | 3 | | 156.2 [155.7-161.9] | 40 | 150 | 8 / 4, 6129 |
+| zones | 307 187 | 852 109 | 3 | | 384.9 [369.2-390.7] | 97 | 219 | 6 / 4, 6198 |
+| zones | 1 007 763 | 2 701 061 | 3 | | 1040.8 [1007.8-1064.0] | 233 | 388 | 8 / 4, 6129 |
+| zones | 3 001 744 | 7 903 210 | 3 | | 2624.2 [2597.1-2624.5] | 511 | 772 | 6 / 4, 6132 |
+
+Stages of `zones` (ms, median): `find_hot_spots` 56.8, 168.9, 492.2, 1485.7 and zone moduli 97.1, 212.5, 542.4, 1129.0
+for the four sizes; regional maxima 3 in every case. Peak +MiB of the three `zones` runs: 39, 44, 40; 94, 97, 99; 233,
+236, 227; 507, 513, 511. For `routes` the working set rose by at most 1 MiB in the first run of each case and was 0 in
+the others (5 ms poll; the call lasts 10 to 170 ms).
+
 ### Not run
 
 None: every case listed as not run in the earlier version of this section has now been run. No case was skipped by the
@@ -200,4 +227,6 @@ uv run python tools/bench_hot_spots.py --step convergence --shape block tilted_p
 uv run python tools/bench_hot_spots.py --step convergence --shape tilted_cylinder --voxels 1e5 3e5 1e6 --min-free-gb 3 --out result.json
 uv run python tools/bench_hot_spots.py --step convergence --shape block --voxels 3e6 --min-free-gb 3 --out result.json
 uv run python tools/bench_hot_spots.py --step routes --shape block tilted_plate tilted_cylinder --voxels 1e6 3e6 --min-free-gb 3 --out result.json
+uv run python tools/bench_hot_spots.py --step routes --shape bulbs_row --voxels 1e5 3e5 1e6 3e6 --limit-gb 2.0 --min-free-gb 3 --out result.json
+uv run python tools/bench_hot_spots.py --step zones --shape bulbs_row --voxels 1e5 3e5 1e6 3e6 --limit-gb 2.0 --min-free-gb 3 --out result.json
 ```
