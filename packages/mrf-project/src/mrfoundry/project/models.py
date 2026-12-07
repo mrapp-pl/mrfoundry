@@ -6,9 +6,13 @@ import can be reproduced. Timestamps are always passed in by the caller; nothing
 in this package reads the clock.
 
 Every analysis run on the project is recorded as an :class:`AnalysisRecord` in
-``Project.analyses``. The records hold plain JSON values only: this package does
-not depend on NumPy, and array results (such as a distance field) are stored as
-separate files under ``results/`` by ``mrfoundry.workflow``.
+``Project.analyses``. The records hold plain JSON values only: array results (such as a
+distance field, written by ``mrfoundry.workflow``, or the voxel labels of the feeding zones,
+written by :mod:`mrfoundry.project.feeding_zones`) are stored as separate files under
+``results/``. This module does not import NumPy.
+
+Since schema version 4 an analysis may carry a :class:`FeedingZonesRecord`: the hot spots,
+feeding zones and necks found in its distance field (ADR 0011).
 
 The casting model may carry a :class:`MoldOrientation`: the direction of the mold top
 chosen by the technologist (workflow step 2, "Orientation"). It is ``None`` until one is
@@ -40,7 +44,7 @@ from mrfoundry.core.units import format_significant
 from mrfoundry.project.errors import UnsafeArchiveError
 from mrfoundry.project.paths import INPUT_DIR, RESULTS_DIR, validate_member_name
 
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 """Schema version written by this version of mrFOUNDRY."""
 
 JsonScalar = str | int | float | bool | None
@@ -249,6 +253,142 @@ class ModulusRecord(_FiniteFrozenModel):
     )
 
 
+_VoxelIndex = tuple[
+    Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]
+]
+
+
+class HotSpotRecord(_FiniteFrozenModel):
+    """One hot spot and its feeding zone (``mrfoundry.workflow.hot_spots.FeedingZone``).
+
+    The field names follow ``FeedingZone`` of ``mrfoundry.workflow`` and, for
+    ``peak_index`` and ``core_centroid_m``, ``HotSpot`` of ``mrfoundry.analysis.hot_spots``.
+    Voxel indices refer to the grid of the analysis (``AnalysisRecord.grid``).
+    """
+
+    zone: int = Field(
+        ge=1,
+        description=(
+            "Label of the feeding zone (1, 2, ... in the order of decreasing inscribed "
+            "radius); the value of its voxels in the zone label file."
+        ),
+    )
+    position_m: Vector3 = Field(
+        description="Reported position of the hot spot: center of the core voxel nearest to "
+        "the core centroid, in model coordinates in meters."
+    )
+    index: _VoxelIndex = Field(description="Voxel index of position_m.")
+    peak_index: _VoxelIndex = Field(description="Voxel index of the highest voxel of the zone.")
+    core_centroid_m: Vector3 = Field(
+        description="Centroid of the core voxel centers, in meters (it can lie outside the "
+        "core when the core is curved)."
+    )
+    inscribed_radius_m: float = Field(
+        gt=0.0,
+        description="Distance field at the peak: radius of the largest inscribed sphere.",
+    )
+    prominence_m: float | None = Field(
+        default=None,
+        ge=0.0,
+        description="Prominence of the hot spot; None for the highest hot spot of a body.",
+    )
+    volume_m3: float = Field(ge=0.0, description="Voxel volume of the feeding zone.")
+    modulus_m: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Modulus V/A of the zone; None when it is undefined (a warning says why).",
+    )
+    cooling_area_m2: float = Field(ge=0.0, description="Casting surface attributed to the zone.")
+    contact_area_m2: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Area of the sections shared with neighboring zones (not cooling).",
+    )
+    shape_factor: float | None = Field(
+        default=None,
+        gt=0.0,
+        description=(
+            "inscribed_radius_m / modulus_m, a descriptor for comparison only (not a "
+            "classification); None without a modulus."
+        ),
+    )
+    warnings: list[AnalysisWarning] = Field(
+        default_factory=list,
+        description="Warnings of the hot spot, of the zone modulus and of the voxel volume.",
+    )
+
+
+class ZoneConnectionRecord(_FiniteFrozenModel):
+    """A neck between two touching feeding zones (``mrfoundry.analysis.hot_spots``)."""
+
+    zone_a: int = Field(ge=1, description="The zone with the smaller label.")
+    zone_b: int = Field(ge=1, description="The zone with the larger label.")
+    neck_radius_m: float = Field(
+        ge=0.0, description="Highest pass between the zones: largest min(d_u, d_v)."
+    )
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "ZoneConnectionRecord":
+        if self.zone_a >= self.zone_b:
+            msg = f"zone_a must be smaller than zone_b, got {self.zone_a} and {self.zone_b}"
+            raise ValueError(msg)
+        return self
+
+
+class FeedingZonesRecord(_FiniteFrozenModel):
+    """Hot spots, feeding zones and necks of one analysis (ADR 0011; schema 4).
+
+    The voxel labels of the zones are stored in a separate file under ``results/``
+    (``results_file``, written by :mod:`mrfoundry.project.feeding_zones`): an array of the
+    grid shape of the analysis, 0 outside the solid, otherwise the ``zone`` of the voxel.
+    """
+
+    method: str = Field(min_length=1, description="Name of the hot spot method.")
+    version: str = Field(min_length=1, description="Version of the hot spot method.")
+    min_prominence_m: float = Field(
+        ge=0.0, description="Prominence threshold the hot spots were selected with."
+    )
+    hot_spots: list[HotSpotRecord] = Field(
+        default_factory=list, description="One entry per zone, in the order of the zone labels."
+    )
+    connections: list[ZoneConnectionRecord] = Field(
+        default_factory=list, description="Necks between touching zones, sorted by their labels."
+    )
+    warnings: list[AnalysisWarning] = Field(
+        default_factory=list, description="All warnings of the hot spots and zones (rule 11)."
+    )
+    results_file: str | None = Field(
+        default=None,
+        description="Archive path of the zone label file under 'results/', if stored.",
+    )
+
+    @field_validator("results_file")
+    @classmethod
+    def _results_under_results_dir(cls, value: str | None) -> str | None:
+        return None if value is None else _file_under(value, RESULTS_DIR, "zone label file")
+
+    @model_validator(mode="after")
+    def _zones_are_consistent(self) -> "FeedingZonesRecord":
+        labels = [spot.zone for spot in self.hot_spots]
+        expected = list(range(1, len(labels) + 1))
+        if labels != expected:
+            msg = f"hot spot zones must be 1, 2, ... in order, got {labels}"
+            raise ValueError(msg)
+        for connection in self.connections:
+            if connection.zone_b > len(labels):
+                msg = (
+                    f"connection {connection.zone_a}-{connection.zone_b} refers to a zone "
+                    f"beyond the {len(labels)} hot spots"
+                )
+                raise ValueError(msg)
+        return self
+
+    @property
+    def zone_count(self) -> int:
+        """Number of feeding zones: the largest label in the zone label file."""
+        return len(self.hot_spots)
+
+
 class AnalysisRecord(_FiniteFrozenModel):
     """Provenance of one analysis run on the project."""
 
@@ -298,6 +438,13 @@ class AnalysisRecord(_FiniteFrozenModel):
         description=(
             "Solidification modulus of the whole casting; None in analyses stored before it "
             "was computed."
+        ),
+    )
+    feeding_zones: FeedingZonesRecord | None = Field(
+        default=None,
+        description=(
+            "Hot spots and feeding zones found in the distance field; None if not computed "
+            "and in analyses stored before schema version 4."
         ),
     )
 

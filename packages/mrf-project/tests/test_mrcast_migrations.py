@@ -21,6 +21,7 @@ from mrfoundry.project import (
     load_project,
     migrate_v1_to_v2,
     migrate_v2_to_v3,
+    migrate_v3_to_v4,
 )
 
 CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
@@ -53,6 +54,7 @@ def registry() -> MigrationRegistry:
     registry.register(0)(_example_migration_v0_to_v1)
     registry.register(1)(migrate_v1_to_v2)
     registry.register(2)(migrate_v2_to_v3)
+    registry.register(3)(migrate_v3_to_v4)
     return registry
 
 
@@ -73,8 +75,8 @@ def _write_archive(path: Path, project: dict[str, Any], provenance: dict[str, An
     return path
 
 
-def test_current_schema_version_is_three() -> None:
-    assert CURRENT_SCHEMA_VERSION == 3
+def test_current_schema_version_is_four() -> None:
+    assert CURRENT_SCHEMA_VERSION == 4
 
 
 def test_load_migrates_a_v0_project(tmp_path: Path, registry: MigrationRegistry) -> None:
