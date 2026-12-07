@@ -179,6 +179,14 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
+        <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
+        <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
+        <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
         <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
         <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>
