@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import platform
 import re
@@ -45,6 +46,7 @@ import sys
 from dataclasses import dataclass, field
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
+from types import ModuleType
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -2242,6 +2244,17 @@ def cpython_internal_notices(python_version: str | None = None) -> list[PackageN
     ]
 
 
+def _sibling_module(name: str) -> ModuleType:
+    """Load ``tools/<name>.py`` by path (this tool also runs as ``__main__`` or by path)."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(f"{name}.py"))
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load tools/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
 def runtime_notices(
     base_prefix: str | None = None, windows: bool | None = None
 ) -> tuple[list[PackageNotice], list[str]]:
@@ -2256,6 +2269,7 @@ def runtime_notices(
         found += [expat_notice(), mpdecimal_notice(), zlib_notice(), xz_notice()]
         found.append(bzip2_notice())
         found += cpython_internal_notices()
+        found += _sibling_module("notices_ocp").ocp_notices(PackageNotice, LicenseFile)
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems

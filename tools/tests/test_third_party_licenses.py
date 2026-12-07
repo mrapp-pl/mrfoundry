@@ -234,7 +234,8 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
     (tmp_path / "LICENSE.txt").write_text("psf text\n")
     on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
     elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
-    assert [n.name for n in on_windows] == [
+    # The wheel-library entries (tools/notices_*.py) have their own tests.
+    assert [n.name for n in on_windows if "(in cadquery-ocp-novtk)" not in n.name] == [
         "CPython",
         "Microsoft Visual C++ Runtime",
         "OpenSSL",

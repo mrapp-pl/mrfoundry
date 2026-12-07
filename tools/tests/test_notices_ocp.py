@@ -1,0 +1,136 @@
+"""Tests for ``tools/notices_ocp.py`` (notices of the libraries in cadquery_ocp_novtk.libs)."""
+
+import hashlib
+import importlib.util
+import re
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+TOOLS = Path(__file__).resolve().parents[1]
+
+
+def _load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, TOOLS / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def ocp() -> ModuleType:
+    return _load("notices_ocp")
+
+
+@pytest.fixture(scope="module")
+def tool() -> ModuleType:
+    return _load("third_party_licenses")
+
+
+def test_every_license_file_is_the_upstream_bytes(ocp: ModuleType) -> None:
+    files = [f for c in ocp.COMPONENTS for f in c.files]
+    assert len(files) == 31
+    for f in files:
+        content = f.content
+        assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
+        if f.git_blob is not None:
+            assert ocp.git_blob_sha(content) == f.git_blob, f.url
+        else:
+            assert f.url.startswith(
+                "https://svn.code.sf.net/p/freeimage/svn/FreeImage/tags/3.18.0/"
+            )
+        assert f.url.endswith(f.name)
+
+
+def test_every_dll_of_the_folder_is_covered_exactly_once(ocp: ModuleType) -> None:
+    assert len(ocp.LIBS_DLLS) == len(set(ocp.LIBS_DLLS)) == 71
+    covered = [dll for c in ocp.COMPONENTS for dll in c.dlls] + list(ocp.COVERED_ELSEWHERE)
+    assert sorted(covered) == sorted(ocp.LIBS_DLLS)
+    assert len([dll for dll in ocp.LIBS_DLLS if dll.startswith("TK")]) == 47
+
+
+def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
+    """On Windows the installed wheel's .libs folder must hold exactly the listed DLLs."""
+    try:
+        dist = distribution(ocp.WHEEL)
+    except PackageNotFoundError:
+        pytest.skip(f"{ocp.WHEEL} is not installed")
+    libs = Path(str(dist.locate_file(ocp.LIBS_DIRNAME)))
+    if not libs.is_dir():
+        pytest.skip(f"no {ocp.LIBS_DIRNAME} folder (not a Windows wheel)")
+    if dist.version != ocp.WHEEL_VERSION:
+        pytest.skip(f"{ocp.WHEEL} {dist.version} installed, table is for {ocp.WHEEL_VERSION}")
+    names = sorted(re.sub(r"-[0-9a-f]{32}\.dll$", "", p.name) for p in libs.glob("*.dll"))
+    assert names == sorted(ocp.LIBS_DLLS)
+
+
+def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
+    notices = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed=ocp.WHEEL_VERSION)
+    assert len(notices) == len(ocp.COMPONENTS) == 18
+    by_name = {n.name: n for n in notices}
+    assert len(by_name) == len(notices)
+    occt = by_name["Open CASCADE Technology (in cadquery-ocp-novtk)"]
+    assert occt.version == "8.0.1"
+    assert occt.declared == "LGPL-2.1-only WITH OCCT-exception-1.0"
+    assert [lf.relative_path for lf in occt.license_files] == [
+        "LICENSE_LGPL_21.txt",
+        "OCCT_LGPL_EXCEPTION.txt",
+    ]
+    assert "Open CASCADE exception (version 1.0)" in occt.license_files[1].text
+    assert "TKernel-<hash>.dll" in occt.license_note
+    for n in notices:
+        assert n.license_files
+        assert n.license_note is not None
+        assert "does not decide" in n.license_note
+        # Names and versions become folder names in packages/ on Windows.
+        assert not re.search(r'[<>:"/\\|?*]', n.directory), n.directory
+    assert by_name["Little CMS (in cadquery-ocp-novtk)"].version == "2.19.1"
+    assert "2.19.0.0" in by_name["Little CMS (in cadquery-ocp-novtk)"].license_note
+    assert "TODO(source)" in by_name["FreeImage (in cadquery-ocp-novtk)"].license_note
+    assert "TODO(source)" in by_name["LibRaw (in cadquery-ocp-novtk)"].license_note
+
+
+def test_version_label_flags_another_wheel_version(ocp: ModuleType, tool: ModuleType) -> None:
+    other = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed="9.0.0.0.0")
+    assert all("TODO(source)" in n.version and "9.0.0.0.0" in n.version for n in other)
+    missing = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed="")
+    assert all("installed none" in n.version for n in missing)
+
+
+def test_freeimage_gplv3_keeps_its_windows_1252_bytes(ocp: ModuleType) -> None:
+    gplv3 = next(f for c in ocp.COMPONENTS for f in c.files if f.name == "license-gplv3.txt")
+    assert gplv3.encoding == "cp1252"
+    assert gplv3.crlf
+    assert b"\x93This License\x94" in gplv3.content
+
+
+def test_runtime_notices_include_the_ocp_libraries_only_on_windows(
+    ocp: ModuleType, tool: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "LICENSE.txt").write_text("psf text\n")
+    on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
+    elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
+    expected = [f"{c.name} (in {ocp.WHEEL})" for c in ocp.COMPONENTS]
+    assert [n.name for n in on_windows if n.name in expected] == expected
+    assert not [n for n in elsewhere if n.name in expected]
+    text = tool.render_notices(on_windows)
+    assert "Open CASCADE Technology (in cadquery-ocp-novtk) " in text
+    assert "--- OCCT_LGPL_EXCEPTION.txt ---" in text
+
+
+def test_written_output_holds_exact_copies(
+    ocp: ModuleType, tool: ModuleType, tmp_path: Path
+) -> None:
+    notices = ocp.ocp_notices(tool.PackageNotice, tool.LicenseFile, installed=ocp.WHEEL_VERSION)
+    tool.write_output(notices, tmp_path / "out")
+    assert tool.check_output(notices, tmp_path / "out") == []
+    for component, notice in zip(ocp.COMPONENTS, notices, strict=True):
+        for f in component.files:
+            copy = tmp_path / "out" / tool.PACKAGES_DIRNAME / notice.directory / f.name
+            assert hashlib.sha256(copy.read_bytes()).hexdigest() == f.sha256
