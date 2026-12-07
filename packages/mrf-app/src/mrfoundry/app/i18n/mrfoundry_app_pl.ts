@@ -561,6 +561,22 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Siatka szczelna: nie</translation>
     </message>
     <message>
+        <source>Surface area: {area} cm²</source>
+        <translation>Pole powierzchni: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Volume: {volume} cm³</source>
+        <translation>Objętość: {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Volume: not available (the surface is not watertight)</source>
+        <translation>Objętość: niedostępna (siatka nie jest szczelna)</translation>
+    </message>
+    <message>
+        <source>Volume: not available (see the import warnings)</source>
+        <translation>Objętość: niedostępna (zobacz ostrzeżenia importu)</translation>
+    </message>
+    <message>
         <source>No import warnings.</source>
         <translation>Brak ostrzeżeń importu.</translation>
     </message>
