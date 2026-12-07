@@ -67,6 +67,10 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
+        <source>The project file was replaced by another program. Reopen it, then export the report.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj raport.</translation>
+    </message>
+    <message>
         <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
         <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
     </message>
@@ -254,8 +258,8 @@
         <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
     </message>
     <message>
-        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h).</source>
-        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h).</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>

@@ -359,3 +359,35 @@ def test_pdf_write_failure_reports_a_failed_job(
     assert shown == ["Cannot export report"]
     assert finished == [("export_report", False)]
     assert not (tmp_path / "r.pdf").exists()
+
+
+def test_export_refuses_a_project_file_replaced_after_loading(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    import trimesh
+    from PySide6.QtWidgets import QMessageBox
+
+    project = _project(window, tmp_path)
+    other_model = tmp_path / "other.stl"
+    trimesh.creation.box(extents=[10.0, 20.0, 30.0]).export(other_model, file_type="stl")
+    other = tmp_path / "other.mrcast"
+    assert window.create_project(other_model, "mm", other)
+    _finish_job(window)
+    assert window.open_project(project)  # the window shows the first project again
+    _finish_job(window)
+    shutil.copyfile(other, project)  # another program replaces the file
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
+    for name in ("r.html", "r.pdf"):
+        assert window.export_report(tmp_path / name)
+        _finish_job(window)
+
+    assert [title for title, _text in shown] == ["Cannot export report"] * 2
+    assert all("replaced by another program" in text for _title, text in shown)
+    assert not (tmp_path / "r.html").exists()
+    assert not (tmp_path / "r.pdf").exists()

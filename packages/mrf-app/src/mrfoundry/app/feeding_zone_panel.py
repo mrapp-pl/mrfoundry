@@ -582,7 +582,7 @@ class FeedingZonePanel(QDockWidget):
             )
         memory = self.tr(
             "The memory estimate for the whole check is about {memory} GiB (the highest "
-            "measured use per voxel at h)."
+            "measured use per voxel at h, for 1 million voxels and more)."
         )
         return " ".join(parts + self._cost_tail(cost, memory))
 

@@ -337,3 +337,123 @@ def test_export_step_of_an_invalid_solid_shows_the_specific_text(
     assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
     assert "The solid fails the geometry validity check." in warnings_shown[0][1]
     assert not (tmp_path / "out.step").exists()
+
+
+def _open_in_new_window(qapp: "QApplication", tmp_path: Path, project: Path) -> "MainWindow":
+    """Open ``project`` in a second window, as a new session of the app would."""
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings2.ini"), QSettings.Format.IniFormat)
+    second = create_main_window(qapp, settings, language="en", view_3d=False)
+    qapp.processEvents()
+    assert second.open_project(project)
+    _finish_job(second)
+    assert second.project_path == project
+    return second
+
+
+@pytest.fixture
+def reopened(window: "MainWindow", qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+    """A window that opened a project with a stored solid created by another window."""
+    project = tmp_path / "casting.mrcast"
+    _create(window, _step_model(tmp_path), project)
+    second = _open_in_new_window(qapp, tmp_path, project)
+    yield second
+    second.close()
+    qapp.processEvents()
+
+
+def test_opened_project_with_a_stored_solid_exports_a_valid_step(
+    reopened: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    from mrfoundry.cad import is_valid, make_box_with_cylinder, read_step, volume_m3
+
+    assert reopened.has_step_solid
+    assert reopened.export_step_action.isEnabled()
+    output = tmp_path / "reopened.step"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(output), ""))
+
+    assert reopened.export_step_dialog()
+    _finish_job(reopened)
+
+    shape = read_step(output)
+    assert is_valid(shape)
+    assert math.isclose(volume_m3(shape), volume_m3(make_box_with_cylinder()), rel_tol=REL_TOL)
+    assert reopened.statusBar().currentMessage() == "STEP file written: reopened.step"
+
+
+def test_opened_project_without_a_solid_disables_export_step(
+    window: "MainWindow",
+    qapp: "QApplication",
+    tmp_path: Path,
+    warnings_shown: list[tuple[str, str]],
+) -> None:
+    project = tmp_path / "shell.mrcast"
+    _create(window, _open_shell_step(tmp_path), project)
+    warnings_shown.clear()
+
+    second = _open_in_new_window(qapp, tmp_path, project)
+    try:
+        assert not second.has_step_solid
+        assert not second.export_step_action.isEnabled()
+        assert not second.export_step_dialog()
+        assert not second.export_step(tmp_path / "out.step")
+        assert not (tmp_path / "out.step").exists()
+        assert warnings_shown == []
+    finally:
+        second.close()
+        qapp.processEvents()
+
+
+def test_opened_project_asks_before_replacing_a_step_when_the_suffix_is_added(
+    reopened: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    existing = tmp_path / "again.step"
+    existing.write_bytes(b"old")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a: (str(tmp_path / "again"), ""))
+    asked: list[str] = []
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+
+    assert not reopened.export_step_dialog()
+    assert existing.read_bytes() == b"old"
+    assert reopened.export_step_dialog()
+    _finish_job(reopened)
+
+    assert asked == ["again.step already exists. Do you want to replace it?"] * 2
+    assert existing.read_bytes() != b"old"
+
+
+def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
+    reopened: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    existing = tmp_path / "typed.step"
+    existing.write_bytes(b"old")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(existing), ""))
+    asked: list[str] = []
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+
+    # The file dialog already confirmed this exact name, so the window does not ask again.
+    assert reopened.export_step_dialog()
+    _finish_job(reopened)
+
+    assert asked == []
+    assert existing.read_bytes() != b"old"

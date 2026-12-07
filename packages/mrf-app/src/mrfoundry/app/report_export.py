@@ -7,16 +7,22 @@ Qt) is imported only when a PDF is written.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
 from mrfoundry.core.tempfiles import create_temp_file
-from mrfoundry.report import render_project_file
+from mrfoundry.project import LoadedProject, load_project_bytes
+from mrfoundry.report import render_html, render_project_file
 
 __all__ = [
     "REPORT_FORMATS",
     "OutputIsProjectFileError",
     "PdfFontsMissingError",
+    "ProjectReplacedError",
+    "check_report_arguments",
+    "read_project_once",
+    "render_loaded_report_html",
     "render_report_html",
     "report_format",
     "write_project_report",
@@ -32,6 +38,10 @@ class OutputIsProjectFileError(ValueError):
 
 class PdfFontsMissingError(RuntimeError):
     """The PDF report cannot be rendered: the Qt platform has no fonts installed."""
+
+
+class ProjectReplacedError(RuntimeError):
+    """The project file on disk holds another casting model than the project in the window."""
 
 
 def report_format(output: Path, requested: str | None = None) -> str:
@@ -74,6 +84,14 @@ def render_report_html(
     to PDF on the GUI thread (see :func:`write_report_bytes`). Raises what
     :func:`write_project_report` raises before it writes anything.
     """
+    kind = check_report_arguments(project, output, overwrite=overwrite, fmt=fmt)
+    return render_project_file(project, for_print=kind == "pdf")
+
+
+def check_report_arguments(
+    project: Path, output: Path, *, overwrite: bool, fmt: str | None = None
+) -> str:
+    """Run the checks of :func:`render_report_html`; return the report format (no reading)."""
     kind = report_format(output, fmt)
     if kind not in REPORT_FORMATS:
         raise ValueError(f"unknown report format: {kind!r}")
@@ -87,7 +105,22 @@ def render_report_html(
         )
     if output.exists() and not overwrite:
         raise FileExistsError(f"report file already exists: {output} (use --force)")
-    return render_project_file(project, for_print=kind == "pdf")
+    return kind
+
+
+def read_project_once(project: Path) -> tuple[LoadedProject, str]:
+    """Read the ``.mrcast`` file once; return the loaded project and the SHA-256 of its bytes.
+
+    The project and the hash come from the same bytes, so a file replaced while the caller
+    works cannot make them disagree. Raises what ``load_project`` raises.
+    """
+    content = project.read_bytes()
+    return load_project_bytes(content, name=project), hashlib.sha256(content).hexdigest()
+
+
+def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: str) -> str:
+    """Return the report HTML of an already loaded project (the bytes of ``render_report_html``)."""
+    return render_html(loaded, project_sha256=project_sha256, for_print=fmt == "pdf")
 
 
 def write_report_bytes(output: Path, content: bytes) -> None:
