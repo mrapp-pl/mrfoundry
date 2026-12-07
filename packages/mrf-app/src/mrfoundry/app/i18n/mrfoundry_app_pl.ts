@@ -175,6 +175,14 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
+        <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
+        <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone is fed from a riser through a neck whose inscribed radius is {deficit} mm smaller than that of a hot spot behind it, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Pad the section at the neck or give the zone its own riser.</source>
+        <translation>Strefa zasilania jest zasilana z nadlewu przez przewężenie, którego promień kuli wpisanej jest o {deficit} mm mniejszy niż w gorącym węźle za nim, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Pogrub przekrój w przewężeniu (naddatek technologiczny) albo daj strefie osobny nadlew.</translation>
+    </message>
+    <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>

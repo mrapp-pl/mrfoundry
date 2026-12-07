@@ -21,6 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.feeding import (
+    FEEDING_HEUVERS_DEFICIT_QUANTITY,
+    FEEDING_UNFED_ZONE_QUANTITY,
+)
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
@@ -480,6 +484,18 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
+                "part of the casting without a riser, so it is not fed. Add a riser to it."
+            ).format(radius=self.mm(warning.value))
+        if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A feeding zone is fed from a riser through a neck whose inscribed radius is "
+                "{deficit} mm smaller than that of a hot spot behind it, so the inscribed "
+                "spheres do not grow toward the riser (Heuvers criterion). Pad the section at "
+                "the neck or give the zone its own riser."
+            ).format(deficit=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
