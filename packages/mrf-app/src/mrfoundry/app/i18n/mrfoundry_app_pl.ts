@@ -4,8 +4,8 @@
 <context>
     <name>AnalysisResolutionDialog</name>
     <message>
-        <source>Invalid length: enter a positive number of millimeters, e.g. 2.5.</source>
-        <translation>Nieprawidłowa długość: podaj dodatnią liczbę milimetrów, np. 2,5.</translation>
+        <source>Invalid length: enter a positive number, for example 2.5.</source>
+        <translation>Nieprawidłowa długość: wpisz liczbę dodatnią, na przykład 2,5.</translation>
     </message>
     <message>
         <source>Analysis resolution</source>
@@ -276,6 +276,14 @@
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is undefined: the region contains no voxel.</source>
+        <translation>Moduł krzepnięcia jest nieokreślony: obszar nie zawiera ani jednego woksela.</translation>
+    </message>
+    <message>
+        <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
+        <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
 </context>
 <context>
@@ -746,6 +754,22 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Watertight: no</source>
         <translation>Siatka szczelna: nie</translation>
+    </message>
+    <message>
+        <source>Surface area: {area} cm²</source>
+        <translation>Pole powierzchni: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Volume: {volume} cm³</source>
+        <translation>Objętość: {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Volume: not available (the surface is not watertight)</source>
+        <translation>Objętość: niedostępna (siatka nie jest szczelna)</translation>
+    </message>
+    <message>
+        <source>Volume: not available (see the import warnings)</source>
+        <translation>Objętość: niedostępna (zobacz ostrzeżenia importu)</translation>
     </message>
     <message>
         <source>No import warnings.</source>
