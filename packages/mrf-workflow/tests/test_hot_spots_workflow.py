@@ -1,0 +1,240 @@
+"""Tests of the hot spot and feeding zone workflow step (ADR 0011, proposed)."""
+
+from __future__ import annotations
+
+import json
+import math
+
+import pytest
+
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_METHOD,
+    HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+)
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD,
+    MODULUS_METHOD_VERSION,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_RTOL,
+    SHAPE_FACTORS,
+    Shape,
+)
+from mrfoundry.geometry import t0
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.workflow import (
+    STAGE_HOT_SPOTS,
+    STAGE_ZONE_MODULI,
+    FeedingZoneAnalysis,
+    analyze_casting_model,
+    analyze_hot_spots,
+)
+
+H = 0.0025
+"""Grid spacing of the dumbbell tests, in meters."""
+
+VOXELS_PER_INSCRIBED_RADIUS = 10
+"""Grid spacing of the shape-factor tests: the inscribed radius over this many voxels."""
+
+
+def _boxes(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]) -> SurfaceMesh:
+    mesh = t0.boxes_union_mesh(boxes)
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+_DUMBBELL_BOXES = (
+    ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+    ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+    ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+)
+# Two cubes (100 mm and 60 mm) joined by a 20 mm x 20 mm bar: two zones, one neck.
+DUMBBELL = _boxes(*_DUMBBELL_BOXES)
+NECK_SECTION_M2 = 0.02 * 0.02
+# The dumbbell with a 1 mm fin on the large cube. No voxel center of the 2.5 mm grid lies
+# in the fin (y from 20 to 21 mm, centers at 18.75 and 21.25 mm), so its surface is
+# attributed to no zone.
+DUMBBELL_WITH_FIN = _boxes(*_DUMBBELL_BOXES, ((0.02, 0.02, 0.1), (0.08, 0.021, 0.16)))
+
+# Elongated solids, so that their exact k = r / (V/A) is close to the factor of the ideal
+# solid: a cylinder has k = 2 (1 + r/h) = 2.1, a square plate of thickness t and side L
+# has k = 1 + 2 t / L = 1.2 (the end faces add cooling area).
+SHAPE_SOLIDS: dict[Shape, t0.T0Solid] = {
+    "sphere": t0.sphere(0.05),
+    "cylinder": t0.cylinder(0.02, 0.4),
+    "plate": t0.plate(0.02, 0.2, 0.2),
+}
+
+
+def _half_diagonal_m(analysis: FeedingZoneAnalysis) -> float:
+    return 0.5 * math.sqrt(sum(step * step for step in analysis.hot_spots.field.grid.spacing_m))
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPE_SOLIDS))
+def test_t0_solid_is_one_zone_with_the_shape_factor_of_its_ideal_solid(shape: Shape) -> None:
+    solid = SHAPE_SOLIDS[shape]
+    assert solid.inscribed_radius_m is not None
+    casting = analyze_casting_model(
+        solid.mesh, solid.inscribed_radius_m / VOXELS_PER_INSCRIBED_RADIUS
+    )
+    result = analyze_hot_spots(casting, solid.mesh)
+
+    (zone,) = result.zones
+    assert result.necks == ()
+    assert not casting.warnings
+    assert not result.warnings
+    # One zone is the whole casting: its modulus is the modulus of the whole casting.
+    assert zone.modulus_m == pytest.approx(casting.modulus.modulus_m, rel=1e-12)
+    assert zone.contact_area_m2 == 0.0
+    assert zone.volume_m3 == pytest.approx(casting.modulus.volume_m3)
+    assert zone.shape_factor is not None
+    assert zone.modulus_m is not None
+    assert zone.shape_factor == zone.inscribed_radius_m / zone.modulus_m
+
+    # Tolerance. The exact k of the solid lies between the ideal factor (no end faces) and
+    # the larger of r / (V/A) of the finite solid and of its surface mesh (the facets of
+    # the sphere put the mesh 0.1 % above 3). On the grid:
+    # * the inscribed radius is within half a voxel diagonal e of the true one: the field
+    #   overestimates the distance by at most e, and the nearest voxel center misses the
+    #   center by at most e (mrfoundry.analysis.hot_spots, "Threshold");
+    # * with the whole surface attributed, the relative error of the zone modulus is the
+    #   voxel-volume deviation, at most MODULUS_VOLUME_DEVIATION_RTOL without a warning
+    #   (mrfoundry.analysis.modulus, "Accuracy"; no warning is asserted above).
+    # So k lies in [k_low (1 - e/r) / (1 + RTOL), k_high (1 + e/r) / (1 - RTOL)].
+    r = solid.inscribed_radius_m
+    relative_radius_error = _half_diagonal_m(result) / r
+    k_ideal = SHAPE_FACTORS[shape]
+    k_high = max(r / solid.modulus_m, r / (solid.mesh.volume_m3 / solid.mesh.area_m2))
+    lower = k_ideal * (1.0 - relative_radius_error) / (1.0 + MODULUS_VOLUME_DEVIATION_RTOL)
+    upper = k_high * (1.0 + relative_radius_error) / (1.0 - MODULUS_VOLUME_DEVIATION_RTOL)
+    assert lower <= zone.shape_factor <= upper
+
+
+def test_dumbbell_has_two_zones_joined_by_the_bar_section() -> None:
+    casting = analyze_casting_model(DUMBBELL, H)
+    result = analyze_hot_spots(casting, DUMBBELL)
+
+    big, small = result.zones
+    assert (big.zone, small.zone) == (1, 2)
+    assert big.prominence_m is None
+    assert small.prominence_m is not None
+    assert 0.0 <= big.position_m[0] <= 0.1
+    assert 0.2 <= small.position_m[0] <= 0.26
+    assert abs(big.inscribed_radius_m - 0.05) <= H / 2
+    assert abs(small.inscribed_radius_m - 0.03) <= H / 2
+
+    (neck,) = result.necks
+    assert (neck.zone_a, neck.zone_b) == (1, 2)
+    assert abs(neck.neck_radius_m - 0.01) <= H / 2
+    # The bar's 20 mm x 20 mm section, counted from voxel faces, is the contact of both.
+    assert big.contact_area_m2 == pytest.approx(NECK_SECTION_M2)
+    assert small.contact_area_m2 == pytest.approx(NECK_SECTION_M2)
+    # The zones share the casting surface and the voxel volume.
+    assert big.cooling_area_m2 + small.cooling_area_m2 == pytest.approx(DUMBBELL.area_m2)
+    assert big.volume_m3 + small.volume_m3 == pytest.approx(casting.modulus.volume_m3)
+    for zone, modulus in zip(result.zones, result.moduli, strict=True):
+        assert zone.zone == modulus.region
+        assert zone.modulus_m == modulus.modulus_m
+        assert zone.volume_m3 == pytest.approx(modulus.volume_m3)
+        assert zone.modulus_m is not None
+        assert zone.shape_factor == zone.inscribed_radius_m / zone.modulus_m
+    assert big.modulus_m is not None
+    assert small.modulus_m is not None
+    assert big.modulus_m > small.modulus_m
+    assert not result.warnings
+
+
+def test_a_distance_field_gives_the_same_zones() -> None:
+    casting = analyze_casting_model(DUMBBELL, H)
+    from_analysis = analyze_hot_spots(casting, DUMBBELL)
+    from_field = analyze_hot_spots(casting.analysis.field, DUMBBELL)
+
+    assert from_field.zones == from_analysis.zones
+    assert from_field.necks == from_analysis.necks
+
+
+def test_provenance_is_json_with_the_methods_and_versions() -> None:
+    casting = analyze_casting_model(DUMBBELL, H)
+    result = analyze_hot_spots(casting, DUMBBELL)
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+
+    assert record["hot_spot_method"] == HOT_SPOT_METHOD
+    assert record["hot_spot_method_version"] == HOT_SPOT_METHOD_VERSION
+    assert record["modulus_method"] == MODULUS_METHOD
+    assert record["modulus_method_version"] == MODULUS_METHOD_VERSION
+    assert record["spacing_m"] == [H, H, H]
+    assert record["requested_min_prominence_m"] is None
+    assert record["min_prominence_m"] == result.min_prominence_m
+    assert record["regional_maxima"] == result.hot_spots.regional_maxima
+    assert [zone["zone"] for zone in record["zones"]] == [1, 2]
+    first = record["zones"][0]
+    assert first["position_m"] == list(result.zones[0].position_m)
+    assert first["shape_factor"] == result.zones[0].shape_factor
+    assert first["contact_area_m2"] == result.zones[0].contact_area_m2
+    assert first["prominence_m"] is None
+    assert record["necks"] == [{"zones": [1, 2], "neck_radius_m": result.necks[0].neck_radius_m}]
+    assert record["warnings"] == []
+    assert set(record["timings_s"]) == {STAGE_HOT_SPOTS, STAGE_ZONE_MODULI}
+
+
+def test_a_given_prominence_threshold_is_used_and_recorded() -> None:
+    casting = analyze_casting_model(DUMBBELL, H)
+    default = analyze_hot_spots(casting, DUMBBELL)
+    prominence = default.zones[1].prominence_m
+    assert prominence is not None
+
+    merged = analyze_hot_spots(casting, DUMBBELL, min_prominence_m=prominence)
+
+    # A maximum needs a prominence strictly larger than the threshold.
+    (zone,) = merged.zones
+    assert merged.necks == ()
+    assert merged.min_prominence_m == prominence
+    assert merged.to_provenance()["requested_min_prominence_m"] == prominence
+    assert zone.volume_m3 == pytest.approx(casting.modulus.volume_m3)
+
+
+def test_hot_spot_warnings_are_propagated() -> None:
+    # A 20 mm plate with 8 mm voxels: an inscribed diameter of 2.5 voxels.
+    plate = t0.plate(0.02, 0.2, 0.2)
+    result = analyze_hot_spots(analyze_casting_model(plate.mesh, 0.008), plate.mesh)
+
+    (warning,) = result.warnings
+    assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
+    assert result.zones[0].warnings == (warning,)
+    assert result.to_provenance()["warnings"] == [warning.model_dump(mode="json")]
+
+
+def test_modulus_warnings_are_propagated_once() -> None:
+    result = analyze_hot_spots(analyze_casting_model(DUMBBELL_WITH_FIN, H), DUMBBELL_WITH_FIN)
+
+    assert len(result.zones) == 2
+    # The surface of the fin is attributed to no zone: both zone moduli warn, and the
+    # result lists the shared warning once.
+    (warning,) = result.warnings
+    assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+    for zone in result.zones:
+        assert zone.warnings == (warning,)
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+    assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+
+
+def test_stages_are_reported_and_timed() -> None:
+    solid = SHAPE_SOLIDS["sphere"]
+    casting = analyze_casting_model(solid.mesh, 0.01)
+    stages: list[str] = []
+
+    result = analyze_hot_spots(casting, solid.mesh, report_stage=stages.append)
+
+    assert stages == [STAGE_HOT_SPOTS, STAGE_ZONE_MODULI]
+    assert list(result.timings_s) == stages
+    assert all(value >= 0.0 for value in result.timings_s.values())
+    assert result.total_time_s == pytest.approx(sum(result.timings_s.values()))
+
+
+def test_invalid_input() -> None:
+    solid = SHAPE_SOLIDS["sphere"]
+    casting = analyze_casting_model(solid.mesh, 0.01)
+    with pytest.raises(TypeError, match="CastingModelAnalysis or a DistanceField"):
+        analyze_hot_spots(casting.analysis, solid.mesh)  # type: ignore[arg-type]
+    for bad in (-1e-3, math.nan, math.inf):
+        with pytest.raises(ValueError, match="min_prominence_m"):
+            analyze_hot_spots(casting, solid.mesh, min_prominence_m=bad)
