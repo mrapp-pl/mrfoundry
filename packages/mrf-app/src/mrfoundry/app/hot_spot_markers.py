@@ -10,6 +10,13 @@ Coordinates and radii are in meters, exactly as in the result (rule 1: no conver
 A caller that shows the casting mesh in other units scales the markers the same way as the
 mesh.
 
+The sphere is a nominal marker, not a clipped solid: its center is the reported hot spot
+position (a core voxel) and its radius is the distance field at the *peak* of the hot spot.
+At the position the field can be lower than at the peak (by up to the prominence of the
+peak within the core), so the sphere can reach beyond the casting surface, by about one
+voxel diagonal. The zones carry no distance field value at the position, so the marker
+radius is not reduced to stay inside.
+
 The marker colors only tell the zones apart. They carry no physical meaning.
 """
 
@@ -68,7 +75,9 @@ class HotSpotMarker:
     Attributes:
         zone: Zone label of the hot spot.
         center_m: Center of the sphere: the reported hot spot position, in meters.
-        radius_m: Radius of the sphere: the inscribed radius at the hot spot, in meters.
+        radius_m: Radius of the sphere: the inscribed radius at the peak of the hot spot, in
+            meters. The sphere is not clipped to the casting and can extend slightly
+            outside it (see the module docstring).
         label: Text of the zone label: the zone number.
         color_rgb: Display color of the zone, 0..1.
         sphere: The sphere as a mesh (a surface of ``radius_m`` around ``center_m``).
