@@ -44,7 +44,7 @@ Workflows in [`.github/workflows/`](.github/workflows/):
 | `CI` | On pushes to `main` and `integration/**` and on pull requests, on Ubuntu and Windows: the commands above plus `tools/check_constants.py` and, on Linux only, `tools/check_translations.py` (the committed `.qm` files match the `.ts` sources). |
 | `Geometry` | The `mrf-cad` tests (OCP/OpenCASCADE): on changes to that package (pushes to `main`, pull requests) and nightly. |
 | `Nightly` | Daily and on demand: `pytest -m slow`, the M0 acceptance report, the mesh convergence study and the EDT benchmark with repetitions; a median time more than 20 % above the previous nightly is reported as a warning, never a failure. |
-| `Build Windows` | On pull requests and on demand: PyInstaller onedir bundle, license notice check, smoke tests, an inventory of the native binaries in the bundle, the Inno Setup installer and install, upgrade and uninstall tests. |
+| `Build Windows` | On pull requests, on pushes to `main` that change the bundle inputs (installer, package sources, dependencies, build tools) and on demand: PyInstaller onedir bundle, license notice check, smoke tests, an inventory of the native binaries in the bundle, the Inno Setup installer and install, upgrade and uninstall tests. |
 | `Release` | On `v*` tags: checks that the tag matches the app version, builds the Windows files, SBOMs and `SHA256SUMS`, and attests provenance. On pull requests that change the release or build workflow it runs as a dry run. It never creates a tag or a GitHub release. |
 | `security` | `dependency-review` on pull requests, and gitleaks on pull requests and weekly. |
 
