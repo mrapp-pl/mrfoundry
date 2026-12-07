@@ -131,6 +131,7 @@ from mrfoundry.mesh.alignment import (
     layout_voxel_grid,
     max_abs_coordinate_m,
 )
+from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import FillCheck, check_fill, fill_check_warnings
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
@@ -585,7 +586,7 @@ def _auto_spacing(
         estimated_before = True
     assert selected is not None  # the loop runs at least once
     if selected.estimate is None:
-        raise ValueError(
+        raise CellLimitError(
             "no voxel center lies inside the solid even at the finest spacing allowed by "
             "the cell limit; give spacing_m explicitly or raise max_cells"
         )
@@ -733,7 +734,7 @@ def generate_voxel_grid(
         requested = _requested_spacing(spacing_m)
         layout = layout_voxel_grid(bounds, requested, alignment, padding_voxels=padding_voxels)
         if layout.cell_count > max_cells:
-            raise ValueError(
+            raise CellLimitError(
                 f"the grid would have {layout.cell_count} cells, more than max_cells="
                 f"{max_cells}; use a coarser spacing or raise max_cells"
             )

@@ -68,6 +68,7 @@ from numpy.typing import NDArray
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
+from mrfoundry.mesh.errors import OpenSurfaceError
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid
 
 __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
@@ -83,13 +84,13 @@ _PAIR_CHUNK = 4_000_000
 
 
 def require_watertight(surface_mesh: SurfaceMesh) -> None:
-    """Raise ``ValueError`` unless the surface mesh encloses a volume.
+    """Raise :class:`~mrfoundry.mesh.errors.OpenSurfaceError` unless the mesh encloses a volume.
 
     The import checks of ``mrfoundry.geometry.check_surface_mesh`` report an open surface as
     a warning; voxelization cannot proceed without a closed one.
     """
     if not surface_mesh.is_watertight:
-        raise ValueError(
+        raise OpenSurfaceError(
             "voxelization needs a watertight surface mesh; repair the model in CAD first"
         )
 

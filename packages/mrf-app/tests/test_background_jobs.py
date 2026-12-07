@@ -29,6 +29,8 @@ _BLOCK_TIMEOUT_S = 30.0
 _TIMER_INTERVAL_MS = 1
 _MIN_TICKS = 3
 """Timer ticks that must pass while a job blocks (a test limit, not a physical value)."""
+# describe_error of an OSError in the English UI.
+_OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in use)."
 
 
 @pytest.fixture
@@ -273,7 +275,7 @@ def test_a_failing_job_shows_the_warning_and_enables_the_actions(
     monkeypatch.setattr(background_jobs, operation.slow_step, failing_step)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     finished: list[tuple[str, bool]] = []
     window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
@@ -282,8 +284,10 @@ def test_a_failing_job_shows_the_warning_and_enables_the_actions(
     assert _wait_until(lambda: not window.is_busy)
 
     assert finished == [(operation.kind, False)]
-    expected = operation.error_text.format(name=operation.error_file) + reason
+    # The dialog shows the translated text of the exception, not its English message.
+    expected = operation.error_text.format(name=operation.error_file) + _OS_ERROR_TEXT
     assert shown == [(operation.error_title, expected)]
+    assert reason not in shown[0][1]
     assert _conflicting_actions_enabled(window) == before
     assert window.progress_bar.isHidden()
 
@@ -301,14 +305,14 @@ def test_a_project_that_cannot_be_written_shows_the_project_warning(
     monkeypatch.setattr(background_jobs, "create_project_from_import", failing_write)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
 
     assert _start_create(window, tmp_path)
     assert _wait_until(lambda: not window.is_busy)
 
     assert shown == [
-        ("Cannot open project", "The project new.mrcast could not be opened:\nthe disk is full")
+        ("Cannot open project", "The project new.mrcast could not be opened:\n" + _OS_ERROR_TEXT)
     ]
     assert window.project_path is None
 
@@ -360,7 +364,7 @@ def test_closing_during_a_failing_save_keeps_the_window_and_the_changes(
     monkeypatch.setattr(background_jobs, "write_project", slow_failing_write)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
     try:
@@ -375,7 +379,7 @@ def test_closing_during_a_failing_save_keeps_the_window_and_the_changes(
     assert _wait_until(lambda: not window.is_busy)
 
     assert len(shown) == 1
-    assert "the file is locked" in shown[0][1]
+    assert "Access to the file was denied." in shown[0][1]
     assert window.isVisible()
     assert window.is_modified
     # Leave the window the way the fixture's teardown expects (it would ask again).
@@ -401,7 +405,7 @@ def test_a_save_that_failed_quickly_still_keeps_the_window_open(
 
     monkeypatch.setattr(background_jobs, "write_project", failing_write)
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
     finished: list[tuple[str, bool]] = []
     window.job_finished.connect(lambda kind, ok: finished.append((kind, ok)))
 
@@ -472,7 +476,7 @@ def test_actions_stay_disabled_while_the_error_dialog_is_open(
     window.analysis_finished.connect(analyses.append)
     during: list[tuple[bool, bool, list[tuple[str, bool]], list[bool]]] = []
 
-    def modal_warning(_parent: object, _title: str, _text: str) -> None:
+    def modal_warning(_box: object) -> None:
         # As a real modal dialog does: run a nested event loop while it is open, here until
         # the job's thread has ended and its "finished" signal had time to arrive.
         worker = window._worker
@@ -495,7 +499,7 @@ def test_actions_stay_disabled_while_the_error_dialog_is_open(
         enabled = window.open_model_action.isEnabled()
         during.append((window.is_busy, enabled, list(finished), list(analyses)))
 
-    monkeypatch.setattr(QMessageBox, "warning", modal_warning)
+    monkeypatch.setattr(QMessageBox, "exec", modal_warning)
 
     if kind == "import":
         assert _start_import(window, tmp_path)

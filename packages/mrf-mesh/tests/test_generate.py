@@ -12,6 +12,7 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     Alignment,
+    CellLimitError,
     PlanePlacement,
     ReferencePlane,
     estimate_thinnest_wall,
@@ -189,8 +190,9 @@ def test_explicit_spacing_is_checked_against_the_wall() -> None:
 
 
 def test_explicit_spacing_over_the_cell_limit_is_an_error() -> None:
-    with pytest.raises(ValueError, match="max_cells"):
+    with pytest.raises(CellLimitError, match="max_cells"):
         generate_voxel_grid(t0.cube(0.1).mesh, 0.001, max_cells=10_000)
+    assert issubclass(CellLimitError, ValueError)
 
 
 def test_too_coarse_spacing_without_inside_voxels_warns() -> None:
