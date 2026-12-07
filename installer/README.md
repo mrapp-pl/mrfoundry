@@ -96,6 +96,13 @@ The app version, the About dialog and the installer all use one number: the `ver
 the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
 not read by the build.
 
+`mrfoundry.exe` and `mrf.exe` also carry this number in their Windows version resource
+(file Properties, Details): `FileVersion` and `ProductVersion` are the version, `ProductName`
+is "mrFOUNDRY Cast Design", `CompanyName` is "mrapp" (the app's organization name). The spec
+generates the resource with `tools/exe_version_info.py` and PyInstaller's `version=` argument;
+the "Check the version resource of the executables" step of `build-windows.yml` compares it
+with the expected version.
+
 `release.yml` is triggered by any tag `v*` and starts with `tools/check_release_version.py`,
 which fails the run, before anything is built, when the tag version differs from that
 `version`. Only canonical `vX.Y.Z` tags (digits only, no leading zeros) are releases; the

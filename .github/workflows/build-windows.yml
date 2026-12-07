@@ -70,6 +70,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
 
+      - name: Check the version resource of the executables
+        run: |
+          # The spec embeds the mrf-app version (tools/exe_version_info.py); the installer and
+          # the About dialog use the same number.
+          $expected = uv run --no-sync python -c "from importlib.metadata import version; print(version('mrf-app'))"
+          foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
+            $info = (Get-Item "dist\mrfoundry\$name").VersionInfo
+            Write-Host "$name FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion) ProductName=$($info.ProductName) CompanyName=$($info.CompanyName) (expected $expected)"
+            if ($info.FileVersion -ne $expected) { throw "$name FileVersion '$($info.FileVersion)' != '$expected'" }
+            if ($info.ProductVersion -ne $expected) { throw "$name ProductVersion '$($info.ProductVersion)' != '$expected'" }
+            if ($info.ProductName -ne 'mrFOUNDRY Cast Design') { throw "$name ProductName '$($info.ProductName)'" }
+          }
+
       - name: Check the third-party license notices in the bundle
         run: |
           # The spec generates dist\mrfoundry\licenses\ with tools/third_party_licenses.py.
