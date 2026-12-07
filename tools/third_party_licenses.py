@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -1390,9 +1391,14 @@ LIBFFI_VERSION = "3.4.4"
 # test_epoll (a test), test.support.asyncore/asynchat (test support package) and the W3C C14N
 # test suite (test data). The OpenSSL, expat, libffi, zlib and libmpdec sections of the same
 # file have their own entries above.
-# TODO(source): the file list of the bundle was not compared with this list file by file. An
-# entry for a component that is absent from the bundle is harmless; a component of the bundle
-# that Doc/license.rst does not list would be a gap, and this list cannot show it.
+# The file list of the bundle was compared with this list file by file on 2026-12-07 (backlog
+# H9): CPYTHON_BUNDLE_FILES below assigns every ownerless native file of the bundle (Build
+# Windows run 47891108738, artifact native-binaries-inventory: 23 files with no owning
+# distribution plus the two VCRUNTIME140 files) to its entries, and
+# cpython_bundle_file_problems() fails on a file without an assignment. The inventory lists
+# only .dll/.pyd files; the pure Python modules of the standard library are inside the PYZ
+# archive and are not compared (TODO(source): no per-module list of the PYZ was checked; the
+# pure Python sections of Doc/license.rst have entries above regardless).
 CPYTHON_NOTICES_SOURCE_URL = "https://github.com/python/cpython/blob/v3.13.17/Doc/license.rst"
 CPYTHON_NOTICES_FOR_PYTHON = "3.13.17"
 
@@ -1839,6 +1845,84 @@ CPYTHON_INTERNAL_COMPONENTS: tuple[tuple[str, str | None, str | None, str, str, 
         "Lib/xmlrpc/client.py (pure Python standard library)",
     ),
 )
+
+# Native file name inside _internal (lowercase) -> names of the notices that cover it. "CPython"
+# is the PSF license entry; the other names are the entries of runtime_notices(). Basis:
+# PCbuild/<module>.vcxproj of the tag v3.13.17 (which sources are compiled and which libraries
+# are linked) and Doc/license.rst of the same tag.
+_PYTHON_DLL_NOTICES = (
+    "CPython",
+    "zlib",
+    "mimalloc",
+    "SipHash24",
+    "strtod and dtoa (David M. Gay)",
+    "Mersenne Twister",
+    "cfuhash",
+    "Global Unbounded Sequences (GUS)",
+    "Unicode Character Database",
+)
+CPYTHON_BUNDLE_FILES: dict[str, tuple[str, ...]] = {
+    "python313.dll": _PYTHON_DLL_NOTICES,  # pythoncore.vcxproj
+    "python3.dll": ("CPython",),  # PC/python3dll.c, forwards to python313.dll
+    "unicodedata.pyd": ("Unicode Character Database",),
+    "pyexpat.pyd": ("expat",),  # compiles Modules/expat
+    "_elementtree.pyd": ("expat",),  # compiles Modules/expat
+    "_decimal.pyd": ("mpdecimal",),  # compiles libmpdec
+    "_lzma.pyd": ("xz (liblzma)",),  # links liblzma.lib
+    "_bz2.pyd": ("bzip2 (libbzip2)",),  # compiles the bzip2 sources
+    "_ssl.pyd": ("OpenSSL",),
+    "_hashlib.pyd": ("OpenSSL",),
+    "libssl-3.dll": ("OpenSSL",),
+    "libcrypto-3.dll": ("OpenSSL",),
+    "_ctypes.pyd": ("libffi",),  # libffi.props
+    "libffi-8.dll": ("libffi",),
+    # CPython's own sources only (the vcxproj compiles no third-party file):
+    "_asyncio.pyd": ("CPython",),
+    "_multiprocessing.pyd": ("CPython",),
+    "_overlapped.pyd": ("CPython",),
+    "_queue.pyd": ("CPython",),
+    "_socket.pyd": ("CPython",),  # socketmodule.c only; getaddrinfo.c is not compiled
+    "_uuid.pyd": ("CPython",),
+    "_wmi.pyd": ("CPython",),
+    "_zoneinfo.pyd": ("CPython",),  # tzdata is not shipped
+    "select.pyd": ("CPython",),  # the kqueue notice is BSD and macOS only
+    "vcruntime140.dll": ("Microsoft Visual C++ Runtime",),
+    "vcruntime140_1.dll": ("Microsoft Visual C++ Runtime",),
+}
+CPYTHON_BUNDLE_OWNERS = ("(none)", "(ambiguous)")
+
+
+def cpython_bundle_file_problems(inventory: dict[str, Any]) -> list[str]:
+    """Compare the ownerless files of a native binaries inventory with CPYTHON_BUNDLE_FILES.
+
+    ``inventory`` is the parsed ``native-binaries.json``. Returns a problem for every file
+    directly in ``_internal`` without an assignment (shipped without a notice), for every
+    assigned notice name that does not exist, and for every assigned file that the inventory
+    does not contain (a notice for something not shipped).
+    """
+    found: set[str] = set()
+    problems: list[str] = []
+    for group in inventory.get("groups", []):
+        if group.get("owner") not in CPYTHON_BUNDLE_OWNERS:
+            continue
+        for entry in group.get("files", []):
+            parts = str(entry["path"]).split("/")
+            if len(parts) != 2 or parts[0] != "_internal":
+                problems.append(f"{entry['path']}: ownerless file outside _internal")
+                continue
+            name = parts[1].lower()
+            found.add(name)
+            if name not in CPYTHON_BUNDLE_FILES:
+                problems.append(f"{parts[1]}: in the bundle, no notice assigned (TODO(source))")
+    for name in sorted(set(CPYTHON_BUNDLE_FILES) - found):
+        problems.append(f"{name}: assigned a notice but not in the bundle inventory")
+    known = {"CPython", "Microsoft Visual C++ Runtime", "OpenSSL", "libffi", "expat"}
+    known |= {"mpdecimal", "zlib", "xz (liblzma)", "bzip2 (libbzip2)"}
+    known |= {component[0] for component in CPYTHON_INTERNAL_COMPONENTS}
+    for name, entries in sorted(CPYTHON_BUNDLE_FILES.items()):
+        problems.extend(f"{name}: unknown notice {e!r}" for e in entries if e not in known)
+    return problems
+
 
 EXPAT_LICENSE_URL = "https://github.com/libexpat/libexpat/blob/R_2_8_5/expat/COPYING"
 # Text of expat/COPYING of the tag R_2_8_5 of libexpat/libexpat; it is byte-identical to
@@ -2659,6 +2743,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--check", action="store_true", help="verify the written output")
+    parser.add_argument(
+        "--native-inventory",
+        type=Path,
+        help="native-binaries.json: also compare the CPython files of the bundle with the notices",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     notices, problems = collect_notices()
     try:
@@ -2676,6 +2765,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.check:
         problems += check_output(notices, args.output_dir)
+    if args.native_inventory is not None:
+        inventory = json.loads(args.native_inventory.read_text(encoding="utf-8"))
+        problems += cpython_bundle_file_problems(inventory)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     without = [n for n in notices if not n.license_files and not n.note]

@@ -14,17 +14,26 @@ distance-field analysis (:func:`mrfoundry.workflow.analyze_casting_model`, not t
 then runs ``analyze_hot_spots`` ``--repeat`` times, each time recording:
 
 * ``total_s`` and the two stage times (``hot_spots_s``: ``find_hot_spots``; ``zone_moduli_s``);
-* ``peak_delta_bytes``: the highest working set the process had during the step minus the
-  working set just before it. The upstream grid, the distance field and the mesh are already in
-  memory at that point, so this is the memory the step itself adds.
+* ``peak_delta_bytes``: the highest resident memory the process had during the step minus the
+  resident memory just before it. The upstream grid, the distance field and the mesh are
+  already in memory at that point, so this is the memory the step itself adds.
 
 Each case runs in its own child process, so the peak is that of one case. The parent polls the
-child's working set (``GetProcessMemoryInfo``) every ``--poll-s`` seconds from outside, so the
-reading does not take the child's GIL, and kills the child when it passes ``--limit-gb`` (the
-case is then reported as ``aborted``, not as a result). The child's own ``PeakWorkingSetSize``
-at the end is also reported (``process_peak_bytes``); it includes the upstream grid
-generation and is only context. A polled peak is a lower bound: a short spike between two
-polls is missed.
+child's resident memory every ``--poll-s`` seconds from outside, so the reading does not take
+the child's GIL, and kills the child when it passes ``--limit-gb`` (the case is then reported
+as ``aborted``, not as a result). The child's own peak at the end is also reported
+(``process_peak_bytes``); it includes the upstream grid generation and is only context. A
+polled peak is a lower bound: a short spike between two polls is missed.
+
+What is measured depends on the system (see :func:`own_memory`, :func:`parse_proc_status`):
+
+* Windows: the working set, ``WorkingSetSize`` / ``PeakWorkingSetSize`` of
+  ``GetProcessMemoryInfo`` (psapi).
+* Linux: the resident set size, ``VmRSS`` / ``VmHWM`` of ``/proc/<pid>/status`` (proc(5)).
+
+They are not the same quantity, so ``*_bytes`` numbers from the two systems are not compared
+directly; compare only runs on the same system (nightly on ubuntu against nightly on ubuntu).
+Unsupported systems (macOS, for one) exit with code 2.
 
 Shapes (all with ``--voxels`` inside voxels as the target; the spacing is set from the volume
 of the solid, so the real count is a little different and is reported):
@@ -53,10 +62,12 @@ import subprocess
 import sys
 import threading
 import time
-from ctypes import wintypes
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+if sys.platform == "win32":
+    from ctypes import wintypes
 
 SHAPES = ("block", "tilted_plate", "tilted_cylinder")
 DEFAULT_VOXELS = (1e6, 1e7, 3e7)
@@ -77,93 +88,230 @@ _TILT_DEGREES = (23.0, 31.0)
 """Rotation about x and y of the tilted shapes: generic angles, not multiples of 90."""
 
 
-class _Counters(ctypes.Structure):
-    _fields_ = (
-        ("cb", wintypes.DWORD),
-        ("PageFaultCount", wintypes.DWORD),
-        ("PeakWorkingSetSize", ctypes.c_size_t),
-        ("WorkingSetSize", ctypes.c_size_t),
-        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-        ("PagefileUsage", ctypes.c_size_t),
-        ("PeakPagefileUsage", ctypes.c_size_t),
-    )
+if sys.platform == "win32":
+
+    class _Counters(ctypes.Structure):
+        _fields_ = (
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        )
+
+    class _MemoryStatus(ctypes.Structure):
+        _fields_ = (
+            ("dwLength", wintypes.DWORD),
+            ("dwMemoryLoad", wintypes.DWORD),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+        )
+
+    def _kernel() -> Any:
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        return kernel
+
+    def _counters(handle: Any) -> _Counters | None:
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        psapi.GetProcessMemoryInfo.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(_Counters),
+            wintypes.DWORD,
+        )
+        counters = _Counters()
+        counters.cb = ctypes.sizeof(_Counters)
+        if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+            return None
+        return counters
+
+    def _own_counters() -> _Counters:
+        counters = _counters(_kernel().GetCurrentProcess())
+        if counters is None:
+            raise OSError("GetProcessMemoryInfo failed")
+        return counters
+
+    def _free_physical_windows() -> int:
+        status = _MemoryStatus()
+        status.dwLength = ctypes.sizeof(_MemoryStatus)
+        ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status))
+        return int(status.ullAvailPhys)
+
+    class _WindowsReader:
+        """Working set of another process through ``GetProcessMemoryInfo``."""
+
+        def __init__(self, pid: int) -> None:
+            self._kernel = _kernel()
+            # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+            self._handle = self._kernel.OpenProcess(0x0400 | 0x0010, False, pid)
+
+        def current_bytes(self) -> int | None:
+            counters = _counters(self._handle)
+            return None if counters is None else int(counters.WorkingSetSize)
+
+        def close(self) -> None:
+            self._kernel.CloseHandle(self._handle)
 
 
-class _MemoryStatus(ctypes.Structure):
-    _fields_ = (
-        ("dwLength", wintypes.DWORD),
-        ("dwMemoryLoad", wintypes.DWORD),
-        ("ullTotalPhys", ctypes.c_ulonglong),
-        ("ullAvailPhys", ctypes.c_ulonglong),
-        ("ullTotalPageFile", ctypes.c_ulonglong),
-        ("ullAvailPageFile", ctypes.c_ulonglong),
-        ("ullTotalVirtual", ctypes.c_ulonglong),
-        ("ullAvailVirtual", ctypes.c_ulonglong),
-        ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
-    )
+def parse_proc_status(text: str) -> dict[str, int]:
+    """``VmRSS`` and ``VmHWM`` in bytes from the text of ``/proc/<pid>/status``.
+
+    proc(5) (https://man7.org/linux/man-pages/man5/proc_pid_status.5.html): ``VmRSS`` is the
+    resident set size (the sum of ``RssAnon``, ``RssFile`` and ``RssShmem``) and ``VmHWM`` its
+    peak, the "high water mark". proc(5) says both are inaccurate and points to
+    ``/proc/<pid>/statm``; the polled peak is therefore indicative. The unit is the ``kB``
+    suffix of the line. proc(5) and the kernel documentation do not define it; the kernel
+    source (``fs/proc/task_mmu.c``, ``task_mem``) prints pages shifted by ``PAGE_SHIFT - 10``,
+    that is KiB, so 1 kB here is 1024 bytes. A line whose unit is not ``kB`` is rejected
+    rather than guessed. A key that is absent (kernel threads have no ``Vm*`` lines) is absent
+    from the result.
+    """
+    found: dict[str, int] = {}
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        if key not in ("VmRSS", "VmHWM"):
+            continue
+        parts = rest.split()
+        if len(parts) != 2 or parts[1] != "kB":
+            raise ValueError(f"unexpected /proc status line {line!r}")
+        found[key] = int(parts[0]) * 1024
+    return found
 
 
-def _kernel() -> Any:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
-    kernel.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    return kernel
+def parse_meminfo_available(text: str) -> int:
+    """``MemAvailable`` of ``/proc/meminfo`` in bytes (the line is in ``kB``, 1024 bytes)."""
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        if key == "MemAvailable":
+            parts = rest.split()
+            if len(parts) != 2 or parts[1] != "kB":
+                raise ValueError(f"unexpected /proc/meminfo line {line!r}")
+            return int(parts[0]) * 1024
+    raise ValueError("no MemAvailable line in /proc/meminfo")
 
 
-def _counters(handle: Any) -> _Counters | None:
-    psapi = ctypes.WinDLL("psapi", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
-    psapi.GetProcessMemoryInfo.argtypes = (
-        wintypes.HANDLE,
-        ctypes.POINTER(_Counters),
-        wintypes.DWORD,
-    )
-    counters = _Counters()
-    counters.cb = ctypes.sizeof(_Counters)
-    if not psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+class _LinuxReader:
+    """Resident set size of another process from ``/proc/<pid>/status``."""
+
+    def __init__(self, pid: int) -> None:
+        self._path = Path(f"/proc/{pid}/status")
+
+    def current_bytes(self) -> int | None:
+        try:
+            return parse_proc_status(self._path.read_text(encoding="ascii")).get("VmRSS")
+        except OSError:
+            return None  # the process has just ended
+
+    def close(self) -> None:
         return None
-    return counters
 
 
-def own_counters() -> _Counters:
-    """Memory counters of this process."""
-    counters = _counters(_kernel().GetCurrentProcess())
-    if counters is None:
-        raise OSError("GetProcessMemoryInfo failed")
-    return counters
+def memory_backend(platform: str | None = None) -> str:
+    """``"windows"`` or ``"linux"`` for the platform; anything else is not supported."""
+    name = sys.platform if platform is None else platform
+    if name == "win32":
+        return "windows"
+    if name.startswith("linux"):
+        return "linux"
+    raise OSError(f"no memory reading for platform {name!r}")
+
+
+def open_reader(pid: int) -> Any:
+    """Reader of the memory of process ``pid`` with ``current_bytes()`` and ``close()``."""
+    if sys.platform == "win32":
+        return _WindowsReader(pid)
+    memory_backend()  # raises on an unsupported system
+    return _LinuxReader(pid)
+
+
+def own_memory() -> tuple[int, int]:
+    """Memory of this process in bytes: ``(current, peak)``.
+
+    Windows: ``WorkingSetSize`` and ``PeakWorkingSetSize`` (``GetProcessMemoryInfo``, the pages
+    in physical memory, shared pages included). Linux: ``VmRSS`` and ``VmHWM`` of
+    ``/proc/self/status`` (resident set size, see :func:`parse_proc_status`). Both are
+    "resident memory" but are counted differently, so numbers from the two systems are not
+    compared directly.
+    """
+    if sys.platform == "win32":
+        counters = _own_counters()
+        return int(counters.WorkingSetSize), int(counters.PeakWorkingSetSize)
+    found = parse_proc_status(Path("/proc/self/status").read_text(encoding="ascii"))
+    return found["VmRSS"], found["VmHWM"]
 
 
 def free_physical_bytes() -> int:
-    """Free physical memory of the machine."""
-    status = _MemoryStatus()
-    status.dwLength = ctypes.sizeof(_MemoryStatus)
-    ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined,unused-ignore]
-    return int(status.ullAvailPhys)
+    """Free physical memory of the machine (Linux: ``MemAvailable``)."""
+    if sys.platform == "win32":
+        return _free_physical_windows()
+    return parse_meminfo_available(Path("/proc/meminfo").read_text(encoding="ascii"))
+
+
+def count_processes(commands: list[str]) -> dict[str, int]:
+    """Python and pytest process counts from command lines (NUL-separated ``cmdline`` text)."""
+    python = pytest = 0
+    for command in commands:
+        argv = [a for a in command.split("\0") if a]
+        if not argv or "python" not in Path(argv[0]).name.lower():
+            continue
+        python += 1
+        if any("pytest" in a for a in argv):
+            pytest += 1
+    return {"python_processes": python, "pytest_processes": pytest}
+
+
+def _linux_commands() -> list[str]:
+    commands = []
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            commands.append(path.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return commands
+
+
+def stop_tree(proc: subprocess.Popen[str]) -> None:
+    """Kill the child (on Windows with its own children: the venv launcher)."""
+    if memory_backend() == "windows":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False
+        )
+    else:
+        proc.kill()
 
 
 def machine_load() -> dict[str, int]:
-    """Number of python.exe processes, of those that run pytest, and free memory in MiB."""
-    script = (
-        "$p = Get-CimInstance Win32_Process -Filter \"Name='python.exe'\"; "
-        "$n = @($p).Count; "
-        "$t = @($p | Where-Object { $_.CommandLine -match 'pytest' }).Count; "
-        '"$n $t"'
-    )
-    out = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    return {
-        "python_processes": int(out[0]),
-        "pytest_processes": int(out[1]),
-        "free_mib": int(free_physical_bytes() / BYTES_PER_MIB),
-    }
+    """Number of python processes, of those that run pytest, and free memory in MiB."""
+    if memory_backend() == "windows":
+        script = (
+            "$p = Get-CimInstance Win32_Process -Filter \"Name='python.exe'\"; "
+            "$n = @($p).Count; "
+            "$t = @($p | Where-Object { $_.CommandLine -match 'pytest' }).Count; "
+            '"$n $t"'
+        )
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", script],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.split()
+        counts = {"python_processes": int(out[0]), "pytest_processes": int(out[1])}
+    else:
+        counts = count_processes(_linux_commands())
+    return {**counts, "free_mib": int(free_physical_bytes() / BYTES_PER_MIB)}
 
 
 @dataclass(frozen=True)
@@ -264,7 +412,7 @@ def run_child(shape: str, target_voxels: float, repeat: int) -> None:
     for index in range(1, repeat + 1):
         last = None
         gc.collect()
-        baseline = own_counters().WorkingSetSize
+        baseline = own_memory()[0]
         print(f"{_PHASE_PREFIX}{index} {baseline}", flush=True)
         began = time.perf_counter()
         last = analyze_hot_spots(analysis, mesh)
@@ -283,7 +431,7 @@ def run_child(shape: str, target_voxels: float, repeat: int) -> None:
         "reps": reps,
         "zones": len(last.zones),
         "regional_maxima": last.hot_spots.regional_maxima,
-        "process_peak_bytes": own_counters().PeakWorkingSetSize,
+        "process_peak_bytes": own_memory()[1],
     }
     print(_RESULT_PREFIX + json.dumps(final), flush=True)
 
@@ -294,7 +442,7 @@ def run_child(shape: str, target_voxels: float, repeat: int) -> None:
 
 
 def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseResult:
-    """Run one case in a child process and poll its working set."""
+    """Run one case in a child process and poll its memory."""
     result = CaseResult(case.shape, case.target_voxels, "ok", load=machine_load())
     command = [
         sys.executable,
@@ -305,7 +453,6 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
         str(repeat),
     ]
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, bufsize=1)
-    kernel = _kernel()
     state: dict[str, Any] = {"phase": 0, "baseline": 0, "peaks": {}, "results": [], "pid": 0}
     lock = threading.Lock()
 
@@ -328,39 +475,35 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
     reader.start()
     aborted = ""
     peak_seen = 0
-    handle = None
+    child_reader: Any = None
     while proc.poll() is None:
-        if handle is None:
+        if child_reader is None:
             with lock:
                 pid = state["pid"]
             if not pid:
                 time.sleep(poll_s)
                 continue
-            handle = kernel.OpenProcess(0x0400 | 0x0010, False, pid)  # QUERY_INFO | VM_READ
-        counters = _counters(handle)
-        if counters is not None:
-            peak_seen = max(peak_seen, counters.WorkingSetSize)
+            child_reader = open_reader(pid)
+        current = child_reader.current_bytes()
+        if current is not None:
+            peak_seen = max(peak_seen, current)
             with lock:
                 phase = state["phase"]
                 if phase:
                     base, top = state["peaks"].get(phase, (state["baseline"], 0))
-                    state["peaks"][phase] = (base, max(top, counters.WorkingSetSize))
-            if counters.WorkingSetSize > limit_bytes:
+                    state["peaks"][phase] = (base, max(top, current))
+            if current > limit_bytes:
                 aborted = (
-                    f"working set {counters.WorkingSetSize / BYTES_PER_GB:.2f} GB passed "
+                    f"memory {current / BYTES_PER_GB:.2f} GB passed "
                     f"the limit of {limit_bytes / BYTES_PER_GB:.2f} GB"
                 )
-                subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                    capture_output=True,
-                    check=False,
-                )
+                stop_tree(proc)
                 break
         time.sleep(poll_s)
     proc.wait()
     reader.join(timeout=5)
-    if handle is not None:
-        kernel.CloseHandle(handle)
+    if child_reader is not None:
+        child_reader.close()
     results = state["results"]
     if results:
         info = results[0].get("info", {})
@@ -428,10 +571,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if sys.platform != "win32":
-        print(
-            "bench_hot_spots.py measures the working set through the Windows API", file=sys.stderr
-        )
+    try:
+        memory_backend()
+    except OSError as error:
+        print(f"bench_hot_spots.py: {error}", file=sys.stderr)
         return 2
     if args.child:
         shape, voxels, repeat = args.child

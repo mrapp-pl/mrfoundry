@@ -1,14 +1,18 @@
-"""Summarize repeated EDT benchmark runs and compare them with a previous nightly.
+"""Summarize repeated benchmark runs and compare them with a previous nightly.
 
 Usage::
 
     uv run python tools/bench_compare.py RUN.json [RUN.json ...] --out summary.json \
-        [--baseline previous/summary.json] [--markdown report.md]
+        [--kind {auto,edt,hot-spots}] [--baseline previous/summary.json] [--markdown report.md]
 
-Each ``RUN.json`` is the ``--out`` file of one ``tools/bench_edt.py`` run. The runs are
-repetitions of the same benchmark; the tool reduces every case (label, grid path, voxel
-size) to the median of its total time (grid + EDT) and records the spread across the
-repetitions, so that the noise of the runner is measured before any threshold is trusted.
+Each ``RUN.json`` is the ``--out`` file of one ``tools/bench_edt.py`` run (kind ``edt``) or of
+one ``tools/bench_hot_spots.py`` run (kind ``hot-spots``); ``--kind auto`` (the default) tells
+them apart by the JSON layout (an object with ``cases`` against a list of case results). The
+runs are repetitions of the same benchmark; the tool reduces every case to the median of its
+total time and records the spread across the repetitions, so that the noise of the runner is
+measured before any threshold is trusted. An EDT case is identified by label, grid path and
+voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count (time = the
+median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped).
 
 Comparison with a baseline (the summary of a previous nightly) is informational: a case
 whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a GitHub
@@ -34,6 +38,11 @@ REGRESSION_THRESHOLD = 0.20
 workflows, row "nightly": "benchmark (alert on regression over 20 %)")."""
 
 SUMMARY_VERSION = 1
+"""The summary layout is the same for every kind (``{version, runs, cases}``), so the version
+did not change when the ``hot-spots`` kind was added."""
+
+KINDS = ("edt", "hot-spots")
+KIND_TITLES = {"edt": "EDT", "hot-spots": "Hot-spots"}
 
 
 def case_key(row: dict[str, Any]) -> str:
@@ -43,9 +52,43 @@ def case_key(row: dict[str, Any]) -> str:
     return f"{row['label']}/{row.get('path', 'fixed')}/{where}"
 
 
-def read_run(path: Path) -> dict[str, float]:
-    """Total time (s) per case of one ``bench_edt.py`` JSON file; failed cases are skipped."""
+def hot_spots_case_key(result: dict[str, Any]) -> str:
+    """Stable identifier of a ``bench_hot_spots.py`` case: shape and target voxel count."""
+    return f"{result['shape']}/{float(result['target_voxels']):.0e}vox"
+
+
+def detect_kind(data: Any) -> str:
+    """``edt`` for the ``bench_edt.py`` object, ``hot-spots`` for the list of case results."""
+    if isinstance(data, dict) and "cases" in data:
+        return "edt"
+    if isinstance(data, list):
+        return "hot-spots"
+    raise SystemExit("unrecognized benchmark JSON: expected an object with 'cases' or a list")
+
+
+def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
+    times: dict[str, float] = {}
+    for entry in data:
+        result = entry.get("result", {})
+        if result.get("status") != "ok":
+            continue
+        total = entry.get("summary", {}).get("median_total_s")
+        if total is None:
+            reps = [float(r["total_s"]) for r in result.get("reps", [])]
+            if not reps:
+                continue
+            total = statistics.median(reps)
+        times[hot_spots_case_key(result)] = float(total)
+    return times
+
+
+def read_run(path: Path, kind: str = "auto") -> dict[str, float]:
+    """Total time (s) per case of one benchmark JSON file; failed cases are skipped."""
     data = json.loads(path.read_text(encoding="utf-8"))
+    if kind == "auto":
+        kind = detect_kind(data)
+    if kind == "hot-spots":
+        return _read_hot_spots(data)
     times: dict[str, float] = {}
     for row in data.get("cases", []):
         if "error" in row or "total_s" not in row:
@@ -107,9 +150,12 @@ def compare(
     return rows
 
 
-def markdown(summary: dict[str, Any], comparison: list[dict[str, Any]] | None) -> str:
+def markdown(
+    summary: dict[str, Any], comparison: list[dict[str, Any]] | None, kind: str = "edt"
+) -> str:
+    what = "(total time = grid + EDT)" if kind == "edt" else "(median total time per run)"
     lines = [
-        f"EDT benchmark, {summary['runs']} repetitions (total time = grid + EDT).",
+        f"{KIND_TITLES[kind]} benchmark, {summary['runs']} repetitions {what}.",
         "",
         "| case | median s | min s | max s | spread |",
         "|---|---|---|---|---|",
@@ -142,7 +188,10 @@ def markdown(summary: dict[str, Any], comparison: list[dict[str, Any]] | None) -
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0] if __doc__ else None)
-    parser.add_argument("runs", nargs="+", type=Path, help="bench_edt.py JSON files")
+    parser.add_argument(
+        "runs", nargs="+", type=Path, help="bench_edt.py or bench_hot_spots.py JSON files"
+    )
+    parser.add_argument("--kind", choices=("auto", *KINDS), default="auto", help="input format")
     parser.add_argument("--out", type=Path, required=True, help="write the summary JSON here")
     parser.add_argument("--baseline", type=Path, help="summary JSON of a previous nightly")
     parser.add_argument("--markdown", type=Path, help="write the Markdown report here")
@@ -151,7 +200,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     missing = [str(p) for p in args.runs if not p.is_file()]
     if missing:
         raise SystemExit(f"run file(s) not found: {', '.join(missing)}")
-    summary = summarize([read_run(p) for p in args.runs])
+    kind = args.kind
+    if kind == "auto":
+        kinds = {detect_kind(json.loads(p.read_text(encoding="utf-8"))) for p in args.runs}
+        if len(kinds) != 1:
+            raise SystemExit("run files mix benchmark kinds; pass --kind or separate them")
+        kind = kinds.pop()
+    summary = summarize([read_run(p, kind) for p in args.runs])
     args.out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
     comparison: list[dict[str, Any]] | None = None
@@ -161,11 +216,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         for r in comparison:
             if r["regression"]:
                 print(
-                    f"::warning title=EDT benchmark regression::{r['case']} took "
+                    f"::warning title={KIND_TITLES[kind]} benchmark regression::{r['case']} took "
                     f"{r['current_s']:.3f} s against {r['baseline_s']:.3f} s "
                     f"({r['change'] * 100:+.1f} %, threshold {REGRESSION_THRESHOLD:.0%})"
                 )
-    report = markdown(summary, comparison)
+    report = markdown(summary, comparison, kind)
     print(report)
     if args.markdown is not None:
         args.markdown.write_text(report, encoding="utf-8")

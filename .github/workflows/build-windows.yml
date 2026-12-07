@@ -709,10 +709,31 @@ jobs:
           if (-not (Test-Path $lnk)) { throw "no Start-menu shortcut before the uninstall: $lnk" }
           if (-not (Test-Path $uninstallKey)) { throw "no Uninstall key before the uninstall: $uninstallKey" }
           if (-not (Test-Path $appKey)) { throw "no Applications\mrfoundry.exe key before the uninstall" }
+          # Per-user app data (log folder, QSettings key) that the uninstaller must remove, and a
+          # sibling of the shared "mrapp" parent and a user project that it must keep.
+          $dataDir = "$env:LOCALAPPDATA\mrapp\mrFOUNDRY Cast Design"
+          $dataKey = 'HKCU:\Software\mrapp\mrFOUNDRY Cast Design'
+          $otherDir = "$env:LOCALAPPDATA\mrapp\other-mrapp-software"
+          $otherKey = 'HKCU:\Software\mrapp\other-mrapp-software'
+          $project = "$env:RUNNER_TEMP\keep-me.mrcast"
+          New-Item -ItemType Directory "$dataDir\cache" -Force | Out-Null
+          "log" | Set-Content "$dataDir\mrfoundry.log"
+          New-Item -ItemType Directory $otherDir -Force | Out-Null
+          "x" | Set-Content "$otherDir\data.txt"
+          New-Item -Path $otherKey -Force | Out-Null
+          New-ItemProperty -Path $dataKey -Name 'ui' -Value 'x' -Force | Out-Null
+          "project" | Set-Content $project
           $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
           $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          Write-Host "after uninstall: data folder=$(Test-Path $dataDir) settings key=$(Test-Path $dataKey) other folder=$(Test-Path $otherDir) other key=$(Test-Path $otherKey) project=$(Test-Path $project)"
+          if (Test-Path $dataDir) { throw "uninstall left the app data folder in LOCALAPPDATA" }
+          if (Test-Path $dataKey) { throw "uninstall left the QSettings key in HKCU" }
+          if (-not (Test-Path $otherDir)) { throw "uninstall removed the shared mrapp folder content" }
+          if (-not (Test-Path $otherKey)) { throw "uninstall removed the shared mrapp registry key content" }
+          if (-not (Test-Path $project)) { throw "uninstall removed a user project" }
+          Remove-Item $otherDir -Recurse -Force; Remove-Item $otherKey -Recurse -Force; Remove-Item $project
           $prog = Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project'
           Write-Host "ProgID key present after uninstall: $prog"
           if ($prog) { throw "uninstall left the ProgID key" }

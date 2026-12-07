@@ -98,7 +98,10 @@ jobs:
           from collections import defaultdict
 
           data = json.load(open(sys.argv[1], encoding="utf-8"))
-          groups = defaultdict(lambda: [0, 0, 0, 0])  # statements, missing, branches, partial
+          # statements, missing lines, branches, missing branches. Field names: coverage.py FAQ,
+          # "How is the total percentage calculated?" (num_partial_branches counts lines with a
+          # branch taken only one way; it is not the number of uncovered branches).
+          groups = defaultdict(lambda: [0, 0, 0, 0])
           for path, info in data["files"].items():
               parts = path.replace("\\", "/").split("/")
               name = parts[1] if parts[0] == "packages" else parts[0]
@@ -107,7 +110,7 @@ jobs:
               g[0] += s["num_statements"]
               g[1] += s["missing_lines"]
               g[2] += s["num_branches"]
-              g[3] += s["num_partial_branches"]
+              g[3] += s["missing_branches"]
 
           def pct(num: int, den: int) -> str:
               return f"{100 * num / den:.1f} %" if den else "n/a"
@@ -117,18 +120,18 @@ jobs:
           print(f"Commit {os.environ['GITHUB_SHA']}, `coverage run -m pytest -m \"not slow\"`, "
                 "line and branch coverage; the tests themselves are not measured.")
           print()
-          print("| Package | Statements | Missing | Branches | Partial | Line | Line + branch |")
+          print("| Package | Statements | Missing | Branches | Missing branches | Line | Line + branch |")
           print("|---|---:|---:|---:|---:|---:|---:|")
           total = [0, 0, 0, 0]
           for name in sorted(groups):
-              st, miss, br, part = groups[name]
-              total = [a + b for a, b in zip(total, (st, miss, br, part), strict=True)]
-              covered = (st - miss) + (br - part)
-              print(f"| {name} | {st} | {miss} | {br} | {part} | {pct(st - miss, st)} "
+              st, miss, br, mbr = groups[name]
+              total = [a + b for a, b in zip(total, (st, miss, br, mbr), strict=True)]
+              covered = (st - miss) + (br - mbr)
+              print(f"| {name} | {st} | {miss} | {br} | {mbr} | {pct(st - miss, st)} "
                     f"| {pct(covered, st + br)} |")
-          st, miss, br, part = total
-          covered = (st - miss) + (br - part)
-          print(f"| **total** | {st} | {miss} | {br} | {part} | {pct(st - miss, st)} "
+          st, miss, br, mbr = total
+          covered = (st - miss) + (br - mbr)
+          print(f"| **total** | {st} | {miss} | {br} | {mbr} | {pct(st - miss, st)} "
                 f"| {pct(covered, st + br)} |")
           PY
 
