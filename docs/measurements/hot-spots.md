@@ -106,7 +106,8 @@ sizes that fit (up to 1.0e7 inside voxels for a plain solid, 5e6 for tilted ones
 the step itself. If the GUI warns before running the step, the measured basis is: **10 s or more from about 5e6 inside
 voxels, and 0.7 GiB at 1.0e7 plain-block voxels**; a warning at 5e6 inside voxels would not be early on this machine.
 The warning should use the inside voxel count (known before the step from the grid), not the cell count.
-Memory per voxel varies by a factor of three between shapes, so a single B/voxel figure is not reliable; use the
+Memory per voxel varies between shapes by about 4x at 1.0e6 inside voxels (140 B for the block, 592 B for the tilted
+cylinder) and by about 2.3x at 3.0e6 (103 to 237 B); at 5.0e6 the two tilted shapes are close (157 and 172 B), so a single B/voxel figure is not reliable; use the
 upper measured value (about 240 B per inside voxel at 3e6 to 5e6) if memory is the criterion.
 
 ## Not measured

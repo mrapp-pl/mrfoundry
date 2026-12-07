@@ -93,6 +93,16 @@ def _by_dll(files: list[Entry], dll: str, suffix: str) -> list[Entry]:
     return [f for f in files if pattern.match(f["path"].rsplit("/", 1)[-1])]
 
 
+def _find_carrier(files: list[Entry], rel: str) -> list[Entry]:
+    """Inventory files at ``_internal/<rel>``; ``<hash>`` in ``rel`` is the delvewheel hash."""
+    head, sep, tail = rel.partition("<hash>")
+    pattern = (
+        f"{re.escape('_internal/' + head)}{DELVEWHEEL_HASH[1:] if sep else ''}{re.escape(tail)}"
+    )
+    regex = re.compile(f"^{pattern}$", re.I)
+    return [f for f in files if regex.match(str(f["path"]))]
+
+
 def _library(
     ref: str,
     name: str,
@@ -186,6 +196,13 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
             if not hits:
                 missing.append(f"{comp.name}: {dll}-<hash>.dll")
             found += hits
+        carriers: list[Entry] = []
+        if comp.compiled_into:
+            # No DLL of its own: check that the file it is compiled into is in the bundle.
+            # Reported as a property, not nested: such a DLL is also a DLL entry elsewhere.
+            carriers = _find_carrier(files, comp.compiled_into)
+            if not carriers:
+                missing.append(f"{comp.name}: {comp.compiled_into} (compiled into)")
         props = [
             ("source", "tools/notices_ocp.py"),
             (
@@ -196,6 +213,7 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
             ("version-source", comp.version_source),
             ("license-source", comp.license_source),
         ]
+        props += [("compiled-into-file", f["path"]) for f in carriers]
         if comp.conda_license:
             props.append(("conda-forge-license", comp.conda_license))
         if comp.remark:

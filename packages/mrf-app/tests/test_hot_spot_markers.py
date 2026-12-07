@@ -13,7 +13,12 @@ from mrfoundry.app.hot_spot_markers import (
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.workflow import FeedingZoneAnalysis, analyze_casting_model, analyze_hot_spots
+from mrfoundry.workflow import (
+    FeedingZone,
+    FeedingZoneAnalysis,
+    analyze_casting_model,
+    analyze_hot_spots,
+)
 
 _H = 0.0025
 _BOXES = (
@@ -50,6 +55,27 @@ def test_one_marker_per_zone_in_meters_with_the_inscribed_radius(
         # The poles are on the sphere, so the extent along the polar axis is the radius.
         polar_extent = max(bounds[2 * axis + 1] - bounds[2 * axis] for axis in range(3))
         assert polar_extent / 2 == pytest.approx(zone.inscribed_radius_m, rel=1e-6)
+
+
+def test_sphere_is_the_peak_radius_around_the_position_and_is_not_clipped() -> None:
+    # Documented behavior: the radius is the peak value, not the field at the position, so
+    # the sphere may reach outside the casting. A zone near a face shows it.
+    zone = FeedingZone(
+        zone=1,
+        position_m=(0.018, 0.018, 0.018),
+        index=(7, 7, 7),
+        inscribed_radius_m=0.02,
+        prominence_m=None,
+        volume_m3=1e-4,
+        modulus_m=None,
+        cooling_area_m2=0.01,
+        contact_area_m2=0.0,
+        shape_factor=None,
+    )
+    marker = markers_from_zones([zone]).markers[0]
+
+    assert marker.radius_m == 0.02
+    assert marker.sphere.bounds[0] < 0.0  # reaches about 2 mm past the face at 0
 
 
 def test_label_and_center_points_match_the_zones(dumbbell: FeedingZoneAnalysis) -> None:
