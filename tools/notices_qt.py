@@ -34,7 +34,13 @@ Pixman ("Used in Qt GUI on ARM NEON."), SQLite ("Used in Qt SQL Lite plugin."), 
 ("Used for WebAssembly platform."), XCB-XInput (XCB platform plugin), QEventDispatcher on macOS,
 Cocoa Platform Plugin (macOS), libdbus-1 headers (Qt D-Bus), LibJPEG-turbo (qjpeg plugin), The
 Public Suffix List and libpsl (Qt Network), and the Wayland, testlib and build-tool
-(cmake/3rdparty) entries. qtsvg and qtdatavis3d have no qt_attribution.json outside examples.
+(cmake/3rdparty) entries. qtsvg and qtdatavis3d have no qt_attribution.json outside examples;
+the one third-party statement of qtsvg (src/svg/REUSE.toml, for qsvghandler.cpp) has an entry.
+
+Not covered: Qt's own translation files (``PySide6/translations/qtbase_*.qm``, collected by
+PyInstaller's PySide6 hook; the native-binaries inventory does not list them). TODO(source):
+which .qm files the bundle ships was not checked; qttranslations v6.12.1 licenseRule.json gives
+its files the default expression of the Qt module entries.
 """
 
 from __future__ import annotations
@@ -224,6 +230,7 @@ UNITS: tuple[Unit, ...] = (
         (_P + "Qt6Svg.dll", _P + "QtSvg.pyd"),
         _LGPL_OR_GPL,
         _qt("qtsvg", "src/svg/qsvgrenderer.cpp"),
+        ("qtsvg-usc-isi",),
     ),
     Unit(
         "Qt Data Visualization",
@@ -294,17 +301,17 @@ def qt_notices(notice_cls: Any, license_file_cls: Any, installed: str | None = N
         notice_cls(
             name="Qt 6 and Qt for Python - LGPL-3.0 and GPL-3.0 texts",
             version=QT_VERSION,
-            license_expression="LGPL-3.0-only AND GPL-3.0-only",
-            license_field=None,
+            license_expression=None,
+            license_field="texts of LGPL-3.0-only and GPL-3.0-only (see the Qt 6 entries)",
             classifiers=[],
             home_page="https://www.qt.io/",
             license_files=_license_files(license_file_cls, QT_LICENSE_TEXTS),
             note=(
                 f"{todo}The license texts that the Qt module entries below refer to "
                 "('Qt 6 - ...'). The LGPL-3.0 text incorporates the GPL-3.0 text by reference. "
-                "The files are identical in qtbase, qtdeclarative, qtsvg, qtimageformats and "
-                "qtwebengine (LICENSES/ at the commits named in the module entries) and in "
-                "pyside-setup v6.12.1 (LICENSES/). " + _texts_note(QT_LICENSE_TEXTS)
+                "The files are byte-identical in the LICENSES folders of qtbase and qtsvg "
+                "v6.12.1 and pyside-setup v6.12.1; qtdatavis3d v6.12.1 has the same "
+                "GPL-3.0-only.txt and no LGPL text. " + _texts_note(QT_LICENSE_TEXTS)
             ),
         )
     )
@@ -1012,6 +1019,21 @@ THIRD_PARTY: tuple[ThirdParty, ...] = (
             "The attribution names no license file; the text is the file LICENSES/<id>.txt of "
             "qtbase for each license id in 'LicenseRef-Lcs-Telegraphics'."
         ),
+    ),
+    ThirdParty(
+        key="qtsvg-usc-isi",
+        name="USC ISI code in qsvghandler.cpp (in Qt)",
+        version="unversioned",
+        license_id="HPND-sell-variant",
+        usage=(
+            "src/svg/REUSE.toml annotates qsvghandler.cpp (part of Qt6Svg) with this copyright "
+            "and license id, precedence 'aggregate', comment 'information from the "
+            "qt_attribution.json are missing'"
+        ),
+        copyright="Copyright 2002 USC Information Sciences Institute",
+        source="https://github.com/qt/qtsvg/blob/v6.12.1/src/svg/REUSE.toml",
+        files=(("HPND-sell-variant.txt", "qtsvg/LICENSES/HPND-sell-variant.txt"),),
+        remark="The text is the file LICENSES/HPND-sell-variant.txt of qtsvg v6.12.1.",
     ),
 )
 _THIRD_PARTY = {tp.key: tp for tp in THIRD_PARTY}
@@ -4227,6 +4249,34 @@ PERFORMANCE OF THIS SOFTWARE.
         text="""\
 The text and information contained in this file may be freely used,
 copied, or distributed without compensation or licensing restrictions.
+""",
+    ),
+    "qtsvg/LICENSES/HPND-sell-variant.txt": UpstreamFile(
+        url=("https://github.com/qt/qtsvg/blob/v6.12.1/LICENSES/HPND-sell-variant.txt"),
+        blob="9ad49316a65be2048c83c45f1f2b50420d198cbf",
+        text="""\
+Copyright  2002 USC/Information Sciences Institute
+
+Permission to use, copy, modify, distribute, and sell this software
+and its documentation for any purpose is hereby granted without
+fee, provided that the above copyright notice appear in all copies
+and that both that copyright notice and this permission notice
+appear in supporting documentation, and that the name of
+Information Sciences Institute not be used in advertising or
+publicity pertaining to distribution of the software without
+specific, written prior permission.  Information Sciences Institute
+makes no representations about the suitability of this software for
+any purpose.  It is provided "as is" without express or implied
+warranty.
+
+INFORMATION SCIENCES INSTITUTE DISCLAIMS ALL WARRANTIES WITH REGARD
+TO THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS, IN NO EVENT SHALL INFORMATION SCIENCES
+INSTITUTE BE LIABLE FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL
+DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA
+OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 """,
     ),
     "qtdoc/llvmpipe": UpstreamFile(
