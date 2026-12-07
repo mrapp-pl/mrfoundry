@@ -251,6 +251,7 @@ jobs:
 
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
+          # The guard also flags Qt Data Visualization (GPL-only, not on Qt's licensing page).
           uv run --no-sync python tools/check_qt_gpl_only.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -273,9 +274,14 @@ jobs:
             'qsvgicon.dll', 'qdirect2d.dll')
           $found = @(Get-ChildItem dist\mrfoundry\_internal\PySide6 -Recurse -File | Where-Object { $names -contains $_.Name.ToLower() })
           if ($found.Count -gt 0) { throw "Unused Qt files in the bundle: $($found.FullName -join ', ')" }
+          # Qt Data Visualization: GPL-only, removed by without_gpl_only_qt in the spec. qtpy imports
+          # it at start-up inside contextlib.suppress(ImportError, ...); the smoke tests run without it.
+          $gplOnly = @('qt6datavisualization.dll', 'qtdatavisualization.pyd')
+          $found = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { $gplOnly -contains $_.Name.ToLower() })
+          if ($found.Count -gt 0) { throw "Qt Data Visualization files in the bundle: $($found.FullName -join ', ')" }
           # The modules the app loads must still be there (same measurement).
           $needed = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6OpenGL.dll', 'Qt6OpenGLWidgets.dll',
-            'Qt6DataVisualization.dll', 'Qt6Svg.dll', 'opengl32sw.dll', 'plugins\platforms\qwindows.dll',
+            'Qt6Svg.dll', 'opengl32sw.dll', 'plugins\platforms\qwindows.dll',
             'plugins\styles\qmodernwindowsstyle.dll')
           $missing = @($needed | Where-Object { -not (Test-Path "dist\mrfoundry\_internal\PySide6\$_") })
           if ($missing.Count -gt 0) { throw "Qt files missing from the bundle: $($missing -join ', ')" }
