@@ -37,6 +37,7 @@ _BOX_MM = (100.0, 80.0, 50.0)
 @pytest.fixture
 def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.main import create_main_window
 
@@ -54,11 +55,15 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
-    for window in windows:
-        # Translators are installed application-wide: leave the next test in English.
-        window.set_language("en")
-        window.close()
-    qapp.processEvents()
+    # A test may leave unsaved changes: closing would then open the modal "Unsaved changes"
+    # question and block the run (headless CI included). Answer it with Discard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            # Translators are installed application-wide: leave the next test in English.
+            window.set_language("en")
+            window.close()
+        qapp.processEvents()
 
 
 @pytest.fixture
@@ -898,7 +903,9 @@ def test_mold_top_needs_a_project(window: "MainWindow", tmp_path: Path) -> None:
     assert not window.set_mold_top("+z")
 
     assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+    _finish_job(window)
 
+    assert not window.is_busy
     assert not any(action.isEnabled() for action in window.mold_top_actions.values())
     assert not window.set_mold_top("+z")
     assert window.mold_orientation is None
@@ -910,6 +917,18 @@ def test_mold_top_needs_a_project(window: "MainWindow", tmp_path: Path) -> None:
 
 def _no_question(*_args: object) -> object:
     raise AssertionError("no question was expected")
+
+
+def _expect_no_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any message box the window would open fail the test instead of blocking it.
+
+    The window uses the static ``QMessageBox.question``/``warning``/``information``;
+    patching ``QMessageBox.exec`` would not intercept them.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    for name in ("question", "warning", "information", "critical"):
+        monkeypatch.setattr(QMessageBox, name, _no_question)
 
 
 @pytest.mark.parametrize(
@@ -967,12 +986,10 @@ def test_discard_opens_the_chosen_project_without_the_change(
 def test_save_after_own_analysis_does_not_ask(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wait_until: WaitUntil
 ) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
     from mrfoundry.project import load_project
 
     project = _stl_project(window, tmp_path)
-    monkeypatch.setattr(QMessageBox, "exec", _no_question)
+    _expect_no_dialog(monkeypatch)
     _analyze(window, wait_until)
     assert window.set_mold_top("+z")
 
@@ -991,8 +1008,6 @@ def test_mold_top_round_trip_through_a_save_that_merges_analyses(
     monkeypatch: pytest.MonkeyPatch,
     wait_until: WaitUntil,
 ) -> None:
-    from PySide6.QtWidgets import QMessageBox
-
     from mrfoundry.app.cli import main as mrf
     from mrfoundry.project import MoldOrientation, load_project
 
@@ -1009,8 +1024,7 @@ def test_mold_top_round_trip_through_a_save_that_merges_analyses(
     assert len(on_disk.analyses) == 2
     assert on_disk.casting_model is not None
     assert on_disk.casting_model.mold_orientation is None
-    monkeypatch.setattr(QMessageBox, "exec", _no_question)
-    monkeypatch.setattr(QMessageBox, "question", _no_question)
+    _expect_no_dialog(monkeypatch)
 
     window.save_project_action.trigger()
     _finish_job(window)
@@ -1241,20 +1255,66 @@ def test_parting_plane_is_read_only_during_an_analysis(
 ) -> None:
     _stl_project(window, tmp_path)
     assert window.set_mold_top("+z")
-    assert window.set_parting_plane(0.0)
+    assert window.set_parting_plane(0.005)
+    assert window.save_current_project()
+    _finish_job(window)  # the plane is stored: the analysis below starts without a save
+    assert not window.is_modified
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    assert window.start_analysis()  # saves the plane first
+    assert window.start_analysis()
 
     assert not window.parting_plane_panel.isEnabled()
     assert not window.set_parting_plane(0.01)
 
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [True]
     assert window.parting_plane_panel.isEnabled()
     plane = window.parting_plane
     assert plane is not None
-    assert plane.offset_m == 0.0
+    assert plane.offset_m == pytest.approx(0.005)
     assert not window.is_modified
+
+
+def test_parting_plane_follows_a_model_away_from_the_origin(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    import trimesh
+
+    # The box spans x 40..140, y 10..90, z 200..250 mm: nowhere near the origin.
+    box = trimesh.creation.box(extents=list(_BOX_MM))
+    box.apply_translation([90.0, 50.0, 225.0])
+    path = tmp_path / "away.stl"
+    box.export(path, file_type="stl")
+    assert window.create_project(path, "mm", tmp_path / "away.mrcast")
+    _finish_job(window)
+    panel = window.parting_plane_panel
+
+    assert window.set_mold_top("+z")
+    assert window.parting_plane_range_m() == pytest.approx((0.200, 0.250))
+    panel.enabled_check.setChecked(True)  # mid-height of the model, not the origin
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.225)
+    panel.offset_slider.setValue(panel.offset_slider.maximum())
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.250)
+    panel.mid_height_button.click()
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(0.225)
+
+    # The opposite direction measures along -z: the range is mirrored and negative.
+    assert window.set_mold_top("-z")
+    assert window.parting_plane is None  # another mold top removes the plane
+    assert window.parting_plane_range_m() == pytest.approx((-0.250, -0.200))
+    panel.enabled_check.setChecked(True)
+    plane = window.parting_plane
+    assert plane is not None
+    assert plane.offset_m == pytest.approx(-0.225)
+
+    assert window.set_mold_top("+x")
+    assert window.parting_plane_range_m() == pytest.approx((0.040, 0.140))
 
 
 def test_mid_height_is_halfway_between_the_lowest_and_highest_point() -> None:
@@ -1279,8 +1339,9 @@ def test_polish_parting_plane_texts(
     assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
     assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
     panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
-        offset="12.5"
+        offset="12,5"
     )
+    assert "12,5" in panel_line  # the Polish decimal comma, not a point
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
     _finish_job(window)
@@ -1462,3 +1523,144 @@ def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
     assert len(owners) >= 9  # menu bar titles plus the panel labels were found
     duplicates = {letter: texts for letter, texts in owners.items() if len(texts) > 1}
     assert not duplicates
+
+
+# -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------
+
+
+def test_save_action_does_not_pass_its_checked_flag_on(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``triggered(bool)`` must not end up as the ``then`` callback of the save."""
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    reported: list[object] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *args: reported.append(args))
+
+    window.save_project_action.trigger()
+    assert window._after_save is None
+    _finish_job(window)
+
+    assert reported == []
+    assert not window.is_modified
+
+
+def test_value_typed_into_the_parting_plane_spin_is_saved_with_ctrl_s(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    assert window.save_current_project()
+    _finish_job(window)
+    spin = window.parting_plane_panel.offset_spin
+
+    spin.lineEdit().setText("20")  # typed, not yet committed (no Enter, no focus-out)
+    window.save_project_action.trigger()
+    _finish_job(window)
+
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.parting_plane is not None
+    assert stored.parting_plane.offset_m == pytest.approx(0.020)
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.020)
+    assert spin.value() == pytest.approx(20.0)
+    assert not window.is_modified
+
+
+def _type_pending_offset(window: "MainWindow", tmp_path: Path) -> None:
+    """Leave "20" typed (not committed) in the parting-plane spin of a saved project."""
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    assert window.save_current_project()
+    _finish_job(window)
+    window.parting_plane_panel.offset_spin.lineEdit().setText("20")
+    assert not window.is_modified
+
+
+def test_typed_parting_plane_value_makes_maybe_save_changes_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _type_pending_offset(window, tmp_path)
+    asked: list[object] = []
+
+    def answer(*args: object) -> "QMessageBox.StandardButton":
+        asked.append(args)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    called: list[bool] = []
+
+    assert not window.maybe_save_changes(lambda: called.append(True))
+    assert len(asked) == 1
+    assert called == []
+    assert window.is_modified
+
+
+def test_typed_parting_plane_value_makes_close_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _type_pending_offset(window, tmp_path)
+    asked: list[object] = []
+
+    def answer(*args: object) -> "QMessageBox.StandardButton":
+        asked.append(args)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+
+    assert not window.close()
+    assert len(asked) == 1
+
+
+def test_start_analysis_commits_the_typed_parting_plane_value(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    _type_pending_offset(window, tmp_path)
+
+    assert window.start_analysis()  # saves first because the typed value is a change
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.020)
+    assert window.is_modified or window.is_busy
+    _finish_job(window)
+
+
+def test_parting_plane_spin_follows_the_ui_language(window: "MainWindow", tmp_path: Path) -> None:
+    from PySide6.QtCore import QLocale
+
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    spin = window.parting_plane_panel.offset_spin
+    window.set_language("pl")
+    assert spin.locale().decimalPoint() == QLocale("pl").decimalPoint() == ","
+    assert spin.text().startswith("12,50")
+    window.set_language("en")
+    assert spin.text().startswith("12.50")
+
+
+def test_oblique_mold_top_label_uses_the_ui_decimal_separator() -> None:
+    from mrfoundry.app.project_panel import mold_top_label
+    from mrfoundry.project import MoldOrientation
+
+    orientation = MoldOrientation(up=(0.5, 0.0, 0.8660254037844386))
+    assert mold_top_label(orientation) == "(0.5, 0, 0.866)"
+    assert mold_top_label(orientation, ",") == "(0,5; 0; 0,866)"
+
+
+def test_resolution_dialog_prefill_uses_ui_separator_and_no_exponent() -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
+
+    initial = AnalysisResolution(spacing_mm=2.5, thinnest_wall_mm=0.00001)
+    dialog = AnalysisResolutionDialog(None, initial, ",")
+    assert dialog.spacing_edit.text() == "2,5"
+    assert dialog.wall_edit.text() == "0,00001"
+    assert AnalysisResolutionDialog(None, initial).spacing_edit.text() == "2.5"

@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "ProvenanceStep": {
+      "additionalProperties": false,
+      "description": "One recorded step of the workflow that produced the project content.",
+      "properties": {
+        "name": {
+          "description": "Step name, e.g. 'import'.",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "outputs": {
+          "description": "Archive paths the step produced.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Outputs",
+          "type": "array"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Scalar parameters the step was called with.",
+          "title": "Parameters",
+          "type": "object"
+        },
+        "timestamp": {
+          "description": "When the step ran.",
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "timestamp"
+      ],
+      "title": "ProvenanceStep",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Content of ``provenance.json``.",
+  "properties": {
+    "constants_hash": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Hash of the constants registry (placeholder until the registry exists).",
+      "title": "Constants Hash"
+    },
+    "steps": {
+      "description": "Workflow steps, in the order they ran.",
+      "items": {
+        "$ref": "#/$defs/ProvenanceStep"
+      },
+      "title": "Steps",
+      "type": "array"
+    },
+    "tool_versions": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Versions of the tools used, by tool name.",
+      "title": "Tool Versions",
+      "type": "object"
+    }
+  },
+  "title": "Provenance",
+  "type": "object",
+  "x-mrcast-schema-version": 3
+}
