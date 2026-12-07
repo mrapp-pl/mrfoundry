@@ -16,11 +16,14 @@ The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle 
 From the repository root, on Windows (PowerShell):
 
 ```powershell
-uv sync --all-packages --locked --group installer
-uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+uv sync --all-packages --locked --no-dev --group installer
+uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
 dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
 ```
+
+`--no-dev` keeps the `dev` group (pytest, jsonschema, ...) out of the environment, so PyInstaller
+cannot bundle it through an optional import; `--no-sync` stops `uv run` from installing it again.
 
 Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install innosetup`.
 `ISCC.exe` also takes `/DSourceDir=<onedir>` and `/DOutputDir=<dir>` (paths relative to
