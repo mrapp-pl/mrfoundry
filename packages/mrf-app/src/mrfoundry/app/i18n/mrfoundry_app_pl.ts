@@ -131,8 +131,8 @@
         <translation>Bryła nie przechodzi kontroli poprawności geometrii.</translation>
     </message>
     <message>
-        <source>The STEP file written could not be confirmed by reading it back, so no file was written and an existing file was kept.</source>
-        <translation>Nie udało się potwierdzić zapisanego pliku STEP przez ponowny odczyt, więc plik nie został zapisany, a istniejący plik pozostał bez zmian.</translation>
+        <source>The exported STEP file failed the read-back check, so it was discarded and an existing file was kept.</source>
+        <translation>Wyeksportowany plik STEP nie przeszedł kontroli ponownego odczytu, więc został odrzucony, a istniejący plik pozostał bez zmian.</translation>
     </message>
     <message>
         <source>The STEP solid could not be read or written.</source>

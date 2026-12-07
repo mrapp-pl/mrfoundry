@@ -188,8 +188,8 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         ),
         (
             StepVerificationError("English detail"),
-            "Nie udało się potwierdzić zapisanego pliku STEP przez ponowny odczyt, "
-            "więc plik nie został zapisany, a istniejący plik pozostał bez zmian.",
+            "Wyeksportowany plik STEP nie przeszedł kontroli ponownego odczytu, "
+            "więc został odrzucony, a istniejący plik pozostał bez zmian.",
         ),
         (zipfile.BadZipFile("English detail"), "Plik jest uszkodzony lub niekompletny."),
         (EOFError("English detail"), "Plik jest uszkodzony lub niekompletny."),
