@@ -456,7 +456,8 @@ class FeedingZonePanel(QDockWidget):
             self.tr(
                 "Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, "
                 "at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched "
-                "hot spot: {shift} mm."
+                "hot spot: {shift} mm. Largest offset from the position region at h/2: "
+                "{offset} mm, limit: {limit} mm."
             ).format(
                 coarse=format_spacing_mm(
                     result.coarse.field.grid.spacing_m, decimal_point=decimal_point
@@ -468,13 +469,22 @@ class FeedingZonePanel(QDockWidget):
                 fine_count=comparison.fine_count,
                 matched=len(comparison.matches),
                 shift=length_mm_text(comparison.max_shift_m, decimal_point),
+                offset=length_mm_text(
+                    max((m.offset_m for m in comparison.matches), default=None), decimal_point
+                ),
+                limit=length_mm_text(
+                    max((m.offset_limit_m for m in comparison.matches), default=None),
+                    decimal_point,
+                ),
             ),
         ]
         if comparison.agrees:
             lines.append(
                 self.tr(
                     "Result: every hot spot has a counterpart on the other grid and its "
-                    "position converged."
+                    "position converged: the offset is within its limit. The shift can be "
+                    "larger than the limit where the geometry does not fix one position, "
+                    "for example on the mid-plane of a plate."
                 )
             )
         else:
@@ -544,21 +554,21 @@ class FeedingZonePanel(QDockWidget):
         """Return the title of the question asked before a large convergence check."""
         return self.tr("Check convergence (h/2)")
 
-    def convergence_cost_text(self, cost: HotSpotCost, coarse_voxels: int) -> str:
+    def convergence_cost_text(self, cost: HotSpotCost) -> str:
         """Return the question asked before a large convergence check.
 
-        ``cost`` is the indicative cost of finding the hot spots for the estimated voxel
-        count at h/2 (:func:`convergence_voxel_estimate` of ``coarse_voxels``, the count at
-        h). The measured times cover only that step, not the two grids and distance
-        fields the check builds first; the text says so.
+        ``cost`` is the indicative cost of the whole check
+        (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`); its ``inside_voxels``
+        is the count at h. The time and memory figures were measured for the check itself
+        (grids, distance fields and hot spots at h and h/2), not for one step of it.
         """
         parts = [
             self.tr(
                 "At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, "
                 "the cube of the refinement factor of the check."
             ).format(
-                count=self._grouped_integer(cost.inside_voxels),
-                coarse=self._grouped_integer(coarse_voxels),
+                count=self._grouped_integer(convergence_voxel_estimate(cost.inside_voxels)),
+                coarse=self._grouped_integer(cost.inside_voxels),
                 factor=self.number(f"{REFINEMENT_FACTOR**3:g}"),
             )
         ]
@@ -566,30 +576,25 @@ class FeedingZonePanel(QDockWidget):
             low_s, high_s = cost.time_range_s
             parts.append(
                 self.tr(
-                    "Finding hot spots took about {low} to {high} s on the measurement "
-                    "computer for grids of this size. The check also builds the voxel grids "
-                    "and distance fields at h and h/2 and finds the hot spots at h; those "
-                    "figures do not include that."
+                    "The whole check took about {low} to {high} s on the measurement "
+                    "computer for grids of this size."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
-        memory_note = self.tr(
-            "The memory figure, too, covers only the hot-spot step at h/2; the check also "
-            "keeps the analysis at h, about 1/8 more."
+        memory = self.tr(
+            "The memory estimate for the whole check is about {memory} GiB (the highest "
+            "measured use per voxel at h)."
         )
-        return " ".join(parts + self._cost_tail(cost, memory_note))
+        return " ".join(parts + self._cost_tail(cost, memory))
 
-    def _cost_tail(self, cost: HotSpotCost, memory_note: str | None = None) -> list[str]:
-        """The memory estimate (with ``memory_note``), the extrapolation note and the question."""
+    def _cost_tail(self, cost: HotSpotCost, memory_text: str | None = None) -> list[str]:
+        """The memory estimate (``memory_text``), the extrapolation note and the question."""
         gib = cost.memory_estimate_bytes / _BYTES_PER_GIB
-        parts: list[str] = []
-        parts.append(
-            self.tr(
+        if memory_text is None:
+            memory_text = self.tr(
                 "The memory estimate is about {memory} GiB (the highest measured use per "
                 "voxel, so it overestimates large models)."
-            ).format(memory=self.number(f"{gib:.1f}"))
-        )
-        if memory_note is not None:
-            parts.append(memory_note)
+            )
+        parts: list[str] = [memory_text.format(memory=self.number(f"{gib:.1f}"))]
         if cost.only_block_measured:
             # docs/measurements/hot-spots.md: above 5.0e6 inside voxels only the plain block
             # was measured (up to 1.0e7); the tilted shapes did not fit the 2.0 GB cap.

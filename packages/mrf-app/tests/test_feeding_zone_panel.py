@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
+from mrfoundry.app.feeding_zone_rows import length_mm_text
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 
@@ -245,21 +246,21 @@ def test_the_cost_text_names_the_basis_of_the_figures(
 @pytest.mark.parametrize(
     ("voxels", "block_only", "extrapolation"),
     [
-        (500_000, False, True),
-        (3_000_000, False, False),
-        (6_000_000, True, False),
-        (20_000_000, False, True),
+        (50_000, False, True),  # below 101 913 at h: outside every measurement
+        (800_000, False, False),  # inside the range every shape was measured in
+        (2_000_000, True, False),  # above 1 009 714: only the block was measured
+        (4_000_000, False, True),  # above 3 000 000: outside every measurement
     ],
 )
 def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
     analyzed: MainWindow, voxels: int, block_only: bool, extrapolation: bool
 ) -> None:
-    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
 
-    text = _panel(analyzed).convergence_cost_text(hot_spot_step_cost(voxels), voxels // 8)
+    text = _panel(analyzed).convergence_cost_text(convergence_check_cost(voxels))
     assert ("measured only on a plain block" in text) is block_only
     assert ("extrapolation" in text) is extrapolation
-    assert "keeps the analysis at h" in text  # the convergence-only memory note stays
+    assert "Finding hot spots took" not in text  # the figures are those of the whole check
 
 
 def test_a_large_step_runs_after_the_user_agrees(
@@ -372,6 +373,13 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "Voxel spacing h: 5 mm, h/2: 2.5 mm" in text
     assert "Hot spots at h: 2, at h/2: 2. Matched pairs: 2." in text
     assert "Result: every hot spot has a counterpart" in text
+    # the offset and its limit say why the position counts as converged (mm, like the shift)
+    offset_m = max(m.offset_m for m in comparison.matches)
+    limit_m = max(m.offset_limit_m for m in comparison.matches)
+    assert offset_m <= limit_m
+    assert f"position region at h/2: {length_mm_text(offset_m)} mm" in text
+    assert f"limit: {length_mm_text(limit_m)} mm." in text
+    assert "the offset is within its limit" in text
     assert "Not stored in the project" in text
     assert "No warnings." in text
 
@@ -450,24 +458,23 @@ def test_a_result_for_other_zones_is_dropped(analyzed: MainWindow) -> None:
     assert panel.routes is not None  # the same zones: kept
 
 
-def test_a_large_convergence_check_asks_first_with_the_h2_estimate(
+def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_check(
     analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
-    from mrfoundry.app.hot_spot_cost import HotSpotCost, hot_spot_step_cost
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
 
     _find(analyzed)
     shown = analyzed.shown_analysis
     assert shown is not None
     counts: list[int] = []
 
-    def large_cost(count: int) -> HotSpotCost:
+    def large_cost(count: int) -> object:
         counts.append(count)
-        return hot_spot_step_cost(6_000_000)
+        return convergence_check_cost(1_000_000)
 
-    monkeypatch.setattr("mrfoundry.app.main_window.hot_spot_step_cost", large_cost)
+    monkeypatch.setattr("mrfoundry.app.main_window.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
 
     def decline(_parent: object, title: str, text: str, *_rest: object) -> object:
@@ -477,18 +484,16 @@ def test_a_large_convergence_check_asks_first_with_the_h2_estimate(
     monkeypatch.setattr(QMessageBox, "question", decline)
     assert not analyzed.check_hot_spot_convergence()
     assert not analyzed.is_busy
-    # the count at h/2 is the count at h times the cube of the factor in the code
-    assert counts == [round(shown.inside_count * REFINEMENT_FACTOR**3)]
+    assert counts == [shown.inside_count]  # the count at h, not the estimate at h/2
     assert len(asked) == 1
     title, text = asked[0]
     assert title == "Check convergence (h/2)"
-    assert "At h/2 the solid has about 6,000,000 voxels" in text
-    assert "times 8, the cube of the refinement factor" in text
-    assert "about 5.7 to 12.5 s on the measurement computer" in text
-    assert "do not include that" in text
-    assert "3.3 GiB" in text
-    assert "memory figure, too, covers only the hot-spot step at h/2" in text
-    assert "about 1/8 more" in text
+    assert "At h/2 the solid has about 8,000,000 voxels: 1,000,000 at h times 8" in text
+    assert "The whole check took about 4.4 to 20.4 s on the measurement computer" in text
+    assert "about 1.0 GiB" in text  # 1e6 voxels x 1105 B (measured: 896 to 1064 MiB)
+    assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
+    assert "extrapolation" not in text
+    assert "do not include that" not in text
     assert "one computer only" in text
     assert _panel(analyzed).convergence is None
 
@@ -534,6 +539,7 @@ def test_extra_texts_follow_the_language(analyzed: MainWindow) -> None:
     assert panel.routes_button.text() == "&Drogi zasilania"
     assert "h/2: 2,5 mm" in panel.convergence_label.text()
     assert "Zbieżność" in panel.convergence_label.text()
+    assert "Największe odsunięcie od obszaru położenia" in panel.convergence_label.text()
     assert "nadlew" in panel.routes_label.text()
     header = panel.route_table.horizontalHeaderItem(1)
     assert header is not None

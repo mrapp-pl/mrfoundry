@@ -202,12 +202,12 @@
         <translation>Zbieżność gorących węzłów względem siatki (ADR 0011): gorące węzły są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i dopasowywane do tych przy h.</translation>
     </message>
     <message>
-        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm.</source>
-        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm.</translation>
+        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm. Largest offset from the position region at h/2: {offset} mm, limit: {limit} mm.</source>
+        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm. Największe odsunięcie od obszaru położenia przy h/2: {offset} mm, granica: {limit} mm.</translation>
     </message>
     <message>
-        <source>Result: every hot spot has a counterpart on the other grid and its position converged.</source>
-        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne.</translation>
+        <source>Result: every hot spot has a counterpart on the other grid and its position converged: the offset is within its limit. The shift can be larger than the limit where the geometry does not fix one position, for example on the mid-plane of a plate.</source>
+        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>
@@ -246,16 +246,16 @@
         <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size. The check also builds the voxel grids and distance fields at h and h/2 and finds the hot spots at h; those figures do not include that.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s. Sprawdzenie buduje też siatki wokselowe i pola odległości przy h i h/2 oraz szuka gorących węzłów przy h; te wartości tego nie obejmują.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for grids of this size.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla siatek tej wielkości.</translation>
     </message>
     <message>
         <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
         <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
     </message>
     <message>
-        <source>The memory figure, too, covers only the hot-spot step at h/2; the check also keeps the analysis at h, about 1/8 more.</source>
-        <translation>Wartość pamięci też obejmuje tylko krok szukania gorących węzłów przy h/2; sprawdzenie przechowuje też analizę przy h, czyli około 1/8 więcej.</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h).</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h).</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
@@ -706,8 +706,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Eksportuj raport...</translation>
     </message>
     <message>
-        <source>Write an HTML report of the open project as saved in its file</source>
-        <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
+        <source>Write an HTML or PDF report of the open project as saved in its file</source>
+        <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku</translation>
     </message>
     <message>
         <source>Export S&amp;TEP...</source>
