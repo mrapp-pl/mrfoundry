@@ -103,12 +103,15 @@ analysis step; the split is in the table) and that the machine was loaded:
 
 A suggestion for the humans, not a decision. The step costs time more than memory in the range reached: the model
 sizes that fit (up to 1.0e7 inside voxels for a plain solid, 5e6 for tilted ones) took 5 to 13 s and under 0.85 GiB for
-the step itself. If the GUI warns before running the step, the measured basis is: **10 s or more from about 5e6 inside
-voxels, and 0.7 GiB at 1.0e7 plain-block voxels**; a warning at 5e6 inside voxels would not be early on this machine.
+the step itself. If the GUI warns before running the step, the measured basis is: **5.7 to 12.5 s at or above
+5e6 inside voxels (9.65 and 12.50 s for the tilted shapes at about 5e6, 5.66 s for the block at 1.0e7), and 0.7 GiB at
+1.0e7 plain-block voxels**; a warning at 5e6 inside voxels would not be early on this machine.
 The warning should use the inside voxel count (known before the step from the grid), not the cell count.
 Memory per voxel varies between shapes by about 4x at 1.0e6 inside voxels (140 B for the block, 592 B for the tilted
 cylinder) and by about 2.3x at 3.0e6 (103 to 237 B); at 5.0e6 the two tilted shapes are close (157 and 172 B), so a single B/voxel figure is not reliable; use the
-upper measured value (about 240 B per inside voxel at 3e6 to 5e6) if memory is the criterion.
+highest measured value, 592 B per inside voxel (tilted cylinder at 1.0e6), if memory is the criterion; about 240 B
+per inside voxel is the upper value only for 3e6 to 5e6 and would give about 231 MiB at 1.0e6, where 570 MiB was
+measured. These are measured peaks polled every 5 ms, so they are lower bounds of the true peak.
 
 ## Not measured
 

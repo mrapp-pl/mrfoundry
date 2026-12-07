@@ -156,9 +156,10 @@ the step added ([hot-spots.md](../measurements/hot-spots.md#result)):
 
 - The time grows faster than the number of voxels when the field has many spurious maxima (the
   plate: 5.75 s at 3.0 x 10^6 voxels with 51 maxima, 12.50 s at 5.0 x 10^6 with 2 015 maxima).
-- Memory per voxel differs by a factor of three between shapes, so a single figure is not
-  reliable. The page gives about 240 bytes per inside voxel as the upper measured value at
-  3 x 10^6 to 5 x 10^6 voxels.
+- Memory per voxel differs between shapes by about 4x at 1.0 x 10^6 voxels (140 bytes for the
+  block, 592 for the tilted cylinder) and by about 2.3x at 3.0 x 10^6 (103 to 237 bytes), so a
+  single figure is not reliable. The highest measured value is 592 bytes per inside voxel; about
+  240 bytes is the upper value only at 3 x 10^6 to 5 x 10^6 voxels.
 - Larger models did not fit the 2.0 GB cap of the measurement while the grid and the distance
   field were still being built, so the step was not measured there: tilted shapes at 10^7 inside
   voxels and the block at 3 x 10^7 ([hot-spots.md](../measurements/hot-spots.md#not-run-skipped-not-failed)).
