@@ -9,6 +9,7 @@ Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
 [Where the log file is](#where-the-log-file-is), [Opening a model](#opening-a-model),
 [Opening and saving a project](#opening-and-saving-a-project), [Analysis](#analysis),
 [Report](#report), [Hot spots (`mrf hot-spots`)](#hot-spots-mrf-hot-spots),
+[Hot spots in the desktop app](#hot-spots-in-the-desktop-app),
 [STEP and the command line](#step-and-the-command-line). How large a model can be, and how much
 memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.md).
 
@@ -265,8 +266,10 @@ top, the parting plane), save first.
 
 `mrf hot-spots` finds the hot spots and feeding zones of a stored analysis. The options, an
 example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the numbers mean is in
-[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). Only the command line runs this
-step; the desktop app does not. Errors are one line on stderr starting with `error:` and exit
+[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). The desktop app runs the step
+too (**Analysis > Find hot spots**, see
+[In the desktop app](hot-spots-and-feeding-zones.md#in-the-desktop-app)); this section is about
+the command. Errors are one line on stderr starting with `error:` and exit
 code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli.py`:
 `EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
 
@@ -345,3 +348,17 @@ The STEP export is not in the desktop app on `main`; use `mrf export-step`
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `error: the STEP file written cannot be read back: ...` or a message that centre of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
+
+## Hot spots in the desktop app
+
+- **Analysis > Find hot spots is disabled.** The item needs an analysis that is shown in the
+  window (run **Analyze**, or choose a stored one in the project panel) with the casting model loaded, and no other job running.
+- **"Hot spots failed".** The dialog shows "The hot spots could not be found:" and the reason.
+  Check the model and its unit; the warnings are explained in
+  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#warnings).
+- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
+  No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
+  rough guide from one computer; see
+  [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).
+- **The panel is gone or empty.** The result is "Not stored in the project yet": it is removed
+  when you analyze again, choose another analysis, open another project or close the project. Run **Find hot spots** again.
