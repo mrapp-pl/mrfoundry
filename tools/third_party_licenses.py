@@ -40,6 +40,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import re
 import shutil
@@ -142,6 +143,9 @@ class PackageNotice:
     license_files: list[LicenseFile] = field(default_factory=list)
     note: str | None = None  # a fixed statement for entries that are not Python distributions
     declared_text: str | None = None  # the "declared license" line of a note-only entry
+    # Folder name label used instead of "<name>-<version>" when the version text is long or
+    # depends on the build interpreter (the TODO labels): keeps the folder name short and stable.
+    directory_label: str | None = None
 
     @property
     def declared(self) -> str:
@@ -186,7 +190,7 @@ class PackageNotice:
 
     @property
     def directory(self) -> str:
-        return safe_directory_name(f"{self.name}-{self.version}")
+        return safe_directory_name(self.directory_label or f"{self.name}-{self.version}")
 
 
 def _is_license_text(value: str) -> bool:
@@ -269,7 +273,7 @@ def _license_files(dist: Distribution) -> list[LicenseFile]:
         if resolved in seen_paths:
             continue
         seen_paths.add(resolved)
-        files.append(LicenseFile(path.relative_to(info).as_posix(), path.read_bytes(), path))
+        files.append(LicenseFile(path.relative_to(info).as_posix(), _fs(path).read_bytes(), path))
     return files
 
 
@@ -2074,7 +2078,7 @@ def cpython_notice(base_prefix: str | None = None) -> tuple[PackageNotice | None
                 license_field=None,
                 classifiers=[],
                 home_page="https://www.python.org/",
-                license_files=[LicenseFile(name, path.read_bytes(), path)],
+                license_files=[LicenseFile(name, _fs(path).read_bytes(), path)],
             )
             return notice, []
     return None, [f"no CPython license file ({' or '.join(CPYTHON_LICENSE_NAMES)}) in {prefix}"]
@@ -2202,7 +2206,13 @@ def xz_version(python_version: str | None = None) -> str:
 
 
 def _static_library_notice(
-    name: str, version: str, expression: str, home_page: str, file_name: str, text: str
+    name: str,
+    version: str,
+    expression: str,
+    home_page: str,
+    file_name: str,
+    text: str,
+    directory_label: str | None = None,
 ) -> PackageNotice:
     return PackageNotice(
         name=name,
@@ -2212,6 +2222,7 @@ def _static_library_notice(
         classifiers=[],
         home_page=home_page,
         license_files=[LicenseFile(file_name, text.encode("utf-8"))],
+        directory_label=directory_label,
     )
 
 
@@ -2260,6 +2271,7 @@ def xz_notice(python_version: str | None = None) -> PackageNotice:
         "https://tukaani.org/xz/",
         "COPYING",
         XZ_LICENSE_TEXT,
+        directory_label=f"xz (liblzma)-{XZ_PINNED_VERSION}",
     )
 
 
@@ -2283,6 +2295,7 @@ def bzip2_notice(python_version: str | None = None) -> PackageNotice:
         "https://sourceware.org/bzip2/",
         "LICENSE",
         BZIP2_LICENSE_TEXT,
+        directory_label=f"bzip2 (libbzip2)-{BZIP2_VERSION}",
     )
 
 
@@ -2309,6 +2322,7 @@ def cpython_internal_notices(python_version: str | None = None) -> list[PackageN
             classifiers=[],
             home_page=CPYTHON_NOTICES_SOURCE_URL,
             license_files=[LicenseFile(file_name, text.encode("utf-8"))],
+            directory_label=f"{name}-{CPYTHON_NOTICES_FOR_PYTHON}",
         )
         for name, expression, field, file_name, text, _where in CPYTHON_INTERNAL_COMPONENTS
     ]
@@ -2568,34 +2582,61 @@ def render_notices(notices: list[PackageNotice]) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
+_EXTENDED_PREFIX = "\\\\?\\"
+
+
+def _fs(path: Path) -> Path:
+    """``path`` made safe for file system calls whatever its length.
+
+    On Windows a path of 260 characters or more fails (MAX_PATH) unless it has the
+    extended-length prefix, which needs an absolute path with backslashes only. A deep checkout
+    plus the ``packages/<name>/<file>`` part of a notice passes that limit. Other platforms get
+    the path unchanged.
+    """
+    if sys.platform != "win32":
+        return path
+    full = os.path.abspath(path)
+    if full.startswith(_EXTENDED_PREFIX):
+        return Path(full)
+    if full.startswith("\\\\"):  # UNC share
+        return Path(_EXTENDED_PREFIX + "UNC\\" + full[2:])
+    return Path(_EXTENDED_PREFIX + full)
+
+
 def write_output(notices: list[PackageNotice], output_dir: Path) -> None:
-    """Write the notices file and the verbatim license file copies into ``output_dir``."""
-    if output_dir.exists():
-        if not output_dir.is_dir():
+    """Write the notices file and the verbatim license file copies into ``output_dir``.
+
+    Every file system call goes through ``_fs``, so the depth of ``output_dir`` does not matter.
+    A copy that still cannot be written raises ``OSError`` naming the path; none is skipped.
+    """
+    if _fs(output_dir).exists():
+        if not _fs(output_dir).is_dir():
             raise ValueError(f"{output_dir} exists and is not a directory")
-        foreign = sorted(p.name for p in output_dir.iterdir() if p.name not in OWN_OUTPUTS)
+        foreign = sorted(p.name for p in _fs(output_dir).iterdir() if p.name not in OWN_OUTPUTS)
         if foreign:
             raise ValueError(
                 f"refusing to delete {output_dir}: it contains files that are not output of "
                 f"this tool ({', '.join(foreign[:5])}); pass an empty or new directory"
             )
-        shutil.rmtree(output_dir)
-    output_dir.mkdir(parents=True)
-    (output_dir / NOTICES_NAME).write_text(render_notices(notices), encoding="utf-8", newline="\n")
+        shutil.rmtree(_fs(output_dir))
+    _fs(output_dir).mkdir(parents=True)
+    _fs(output_dir / NOTICES_NAME).write_text(
+        render_notices(notices), encoding="utf-8", newline="\n"
+    )
     for n in notices:
         for lf in n.license_files:
             target = output_dir / PACKAGES_DIRNAME / n.directory / lf.relative_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(lf.content)
+            _fs(target.parent).mkdir(parents=True, exist_ok=True)
+            _fs(target).write_bytes(lf.content)
 
 
 def check_output(notices: list[PackageNotice], output_dir: Path) -> list[str]:
     """Verify a written output directory against ``notices``; return the problems."""
     problems: list[str] = []
     notices_file = output_dir / NOTICES_NAME
-    if not notices_file.is_file() or notices_file.stat().st_size == 0:
+    if not _fs(notices_file).is_file() or _fs(notices_file).stat().st_size == 0:
         return [f"{notices_file}: missing or empty"]
-    text = notices_file.read_bytes().decode("utf-8")  # no newline translation
+    text = _fs(notices_file).read_bytes().decode("utf-8")  # no newline translation
     if text != render_notices(notices):
         problems.append(f"{notices_file}: differs from the notices rendered from the metadata")
     if not notices:
@@ -2606,8 +2647,8 @@ def check_output(notices: list[PackageNotice], output_dir: Path) -> list[str]:
         for lf in n.license_files:
             copy = output_dir / PACKAGES_DIRNAME / n.directory / lf.relative_path
             # Compare with the package's file on disk, not with the bytes read earlier.
-            reference = lf.source.read_bytes() if lf.source is not None else lf.content
-            if not copy.is_file() or hashlib.sha256(copy.read_bytes()).digest() != (
+            reference = _fs(lf.source).read_bytes() if lf.source is not None else lf.content
+            if not _fs(copy).is_file() or hashlib.sha256(_fs(copy).read_bytes()).digest() != (
                 hashlib.sha256(reference).digest()
             ):
                 problems.append(f"{copy}: missing or differs from the package's file")
@@ -2622,9 +2663,17 @@ def main(argv: list[str] | None = None) -> int:
     notices, problems = collect_notices()
     try:
         write_output(notices, args.output_dir)
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    running = platform.python_version()
+    if running != CPYTHON_NOTICES_FOR_PYTHON:
+        print(
+            f"warning: running CPython {running}, but the CPython, xz, bzip2 and CPython-internal "
+            f"notices were written for {CPYTHON_NOTICES_FOR_PYTHON}; their entries carry a "
+            "TODO(source) label (no entry is dropped)",
+            file=sys.stderr,
+        )
     if args.check:
         problems += check_output(notices, args.output_dir)
     for problem in problems:

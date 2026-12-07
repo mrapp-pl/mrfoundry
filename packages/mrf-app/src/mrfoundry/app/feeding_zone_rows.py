@@ -33,6 +33,7 @@ from typing import Final
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
     display_zero,
     format_significant,
     m2_to_cm2,
@@ -43,9 +44,11 @@ from mrfoundry.workflow import FeedingZone
 
 __all__ = [
     "MISSING",
+    "MISSING_ASCII",
     "POSITION_SEPARATOR",
     "NeckRow",
     "ZoneRow",
+    "length_mm_text",
     "neck_rows",
     "zone_row",
     "zone_rows",
@@ -53,6 +56,11 @@ __all__ = [
 
 MISSING: Final = "—"
 """Shown for a value that does not exist (an em dash)."""
+
+MISSING_ASCII: Final = "-"
+"""Shown instead of :data:`MISSING` where the output must stay ASCII (the ``mrf`` command: the
+console code pages of Windows, cp1252 and cp852, have no common em dash). Pass it as the
+``missing`` argument."""
 
 POSITION_SEPARATOR: Final = "; "
 """Joins the three coordinates of a position in one cell; a comma would clash with the
@@ -131,11 +139,20 @@ class NeckRow:
         return (self.zone_a, self.zone_b, self.neck_radius_mm)
 
 
-def _number(value: float | None, convert: Callable[[float], float], decimal_point: str) -> str:
-    """``value`` converted for display, or :data:`MISSING` for ``None`` and non-finite."""
+def _number(
+    value: float | None,
+    convert: Callable[[float], float],
+    decimal_point: str,
+    missing: str,
+    zero_below: float = 0.0,
+) -> str:
+    """``value`` converted for display, or ``missing`` for ``None`` and non-finite.
+
+    ``zero_below`` is in the unit of ``value`` (SI): a smaller magnitude is shown as 0.
+    """
     if value is None or not math.isfinite(value):
-        return MISSING
-    shown = display_zero(convert(value))
+        return missing
+    shown = convert(display_zero(value, zero_below))
     return localize_number(format_significant(shown, _SIGNIFICANT_DIGITS), decimal_point)
 
 
@@ -143,43 +160,57 @@ def _plain(value: float) -> float:
     return value
 
 
-def zone_row(zone: FeedingZone, decimal_point: str = C_DECIMAL_POINT) -> ZoneRow:
-    """The display texts of one feeding zone."""
+def length_mm_text(
+    length_m: float | None, decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
+) -> str:
+    """One length in meters as millimeters, with the digits of the table (no unit text).
+
+    For the single lengths around the table, such as the minimum prominence of the analysis.
+    A length below one picometre is shown as 0 (a float residue, not a length).
+    """
+    return _number(length_m, m_to_mm, decimal_point, missing, LENGTH_ZERO_BELOW_M)
+
+
+def zone_row(
+    zone: FeedingZone, decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
+) -> ZoneRow:
+    """The display texts of one feeding zone; ``missing`` stands for a value that does not
+    exist."""
     x_m, y_m, z_m = zone.position_m
     return ZoneRow(
         zone=str(zone.zone),
         position_mm=(
-            _number(x_m, m_to_mm, decimal_point),
-            _number(y_m, m_to_mm, decimal_point),
-            _number(z_m, m_to_mm, decimal_point),
+            length_mm_text(x_m, decimal_point, missing),
+            length_mm_text(y_m, decimal_point, missing),
+            length_mm_text(z_m, decimal_point, missing),
         ),
-        inscribed_radius_mm=_number(zone.inscribed_radius_m, m_to_mm, decimal_point),
-        prominence_mm=_number(zone.prominence_m, m_to_mm, decimal_point),
-        volume_cm3=_number(zone.volume_m3, m3_to_cm3, decimal_point),
-        modulus_mm=_number(zone.modulus_m, m_to_mm, decimal_point),
-        cooling_area_cm2=_number(zone.cooling_area_m2, m2_to_cm2, decimal_point),
-        contact_area_cm2=_number(zone.contact_area_m2, m2_to_cm2, decimal_point),
-        shape_factor=_number(zone.shape_factor, _plain, decimal_point),
+        inscribed_radius_mm=length_mm_text(zone.inscribed_radius_m, decimal_point, missing),
+        prominence_mm=length_mm_text(zone.prominence_m, decimal_point, missing),
+        volume_cm3=_number(zone.volume_m3, m3_to_cm3, decimal_point, missing),
+        modulus_mm=length_mm_text(zone.modulus_m, decimal_point, missing),
+        cooling_area_cm2=_number(zone.cooling_area_m2, m2_to_cm2, decimal_point, missing),
+        contact_area_cm2=_number(zone.contact_area_m2, m2_to_cm2, decimal_point, missing),
+        shape_factor=_number(zone.shape_factor, _plain, decimal_point, missing),
         warning_count=str(len(zone.warnings)),
     )
 
 
 def zone_rows(
-    zones: Iterable[FeedingZone], decimal_point: str = C_DECIMAL_POINT
+    zones: Iterable[FeedingZone], decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
 ) -> tuple[ZoneRow, ...]:
     """One row per zone, in the order given (the order of the zone labels)."""
-    return tuple(zone_row(zone, decimal_point) for zone in zones)
+    return tuple(zone_row(zone, decimal_point, missing) for zone in zones)
 
 
 def neck_rows(
-    necks: Iterable[ZoneConnection], decimal_point: str = C_DECIMAL_POINT
+    necks: Iterable[ZoneConnection], decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
 ) -> tuple[NeckRow, ...]:
     """One row per neck, in the order given (sorted by the zone labels)."""
     return tuple(
         NeckRow(
             zone_a=str(neck.zone_a),
             zone_b=str(neck.zone_b),
-            neck_radius_mm=_number(neck.neck_radius_m, m_to_mm, decimal_point),
+            neck_radius_mm=length_mm_text(neck.neck_radius_m, decimal_point, missing),
         )
         for neck in necks
     )

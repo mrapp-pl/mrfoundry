@@ -39,8 +39,8 @@ from typing import Final
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
     QInputDialog,
@@ -94,6 +94,7 @@ from mrfoundry.app.legend_labels import (
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
+from mrfoundry.app.notices import notices_file
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
@@ -391,6 +392,12 @@ class MainWindow(QMainWindow):
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
+        self.licenses_action = QAction(self)
+        self.licenses_action.triggered.connect(self.show_third_party_notices)
+        self.help_menu.addAction(self.licenses_action)
+        self.about_qt_action = QAction(self)
+        self.about_qt_action.triggered.connect(self.show_about_qt)
+        self.help_menu.addAction(self.about_qt_action)
 
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         self._update_actions()
@@ -461,6 +468,8 @@ class MainWindow(QMainWindow):
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        self.licenses_action.setText(self.tr("&Third-party licenses"))
+        self.about_qt_action.setText(self.tr("About &Qt"))
         self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
@@ -583,6 +592,30 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Show the About dialog."""
         QMessageBox.about(self, self.about_title(), self.about_text())
+
+    def show_third_party_notices(self) -> None:
+        """Open the installed third-party notices file, or say that this run has none."""
+        path = notices_file()
+        if path is None:
+            QMessageBox.information(
+                self,
+                self.tr("Third-party licenses"),
+                self.tr(
+                    "The third-party license notices are installed with the {app} setup "
+                    "(the licenses folder next to the program). They are not available "
+                    "in this run."
+                ).format(app=APP_NAME),
+            )
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(
+                self,
+                self.tr("Third-party licenses"),
+                self.tr("The file could not be opened: {path}").format(path=path),
+            )
+
+    def show_about_qt(self) -> None:
+        """Show the standard "About Qt" dialog."""
+        QMessageBox.aboutQt(self)
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
