@@ -72,7 +72,11 @@ terms; the project's own license decision is still open (ADR 0002).
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
 VTK-m (Viskores) accelerated filters (about 90 MB). The spec also filters files out of the
-collected bundle: Qt Virtual Keyboard (GPL only), the stray OpenSSL DLLs, the UCRT copies, and
+collected bundle: Qt Virtual Keyboard and Qt Data Visualization (both GPL only; Data
+Visualization is not on Qt's licensing page list, its sources say
+`LicenseRef-Qt-Commercial OR GPL-3.0-only`, see `tools/check_qt_gpl_only.py`; qtpy imports it
+at start-up only inside `contextlib.suppress`, the app does not use it), the stray OpenSSL DLLs,
+the UCRT copies, and
 the Qt modules and plugins the app never loads on Windows (`UNUSED_QT`: Qt Quick, QML, PDF,
 Network with its TLS plugins, image format and SVG icon plugins, Direct2D). That last list
 comes from a measurement of the DLLs loaded by the running app (the spec comment says which

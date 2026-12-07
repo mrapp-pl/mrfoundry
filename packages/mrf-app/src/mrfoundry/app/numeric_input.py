@@ -1,0 +1,96 @@
+"""Number entry that accepts both ``.`` and ``,`` as the decimal separator.
+
+A Qt spin box reads its text with the locale of the UI language, so with the English
+locale the typed ``1,5`` is read as the group-separated number 15, and with the Polish
+locale ``12.5`` becomes 125 or 12: a different number, silently. :class:`DecimalSpinBox`
+keeps showing the number in the UI locale but reads what is typed with
+:func:`parse_decimal`: either separator is a decimal separator, neither is ever a group
+separator, and text that could mean more than one number is rejected instead of guessed.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Final
+
+from PySide6.QtGui import QValidator
+from PySide6.QtWidgets import QDoubleSpinBox, QWidget
+
+__all__ = ["DecimalSpinBox", "parse_decimal"]
+
+_FULL: Final = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)")
+"""A sign, digits and at most one separator (``.`` or ``,``); no exponent, no grouping."""
+_PARTIAL: Final = re.compile(r"[+-]?[.,]?")
+"""What can still become a number while the user types: ``""``, ``-``, ``,``, ``-.``."""
+
+
+def parse_decimal(text: str) -> float | None:
+    """Return the number ``text`` states, or ``None`` if it is not a plain decimal number.
+
+    Both ``.`` and ``,`` are the decimal separator, so ``"12.5"``, ``"12,5"`` and
+    ``"1,234"`` (1.234, not 1234) read as written. Group separators, an exponent, spaces
+    inside the number, a second separator (``1.234,5``, ``1,2,3``) and non-finite words
+    are rejected: ``None``, never a guess. Surrounding whitespace is ignored.
+    """
+    candidate = text.strip()
+    if _FULL.fullmatch(candidate) is None:
+        return None
+    value = float(candidate.replace(",", "."))
+    return value if math.isfinite(value) else None
+
+
+class DecimalSpinBox(QDoubleSpinBox):
+    """A :class:`QDoubleSpinBox` that reads typed numbers with :func:`parse_decimal`.
+
+    The number is still shown with the decimal separator of the box's locale. Input that
+    :func:`parse_decimal` rejects is not accepted: the box keeps its previous value when
+    the user confirms it. Typed ``1,234`` is 1.234 (a spin box in millimeters has no use
+    for a thousands separator), but a box showing 2 decimals refuses it, like any number with
+    more digits after the separator than the box shows: it is never rounded silently.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setKeyboardTracking(False)
+
+    def _bare(self, text: str) -> str:
+        """The number part of ``text``, without the box's prefix and suffix."""
+        prefix, suffix = self.prefix(), self.suffix()
+        if prefix and text.startswith(prefix):
+            text = text[len(prefix) :]
+        if suffix and text.rstrip().endswith(suffix.strip()):
+            text = text.rstrip()[: len(text.rstrip()) - len(suffix.strip())]
+        return text
+
+    def validate(self, input: str, pos: int) -> tuple[QValidator.State, str, int]:
+        """Qt validation of the text being typed (``QValidator.State`` and the arguments)."""
+        state = self._state(self._bare(input))
+        return (state, input, pos)
+
+    def _too_precise(self, text: str) -> bool:
+        """Whether ``text`` has more digits after the separator than the box shows."""
+        separator = max(text.rfind("."), text.rfind(","))
+        return separator >= 0 and len(text) - separator - 1 > self.decimals()
+
+    def _state(self, bare: str) -> QValidator.State:
+        text = bare.strip()
+        if _PARTIAL.fullmatch(text) is not None:
+            return QValidator.State.Intermediate
+        value = parse_decimal(text)
+        if value is None:
+            return QValidator.State.Invalid
+        if self._too_precise(text):
+            return QValidator.State.Invalid
+        if not self.minimum() <= value <= self.maximum():
+            return QValidator.State.Intermediate
+        return QValidator.State.Acceptable
+
+    def valueFromText(self, text: str) -> float:
+        """The typed number, or the current value if the text is not a plain number."""
+        value = parse_decimal(self._bare(text))
+        return self.value() if value is None else value
+
+    def fixup(self, input: str) -> str:
+        """Keep the text as typed: Qt's own fixup would strip a group separator (``1,2,3``)."""
+        return input
