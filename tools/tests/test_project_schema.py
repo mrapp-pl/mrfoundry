@@ -2,13 +2,23 @@
 
 import importlib.util
 import json
+import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import jsonschema
 import pytest
 
-from mrfoundry.project.models import CURRENT_SCHEMA_VERSION
+from mrfoundry.project import save_project
+from mrfoundry.project.models import (
+    CURRENT_SCHEMA_VERSION,
+    CastingModelRef,
+    Project,
+    Provenance,
+    ProvenanceStep,
+)
 
 TOOL = Path(__file__).resolve().parents[1] / "export_project_schema.py"
 
@@ -62,6 +72,70 @@ def test_stale_file_is_detected_when_a_model_changes(
 
     monkeypatch.setattr(tool, "build_schema", changed)
     assert tool.stale_files(tmp_path) == sorted(tool.MODELS)
+
+
+def _saved_documents(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Save a project with provenance via ``save_project`` and read both JSON files back."""
+    created = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+    project = Project(
+        name="Bracket T0",
+        casting_model=CastingModelRef(
+            path="input/bracket.stl", original_units="mm", scale_to_m=1.0e-3
+        ),
+        alloy_id="placeholder-alloy",
+        created_at=created,
+        modified_at=created,
+    )
+    provenance = Provenance(
+        tool_versions={"mrfoundry": "0.0.0"},
+        steps=[
+            ProvenanceStep(
+                name="import",
+                timestamp=created,
+                parameters={"original_units": "mm", "scale_to_m": 1.0e-3},
+                outputs=["input/bracket.stl"],
+            )
+        ],
+    )
+    path = tmp_path / "sample.mrcast"
+    save_project(project, path, {"input/bracket.stl": b"solid"}, provenance=provenance)
+    with zipfile.ZipFile(path) as archive:
+        return (
+            json.loads(archive.read("project.json")),
+            json.loads(archive.read("provenance.json")),
+        )
+
+
+def _committed(name: str) -> dict[str, Any]:
+    schema: dict[str, Any] = json.loads((tool.SCHEMA_DIR / name).read_text(encoding="utf-8"))
+    return schema
+
+
+def test_saved_documents_validate_against_the_committed_schemas(tmp_path: Path) -> None:
+    project_doc, provenance_doc = _saved_documents(tmp_path)
+    for name, document in (
+        ("project.schema.json", project_doc),
+        ("provenance.schema.json", provenance_doc),
+    ):
+        schema = _committed(name)
+        jsonschema.Draft202012Validator.check_schema(schema)
+        jsonschema.validate(document, schema, cls=jsonschema.Draft202012Validator)
+
+
+def test_invalid_documents_fail_validation(tmp_path: Path) -> None:
+    project_doc, provenance_doc = _saved_documents(tmp_path)
+    validator = jsonschema.Draft202012Validator
+    project_schema = _committed("project.schema.json")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**project_doc, "name": ""}, project_schema, cls=validator)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**project_doc, "units": "mm"}, project_schema, cls=validator)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(
+            {**provenance_doc, "steps": [{"name": "import"}]},
+            _committed("provenance.schema.json"),
+            cls=validator,
+        )
 
 
 def test_missing_file_is_stale_and_crlf_checkout_is_not(tmp_path: Path) -> None:
