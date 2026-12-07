@@ -84,6 +84,9 @@ Root: HKA; Subkey: "Software\Classes\.mrcast\OpenWithProgids"; ValueType: string
 Root: HKA; Subkey: "Software\Classes\mrFOUNDRY.Project"; ValueType: string; ValueName: ""; ValueData: "mrFOUNDRY project"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\mrFOUNDRY.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExeName},0"
 Root: HKA; Subkey: "Software\Classes\mrFOUNDRY.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExeName}"" ""%1"""
+; The Applications key is created by the SupportedTypes entry below; without this line the key
+; (with SupportedTypes\.mrcast) stayed behind after uninstall (CI run 47733530535).
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: none; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".mrcast"; ValueData: ""
 
 [Run]
