@@ -12,6 +12,14 @@ name: Build reproducibility
 
 on:
   workflow_dispatch:
+    inputs:
+      seeded:
+        description: >-
+          Set PYTHONHASHSEED=0 and SOURCE_DATE_EPOCH (commit timestamp) for both builds, as
+          PyInstaller's "Creating a Reproducible Build" advises. Default false: the unseeded
+          build of build-windows.yml.
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/workflows/build-reproducibility.yml"
@@ -39,10 +47,21 @@ jobs:
         shell: pwsh
     env:
       UV_PYTHON_DOWNLOADS: automatic
+      SEEDED: ${{ inputs.seeded }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Only when the seeded input is true. GITHUB_ENV makes the values visible to all later
+      # steps, including "Record the build environment".
+      - name: Seed the build (PYTHONHASHSEED, SOURCE_DATE_EPOCH)
+        if: env.SEEDED == 'true'
+        run: |
+          $epoch = git log -1 --format=%ct
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PYTHONHASHSEED=0" >> $env:GITHUB_ENV
+          "SOURCE_DATE_EPOCH=$epoch" >> $env:GITHUB_ENV
 
       # No cache: the two builds must not share anything but the locked inputs.
       - name: Set up uv
