@@ -25,6 +25,11 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.hot_spot_convergence import (
+    HOT_SPOT_COUNT_CHANGE_QUANTITY,
+    HOT_SPOT_POSITION_OFFSET_QUANTITY,
+    HOT_SPOT_UNMATCHED_QUANTITY,
+)
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
@@ -49,6 +54,7 @@ from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIAT
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -453,6 +459,12 @@ class FieldPanel(QDockWidget):
                 deviation=self.number(f"{100.0 * warning.value:+.1f}"),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
+        if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The moduli of the feeding zones cannot be checked: the surface mesh is open or "
+                "inverted, so it gives no reference volume for the voxel volume of the zones. "
+                "Repair the model."
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
@@ -497,6 +509,22 @@ class FieldPanel(QDockWidget):
                 "the riser (Heuvers criterion). Give the zone its own riser, pad the necks by "
                 "that much, or put a chill on it."
             ).format(deficit=self.mm(warning.value))
+        if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
+            return self.tr(
+                "The number of hot spots changes when the voxel spacing is halved; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_UNMATCHED_QUANTITY:
+            return self.tr(
+                "A hot spot found at one voxel spacing has no counterpart at the other; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
+                "finer grid places it, more than the two voxel sizes allow; its position "
+                "depends on the grid. Use the finer voxel spacing."
+            ).format(offset=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
