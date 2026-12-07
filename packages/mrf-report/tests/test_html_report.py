@@ -299,3 +299,12 @@ def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
     report = render_project_file(path)
     assert "CAD solid" not in report
     assert "cad/" not in report
+
+
+def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path, [], orientation=MoldOrientation(up=(6.123233995736766e-17, -0.0, 1.0))
+    )
+    row = _row(render_project_file(path), "Mold top direction")
+    assert "unit vector (0, 0, 1)" in row
+    assert "e-" not in row

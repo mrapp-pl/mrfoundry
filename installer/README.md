@@ -16,11 +16,14 @@ The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle 
 From the repository root, on Windows (PowerShell):
 
 ```powershell
-uv sync --all-packages --locked --group installer
-uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+uv sync --all-packages --locked --no-dev --group installer
+uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
 dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
 ```
+
+`--no-dev` keeps the `dev` group (pytest, jsonschema, ...) out of the environment, so PyInstaller
+cannot bundle it through an optional import; `--no-sync` stops `uv run` from installing it again.
 
 Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install innosetup`.
 `ISCC.exe` also takes `/DSourceDir=<onedir>` and `/DOutputDir=<dir>` (paths relative to
@@ -29,6 +32,26 @@ Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install in
 The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`), which is a
 quick way to check the spec without Windows; run the bundle's smoke test there under
 `xvfb-run -a`.
+
+## Bumping the build interpreter
+
+The CI build pins the CPython patch version (`PYTHON_BUILD_VERSION` and `UV_PYTHON` in the
+`env:` of `.github/workflows/build-windows.yml`; `.python-version` stays `3.13` for everything
+else). It uses the python.org build that the `windows-latest` image provides, and
+`UV_PYTHON_DOWNLOADS` is `never` there, so uv does not substitute a downloaded
+python-build-standalone interpreter. The step "Check that the bundled interpreter is the pinned
+one" requires the FileVersion of `python313.dll` in the bundle to equal the pin, and the pin to
+equal `CPYTHON_NOTICES_FOR_PYTHON` in `tools/third_party_licenses.py`.
+
+To bump it (for example when the runner image moves to a newer 3.13.x and the build fails with
+"No interpreter found"), in one PR:
+
+1. Read the version the image now provides in the log of a Build Windows run ("Using CPython ...").
+2. Re-check the CPython-dependent notices in `tools/third_party_licenses.py` against the new tag
+   (`Doc/license.rst`, `PCbuild/get_externals.bat` for libffi, xz and bzip2) and update the
+   texts, URLs and pins there, then `CPYTHON_NOTICES_FOR_PYTHON`.
+3. Set `PYTHON_BUILD_VERSION` and `UV_PYTHON` to the same version.
+4. Update the tests in `tools/tests/test_third_party_licenses.py` that name the old version.
 
 ## What the bundle contains
 
@@ -61,7 +84,12 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
   listed with the note "license file not found in package metadata". When a package ships only `LicenseRef-*` files that its declared license does not name (the Qt wheels ship only `LicenseRef-Qt-Commercial.txt`), the entry says so plainly. CI regenerates the
   notices, compares them with the bundle and checks the installed copy. To list them without
-  a build: `uv run python tools/third_party_licenses.py build/licenses --check`.
+  a build: `uv run python tools/third_party_licenses.py build/licenses --check`. The file
+  starts with the acknowledgements that bundled licenses require in the documentation
+  (FreeType, IJG, Open CASCADE; `DOCUMENTATION_CREDITS`, also in
+  [docs/third-party-credits.md](../docs/third-party-credits.md)). The OCP bindings
+  (`cadquery-ocp-novtk`, `cadquery-ocp-proxy`) ship no license file; their upstream Apache-2.0
+  LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
 
 Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
 In the install folder they are separate files (Qt's DLLs and the Python extension modules
@@ -71,7 +99,18 @@ terms; the project's own license decision is still open (ADR 0002).
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
-VTK-m (Viskores) accelerated filters (about 90 MB).
+VTK-m (Viskores) accelerated filters (about 90 MB). The spec also filters files out of the
+collected bundle: Qt Virtual Keyboard and Qt Data Visualization (both GPL only; Data
+Visualization is not on Qt's licensing page list, its sources say
+`LicenseRef-Qt-Commercial OR GPL-3.0-only`, see `tools/check_qt_gpl_only.py`; qtpy imports it
+at start-up only inside `contextlib.suppress`, the app does not use it), the stray OpenSSL DLLs,
+the UCRT copies, and
+the Qt modules and plugins the app never loads on Windows (`UNUSED_QT`: Qt Quick, QML, PDF,
+Network with its TLS plugins, image format and SVG icon plugins, Direct2D). That last list
+comes from a measurement of the DLLs loaded by the running app (the spec comment says which
+paths); CI fails if any of those files is back in the bundle or if a loaded Qt file is missing.
+Before using a new Qt feature (for example JPEG images or networking), take its files off the
+list.
 
 ## Upgrade, file association and command line
 
@@ -80,7 +119,10 @@ VTK-m (Viskores) accelerated filters (about 90 MB).
   in the install folder is deleted.
 - **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
   default per-user install (no administrator rights), `HKLM` when the user picks an all-users
-  install. `ChangesAssociations=yes` refreshes Explorer. The open command is
+  install (CI installs with `/ALLUSERS` into a temp folder and checks the `HKLM` entries and
+  their removal on uninstall). The `Applications\mrfoundry.exe` key is removed on uninstall
+  too (`uninsdeletekey`; it survived before, found by CI run 47733530535).
+  `ChangesAssociations=yes` refreshes Explorer. The open command is
   `mrfoundry.exe "%1"`; the app opens a `.mrcast` path given on its command line.
 - **`mrf.exe`:** the command-line tool (`mrf --help`), a console executable in the same folder.
   It is not added to `PATH`.
@@ -89,15 +131,17 @@ CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
 ## What uninstall leaves behind
 
-The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts
-and the `.mrcast` association). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
-on purpose (decision: document only). The app writes two per-user things at run time, and
-both stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
+the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
+stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
+on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
+all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
 | Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
 | Settings (UI language, key `ui/language`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`) | `QSettings()` with no arguments (`main.py:83`): user scope, native format, names as above. Key: `languages.py:38` |
+| Qt shader cache, folder `cache\qtshadercache-*` (seen: `cache\qtshadercache-x86_64-little_endian-llp64`) | inside the same folder: `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\cache\` | Written by Qt itself (OpenGL program-binary cache), not by our code; it uses the same organization and application name. Seen on a development machine, not derived from Qt documentation |
 
 The folder and key names were also checked by running the code on Windows
 (`QStandardPaths` and `QSettings.fileName()` after `configure_application()`), and
@@ -176,6 +220,103 @@ Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
 
+## Signing
+
+**State today: nothing is signed and no certificate exists.** The certificate type and its cost
+are open decisions (sprint 0 report, SmartScreen section). The build is prepared so that adding
+a certificate later is a configuration change, not a code change. A build is signed only when
+`release.yml` calls `build-windows.yml` for a push of a `v*` tag (see "When signing runs");
+without a certificate every signing step is skipped and the setup `.exe` has the same content as before (CI checks that the
+installed file list equals the bundle file list).
+
+### What is signed, and in what order
+
+1. **PyInstaller** writes `dist\mrfoundry\` (`mrfoundry.exe`, `mrf.exe`, `_internal\`). Its
+   documentation describes code signing only for macOS (`--codesign-identity`, "macOS only";
+   <https://pyinstaller.org/en/stable/usage.html>) and says nothing about signing Windows
+   executables, so the Windows procedure below is ours, not PyInstaller's. The spec builds with
+   `upx=False`, so no packer touches the files afterwards.
+2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
+   (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
+   require `/fd` and `/td`; `/sha1 <thumbprint>` picks the certificate in the current user's
+   store: <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). The PFX is
+   imported once with `Import-PfxCertificate` (password as a `SecureString`,
+   <https://learn.microsoft.com/en-us/powershell/module/pki/import-pfxcertificate>) into
+   `Cert:\CurrentUser\My`, so neither the PFX path nor its password is on any command line,
+   and the certificates are removed from the store at the end of the job (also when it fails).
+   `signtool.exe` is the x64 one of the newest Windows SDK folder, compared by version. This must happen after
+   step 1 and before step 3, because the setup stores the files it is given. Third-party DLLs
+   and `.pyd` files (Qt, CPython, OpenCASCADE, ...) are not re-signed: a vendor signature, where
+   there is one, stays valid only while the file is unchanged.
+3. **Inno Setup** compiles the setup. `SignTool=<name>` in `[Setup]` signs the setup `.exe`,
+   "the uninstaller and any temporary self-copies Setup uses" (unless `SignedUninstaller` is
+   `no`; its default is `yes` when `SignTool` is set), and, with the `sign` or `signonce` flag
+   on `[Files]` entries, the source files
+   (<https://jrsoftware.org/ishelp/topic_setup_signtool.htm>,
+   <https://jrsoftware.org/ishelp/topic_setup_signeduninstaller.htm>). We do not use the `[Files]`
+   flags: they would run the tool on every file of the bundle, including ones that cannot be
+   signed. A named tool must be defined on the compiler command line (`/S<name>=<command>`,
+   <https://jrsoftware.org/ishelp/topic_compilercmdline.htm>) or in the IDE; if it is not
+   defined the compile fails. So `mrfoundry.iss` sets `SignTool` and `SignedUninstaller` only
+   under `#ifdef SignToolName`, and CI passes `/DSignToolName=mrfsign` and
+   `/Smrfsign=<command>` only when a certificate is configured. The command is
+   `signtool sign ... /sha1 <thumbprint> $f`, with no secret in it.
+
+The signed uninstaller keeps its messages in a separate `unins000.msg` file (Inno Setup
+documentation, `SignedUninstaller`), so a signed setup installs that extra file next to
+`unins000.exe`; the "installed files" check allows `unins*`.
+
+### When signing runs
+
+Only `release.yml` passes the input `sign` to `build-windows.yml`, and only as `true` for a push
+of a `v*` tag. The build then also requires `github.event_name == 'push'` and a `refs/tags/v*`
+ref (in a called workflow these are the caller's values), enters the GitHub Environment
+`windows-signing`, and only then reads the signing secrets. A pull request (including one that
+changes a workflow), a push to `main`, a manual run and the `release.yml` dry run are never
+signed, whatever secrets exist, and their steps do not receive the secrets.
+
+Recommended setup, done by the maintainer in the repository settings (not done by any commit):
+create the Environment `windows-signing` (Settings > Environments) with required reviewers,
+"Deployment branches and tags" limited to the tag pattern `v*`, and the two secrets below stored
+in that environment, not as repository secrets
+(<https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment>).
+`release.yml` forwards `secrets.WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PFX_PASSWORD` to the
+called workflow. Not verified, because no environment or secret exists: whether those forwarded
+expressions resolve to the environment's secrets when the environment is entered only by the
+called job. Check it with the first signed run; if they come out empty the signing build fails
+on purpose (a missing password), it never signs with a wrong certificate.
+
+### Configuring it (what the maintainer has to provide)
+
+| Item | Kind | Meaning |
+| --- | --- | --- |
+| `WINDOWS_SIGN_PFX_BASE64` | secret of the environment `windows-signing` | The code-signing certificate with its private key as a PFX file, base64-encoded |
+| `WINDOWS_SIGN_PFX_PASSWORD` | secret of the environment `windows-signing` | Password of that PFX file |
+| `WINDOWS_SIGN_TIMESTAMP_URL` | repository variable | RFC 3161 timestamp server of the certificate authority (no default: it comes from the provider) |
+
+If the first secret is set and the other two are not, the build fails on purpose. Which secrets
+are needed depends on the certificate: a PFX file is the simplest case. A certificate whose
+private key stays on a hardware token or in a cloud service cannot be exported as a PFX, and
+needs different `signtool` options (the signtool documentation lists `/csp` and `/kc` for a
+key container, `/sha1` to pick a certificate in a store and `/dlib` for a signing DLL) and,
+for a cloud service, the provider's own tooling; the "Import the signing certificate" and
+"Sign the executables" steps and the `/Smrfsign` command in `build-windows.yml` would be
+changed then. That is a decision for when the certificate is chosen.
+
+Not verified, because no certificate was available: that `mrfoundry.exe` still starts after it
+is signed (PyInstaller documents nothing about signing on Windows), and the exact `signtool` path and
+`iscc` quoting on the runner. When the first certificate is configured, the smoke tests of the
+signed bundle and of the installed app in `build-windows.yml` are the check; look at them first.
+
+### Signature inventory in CI
+
+The step "Inventory of Authenticode signatures" runs `Get-AuthenticodeSignature` on every
+`.exe`, `.dll` and `.pyd` file of the bundle, the setup and the installed `unins*.exe`. It writes
+a table to the job summary (owner "ours" or "third party", status, signer, count), a list of our
+files, and the artifact `signature-inventory` (`signatures.csv`, every file). It records facts and
+fails only when a certificate is configured and a file of ours is unsigned. The table of the
+first run on this branch is in the pull request description.
+
 ## Native binaries inventory
 
 The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bundle
@@ -183,7 +324,9 @@ The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bu
 and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) is listed with
 its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
 or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
-the Markdown report go to the job summary. The inventory states facts only; it draws no
+the Markdown report go to the job summary. The workflow also runs on pushes to `main`
+that change the bundle inputs, so `main` always has an inventory artifact to compare a pull request
+against. The inventory states facts only; it draws no
 license conclusion (issue #30).
 
 ## Measurements

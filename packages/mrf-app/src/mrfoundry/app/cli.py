@@ -6,6 +6,7 @@ Commands::
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
+    mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
@@ -64,6 +65,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
@@ -79,7 +81,15 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import LENGTH_UNITS, format_significant, m_to_mm, mm_to_m
+from mrfoundry.core.units import (
+    LENGTH_UNITS,
+    LENGTH_ZERO_BELOW_M,
+    VECTOR_COMPONENT_ZERO_BELOW,
+    display_zero,
+    format_significant,
+    m_to_mm,
+    mm_to_m,
+)
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
@@ -135,6 +145,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
+        if args.command == "hot-spots":
+            return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
@@ -204,6 +216,8 @@ def _parser() -> argparse.ArgumentParser:
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
+
+    add_hot_spots_parser(commands)
 
     report = commands.add_parser(
         "report",
@@ -539,14 +553,16 @@ def _mold_top_text(orientation: MoldOrientation | None) -> str:
         return "not set"
     if orientation.axis is not None:
         return orientation.axis
-    return "({}, {}, {})".format(*(format_significant(value, 6) for value in orientation.up))
+    components = (display_zero(value, VECTOR_COMPONENT_ZERO_BELOW) for value in orientation.up)
+    return "({}, {}, {})".format(*(format_significant(value, 6) for value in components))
 
 
 def _parting_plane_text(plane: PartingPlane | None) -> str:
     """Return the offset of the flat parting plane along the mold top, or ``not set``."""
     if plane is None:
         return "not set"
-    return f"{plane.offset_m:.6g} m along the mold top (flat)"
+    offset_mm = format_significant(m_to_mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)))
+    return f"{offset_mm} mm along the mold top (flat)"
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:

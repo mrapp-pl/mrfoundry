@@ -4,8 +4,8 @@
 <context>
     <name>AnalysisResolutionDialog</name>
     <message>
-        <source>Invalid length: {reason}</source>
-        <translation>Nieprawidłowa długość: {reason}</translation>
+        <source>Invalid length: enter a positive number, for example 2.5.</source>
+        <translation>Nieprawidłowa długość: wpisz liczbę dodatnią, na przykład 2,5.</translation>
     </message>
     <message>
         <source>Analysis resolution</source>
@@ -22,6 +22,101 @@
     <message>
         <source>Explicit &amp;voxel spacing (mm):</source>
         <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
+    <name>ErrorTexts</name>
+    <message>
+        <source>Not enough memory. Try a coarser resolution or close other programs.</source>
+        <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>The project was created by an unsupported version of mrFOUNDRY.</source>
+        <translation>Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file contains unsafe paths and was not opened.</source>
+        <translation>Plik projektu zawiera niebezpieczne ścieżki i nie został otwarty.</translation>
+    </message>
+    <message>
+        <source>The project would be too large when unpacked.</source>
+        <translation>Projekt byłby zbyt duży po rozpakowaniu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid mrFOUNDRY project.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file could not be read or written.</source>
+        <translation>Nie można odczytać ani zapisać pliku projektu.</translation>
+    </message>
+    <message>
+        <source>This file format is not supported.</source>
+        <translation>Ten format pliku nie jest obsługiwany.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid casting model.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+    </message>
+    <message>
+        <source>The file on disk now holds another casting model, so it was not overwritten.</source>
+        <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
+        <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
+        <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.</source>
+        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać rozmiar woksela ręcznie.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the project file.</source>
+        <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or incomplete.</source>
+        <translation>Plik jest uszkodzony lub niekompletny.</translation>
+    </message>
+    <message>
+        <source>The file already exists.</source>
+        <translation>Plik już istnieje.</translation>
+    </message>
+    <message>
+        <source>The file was not found.</source>
+        <translation>Nie znaleziono pliku.</translation>
+    </message>
+    <message>
+        <source>Access to the file was denied.</source>
+        <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>A file operation failed (disk, permissions, or the file is in use).</source>
+        <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
+    </message>
+    <message>
+        <source>The stored data is incomplete.</source>
+        <translation>Zapisane dane są niekompletne.</translation>
+    </message>
+    <message>
+        <source>The data is not valid for this operation.</source>
+        <translation>Dane są nieprawidłowe dla tej operacji.</translation>
+    </message>
+    <message>
+        <source>An internal error occurred.</source>
+        <translation>Wystąpił błąd wewnętrzny.</translation>
+    </message>
+    <message>
+        <source>An unexpected error occurred.</source>
+        <translation>Wystąpił nieoczekiwany błąd.</translation>
     </message>
 </context>
 <context>
@@ -155,6 +250,10 @@
         <translation>Moduł krzepnięcia jest niepewny: objętość wokseli różni się od objętości modelu o {deviation} % (dopuszczalne najwyżej {limit} %), a moduł ma ten sam błąd. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The moduli of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no reference volume for the voxel volume of the zones. Repair the model.</source>
+        <translation>Nie można sprawdzić modułów stref zasilania: siatka powierzchni jest otwarta albo odwrócona, więc nie daje objętości odniesienia dla objętości wokselowej stref. Napraw model.</translation>
+    </message>
+    <message>
         <source>The solidification modulus may be too large: {share} % of the casting surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: {share} % powierzchni odlewu nie ma w pobliżu woksela odlewu, więc ta część powierzchni oddawania ciepła nie jest liczona. Podaj mniejszy rozmiar woksela.</translation>
     </message>
@@ -165,6 +264,34 @@
     <message>
         <source>The solidification modulus is undefined: the region contains no voxel.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie zawiera ani jednego woksela.</translation>
+    </message>
+    <message>
+        <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
+        <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
+        <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
+        <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
+        <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>A hot spot found at one voxel spacing has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel spacing.</source>
+        <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>
     <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
@@ -320,6 +447,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>&amp;Third-party licenses</source>
+        <translation>Licencje &amp;innych firm</translation>
+    </message>
+    <message>
+        <source>About &amp;Qt</source>
+        <translation>O &amp;Qt</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -390,6 +525,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>Third-party licenses</source>
+        <translation>Licencje innych firm</translation>
+    </message>
+    <message>
+        <source>The third-party license notices are installed with the {app} setup (the licenses folder next to the program). They are not available in this run.</source>
+        <translation>Noty licencyjne innych firm są instalowane razem z programem {app} (folder licenses obok programu). W tym uruchomieniu nie są dostępne.</translation>
+    </message>
+    <message>
+        <source>The file could not be opened: {path}</source>
+        <translation>Nie udało się otworzyć pliku: {path}</translation>
     </message>
     <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
@@ -524,6 +671,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Analysis could not be stored</source>
+        <translation>Nie udało się zapisać analizy</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
+Run the analysis again with a coarser analysis resolution (a larger voxel spacing).</source>
+        <translation>Analiza zakończyła się, ale jej wynik jest zbyt duży, by zapisać go w pliku projektu: projekt zajmowałby {size} MB, a limit wynosi {limit} MB. Plik projektu nie został zmieniony, a wynik przepadł.
+Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmiarem woksela).</translation>
     </message>
     <message>
         <source>Open a project to choose the mold top.</source>

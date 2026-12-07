@@ -150,11 +150,11 @@ def test_analysis_jobs_store_and_return_an_analysis(
     assert in_memory.analysis.max_distance_m == pytest.approx(stored.run.record.max_distance_m)
 
 
-def _run(job: Job) -> tuple[list[str], list[object], list[str]]:
+def _run(job: Job) -> tuple[list[str], list[object], list[BaseException]]:
     """Run the worker's ``run`` in this thread; return its stages, results and errors."""
     stages: list[str] = []
     results: list[object] = []
-    errors: list[str] = []
+    errors: list[BaseException] = []
     worker = JobWorker(job)
     worker.stage_changed.connect(stages.append)
     worker.succeeded.connect(results.append)
@@ -176,41 +176,40 @@ def test_worker_emits_stages_and_the_result() -> None:
 
 
 @pytest.mark.parametrize(
-    ("error", "message"),
+    "error",
     [
-        (OSError("disk full"), "disk full"),
-        (ValueError("bad"), "bad"),
-        (RuntimeError("boom"), "boom"),
-        (KeyError("missing"), "'missing'"),
-        (ValueError(), "ValueError"),  # an empty message falls back to the type name
-        (ProjectFileError("damaged"), "damaged"),
+        OSError("disk full"),
+        ValueError("bad"),
+        RuntimeError("boom"),
+        KeyError("missing"),
+        ValueError(),
+        ProjectFileError("damaged"),
     ],
 )
-def test_worker_reports_expected_errors_as_the_reason(error: Exception, message: str) -> None:
+def test_worker_reports_expected_errors_as_the_exception(error: Exception) -> None:
     def job(report: StageReporter) -> object:
         raise error
 
     _, results, errors = _run(job)
     assert results == []
-    assert errors == [message]
+    # The exception itself: the window chooses the translated text and logs the detail.
+    assert len(errors) == 1
+    assert errors[0] is error
 
 
-@pytest.mark.parametrize(
-    ("error", "message"),
-    [
-        (ZeroDivisionError("division by zero"), "ZeroDivisionError: division by zero"),
-        (AssertionError(), "AssertionError"),
-    ],
-)
+@pytest.mark.parametrize("error", [ZeroDivisionError("division by zero"), AssertionError()])
 def test_worker_reports_an_unexpected_error_instead_of_letting_it_escape(
-    error: Exception, message: str
+    error: Exception, caplog: pytest.LogCaptureFixture
 ) -> None:
     def job(report: StageReporter) -> object:
         raise error
 
-    _, results, errors = _run(job)
+    with caplog.at_level("ERROR", logger="mrfoundry.app.background_jobs"):
+        _, results, errors = _run(job)
     assert results == []
-    assert errors == [message]
+    assert len(errors) == 1
+    assert errors[0] is error
+    assert any(record.exc_info for record in caplog.records)
 
 
 def test_export_report_writes_html_even_for_a_pdf_suffix(

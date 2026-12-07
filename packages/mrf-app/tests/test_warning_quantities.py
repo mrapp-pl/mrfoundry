@@ -1,9 +1,9 @@
 """Every warning quantity that analysis and mesh code emits has a message in the panel.
 
 The quantity names are read from the ``RuleWarning(quantity=...)`` calls in the source of
-``mrfoundry.mesh`` and ``mrfoundry.analysis``. A new quantity without a case in
-``FieldPanel.warning_message`` would show only its English message in every language, so
-this test fails until it is handled.
+``mrfoundry.mesh``, ``mrfoundry.analysis`` and ``mrfoundry.workflow``. A new quantity
+without a case in ``FieldPanel.warning_message`` would show only its English message in
+every language, so this test fails until it is handled.
 """
 
 import ast
@@ -12,12 +12,13 @@ from typing import TYPE_CHECKING
 
 import mrfoundry.analysis
 import mrfoundry.mesh
+import mrfoundry.workflow
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
     from mrfoundry.app.field_panel import FieldPanel
 
-_PACKAGES = (mrfoundry.mesh, mrfoundry.analysis)
+_PACKAGES = (mrfoundry.mesh, mrfoundry.analysis, mrfoundry.workflow)
 _SENTINEL = "ENGLISH MESSAGE OF THE ANALYSIS"
 
 
@@ -56,24 +57,38 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
     """
     names: set[str] = set()
     unresolved: list[str] = []
-    for package in _PACKAGES:
-        for source in _package_sources(package):
-            tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
-            constants = _string_constants(tree)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-                if called != "RuleWarning":
-                    continue
-                quantity = next((k.value for k in node.keywords if k.arg == "quantity"), None)
-                if isinstance(quantity, ast.Constant) and isinstance(quantity.value, str):
-                    names.add(quantity.value)
-                elif isinstance(quantity, ast.Name) and quantity.id in constants:
-                    names.add(constants[quantity.id])
-                else:
-                    unresolved.append(f"{source.name}:{node.lineno}")
+    trees = [
+        (source, ast.parse(source.read_text(encoding="utf-8"), filename=str(source)))
+        for package in _PACKAGES
+        for source in _package_sources(package)
+    ]
+    # A quantity constant may be imported from another scanned module (the workflow reuses
+    # the analysis quantities), so module constants are collected across all of them; a
+    # name with two different values cannot be resolved this way.
+    shared: dict[str, str | None] = {}
+    for _source, tree in trees:
+        for name, value in _string_constants(tree).items():
+            shared[name] = value if shared.get(name, value) == value else None
+    for source, tree in trees:
+        local = _string_constants(tree)
+        constants = {
+            **{name: value for name, value in shared.items() if value is not None},
+            **local,
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if called != "RuleWarning":
+                continue
+            quantity = next((k.value for k in node.keywords if k.arg == "quantity"), None)
+            if isinstance(quantity, ast.Constant) and isinstance(quantity.value, str):
+                names.add(quantity.value)
+            elif isinstance(quantity, ast.Name) and quantity.id in constants:
+                names.add(constants[quantity.id])
+            else:
+                unresolved.append(f"{source.name}:{node.lineno}")
     return names, unresolved
 
 
@@ -161,6 +176,33 @@ def test_a_coordinate_band_just_above_the_limit_differs_from_the_limit() -> None
     )
 
     assert "is 0.0101 (more than 0.01)" in _panel().warning_message(warning)
+
+
+def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="coordinate_band_voxels",
+        value=0.010004,
+        valid_max=0.01,
+    )
+    panel = _panel()
+
+    assert "is 0.010004 (more than 0.01)" in panel.warning_message(warning)
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        panel.decimal_point = lambda: ","
+        polish = panel.warning_message(warning)
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert "0,010004" in polish
+    assert "0,0100 " not in polish
 
 
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
