@@ -62,7 +62,8 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
-| **Export report...** | Writes an HTML report of the open project. Enabled with a project open. See [Report](#report). |
+| **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
+| **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
 New, Open project and Save use the standard keyboard shortcuts of the platform (the code binds
@@ -211,19 +212,38 @@ casting model, or cannot be written.
 
 ## Report
 
-**File > Export report...** asks for an HTML file (suggested name: the project file name with
-`.html`) and writes the report of the project **as saved in its file**; the status bar says
+**File > Export report...** asks for an HTML or PDF file (filters "HTML reports" and "PDF files";
+suggested name: the project file name with `.html`; the format follows the file suffix, or the
+selected filter when the name has none, which then gets `.html` or `.pdf`). The PDF is a draft
+rendering through Qt (see [report.md](report.md)); the project is read and the report rendered
+in the background job, the PDF page layout runs on the GUI thread right after it. It writes the report of the project **as saved in its file**; the status bar says
 "Report written: <file>". The report file must differ from the project file. The file is
 written to a temporary file and then moved into place, so a failed export leaves an existing
 report unchanged. Errors show "Cannot export report". The same report comes from `mrf report`
 (see [cli.md](cli.md)). What each section of the report means is explained in
 [report.md](report.md).
 
+## STEP solid
+
+**File > New project from model...** with a STEP file also stores the closed solid in the `cad/`
+folder of the project, exactly as `mrf import` does. An STL model has no solid. If the solid
+cannot be stored (for example the STEP file is an open shell or a surface, not a closed solid),
+the project is still created and a "Solid not stored" warning gives the reason; the project then
+has no solid to export.
+
+**File > Export STEP...** asks for a file (suggested name: the project file name with `.step`;
+`.step` is added when the name has no STEP suffix) and writes the stored solid to it, checked
+for validity and as AP214, in the background; the status bar says "STEP file written: <file>".
+It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
+without a project, for a project without a solid (an STL import, a solid that could not be
+stored, or a project made by an app version that did not store one) and while the app is
+working.
+
 ## Closing while the app works
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Save, Export report, Quit and the
+conflict (New project, Open project, Open model, Analyze, Save, Export report, Export STEP, Quit and the
 analyses list) are disabled. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status

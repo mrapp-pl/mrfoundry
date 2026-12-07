@@ -9,6 +9,7 @@ there. The technical detail goes to the log (:func:`log_error`) and into the col
 from __future__ import annotations
 
 import logging
+import sys
 import zipfile
 
 from PySide6.QtCore import QCoreApplication
@@ -42,6 +43,9 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         return QCoreApplication.translate(
             "ErrorTexts", "Not enough memory. Try a coarser resolution or close other programs."
         )
+    step_text = _describe_step_error(error)
+    if step_text is not None:
+        return step_text
     if isinstance(error, NewerSchemaVersionError):
         return QCoreApplication.translate(
             "ErrorTexts",
@@ -118,6 +122,30 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
     if isinstance(error, RuntimeError):
         return QCoreApplication.translate("ErrorTexts", "An internal error occurred.")
     return QCoreApplication.translate("ErrorTexts", "An unexpected error occurred.")
+
+
+def _describe_step_error(error: BaseException) -> str | None:
+    """Return the text of an error of the STEP solid code, or ``None`` for any other error.
+
+    ``mrfoundry.app.step_export`` loads OCP, so it is not imported here: when it was never
+    imported, no error can come from it.
+    """
+    step_export = sys.modules.get("mrfoundry.app.step_export")
+    if step_export is None:
+        return None
+    if isinstance(error, step_export.NotClosedSolidError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The model is not a closed solid (an open shell or a surface)."
+        )
+    if isinstance(error, step_export.InvalidShapeError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The solid fails the geometry validity check."
+        )
+    if isinstance(error, step_export.StepError):
+        return QCoreApplication.translate(
+            "ErrorTexts", "The STEP solid could not be read or written."
+        )
+    return None
 
 
 def technical_detail(error: BaseException) -> str:
