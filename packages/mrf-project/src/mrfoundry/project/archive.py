@@ -30,7 +30,7 @@ from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
-    UnsupportedSchemaVersionError,
+    NewerSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
@@ -161,8 +161,9 @@ def load_project(
             damaged, a required entry is missing, or the JSON is invalid.
         UnsafeArchiveError: An entry name could escape the project (zip slip).
         ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
-        UnsupportedSchemaVersionError: The schema version is newer than this
-            version of mrFOUNDRY supports or has no migration path.
+        UnsupportedSchemaVersionError: The schema version has no migration path, or
+            (as its subclass ``NewerSchemaVersionError``) is newer than this version of
+            mrFOUNDRY supports.
     """
     source = Path(path)
     try:
@@ -355,7 +356,7 @@ def _schema_version(project_raw: Mapping[str, Any], source: Path) -> int:
             f"mrFOUNDRY supports up to version {CURRENT_SCHEMA_VERSION}; "
             f"update mrFOUNDRY to open it"
         )
-        raise UnsupportedSchemaVersionError(msg)
+        raise NewerSchemaVersionError(msg)
     return version
 
 
