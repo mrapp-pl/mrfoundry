@@ -12,7 +12,9 @@ repetitions, so that the noise of the runner is measured before any threshold is
 
 Comparison with a baseline (the summary of a previous nightly) is informational: a case
 whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a GitHub
-``::warning::`` annotation and in the Markdown report. The tool never fails because of a
+``::warning::`` annotation and in the Markdown report, unless the growth is within the noise
+measured by the runs themselves: it must also exceed the larger of the two summaries' spreads
+(``(max - min) / median``). The tool never fails because of a
 regression, and without ``--baseline`` it only reports that there is nothing to compare
 with. No baseline value is stored in the repository.
 """
@@ -80,8 +82,10 @@ def compare(
 ) -> list[dict[str, Any]]:
     """Cases present in both summaries, with the relative change of the median time.
 
-    ``regression`` is ``True`` when the median grew by more than ``threshold``. Cases that
-    exist in only one summary are left out.
+    ``regression`` is ``True`` when the median grew by more than ``threshold`` and also by
+    more than the larger of the baseline's and the current spread (the runner's own noise,
+    see :func:`summarize`; a missing spread counts as 0). Cases that exist in only one
+    summary are left out.
     """
     rows: list[dict[str, Any]] = []
     base_cases = baseline.get("cases", {})
@@ -90,13 +94,14 @@ def compare(
         if base is None or float(base["median_s"]) <= 0:
             continue
         change = float(cur["median_s"]) / float(base["median_s"]) - 1.0
+        noise = max(float(base.get("spread", 0.0)), float(cur.get("spread", 0.0)))
         rows.append(
             {
                 "case": key,
                 "baseline_s": float(base["median_s"]),
                 "current_s": float(cur["median_s"]),
                 "change": change,
-                "regression": change > threshold,
+                "regression": change > threshold and change > noise,
             }
         )
     return rows

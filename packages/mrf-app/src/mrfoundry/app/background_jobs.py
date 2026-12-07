@@ -153,6 +153,8 @@ class JobWorker(QThread):
     def __init__(self, job: Job) -> None:
         super().__init__()
         self._job = job
+        self.error: Exception | None = None
+        """The exception of a failed job, set before :attr:`failed` is emitted."""
 
     def run(self) -> None:
         try:
@@ -166,6 +168,7 @@ class JobWorker(QThread):
             ModelImportError,
             ProjectFileError,
         ) as error:
+            self.error = error
             self.failed.emit(str(error) or type(error).__name__)
             return
         except Exception as error:
