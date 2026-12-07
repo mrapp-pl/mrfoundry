@@ -130,6 +130,7 @@ __all__ = [
     "WallEstimate",
     "estimate_thinnest_wall",
     "hidden_section_warnings",
+    "thinner_section_warning",
     "voxels_across_wall",
     "voxels_across_wall_range",
     "wall_count_band_voxels",
@@ -586,16 +587,28 @@ def hidden_section_warnings(estimate: WallEstimate) -> list[RuleWarning]:
     hidden = estimate.hidden_thickness_m
     if hidden is None:
         return []
-    return [
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=HIDDEN_SECTION_QUANTITY,
-            value=hidden,
-            valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
-            message=(
-                f"a section of about {hidden:.6g} m next to a thicker one is not counted as "
-                f"a wall, so the thinnest-wall estimate ({estimate.thickness_m:.6g} m) may be "
-                f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
-            ),
-        )
-    ]
+    return [thinner_section_warning(hidden, estimate)]
+
+
+def thinner_section_warning(section_m: float, estimate: WallEstimate) -> RuleWarning:
+    """Warning about a section thinner than the estimate that it does not count (rule 11).
+
+    The section is a hidden ridge (:func:`hidden_section_warnings`) or a section the ridges
+    do not show at all, found on the surface mesh instead (see
+    :mod:`mrfoundry.mesh.generate`).
+
+    Args:
+        section_m: The thickness of the section.
+        estimate: The thinnest-wall estimate that leaves it out.
+    """
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=HIDDEN_SECTION_QUANTITY,
+        value=section_m,
+        valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
+        message=(
+            f"a section of about {section_m:.6g} m next to a thicker one is not counted as "
+            f"a wall, so the thinnest-wall estimate ({estimate.thickness_m:.6g} m) may be "
+            f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
+        ),
+    )
