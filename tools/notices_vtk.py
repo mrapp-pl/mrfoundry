@@ -75,7 +75,9 @@ class VendoredLibrary:
 
     name: str  # entry name in THIRD-PARTY-NOTICES
     folder: str  # folder of the vendored copy in the VTK source tree ("" when not vendored)
-    dlls: tuple[str, ...]  # own DLL names in vtk.libs, without the "-9.7.2.dll" suffix
+    # Own DLL names in vtk.libs, without the "-9.7.2.dll" suffix (or, for DLLs that delvewheel
+    # copied in, such as openxr_loader, without the "-<hash>.dll" suffix).
+    dlls: tuple[str, ...]
     version: str
     version_source: str
     license_name: str
@@ -677,12 +679,9 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "delvewheel repair (which gives the DLL its hashed name); FileVersion 1.1.45.0 and "
         "ProductName OpenXR Loader in the version resource of "
         "openxr_loader-47d29b2f0e7df7fb367af5ce36fd428d.dll of the installed vtk 9.7.2 wheel",
-        "the root LICENSE is the Apache License, Version 2.0; the loader sources "
-        "(src/loader/, the src/common/ files it compiles) carry SPDX-License-Identifier: "
-        "Apache-2.0 OR MIT, as COPYING.adoc also says; the jsoncpp copy compiled into the "
-        "loader (src/external/jsoncpp, built unless BUILD_WITH_SYSTEM_JSONCPP; the DLL holds "
-        'its "in Json::Value::" messages) is "MIT OR LicenseRef-jsoncpp-public-domain" in '
-        ".reuse/dep5; texts below",
+        "LICENSE: Apache License 2.0; loader sources and COPYING.adoc: Apache-2.0 OR MIT; "
+        "compiled-in jsoncpp (.reuse/dep5): MIT OR LicenseRef-jsoncpp-public-domain; "
+        "texts below",
         (),
         "the loader is not built from source by VTK: VTK's CI downloads the prebuilt "
         f"openxr_loader_windows-{OPENXR_VERSION}.zip from https://paraview.org/files/dependencies/ "
@@ -787,7 +786,10 @@ OPENXR_SOURCES: dict[str, GitHubText] = {
         OPENXR_COMMIT,
         _OPENXR_CROSS_CHECK
         + (
-            "; the same blob as ThirdParty/jsoncpp/vtkjsoncpp/LICENSE of VTK v9.7.2"
+            "; the same blob as ThirdParty/jsoncpp/vtkjsoncpp/LICENSE of VTK v9.7.2. The loader "
+            "compiles this jsoncpp copy (src/loader/CMakeLists.txt, unless "
+            "BUILD_WITH_SYSTEM_JSONCPP; .reuse/dep5 calls it an unmodified copy of jsoncpp "
+            '1.9.5), and the DLL holds its "in Json::Value::" messages'
             if path == "src/external/jsoncpp/LICENSE"
             else ""
         ),

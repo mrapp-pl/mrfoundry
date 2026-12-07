@@ -247,6 +247,7 @@ def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) 
     text = tool.render_notices(found)
     for notice, lib in zip(found, vtk.LIBRARIES, strict=True):
         assert notice.version == lib.version
+        assert notice.declared == lib.license_name, lib.name  # short enough to be a name
         assert f"{notice.name} {notice.version}" in text
         assert ", ".join(lib.dlls or lib.compiled_into) in (notice.license_note or "")
         assert len(notice.license_files) == (
@@ -265,7 +266,7 @@ def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) 
     openxr = found[-1]
     assert openxr.name == "OpenXR Loader (in vtk.libs)"
     assert [f.relative_path for f in openxr.license_files] == list(vtk.OPENXR_LICENSE_PATHS)
-    assert "TODO(source)" not in openxr.declared
+    assert "Apache-2.0 OR MIT" in openxr.declared  # shown as a name, not as a pasted text
     for key in vtk.LIBRARIES[-1].openxr_texts:
         assert vtk.OPENXR_SOURCES[key].url in (openxr.license_note or "")
     # The one open point (zip mirror vs. Khronos asset) is still flagged.
