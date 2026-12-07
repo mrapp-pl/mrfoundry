@@ -72,16 +72,16 @@ PLAN.md:81 quotes 4.8 x 10^8 voxels for 1000 x 800 x 600 mm at 1 mm. With the gr
 
 ## What the user sees if the limit is reached (limit not changed)
 
-Reproduced by `uv run python tools/bench_project_io.py --limit-demo`, which lowers the default limit of `save_project` to 64 KiB in one child process only and runs `mrf analyze` on a small project:
+Reproduced by `uv run python tools/bench_project_io.py --limit-demo`, which lowers the default limit of `save_project` to 64 KiB in one child process only and runs `mrf analyze` on a small project. Output re-run on 2026-12-07 on `main` after #227 (the first version of this section, written before #227, showed a bare `error: project content is 262449 bytes uncompressed, over the limit of 65536 bytes`):
 
 ```
-error: project content is 262449 bytes uncompressed, over the limit of 65536 bytes
+error: the analysis finished, but its result is too large to store in the project file: the project content would be 0.3 MB, over the limit of 0.1 MB (the project file is unchanged); use a coarser voxel spacing (--spacing-mm), or --no-field to store no distance field
 ```
 
-Exit code 1; the project file is unchanged (the check runs before any file is written, project had 0 analyses afterwards). Observations:
+Exit code 1; the project file is unchanged (the check runs before any file is written, the project had 0 analyses afterwards). Observations:
 
-- **CLI:** `mrf analyze` / `mrf run` compute the whole field first (the expensive part) and only then fail in `save_project`; the analysis result is lost. The message gives sizes in bytes (not GiB) and does not say what to do.
-- **GUI (from reading the code, not run):** the analysis job calls the same workflow function, the failure reaches `_on_analysis_failed` in `main_window.py`, and the dialog is titled "Analysis failed" with the text "The distance field could not be computed:" followed by the same message. That wording is misleading, because the field was computed; it only could not be stored. A project that is already over the limit on disk (written with a different limit) fails on opening with "Cannot open project" and the `expands to N bytes, over the limit` message.
+- **CLI:** `mrf analyze` / `mrf run` compute the whole field first (the expensive part) and only then fail when storing; the analysis result is lost. Since #227 the message says that the analysis finished, gives sizes in MB (10^6 bytes) and names the remedy (`AnalysisTooLargeToStoreError` in `distance_analysis.py`).
+- **GUI (from reading the code on `main`, not run):** the failure reaches `_on_analysis_failed` in `main_window.py` (around line 1462), which for `AnalysisTooLargeToStoreError` shows the warning dialog "Analysis could not be stored" with the text "The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost." and the advice to use a coarser analysis resolution. Other failures still show "Analysis failed". A project that is already over the limit on disk (written with a different limit) fails on opening with "Cannot open project" and the `expands to N bytes, over the limit` message.
 - Question Q8 (raise the limit, move fields to `results.h5`, or keep only the last field) is a format decision and is not decided here. This measurement says: at the 1 mm target the raw field is 1.8 GiB, close to the limit; the memory needed to compute and display it is the larger obstacle.
 
 ## Reproduce
