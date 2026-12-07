@@ -46,7 +46,8 @@ and "Parting plane"); the analysis in the next step does not use them.
   in millimeters, or press "Mid-height". Choosing another mold top removes the plane, and the
   status bar says so.
 
-Both changes mark the project as modified until it is saved (step 6). The panel says "Undercuts
+Both changes mark the project as modified. **Analyze** (step 4) saves a modified project
+before it starts, so they reach the file then, or when you press **File > Save** (step 6). The panel says "Undercuts
 are not checked yet." and that is true: the app does not check the plane for undercuts.
 [desktop-app.md](../desktop-app.md) does not describe these two yet; the code is in
 `main_window.py` (`set_mold_top`, `set_parting_plane`) and `parting_plane_panel.py`.
@@ -79,8 +80,9 @@ or the wall thickness; the dialog in step 4 is the current behavior.
 
 ## 6. Save
 
-Analyses are saved when they finish. The mold top and the parting plane are not: press
-**File > Save** (status bar: "Project saved: <file>"). If you quit or open another project with
+Analyses are saved when they finish. The mold top and the parting plane are saved when you
+start an analysis (**Analyze** saves a modified project first; if that save fails, no analysis
+starts), or when you press **File > Save** (status bar: "Project saved: <file>"). If you quit or open another project with
 unsaved changes, the app asks "The project <name> has unsaved changes. Save them?"
 ([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
 
