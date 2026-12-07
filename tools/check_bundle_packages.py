@@ -1,0 +1,169 @@
+"""Check that no dev or build-only Python package is in the Windows bundle.
+
+The build environment has no ``dev`` group (``uv sync --no-dev`` in build-windows.yml) and the
+spec excludes setuptools, but a package can still reach the bundle by an optional import.
+Run 47730625657 had jsonschema, jsonschema_specifications, rpds and setuptools folders in
+``_internal``; run 47739817206 also had 131 setuptools and 2 _distutils_hack entries in the PYZ
+archives of ``mrfoundry.exe`` and ``mrf.exe`` (see the ``excludes`` comment in
+``installer/mrfoundry.spec``).
+
+Two places are checked:
+
+- ``_internal``: top-level folders and ``*.dist-info`` folders, by name;
+- the PYZ archive embedded in each executable (pure-Python modules go there, not to
+  ``_internal``). The executables are read with ``PyInstaller.archive.readers``, the reader of
+  PyInstaller's own archive viewer (``pyi-archive_viewer``), so this tool needs the build
+  environment (``installer`` group).
+
+A module counts when its top-level name is in :data:`FORBIDDEN` (``setuptools`` and
+``setuptools._distutils`` both count for ``setuptools``). Names are compared case-insensitively,
+with ``-`` read as ``_`` (distribution names in ``*.dist-info``).
+
+Usage (from the repository root, in the build environment)::
+
+    uv run --no-sync python tools/check_bundle_packages.py dist/mrfoundry
+
+Exit code 1 when a forbidden package is found, when an executable has no PYZ archive or an
+empty one, or when ``mrfoundry`` is not in a PYZ (a sign that the check read the wrong thing).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+
+# Top-level import names (and distribution names) that must not be in the bundle.
+FORBIDDEN: tuple[str, ...] = (
+    "jsonschema",
+    "jsonschema_specifications",
+    "referencing",
+    "rpds",
+    "rpds_py",  # distribution name of rpds (its *.dist-info folder)
+    "setuptools",
+    "pkg_resources",
+    "_distutils_hack",
+    "distutils",
+    "pytest",
+    "_pytest",
+    "hypothesis",
+    "mypy",
+    "ruff",
+    "importlinter",
+    "grimp",
+    "PyInstaller",
+)
+
+# The executables of the bundle (installer/mrfoundry.spec: EXE name="mrfoundry" and "mrf").
+EXECUTABLES: tuple[str, ...] = ("mrfoundry.exe", "mrf.exe")
+
+# A module every PYZ of the app must have: if it is missing, the archive read is not the app's.
+EXPECTED_TOP_LEVEL = "mrfoundry"
+
+# Type code of a PYZ entry in PyInstaller's CArchive (PKG) table of contents
+# (PKG_ITEM_PYZ in PyInstaller/archive/readers.py).
+PKG_ITEM_PYZ = "z"
+
+_DIST_INFO = re.compile(r"^(.+?)-[^-]+\.dist-info$", re.IGNORECASE)
+
+
+def _normalize(name: str) -> str:
+    return name.replace("-", "_").lower()
+
+
+_FORBIDDEN_NORMALIZED = frozenset(_normalize(name) for name in FORBIDDEN)
+
+
+def top_level(module: str) -> str:
+    """Return the top-level package of a dotted module name."""
+    return module.split(".", 1)[0]
+
+
+def forbidden_modules(modules: Iterable[str]) -> list[str]:
+    """Return the module names whose top-level package is forbidden, sorted."""
+    return sorted(m for m in modules if _normalize(top_level(m)) in _FORBIDDEN_NORMALIZED)
+
+
+def forbidden_internal_entries(names: Iterable[str]) -> list[str]:
+    """Return the ``_internal`` entry names that are a forbidden package or its dist-info."""
+    found = []
+    for name in names:
+        match = _DIST_INFO.match(name)
+        key = match.group(1) if match else name
+        if _normalize(key) in _FORBIDDEN_NORMALIZED:
+            found.append(name)
+    return sorted(found)
+
+
+def pyz_modules(executable: Path) -> dict[str, list[str]]:
+    """Return the module names of every PYZ archive embedded in ``executable``.
+
+    Keys are the names of the PYZ entries in the executable's CArchive (``PYZ.pyz`` with
+    PyInstaller 6), values the module names in that archive.
+    """
+    # Imported here: PyInstaller is in the build environment only (installer group).
+    from PyInstaller.archive.readers import CArchiveReader
+
+    package = CArchiveReader(str(executable))
+    archives: dict[str, list[str]] = {}
+    for name, entry in package.toc.items():
+        if entry[-1] == PKG_ITEM_PYZ:
+            archives[name] = list(package.open_embedded_archive(name).toc.keys())
+    return archives
+
+
+def check_bundle(bundle: Path) -> list[str]:
+    """Check ``bundle`` (``dist/mrfoundry``); print what was checked, return the problems."""
+    problems: list[str] = []
+    internal = bundle / "_internal"
+    if not internal.is_dir():
+        return [f"{internal} does not exist"]
+    entries = [p.name for p in internal.iterdir()]
+    found = forbidden_internal_entries(entries)
+    print(f"_internal: {len(entries)} entries checked, forbidden: {', '.join(found) or 'none'}")
+    if found:
+        problems.append(f"dev or build-only packages in _internal: {', '.join(found)}")
+
+    for exe_name in EXECUTABLES:
+        exe = bundle / exe_name
+        if not exe.is_file():
+            problems.append(f"{exe} does not exist")
+            continue
+        archives = pyz_modules(exe)
+        if not archives:
+            problems.append(f"{exe_name}: no PYZ archive found")
+            continue
+        for archive, modules in archives.items():
+            found = forbidden_modules(modules)
+            print(
+                f"{exe_name} {archive}: {len(modules)} modules checked, "
+                f"forbidden: {len(found)}{' (' + ', '.join(found) + ')' if found else ''}"
+            )
+            if not modules:
+                problems.append(f"{exe_name} {archive}: the PYZ archive is empty")
+            elif not any(top_level(m) == EXPECTED_TOP_LEVEL for m in modules):
+                problems.append(f"{exe_name} {archive}: no {EXPECTED_TOP_LEVEL} module in the PYZ")
+            if found:
+                listed = ", ".join(found)
+                where = f"{exe_name} {archive}"
+                problems.append(f"{where}: dev or build-only modules in the PYZ: {listed}")
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("bundle", type=Path, help="onedir bundle folder (dist/mrfoundry)")
+    args = parser.parse_args(argv)
+    problems = check_bundle(args.bundle)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if problems:
+        return 1
+    print(f"OK: none of {', '.join(FORBIDDEN)} is in {args.bundle}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

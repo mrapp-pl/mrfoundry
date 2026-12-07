@@ -224,8 +224,9 @@ step only; it is not shipped), and after a silent install of the setup `.exe`.
 
 **State today: nothing is signed and no certificate exists.** The certificate type and its cost
 are open decisions (sprint 0 report, SmartScreen section). The build is prepared so that adding
-a certificate later is a configuration change, not a code change. Without a certificate every
-signing step is skipped and the setup `.exe` has the same content as before (CI checks that the
+a certificate later is a configuration change, not a code change. A build is signed only when
+`release.yml` calls `build-windows.yml` for a push of a `v*` tag (see "When signing runs");
+without a certificate every signing step is skipped and the setup `.exe` has the same content as before (CI checks that the
 installed file list equals the bundle file list).
 
 ### What is signed, and in what order
@@ -237,8 +238,13 @@ installed file list equals the bundle file list).
    `upx=False`, so no packer touches the files afterwards.
 2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
    (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
-   require `/fd` and `/td`:
-   <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). This must happen after
+   require `/fd` and `/td`; `/sha1 <thumbprint>` picks the certificate in the current user's
+   store: <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). The PFX is
+   imported once with `Import-PfxCertificate` (password as a `SecureString`,
+   <https://learn.microsoft.com/en-us/powershell/module/pki/import-pfxcertificate>) into
+   `Cert:\CurrentUser\My`, so neither the PFX path nor its password is on any command line,
+   and the certificates are removed from the store at the end of the job (also when it fails).
+   `signtool.exe` is the x64 one of the newest Windows SDK folder, compared by version. This must happen after
    step 1 and before step 3, because the setup stores the files it is given. Third-party DLLs
    and `.pyd` files (Qt, CPython, OpenCASCADE, ...) are not re-signed: a vendor signature, where
    there is one, stays valid only while the file is unchanged.
@@ -249,22 +255,43 @@ installed file list equals the bundle file list).
    (<https://jrsoftware.org/ishelp/topic_setup_signtool.htm>,
    <https://jrsoftware.org/ishelp/topic_setup_signeduninstaller.htm>). We do not use the `[Files]`
    flags: they would run the tool on every file of the bundle, including ones that cannot be
-   signed. A named tool must be defined on the compiler command line (`-s<name>=<command>`,
+   signed. A named tool must be defined on the compiler command line (`/S<name>=<command>`,
    <https://jrsoftware.org/ishelp/topic_compilercmdline.htm>) or in the IDE; if it is not
    defined the compile fails. So `mrfoundry.iss` sets `SignTool` and `SignedUninstaller` only
    under `#ifdef SignToolName`, and CI passes `/DSignToolName=mrfsign` and
-   `-smrfsign=<command>` only when a certificate is configured.
+   `/Smrfsign=<command>` only when a certificate is configured. The command is
+   `signtool sign ... /sha1 <thumbprint> $f`, with no secret in it.
 
 The signed uninstaller keeps its messages in a separate `unins000.msg` file (Inno Setup
 documentation, `SignedUninstaller`), so a signed setup installs that extra file next to
 `unins000.exe`; the "installed files" check allows `unins*`.
 
+### When signing runs
+
+Only `release.yml` passes the input `sign` to `build-windows.yml`, and only as `true` for a push
+of a `v*` tag. The build then also requires `github.event_name == 'push'` and a `refs/tags/v*`
+ref (in a called workflow these are the caller's values), enters the GitHub Environment
+`windows-signing`, and only then reads the signing secrets. A pull request (including one that
+changes a workflow), a push to `main`, a manual run and the `release.yml` dry run are never
+signed, whatever secrets exist, and their steps do not receive the secrets.
+
+Recommended setup, done by the maintainer in the repository settings (not done by any commit):
+create the Environment `windows-signing` (Settings > Environments) with required reviewers,
+"Deployment branches and tags" limited to the tag pattern `v*`, and the two secrets below stored
+in that environment, not as repository secrets
+(<https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment>).
+`release.yml` forwards `secrets.WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PFX_PASSWORD` to the
+called workflow. Not verified, because no environment or secret exists: whether those forwarded
+expressions resolve to the environment's secrets when the environment is entered only by the
+called job. Check it with the first signed run; if they come out empty the signing build fails
+on purpose (a missing password), it never signs with a wrong certificate.
+
 ### Configuring it (what the maintainer has to provide)
 
 | Item | Kind | Meaning |
 | --- | --- | --- |
-| `WINDOWS_SIGN_PFX_BASE64` | repository secret | The code-signing certificate with its private key as a PFX file, base64-encoded |
-| `WINDOWS_SIGN_PFX_PASSWORD` | repository secret | Password of that PFX file |
+| `WINDOWS_SIGN_PFX_BASE64` | secret of the environment `windows-signing` | The code-signing certificate with its private key as a PFX file, base64-encoded |
+| `WINDOWS_SIGN_PFX_PASSWORD` | secret of the environment `windows-signing` | Password of that PFX file |
 | `WINDOWS_SIGN_TIMESTAMP_URL` | repository variable | RFC 3161 timestamp server of the certificate authority (no default: it comes from the provider) |
 
 If the first secret is set and the other two are not, the build fails on purpose. Which secrets
@@ -272,8 +299,8 @@ are needed depends on the certificate: a PFX file is the simplest case. A certif
 private key stays on a hardware token or in a cloud service cannot be exported as a PFX, and
 needs different `signtool` options (the signtool documentation lists `/csp` and `/kc` for a
 key container, `/sha1` to pick a certificate in a store and `/dlib` for a signing DLL) and,
-for a cloud service, the provider's own tooling; the "Prepare the signing certificate" and
-"Sign the executables" steps and the `-smrfsign` command in `build-windows.yml` would be
+for a cloud service, the provider's own tooling; the "Import the signing certificate" and
+"Sign the executables" steps and the `/Smrfsign` command in `build-windows.yml` would be
 changed then. That is a decision for when the certificate is chosen.
 
 Not verified, because no certificate was available: that `mrfoundry.exe` still starts after it
