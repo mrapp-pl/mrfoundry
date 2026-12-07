@@ -1,0 +1,242 @@
+"""Tests for STEP solids in the ``cad/`` folder of a ``.mrcast`` project."""
+
+import math
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS, TopoDS_Shape
+
+from mrfoundry.cad import (
+    NotClosedSolidError,
+    StepError,
+    StepSchema,
+    add_cad_solid,
+    area_m2,
+    casting_model_to_cad,
+    is_closed_solid,
+    is_valid,
+    make_box_with_cylinder,
+    read_cad_solid,
+    shape_from_step_bytes,
+    shape_to_step_bytes,
+    volume_m3,
+)
+from mrfoundry.project import (
+    CastingModelRef,
+    LoadedProject,
+    Project,
+    Provenance,
+    UnsafeArchiveError,
+    load_project,
+    save_project,
+)
+
+# Acceptance tolerance of the STEP round trip: volume within +-0.1 % (as in test_step_io.py).
+REL_TOL = 1e-3
+
+CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
+CAD_NAME = "cad/box_with_cylinder.step"
+
+
+def _project(casting_model: CastingModelRef | None = None) -> Project:
+    return Project(
+        name="CAD solids",
+        casting_model=casting_model,
+        created_at=CREATED_AT,
+        modified_at=CREATED_AT,
+    )
+
+
+def _assert_same_solid(actual: TopoDS_Shape, expected: TopoDS_Shape) -> None:
+    assert is_valid(actual)
+    assert math.isclose(volume_m3(actual), volume_m3(expected), rel_tol=REL_TOL)
+    assert math.isclose(area_m2(actual), area_m2(expected), rel_tol=REL_TOL)
+
+
+@pytest.mark.parametrize("schema", ["AP214", "AP242"])
+def test_step_bytes_round_trip(schema: StepSchema) -> None:
+    solid = make_box_with_cylinder()
+    content = shape_to_step_bytes(solid, schema)
+    assert content.startswith(b"ISO-10303-21;")
+    _assert_same_solid(shape_from_step_bytes(content), solid)
+
+
+def test_cad_solid_round_trips_through_a_project_file(tmp_path: Path) -> None:
+    solid = make_box_with_cylinder()
+    files = add_cad_solid({}, CAD_NAME, solid)
+    path = tmp_path / "solids.mrcast"
+    save_project(_project(), path, files)
+
+    loaded = load_project(path)
+
+    assert loaded.cad_files == {CAD_NAME: files[CAD_NAME]}
+    _assert_same_solid(read_cad_solid(loaded.files, CAD_NAME), solid)
+
+
+def test_add_cad_solid_does_not_change_its_input() -> None:
+    files = {"input/part.stl": b"solid\nendsolid\n"}
+    updated = add_cad_solid(files, CAD_NAME, make_box_with_cylinder())
+    assert set(files) == {"input/part.stl"}
+    assert set(updated) == {"input/part.stl", CAD_NAME}
+
+
+def test_add_cad_solid_refuses_to_replace_a_file() -> None:
+    files = add_cad_solid({}, CAD_NAME, make_box_with_cylinder())
+    with pytest.raises(ValueError, match="already exists"):
+        add_cad_solid(files, CAD_NAME, make_box_with_cylinder())
+
+
+@pytest.mark.parametrize(
+    "name", ["input/a.step", "results/a.step", "cad/", "cad/a.stl", "a.step", "CAD/a.step"]
+)
+def test_cad_solid_name_must_be_a_step_file_under_cad(name: str) -> None:
+    with pytest.raises(ValueError, match="must"):
+        add_cad_solid({}, name, make_box_with_cylinder())
+
+
+@pytest.mark.parametrize("name", ["cad/../a.step", "cad\\a.step", "/cad/a.step"])
+def test_cad_solid_name_must_be_safe(name: str) -> None:
+    with pytest.raises(UnsafeArchiveError):
+        add_cad_solid({}, name, make_box_with_cylinder())
+
+
+def test_read_cad_solid_reports_a_missing_file() -> None:
+    with pytest.raises(KeyError, match="no CAD file"):
+        read_cad_solid({}, CAD_NAME)
+
+
+def test_read_cad_solid_reports_content_that_is_not_step() -> None:
+    with pytest.raises(StepError):
+        read_cad_solid({CAD_NAME: b"not a STEP file\n"}, CAD_NAME)
+
+
+def test_casting_model_solid_is_exported_into_cad(tmp_path: Path) -> None:
+    solid = make_box_with_cylinder()
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    path = tmp_path / "casting.mrcast"
+    save_project(_project(model), path, {model.path: shape_to_step_bytes(solid)})
+
+    name, files = casting_model_to_cad(load_project(path))
+    save_project(_project(model), path, files)
+    loaded = load_project(path)
+
+    assert name == "cad/part.stp"
+    assert list(loaded.cad_files) == [name]
+    _assert_same_solid(read_cad_solid(loaded.files, name), solid)
+
+
+def test_casting_model_export_needs_a_step_model() -> None:
+    model = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=1.0e-3)
+    loaded = LoadedProject(_project(model), Provenance(), {model.path: b"solid\nendsolid\n"})
+    with pytest.raises(ValueError, match="not a STEP file"):
+        casting_model_to_cad(loaded)
+
+
+def test_casting_model_export_needs_a_casting_model() -> None:
+    loaded = LoadedProject(_project(), Provenance(), {})
+    with pytest.raises(ValueError, match="no casting model"):
+        casting_model_to_cad(loaded)
+
+
+def test_step_suffix_is_case_insensitive() -> None:
+    files = add_cad_solid({}, "cad/a.STP", make_box_with_cylinder())
+    assert list(files) == ["cad/a.STP"]
+
+
+def test_step_export_is_reproducible() -> None:
+    solid = make_box_with_cylinder()
+    assert shape_to_step_bytes(solid) == shape_to_step_bytes(solid)
+
+
+def test_saving_a_project_with_a_cad_solid_twice_gives_identical_files(tmp_path: Path) -> None:
+    solid = make_box_with_cylinder()
+    first, second = tmp_path / "a.mrcast", tmp_path / "b.mrcast"
+    save_project(_project(), first, add_cad_solid({}, CAD_NAME, solid))
+    save_project(_project(), second, add_cad_solid({}, CAD_NAME, solid))
+    assert first.read_bytes() == second.read_bytes()
+
+
+def _loaded_with_step_model() -> LoadedProject:
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    files = {model.path: shape_to_step_bytes(make_box_with_cylinder())}
+    return LoadedProject(_project(model), Provenance(), files)
+
+
+def test_casting_model_export_to_an_explicit_name() -> None:
+    loaded = _loaded_with_step_model()
+    name, files = casting_model_to_cad(loaded, name="cad/custom.step")
+    assert name == "cad/custom.step"
+    assert set(files) == {"input/part.stp", "cad/custom.step"}
+    assert set(loaded.files) == {"input/part.stp"}
+
+
+def test_casting_model_export_twice_to_the_same_name_fails() -> None:
+    loaded = _loaded_with_step_model()
+    _, files = casting_model_to_cad(loaded)
+    again = LoadedProject(loaded.project, loaded.provenance, files)
+    with pytest.raises(ValueError, match="already exists"):
+        casting_model_to_cad(again)
+
+
+def test_casting_model_export_rejects_an_unsafe_name() -> None:
+    with pytest.raises(UnsafeArchiveError):
+        casting_model_to_cad(_loaded_with_step_model(), name="cad/../a.step")
+
+
+def _open_shell() -> TopoDS_Shape:
+    """Five faces of a box sewn into one open shell (valid for ``BRepCheck_Analyzer``)."""
+    box = BRepPrimAPI_MakeBox(0.12, 0.08, 0.04).Shape()
+    sewing = BRepBuilderAPI_Sewing(1.0e-6)
+    faces = TopExp_Explorer(box, TopAbs_FACE)
+    faces.Next()  # leave the first face out
+    while faces.More():
+        sewing.Add(faces.Current())
+        faces.Next()
+    sewing.Perform()
+    return sewing.SewedShape()
+
+
+def test_open_shell_step_reads_back_as_a_valid_open_shell() -> None:
+    # The premise of the closed-solid check: OCCT neither repairs nor rejects this file.
+    shell = shape_from_step_bytes(shape_to_step_bytes(_open_shell()))
+
+    assert is_valid(shell)
+    assert shell.ShapeType() == TopAbs_SHELL
+    assert not is_closed_solid(shell)
+
+
+def test_is_closed_solid() -> None:
+    assert is_closed_solid(make_box_with_cylinder())
+    assert not is_closed_solid(_open_shell())
+    assert not is_closed_solid(TopoDS_Shape())
+    # Solid built on an open shell: every shell of a stored solid must be closed.
+    open_solid = BRepBuilderAPI_MakeSolid(TopoDS.Shell(_open_shell())).Shape()
+    assert not is_closed_solid(open_solid)
+
+
+def test_casting_model_that_is_an_open_shell_is_not_stored(tmp_path: Path) -> None:
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    path = tmp_path / "casting.mrcast"
+    save_project(_project(model), path, {model.path: shape_to_step_bytes(_open_shell())})
+
+    with pytest.raises(NotClosedSolidError, match="not a closed solid"):
+        casting_model_to_cad(load_project(path))
+
+
+def test_stored_solid_is_verified_by_reading_the_file_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.cad import StepVerificationError, step_io
+
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    with pytest.raises(StepVerificationError, match="volume"):
+        shape_to_step_bytes(make_box_with_cylinder())
+    with pytest.raises(StepVerificationError, match="volume"):
+        add_cad_solid({}, CAD_NAME, make_box_with_cylinder())

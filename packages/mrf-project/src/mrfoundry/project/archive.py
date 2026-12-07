@@ -14,8 +14,8 @@ the files out later cannot be tricked into writing outside its directory.
 """
 
 import json
+import lzma
 import os
-import tempfile
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -25,6 +25,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
@@ -33,6 +34,7 @@ from mrfoundry.project.errors import (
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
 from mrfoundry.project.paths import (
+    CAD_DIR,
     DATA_DIRS,
     PROJECT_JSON,
     PROVENANCE_JSON,
@@ -68,6 +70,11 @@ class LoadedProject:
     provenance: Provenance
     files: Mapping[str, bytes] = field(default_factory=dict)
     """Data files by archive path, e.g. ``{"input/part.stl": b"..."}``."""
+
+    @property
+    def cad_files(self) -> dict[str, bytes]:
+        """The files under ``cad/`` by archive path, sorted by path."""
+        return {name: self.files[name] for name in sorted(self.files) if name.startswith(CAD_DIR)}
 
 
 def save_project(
@@ -121,10 +128,10 @@ def save_project(
             f"project content is {total_bytes} bytes uncompressed, "
             f"over the limit of {max_uncompressed_bytes} bytes"
         )
-        raise ArchiveTooLargeError(msg)
+        raise ArchiveTooLargeError(msg, size_bytes=total_bytes, limit_bytes=max_uncompressed_bytes)
 
     target = Path(path)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
             for name, content in entries.items():
@@ -160,7 +167,9 @@ def load_project(
     try:
         with zipfile.ZipFile(source) as archive:
             entries = _read_entries(archive, source, max_uncompressed_bytes)
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
+        # The stdlib raises NotImplementedError for a ZIP version it does not know and
+        # UnicodeDecodeError for an entry name that is not valid UTF-8 despite the flag.
         msg = f"{source} is not a valid .mrcast project file (damaged ZIP archive: {exc})"
         raise CorruptedProjectError(msg) from exc
 
@@ -285,7 +294,16 @@ def _read_entry(
                     )
                     raise ArchiveTooLargeError(msg)
                 chunks.append(chunk)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        lzma.LZMAError,
+        EOFError,
+        NotImplementedError,
+        OSError,
+    ) as exc:
+        # OSError: a damaged header offset makes the stdlib seek to a negative position
+        # (EINVAL); bz2 and LZMA entries raise OSError and LZMAError on bad data.
         msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
         raise CorruptedProjectError(msg) from exc
     return b"".join(chunks), budget

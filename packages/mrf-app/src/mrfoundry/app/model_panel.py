@@ -6,17 +6,50 @@ shown in millimeters; they come in meters and are converted here, for display on
 
 from __future__ import annotations
 
+import math
+from collections.abc import Callable
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
 from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
 
-__all__ = ["ModelPanel"]
+__all__ = ["ModelPanel", "format_quantity"]
 
 _PANEL_MIN_WIDTH_PX = 260
+# Import warnings after which the volume of the surface is not the volume of the casting.
+_VOLUME_UNRELIABLE_CODES = frozenset(
+    {
+        ImportWarningCode.INCONSISTENT_WINDING,
+        ImportWarningCode.INVERTED,
+        ImportWarningCode.OVERLAPPING_SHELLS,
+    }
+)
+_DISPLAY_DIGITS = 4
+
+
+def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Format a surface area or volume for display, never in exponent notation.
+
+    Small values keep four significant digits (``0.5``, ``12.34``, ``1235`` for 1234.56);
+    the integer part is always shown in full (12345.6 is ``12346``, 1234567 is
+    ``1234567``), so an ordinary casting does not show ``1.235e+04``. Trailing zeros are
+    dropped. ``decimal_point`` is the decimal separator of the UI language.
+    """
+    if not math.isfinite(value):
+        return str(value)
+    if value == 0.0:
+        return "0"
+    decimals = max(0, _DISPLAY_DIGITS - 1 - math.floor(math.log10(abs(value))))
+    text = f"{value:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return localize_number(text, decimal_point)
 
 
 class ModelPanel(QDockWidget):
@@ -32,6 +65,8 @@ class ModelPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._result: ImportResult | None = None
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        """Decimal separator of the UI language (set by the window); a dot by default."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -81,19 +116,48 @@ class ModelPanel(QDockWidget):
             return self.tr("No casting model imported. Use File > Open model.")
         mesh = result.mesh
         extent_m = mesh.extent_m
+        point = self.decimal_point()
         lines = [
             self.tr("File: {name}").format(name=result.source_path.name),
             self.tr("Format: {reader}").format(reader=result.reader.upper()),
             self.tr("Length unit of the file: {unit}").format(unit=result.source_unit),
             self.tr("Size: {x} × {y} × {z} mm").format(  # noqa: RUF001
-                x=format_mm(float(extent_m[0])),
-                y=format_mm(float(extent_m[1])),
-                z=format_mm(float(extent_m[2])),
+                x=format_mm(float(extent_m[0]), decimal_point=point),
+                y=format_mm(float(extent_m[1]), decimal_point=point),
+                z=format_mm(float(extent_m[2]), decimal_point=point),
             ),
             self.tr("Triangles: {count}").format(count=len(mesh.faces)),
             self.tr("Watertight: yes") if mesh.is_watertight else self.tr("Watertight: no"),
+            self.tr("Surface area: {area} cm²").format(
+                area=format_quantity(m2_to_cm2(mesh.area_m2), point)
+            ),
+            self.volume_line(),
+            # TODO(source): show the mass (volume x density) once the data/ package holds
+            # density values for the alloys (partner A); no density source exists yet.
         ]
         return "\n".join(lines)
+
+    def volume_line(self) -> str:
+        """Return the enclosed volume in cm³, or a note when the surface encloses none.
+
+        The volume comes from the mesh; it is meaningful only for a watertight surface with
+        consistently oriented, outward normals and no overlapping bodies. The import checks
+        (``check_surface_mesh``) report the other cases as warnings, which are used here:
+        the volume is withheld after an inconsistent orientation, inverted normals or
+        overlapping bodies, because the signed mesh volume is then wrong.
+        """
+        result = self._result
+        mesh = result.mesh if result is not None else None
+        if result is None or mesh is None or not mesh.is_watertight:
+            return self.tr("Volume: not available (the surface is not watertight)")
+        if any(w.code in _VOLUME_UNRELIABLE_CODES for w in result.warnings):
+            return self.tr("Volume: not available (see the import warnings)")
+        volume_m3 = mesh.volume_m3
+        if volume_m3 <= 0.0:
+            return self.tr("Volume: not available (see the import warnings)")
+        return self.tr("Volume: {volume} cm³").format(
+            volume=format_quantity(m3_to_cm3(volume_m3), self.decimal_point())
+        )
 
     def warnings_text(self) -> str:
         """Return the import warnings, or a note that there are none."""

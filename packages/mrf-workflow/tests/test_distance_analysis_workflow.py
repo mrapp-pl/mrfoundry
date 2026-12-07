@@ -22,15 +22,25 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.project import CURRENT_SCHEMA_VERSION, AnalysisRecord, Project, load_project
+from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
+    AnalysisRecord,
+    ArchiveTooLargeError,
+    Project,
+    ProjectFileError,
+    load_project,
+    save_project,
+)
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
+    AnalysisTooLargeToStoreError,
     analyze_casting_model,
     create_project_from_import,
+    format_megabytes,
     import_casting_model,
     import_casting_model_from_project,
     load_distance_field,
@@ -217,6 +227,46 @@ def test_same_input_gives_the_same_grid_provenance_and_field(tmp_path: Path) -> 
     first_bytes = load_project(first_dir / "plate.mrcast").files[str(first.results_file)]
     second_bytes = load_project(second_dir / "plate.mrcast").files[str(second.results_file)]
     assert first_bytes == second_bytes
+
+
+def _lowered_limit(monkeypatch: pytest.MonkeyPatch, limit_bytes: int) -> None:
+    """Make ``run_distance_analysis`` save with a small size limit (the default stays)."""
+    from functools import partial
+
+    from mrfoundry.workflow import distance_analysis
+
+    monkeypatch.setattr(
+        distance_analysis, "save_project", partial(save_project, max_uncompressed_bytes=limit_bytes)
+    )
+
+
+def test_analysis_over_the_size_limit_raises_a_distinct_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_path = _plate_project(tmp_path)
+    before = project_path.read_bytes()
+    limit_bytes = 4_000
+    _lowered_limit(monkeypatch, limit_bytes)
+
+    with pytest.raises(AnalysisTooLargeToStoreError) as caught:
+        run_distance_analysis(project_path, COARSE_SPACING_M, registry=STL_ONLY, now=NOW)
+
+    error = caught.value
+    assert error.limit_bytes == limit_bytes
+    assert error.size_bytes > limit_bytes
+    assert isinstance(error, ProjectFileError)
+    assert isinstance(error.__cause__, ArchiveTooLargeError)
+    size_text, limit_text = format_megabytes(error.size_bytes, limit_bytes)
+    text = str(error)
+    assert text.startswith("the analysis finished, but its result is too large to store")
+    assert f"would be {size_text} MB, over the limit of {limit_text} MB" in text
+    assert "e+" not in text
+    assert project_path.read_bytes() == before  # the project file is unchanged
+
+
+def test_format_megabytes_never_shows_two_equal_sizes() -> None:
+    assert format_megabytes(2_147_483_648, 262_449) == ("2147.5", "0.3")
+    assert format_megabytes(2_147_483_649, 2_147_483_648) == ("2147.483649", "2147.483648")
 
 
 def _analyzed(project_path: Path) -> AnalysisRecord:

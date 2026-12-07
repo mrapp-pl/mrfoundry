@@ -5,6 +5,7 @@ built without the 3D view (as with ``MRF_APP_DISABLE_3D_VIEW=1``), so the tests 
 OpenGL; the import path is the same with the view.
 """
 
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +13,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
     from mrfoundry.app.main_window import MainWindow
 
 pytestmark = pytest.mark.gui
@@ -19,19 +22,18 @@ pytestmark = pytest.mark.gui
 BOX_M = (0.1, 0.08, 0.05)
 CYLINDER_D_M = 0.04
 CYLINDER_H_M = 0.04
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
 
 
 @pytest.fixture
-def window(tmp_path: Path) -> Iterator["MainWindow"]:
+def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
 
     from mrfoundry.app.main import create_main_window
 
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
-    main_window = create_main_window(app, settings, language="en", view_3d=False)
+    main_window = create_main_window(qapp, settings, language="en", view_3d=False)
     yield main_window
     main_window.close()
 
@@ -54,12 +56,18 @@ def _stl_file(path: Path) -> Path:
 def _open_through_the_dialog(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, path: Path, unit_choice: int = 0
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog, QInputDialog
+    from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
 
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
     names = window.stl_unit_names()
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: (names[unit_choice], True))
     window.open_model_dialog()
+    # The import runs as a background job: wait for it as the other GUI tests do.
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the model import did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
 
 
 def test_step_file_opens_through_the_workflow_import(
@@ -101,6 +109,33 @@ def test_stl_file_opens_in_the_chosen_unit(
     assert result.warnings == ()
     assert window.surface_mesh is not None
     assert window.surface_mesh.extent_m == pytest.approx(BOX_M, rel=1e-6)
+
+
+def test_stl_in_inches_matches_the_same_part_in_millimeters(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    from mrfoundry.core.units import LENGTH_UNITS
+
+    millimeters = _stl_file(tmp_path / "block_mm.stl")
+    _open_through_the_dialog(window, monkeypatch, millimeters, unit_choice=0)
+    reference = window.surface_mesh
+    assert reference is not None
+    reference_vertices = reference.vertices_m.copy()
+
+    inches = tmp_path / "block_in.stl"
+    block = trimesh.creation.box(extents=[1e3 * size_m / 25.4 for size_m in BOX_M])
+    block.export(inches, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, inches, unit_choice=LENGTH_UNITS.index("in"))
+    result = window.import_result
+    assert result is not None
+    assert result.source_unit == "in"
+    mesh = window.surface_mesh
+    assert mesh is not None
+    assert mesh is not reference
+    assert mesh.extent_m == pytest.approx(BOX_M, rel=1e-5)
+    assert mesh.vertices_m == pytest.approx(reference_vertices, abs=1e-6)
 
 
 def _overlapping_boxes_stl_file(path: Path) -> Path:
@@ -159,3 +194,69 @@ def test_imported_step_model_is_analyzed(
     result = analyze_casting_model(mesh).analysis
     assert result.grid.inside_count > 0
     assert result.max_distance_m > 0.0
+
+
+def test_model_panel_shows_area_and_volume_of_the_import(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _open_through_the_dialog(window, monkeypatch, _stl_file(tmp_path / "block.stl"))
+    text = window.model_panel.info_text()
+    from mrfoundry.app.model_panel import format_quantity
+
+    box_x, box_y, box_z = BOX_M
+    volume_cm3 = box_x * box_y * box_z * 1e6
+    area_cm2 = 2 * (box_x * box_y + box_x * box_z + box_y * box_z) * 1e4
+    assert f"Volume: {format_quantity(volume_cm3)} cm³" in text
+    assert f"Surface area: {format_quantity(area_cm2)} cm²" in text
+    assert "Triangles: 12" in text
+    assert "Watertight: yes" in text
+    assert "Mass" not in text  # no density source yet
+
+
+def test_model_panel_withholds_the_volume_of_an_open_surface(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.update_faces(list(range(len(block.faces) - 1)))  # drop one triangle: a hole
+    path = tmp_path / "open.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    text = window.model_panel.info_text()
+    assert "Watertight: no" in text
+    assert "Volume: not available (the surface is not watertight)" in text
+    assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    from mrfoundry.geometry import ImportWarningCode
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
+    path = tmp_path / "flipped.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    result = window.import_result
+    assert result is not None
+    assert ImportWarningCode.INCONSISTENT_WINDING in [w.code for w in result.warnings]
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_overlapping_bodies(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _open_through_the_dialog(
+        window, monkeypatch, _overlapping_boxes_stl_file(tmp_path / "bodies.stl")
+    )
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text

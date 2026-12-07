@@ -14,6 +14,7 @@ and do not belong in ``data/constants/``.
 
 import re
 from collections.abc import Mapping
+from decimal import Decimal
 from types import MappingProxyType
 from typing import Final, Literal, get_args
 
@@ -21,12 +22,16 @@ __all__ = [
     "CELSIUS_ZERO_K",
     "LENGTH_UNITS",
     "LENGTH_UNIT_SCALES_TO_M",
+    "LENGTH_ZERO_BELOW_M",
     "SI_UNIT_SYMBOLS",
+    "VECTOR_COMPONENT_ZERO_BELOW",
     "LengthUnit",
     "cm2_to_m2",
     "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
+    "display_zero",
+    "format_significant",
     "g_per_cm3_to_kg_per_m3",
     "h_to_s",
     "in_to_m",
@@ -320,3 +325,53 @@ def is_si_unit(unit: str) -> bool:
         inner = denominator[1:-1]
         return bool(_PRODUCT_SEPARATORS_RE.search(inner)) and _is_si_product(inner)
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
+
+
+PLAIN_DECIMAL_MIN: Final = 1e-15
+"""Smallest nonzero magnitude :func:`format_significant` still writes in plain decimals."""
+
+PLAIN_DECIMAL_MAX: Final = 1e15
+"""Magnitude from which :func:`format_significant` stops writing plain decimals."""
+
+
+def format_significant(value: float, digits: int = 6) -> str:
+    """Format ``value`` with up to ``digits`` significant digits, plain where sensible.
+
+    Same text as ``format(value, f".{digits}g")`` (trailing zeros dropped), except that
+    where that switches to exponent notation (``1.2e+04``, ``4e-05``) the plain decimal is
+    written instead (``12000``, ``0.00004``). Large values are therefore rounded to
+    ``digits`` significant digits too (``12345.6`` with 4 digits is ``12350``); compare
+    ``mrfoundry.app.wall_text.format_length_mm``, which keeps every integer digit.
+
+    Display robustness: a nonzero magnitude below ``PLAIN_DECIMAL_MIN`` (1e-15) or from
+    ``PLAIN_DECIMAL_MAX`` (1e15) up would need a string of dozens or hundreds of zeros
+    (``1e300`` is 301 characters), so there the exponent notation of ``"g"`` is kept
+    (``1e+300``). Zero, infinities and NaN are formatted as ``"g"`` does. For display only:
+    the value is not changed beyond the rounding to ``digits``.
+    """
+    text = f"{value:.{digits}g}"
+    if "e" not in text:
+        return text
+    if not (PLAIN_DECIMAL_MIN <= abs(value) < PLAIN_DECIMAL_MAX):
+        return text
+    return format(Decimal(text), "f")
+
+
+VECTOR_COMPONENT_ZERO_BELOW: Final = 1e-12
+"""Magnitude below which a direction component is shown as 0 (a rounding residue such as the
+``6.1e-17`` of ``cos(90 degrees)``); see :func:`display_zero`."""
+
+
+LENGTH_ZERO_BELOW_M: Final = 1e-12
+"""Length in metres (one picometre) below which a length is shown as 0, e.g. a parting-plane
+offset that is a float residue such as ``1e-19``; see :func:`display_zero`. Same size as
+:data:`VECTOR_COMPONENT_ZERO_BELOW`, far below any real offset."""
+
+
+def display_zero(value: float, below: float = 0.0) -> float:
+    """Return ``value`` for display: ``0.0`` for ``-0.0`` and for ``abs(value) < below``.
+
+    For display only: the stored value is not changed. With the default ``below`` of 0 only
+    negative zero is replaced, so that it is not printed as ``-0``.
+    """
+    return 0.0 if abs(value) < below or value == 0 else value

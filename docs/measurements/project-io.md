@@ -1,0 +1,95 @@
+# Project I/O with large distance fields (`.mrcast`)
+
+Measurement of saving, loading and reporting a `.mrcast` project that holds a distance field, and of how close a field of the target casting size comes to the 2 GiB limit of `DEFAULT_MAX_UNCOMPRESSED_BYTES` (`packages/mrf-project/src/mrfoundry/project/archive.py`). Nothing in the packages was changed; the limit is unchanged.
+
+Tool: `tools/bench_project_io.py` (run it yourself, see its docstring). Measured on 2026-12-07 at commit `11bd4be` (main) plus the tool.
+
+## Machine and caveats
+
+- Windows 11, AMD Ryzen 5 4600H (6 cores, 12 threads), 15.4 GB RAM, Python via `uv run`.
+- **Other agents were running on the machine** and free memory varied between 0.3 and 3.9 GB during the session, so timings are **indicative**, not benchmark-grade. Largest field measured: 17.2 million voxels, to keep the peak memory of every child process below about 1.3 GB.
+- Each phase ran in a fresh child process; "peak" is the peak working set of that whole process (interpreter and libraries included, about 92 MiB baseline). Time is the median of 3 runs (the `analyze` phase ran once per size, because it stores the field). The 64 row is from a single run.
+- The field is produced by the existing workflow (`mrf import` of an STL of a T0 icosphere, 200 mm bounding box, then `mrf analyze --spacing-mm`), so the file is exactly what the app writes.
+- **The sphere is a favorable case for compression** (large smooth interior, much of the box is zeros). A real casting fills less of its box, with a more irregular surface. Do not read the `.npz` sizes below as a forecast for a real casting. The bound that does not depend on the shape is the raw field: 4 bytes per voxel.
+
+## What counts against the limit
+
+`save_project` sums the bytes of the members it writes (`project.json`, `provenance.json`, `input/`, `cad/`, `results/`) **before** compression, and `load_project` checks the declared and the actual size of each member in the same way. The field member is the `.npz` that `mrf-workflow` already deflated, so the limit applies to the size of the `.npz` (not to the raw array, and not to the outer `.mrcast` file, which deflates it a second time and comes out 8 to 16 % smaller in the table below). The `.npz` is at most about the raw float32 size, so 4 bytes per voxel is an upper bound.
+
+## Measured: sphere, 200 mm box
+
+| edge voxels | voxel mm | grid | voxels | `.npz` MiB | `.mrcast` MiB | `.npz` B/voxel |
+|---:|---:|---|---:|---:|---:|---:|
+| 32 | 6.25 | 34^3 | 39 304 | < 0.1 | 0.1 | 0.191 |
+| 64 | 3.12 | 66^3 | 287 496 | 0.1 | 0.1 | 0.251 |
+| 128 | 1.56 | 130^3 | 2 197 000 | 1.0 | 0.9 | 0.474 |
+| 192 | 1.04 | 194^3 | 7 301 384 | 4.4 | 3.8 | 0.638 |
+| 256 | 0.781 | 258^3 | 17 173 512 | 12.1 | 10.2 | 0.738 |
+
+The compression ratio falls as the grid grows (more distinct distance values), so the `.npz` grows faster than linearly in the voxel count here. It does not settle within the sizes I could measure.
+
+Time (seconds) and peak memory of the whole child process (MiB):
+
+| edge voxels | analyze s / MiB | save s / MiB | load s / MiB | field (rebuild for display) s / MiB | `mrf report` s / MiB | `mrf info` s / MiB |
+|---:|---|---|---|---|---|---|
+| 128 | 2.01 / 471 | 0.048 / 96 | 0.009 / 95 | 0.031 / 125 | 0.068 / 96 | 1.25 / 281 |
+| 192 | 3.72 / 771 | 0.208 / 105 | 0.036 / 103 | 0.128 / 197 | 0.091 / 102 | 1.58 / 284 |
+| 256 | 6.13 / 1282 | 0.496 / 126 | 0.067 / 117 | 0.287 / 336 | 0.136 / 118 | 1.20 / 292 |
+
+- `analyze` is `mrf analyze` end to end (grid, distance transform, results file, project save).
+- `save` is `save_project` alone on the loaded project (the child loaded it first; the peak after loading was 117 MiB at 256, so saving added about 9 MiB).
+- `field` is `load_distance_field` after loading (what the app does to show a stored field): float32 array, float64 copy and the boolean mask.
+- `mrf report` does not touch the field values: its time follows the load time. `mrf info` is dominated by importing the stored STL again (1.2 to 1.6 s, about 280 MiB, independent of the field).
+
+## Measured: incompressible content (worst case for size)
+
+`mrf` never writes an incompressible field, but this is the worst case for the limit and for the time. A random-bytes blob stands in for a `results/*.npz` of that size, written with `save_project` and read with `load_project` (`--blob-mib`; the small project of the child was loaded first, so the peaks include about 420 MiB of baseline).
+
+| blob MiB | `.mrcast` bytes | save s | peak after save MiB | load s |
+|---:|---:|---:|---:|---:|
+| 128 | 134 259 800 | 4.69 | 657 | 0.38 |
+| 384 | 402 777 143 | 14.23 | 1425 | 1.04 |
+
+Saving costs about 27 MiB/s (deflate of data that does not compress), and the peak grew by about 3.2 bytes per byte of content between the two sizes. Load was fast (about 370 MiB/s); I did not isolate its peak (it did not exceed the save peak in the same process).
+
+## Does a field of the target size reach the limit?
+
+PLAN.md:81 quotes 4.8 x 10^8 voxels for 1000 x 800 x 600 mm at 1 mm. With the grid layout of the code (one padding layer per side) that is 1002 x 802 x 602 = 483 769 608 voxels:
+
+| voxel mm | voxels | raw float32 GiB | share of the 2 GiB limit |
+|---:|---:|---:|---:|
+| 2 | 6.09 x 10^7 | 0.23 | 0.11 |
+| 1.5 | 1.44 x 10^8 | 0.54 | 0.27 |
+| 1 | 4.84 x 10^8 | 1.80 | 0.90 |
+| 0.9 | 6.64 x 10^8 | 2.47 | 1.24 |
+
+- **Raw float32 at 1 mm is 1.80 GiB, 90 % of the limit.** The stored `.npz` is deflated, so in practice it is smaller; a field of that size only reaches the limit if it is nearly incompressible, **or** if the voxel size is below about **0.966 mm** (this box; computed by `finest_voxel_mm_under_limit`), where even a perfectly packed raw field no longer fits. Other members (the input STL, `cad/` STEP solids) count too and leave less room.
+- The limit is therefore **reachable but not at the 1 mm target size for a normally compressible field**. It is reached by a finer grid (below about 0.97 mm for that box) or by a field that compresses badly. For this measurement the sphere reached 0.74 B/voxel at 17 million voxels (5.4x smaller than raw) but the ratio was still falling, so I do not extrapolate it to 4.8 x 10^8 voxels.
+- **Memory is the harder limit, not the file size** (extrapolation, linear from the two largest measured sizes; this machine has 15.4 GB and could not run it):
+  - `mrf analyze` (grid, transform, field): about 54 bytes of peak per voxel between 7.3 and 17.2 million voxels, so roughly 27 GB at 4.84 x 10^8 voxels. That is above the 8 GB figure of ADR 0001 for the grid and transform alone.
+  - Showing a stored field (`load_distance_field`): about 14 bytes per voxel (float32 + float64 copy + mask, as the code does), so roughly 6.9 GB at 4.84 x 10^8 voxels on top of the loaded project.
+  - Saving or loading the file itself: about 3 times the size of the stored field in peak (blob measurement), so up to about 5 to 6 GiB at the 1.8 GiB bound, and about 70 s to save at 27 MiB/s. This also reflects that `load_project` reads the whole archive into memory (the NIT of review #149).
+
+## What the user sees if the limit is reached (limit not changed)
+
+Reproduced by `uv run python tools/bench_project_io.py --limit-demo`, which lowers the default limit of `save_project` to 64 KiB in one child process only and runs `mrf analyze` on a small project:
+
+```
+error: project content is 262449 bytes uncompressed, over the limit of 65536 bytes
+```
+
+Exit code 1; the project file is unchanged (the check runs before any file is written, project had 0 analyses afterwards). Observations:
+
+- **CLI:** `mrf analyze` / `mrf run` compute the whole field first (the expensive part) and only then fail in `save_project`; the analysis result is lost. The message gives sizes in bytes (not GiB) and does not say what to do.
+- **GUI (from reading the code, not run):** the analysis job calls the same workflow function, the failure reaches `_on_analysis_failed` in `main_window.py`, and the dialog is titled "Analysis failed" with the text "The distance field could not be computed:" followed by the same message. That wording is misleading, because the field was computed; it only could not be stored. A project that is already over the limit on disk (written with a different limit) fails on opening with "Cannot open project" and the `expands to N bytes, over the limit` message.
+- Question Q8 (raise the limit, move fields to `results.h5`, or keep only the last field) is a format decision and is not decided here. This measurement says: at the 1 mm target the raw field is 1.8 GiB, close to the limit; the memory needed to compute and display it is the larger obstacle.
+
+## Reproduce
+
+```
+uv run python tools/bench_project_io.py --edge-voxels 128 192 256 --repeat 3 --min-free-gb 3
+uv run python tools/bench_project_io.py --blob-mib 128 384
+uv run python tools/bench_project_io.py --limit-demo
+```
+
+Check free memory before each large size (the tool skips a size when `--min-free-gb` is not free, on Windows). The large sizes are not part of CI; the test (`tools/tests/test_bench_project_io.py`) runs one 8-voxel case.

@@ -8,8 +8,15 @@ for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY``
 import importlib.util
 import os
 import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtWidgets import QApplication
 
 
 def _gui_skip_reason() -> str | None:
@@ -21,6 +28,112 @@ def _gui_skip_reason() -> str | None:
     ):
         return "no display: set QT_QPA_PLATFORM=offscreen or DISPLAY to run GUI tests"
     return None
+
+
+def _qt_application() -> "QCoreApplication | None":
+    """Return the process-wide Qt application, creating it on first use.
+
+    Qt allows one application object per process and ``QApplication`` cannot replace an
+    existing ``QCoreApplication``, so every test goes through here instead of creating its own.
+    Without a usable Qt platform a plain ``QCoreApplication`` is enough (the GUI tests are
+    skipped); with PySide6 missing there is none.
+    """
+    if importlib.util.find_spec("PySide6") is None:
+        return None
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance()
+    if app is None:
+        if _gui_skip_reason() is None:
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication([])
+        else:
+            app = QCoreApplication([])
+    return app
+
+
+def _in_app_package(path: Path, rootpath: Path) -> bool:
+    """Whether a test file lives in ``packages/mrf-app`` (by its workspace-relative path)."""
+    try:
+        return path.relative_to(rootpath).parts[:2] == ("packages", "mrf-app")
+    except ValueError:
+        return False
+
+
+@pytest.fixture(scope="session")
+def qapp() -> "QApplication":
+    """The session-wide ``QApplication`` shared by all Qt tests."""
+    from PySide6.QtWidgets import QApplication
+
+    app = _qt_application()
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _qt_application_first(request: pytest.FixtureRequest) -> None:
+    """Create the Qt application before any test of the app package runs.
+
+    The first application object decides its type for the whole process; creating it here,
+    once, makes the result independent of the order and the selection of the test files (a
+    test that needed a ``QCoreApplication`` used to make a later ``qapp`` fail).
+    """
+    if any(_in_app_package(item.path, request.config.rootpath) for item in request.session.items):
+        _qt_application()
+
+
+@pytest.fixture(autouse=True)
+def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fail, instead of hang, when a test opens a modal dialog nobody answers.
+
+    The ``QMessageBox`` static methods, the ``QFileDialog`` getters (``getOpenFileName``,
+    ``getOpenFileNames``, ``getSaveFileName``, ``getExistingDirectory`` and their ``*Url``
+    variants), the ``QInputDialog`` getters (``getText``, ``getMultiLineText``, ``getInt``,
+    ``getDouble``, ``getItem``), ``QMessageBox.exec`` and ``QDialog.exec`` raise an
+    ``AssertionError`` naming the call. Other modal APIs (``QColorDialog``/``QFontDialog``
+    getters, ``QDialog.open``) are not guarded. A test that expects a dialog patches the
+    method itself (``monkeypatch.setattr``): its patch is applied after this autouse
+    fixture and replaces the guard, and it is undone before the guard is.
+    """
+    if "gui" not in request.keywords and not _in_app_package(request.path, request.config.rootpath):
+        yield
+        return
+    from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+    def refuse_static(owner: type, kind: str) -> Callable[..., NoReturn]:
+        def refuse(*args: object, **kwargs: object) -> NoReturn:
+            shown = [arg for arg in (*args, *kwargs.values()) if isinstance(arg, str)]
+            raise AssertionError(f"unexpected modal dialog: {owner.__name__}.{kind} {shown}")
+
+        return refuse
+
+    def refuse_exec(self: QDialog, *_args: object) -> NoReturn:
+        raise AssertionError(
+            f"unexpected modal dialog: {type(self).__name__} {self.windowTitle()!r}"
+        )
+
+    guarded: dict[type, tuple[str, ...]] = {
+        QMessageBox: ("warning", "critical", "information", "question", "about", "aboutQt"),
+        QFileDialog: (
+            "getOpenFileName",
+            "getOpenFileNames",
+            "getSaveFileName",
+            "getExistingDirectory",
+            "getOpenFileUrl",
+            "getOpenFileUrls",
+            "getSaveFileUrl",
+            "getExistingDirectoryUrl",
+        ),
+        QInputDialog: ("getText", "getMultiLineText", "getInt", "getDouble", "getItem"),
+    }
+    with pytest.MonkeyPatch.context() as guard:
+        for owner, kinds in guarded.items():
+            for kind in kinds:
+                guard.setattr(owner, kind, staticmethod(refuse_static(owner, kind)))
+        guard.setattr(QDialog, "exec", refuse_exec)
+        guard.setattr(QMessageBox, "exec", refuse_exec)
+        yield
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

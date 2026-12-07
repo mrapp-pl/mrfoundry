@@ -5,12 +5,16 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from mrfoundry.app.main import _parse_args
 from mrfoundry.app.opengl import DISABLE_3D_VIEW_ENV
 from mrfoundry.app.smoke_test import _opengl_details
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
 
 _TIMEOUT_S = 300
 
@@ -67,6 +71,7 @@ def test_smoke_test_passes(tmp_path: Path) -> None:
     assert code == 0, log
     assert "PASSED" in log
     assert "language 'pl' loaded" in log
+    assert "Qt catalog for 'pl' loaded: 'Cancel' ->" in log
     assert "analysis: grid" in log
     assert "STEP round trip" in log
 
@@ -92,12 +97,12 @@ def test_smoke_test_renders_a_frame_under_xvfb(tmp_path: Path) -> None:
 
 
 @pytest.mark.gui
-def test_opengl_probe_reports_a_reason(monkeypatch: pytest.MonkeyPatch) -> None:
-    from PySide6.QtWidgets import QApplication
-
+def test_opengl_probe_reports_a_reason(
+    monkeypatch: pytest.MonkeyPatch, qapp: "QApplication"
+) -> None:
     from mrfoundry.app.opengl import probe_opengl
 
-    assert QApplication.instance() or QApplication([])
+    assert qapp is not None
     status = probe_opengl()
     assert status.reason
     monkeypatch.setenv(DISABLE_3D_VIEW_ENV, "1")

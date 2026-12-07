@@ -13,6 +13,7 @@ from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted her
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, Signal
@@ -28,21 +29,53 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
 from mrfoundry.app.modulus_text import modulus_texts
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.project import AnalysisRecord, Project
+from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
+from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
-__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "ProjectPanel"]
+__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 """Date and time of an analysis in the list (local time; not translated)."""
 
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 """Date and time of an analysis with seconds, in tool tips and the status bar."""
+
+MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
+    "+x": "+X",
+    "-x": "\N{MINUS SIGN}X",
+    "+y": "+Y",
+    "-y": "\N{MINUS SIGN}Y",
+    "+z": "+Z",
+    "-z": "\N{MINUS SIGN}Z",
+}
+"""Display names of the axis-aligned mold-top directions (axis names; not translated)."""
+
+
+def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Return the display name of a mold-top direction: its axis, or its vector.
+
+    The components of a vector use ``decimal_point`` (the UI language's). A rounding residue
+    (``6.1e-17``) and negative zero are shown as ``0``, as in ``mrf info`` and the report.
+    """
+    axis = orientation.axis
+    if axis is not None:
+        return MOLD_TOP_LABELS[axis]
+    separator = ", " if decimal_point == C_DECIMAL_POINT else "; "  # a comma would be ambiguous
+    parts = (
+        localize_number(
+            format_significant(display_zero(value, VECTOR_COMPONENT_ZERO_BELOW), 3), decimal_point
+        )
+        for value in orientation.up
+    )
+    return f"({separator.join(parts)})"
+
 
 _PANEL_MIN_WIDTH_PX = 370
 _COLUMN_COUNT = 5
@@ -68,6 +101,8 @@ class ProjectPanel(QDockWidget):
         )
         self._project: Project | None = None
         self._path: Path | None = None
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        """Decimal separator of the UI language (set by the window); a dot by default."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -181,7 +216,7 @@ class ProjectPanel(QDockWidget):
             item.setToolTip(
                 _SPACING_COLUMN,
                 self.tr("Voxel spacing: {spacing} mm").format(
-                    spacing=format_spacing_mm(record.spacing_m)
+                    spacing=format_spacing_mm(record.spacing_m, decimal_point=self.decimal_point())
                 ),
             )
             item.setToolTip(_MODULUS_COLUMN, self.modulus_tool_tip(record))
@@ -198,6 +233,10 @@ class ProjectPanel(QDockWidget):
         tree.setMinimumWidth(width)
         fit_width_to_body(self.scroll_area)
 
+    def number(self, text: str) -> str:
+        """Return the number ``text`` with the decimal separator of the UI language."""
+        return localize_number(text, self.decimal_point())
+
     def info_text(self) -> str:
         """Return the project name and file, one item per line."""
         if self._project is None:
@@ -205,6 +244,26 @@ class ProjectPanel(QDockWidget):
         lines = [self.tr("Project: {name}").format(name=self._project.name)]
         if self._path is not None:
             lines.append(self.tr("File: {name}").format(name=self._path.name))
+        model = self._project.casting_model
+        if model is not None:
+            orientation = model.mold_orientation
+            if orientation is None:
+                lines.append(self.tr("Mold top: not set"))
+            else:
+                lines.append(
+                    self.tr("Mold top: {direction}").format(
+                        direction=mold_top_label(orientation, self.decimal_point())
+                    )
+                )
+            plane = model.parting_plane
+            if plane is None:
+                lines.append(self.tr("Parting plane: not set"))
+            else:
+                lines.append(
+                    self.tr("Parting plane: {offset} mm along the mold top").format(
+                        offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
+                    )
+                )
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)
@@ -224,9 +283,9 @@ class ProjectPanel(QDockWidget):
             return self.tr("not found")
         uncertainty = record.thinnest_wall_uncertainty_m
         if record.thinnest_wall_source != "estimated" or uncertainty is None or uncertainty <= 0:
-            return format_mm(record.thinnest_wall_m)
+            return format_mm(record.thinnest_wall_m, decimal_point=self.decimal_point())
         value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
-        return f"{value} {PLUS_MINUS} {plus_minus}"
+        return f"{self.number(value)} {PLUS_MINUS} {self.number(plus_minus)}"
 
     def modulus_cell_text(self, record: AnalysisRecord) -> str:
         """Solidification modulus of a stored analysis for the table, in millimeters.
@@ -238,7 +297,7 @@ class ProjectPanel(QDockWidget):
         texts = modulus_texts(record.modulus)
         if texts.modulus_mm is None:
             return self.tr("undefined")
-        return texts.modulus_mm
+        return self.number(texts.modulus_mm)
 
     def modulus_tool_tip(self, record: AnalysisRecord) -> str:
         """Tool tip of the modulus cell: what the modulus is and its V and A."""
@@ -247,13 +306,13 @@ class ProjectPanel(QDockWidget):
         texts = modulus_texts(record.modulus)
         return self.tr(
             "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
-        ).format(volume=texts.volume_cm3, area=texts.area_cm2)
+        ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)
         return [
             record.created_at.astimezone().strftime(DATE_FORMAT),
-            format_spacing_range_mm(record.spacing_m),
+            format_spacing_range_mm(record.spacing_m, decimal_point=self.decimal_point()),
             wall,
             self.modulus_cell_text(record),
             str(len(record.warnings)),

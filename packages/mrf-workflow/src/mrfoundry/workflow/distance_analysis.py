@@ -73,9 +73,11 @@ from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
     AnalysisWarning,
+    ArchiveTooLargeError,
     LoadedProject,
     ModulusRecord,
     Project,
+    ProjectFileError,
     Provenance,
     ProvenanceStep,
     load_project,
@@ -96,10 +98,12 @@ __all__ = [
     "STAGE_MODEL_IMPORT",
     "STAGE_MODULUS",
     "STAGE_RESULTS_FILE",
+    "AnalysisTooLargeToStoreError",
     "CastingModelAnalysis",
     "DistanceAnalysisRun",
     "StageReporter",
     "analyze_casting_model",
+    "format_megabytes",
     "load_distance_field",
     "modulus_record",
     "read_distance_field",
@@ -237,6 +241,46 @@ def modulus_record(modulus: RegionModulus) -> ModulusRecord:
     )
 
 
+BYTES_PER_MEGABYTE = 1_000_000
+"""Size unit of the messages about the project size limit (decimal, 10^6 bytes)."""
+
+
+def format_megabytes(*sizes_bytes: int) -> tuple[str, ...]:
+    """Format sizes in MB (10^6 bytes) without an exponent, with a dot as decimal point.
+
+    One decimal place, or more when the sizes would otherwise read the same (a size just
+    over a limit), so that "over the limit" never shows two equal numbers.
+    """
+    for places in range(1, 7):
+        texts = tuple(f"{size / BYTES_PER_MEGABYTE:.{places}f}" for size in sizes_bytes)
+        if len(set(texts)) == len(set(sizes_bytes)):
+            return texts
+    return texts
+
+
+class AnalysisTooLargeToStoreError(ProjectFileError):
+    """The analysis finished, but storing it would push the project over the size limit.
+
+    The project file is unchanged and the result is lost. The limit is not changed by this
+    error (it is ``DEFAULT_MAX_UNCOMPRESSED_BYTES`` of ``mrfoundry.project``).
+
+    Attributes:
+        size_bytes: The uncompressed project content that would have been written.
+        limit_bytes: The limit it exceeds.
+    """
+
+    def __init__(self, size_bytes: int, limit_bytes: int) -> None:
+        size_text, limit_text = format_megabytes(size_bytes, limit_bytes)
+        super().__init__(
+            "the analysis finished, but its result is too large to store in the project file: "
+            f"the project content would be {size_text} MB, over the limit of {limit_text} MB "
+            "(the project file is unchanged); use a coarser voxel spacing (--spacing-mm), "
+            "or --no-field to store no distance field"
+        )
+        self.size_bytes = size_bytes
+        self.limit_bytes = limit_bytes
+
+
 @dataclass(frozen=True, eq=False)
 class DistanceAnalysisRun:
     """A distance-field analysis run on a project and stored in it.
@@ -295,6 +339,8 @@ def run_distance_analysis(
         ValueError: The project has no casting model, ``spacing_m`` or ``thinnest_wall_m``
             is not positive and finite, or the model cannot be voxelized (for example, it
             is open).
+        AnalysisTooLargeToStoreError: The analysis is done but the project with it would
+            be over the size limit; the project file is unchanged.
         mrfoundry.project.ProjectFileError: The project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be read.
     """
@@ -378,7 +424,12 @@ def run_distance_analysis(
         outputs=[results_file] if results_file is not None else [],
     )
     provenance = _with_step(loaded.provenance, step)
-    save_project(updated, path, files, provenance=provenance)
+    try:
+        save_project(updated, path, files, provenance=provenance)
+    except ArchiveTooLargeError as exc:
+        if exc.size_bytes is None or exc.limit_bytes is None:
+            raise
+        raise AnalysisTooLargeToStoreError(exc.size_bytes, exc.limit_bytes) from exc
     return DistanceAnalysisRun(
         project_path=path,
         project=updated,
