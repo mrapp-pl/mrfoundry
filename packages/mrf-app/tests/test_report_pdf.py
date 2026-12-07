@@ -1,0 +1,186 @@
+"""The draft PDF report (``mrf report`` with a ``.pdf`` output, Qt ``QTextDocument``)."""
+
+import hashlib
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtPdf import QPdfDocument
+
+from mrfoundry.app import cli
+from mrfoundry.app.report_export import report_format
+from mrfoundry.project import CastingModelRef, Project, save_project
+
+BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+# The shared QApplication of conftest.py: the PDF renderer reuses it, as it must in a process
+# that also runs the Qt window tests.
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("qapp")]
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("pdf")
+    block = trimesh.creation.box(extents=BLOCK_M)
+    vertices = np.asarray(block.vertices) + BLOCK_M / 2
+    stl = folder / "block.stl"
+    trimesh.Trimesh(vertices, block.faces, process=False).export(stl, file_type="stl")
+    path = folder / "block.mrcast"
+    args = ["import", str(stl), "--unit", "m", "--name", "PDF test block", "-o", str(path)]
+    assert cli.main(args) == cli.EXIT_OK
+    assert cli.main(["analyze", str(path), "--thinnest-wall-mm", "40"]) == cli.EXIT_OK
+    return path
+
+
+def _open_pdf(path: Path) -> tuple[QPdfDocument, QBuffer]:
+    data = QByteArray(path.read_bytes())
+    buffer = QBuffer()
+    buffer.setData(data)
+    buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+    document = QPdfDocument()
+    document.load(buffer)
+    return document, buffer
+
+
+def test_pdf_suffix_writes_a_pdf_with_pages_and_the_project_name(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    assert output.read_bytes().startswith(b"%PDF")
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    assert document.pageCount() >= 1
+    if QFontDatabase.families():
+        text = document.getAllText(0).text()
+        assert "PDF test block" in text
+    buffer.close()
+    assert QGuiApplication.instance() is not None
+
+
+def test_pdf_follows_the_overwrite_convention_of_the_html_report(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_ERROR
+    assert cli.main(["report", str(project), "-o", str(output), "--force"]) == cli.EXIT_OK
+    assert [p.name for p in tmp_path.iterdir()] == ["report.pdf"]
+
+
+def test_explicit_format_overrides_the_suffix_and_html_stays_the_default(
+    project: Path, tmp_path: Path
+) -> None:
+    odd = tmp_path / "report.dat"
+    assert cli.main(["report", str(project), "-o", str(odd), "--format", "pdf"]) == cli.EXIT_OK
+    assert odd.read_bytes().startswith(b"%PDF")
+    plain = tmp_path / "report.html"
+    assert cli.main(["report", str(project), "-o", str(plain)]) == cli.EXIT_OK
+    assert plain.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+    as_html = tmp_path / "forced.pdf"
+    args = ["report", str(project), "-o", str(as_html), "--format", "html"]
+    assert cli.main(args) == cli.EXIT_OK
+    assert as_html.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+
+
+def test_report_format_rules() -> None:
+    assert report_format(Path("a.PDF")) == "pdf"
+    assert report_format(Path("a.html")) == "html"
+    assert report_format(Path("a")) == "html"
+    assert report_format(Path("a.pdf"), "html") == "html"
+
+
+def test_pdf_separates_labels_from_values_and_prints_exact_si(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        # A label may wrap onto two lines with the wider fonts of Linux: compare words only.
+        text = " ".join(" ".join(pages).split())
+        assert "Warnings in all analyses" in text
+        index = text.index("Warnings in all analyses") + len("Warnings in all analyses")
+        assert text[index] in " \t\r\n"
+        assert "(0.04 m)" in text
+        assert "data-si" not in text
+        assert "Grid provenance (stored, SI)" in text
+    buffer.close()
+
+
+def test_pdf_keeps_the_assumptions_and_the_sources_section(project: Path, tmp_path: Path) -> None:
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        text = " ".join(" ".join(pages).split())
+        assert "Assumptions" in text
+        assert "Sources and validity ranges" in text
+        # A row of the sources table: the validity-range column of every method result.
+        assert "none recorded" in text
+        assert "Software and schema versions" in text
+    buffer.close()
+
+
+def test_pdf_renders_a_project_with_a_cad_solid(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
+    stored = Project(name="Cad PDF", casting_model=reference, created_at=now, modified_at=now)
+    cad = b"ISO-10303-21; fake solid"
+    source = tmp_path / "cad.mrcast"
+    save_project(stored, source, {"input/part.stl": b"solid x\nendsolid x\n", "cad/part.step": cad})
+    output = tmp_path / "cad.pdf"
+    assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        text = " ".join(" ".join(pages).split())
+        assert "cad/part.step" in text
+        # The 64-hex digest may wrap in the PDF: compare without whitespace.
+        assert hashlib.sha256(cad).hexdigest() in text.replace(" ", "")
+    buffer.close()
+
+
+def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:
+    # In a fresh process: when the renderer has to create the Qt application, it must be a
+    # QApplication, so that a window created afterwards does not find a QGuiApplication.
+    code = (
+        "from PySide6.QtWidgets import QApplication\n"
+        "from mrfoundry.app.report_pdf import html_to_pdf_bytes\n"
+        "try:\n"
+        "    html_to_pdf_bytes('<p>x</p>')\n"
+        "except RuntimeError:\n"
+        "    pass  # no fonts on this platform: the app exists, the PDF is refused\n"
+        "app = QApplication.instance()\n"
+        "assert type(app) is QApplication, type(app)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_missing_fonts_give_a_clean_cli_error_and_no_file(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a, **_k: []))
+    output = tmp_path / "nofonts.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_ERROR
+    error = capsys.readouterr().err
+    assert "needs fonts" in error
+    assert "unexpected" not in error
+    assert "Traceback" not in error
+    assert not output.exists()
