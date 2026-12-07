@@ -136,6 +136,12 @@ strict = true
 module = ["OCP.*"]
 ignore_missing_imports = true
 
+# PyInstaller (build environment only, installer group) ships no type information;
+# tools/check_bundle_packages.py reads the bundle's archives with it.
+[[tool.mypy.overrides]]
+module = ["PyInstaller", "PyInstaller.*"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------------------
 # pytest
 # ---------------------------------------------------------------------------
