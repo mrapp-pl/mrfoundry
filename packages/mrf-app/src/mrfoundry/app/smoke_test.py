@@ -111,6 +111,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         demo = _check_analysis(log)
         _check_hot_spots(demo, log)
         _check_step(log)
+        _check_refs_bib(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
         return 1
@@ -262,6 +263,20 @@ def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
         f"feeding routes: {len(routes.routes)} route(s) to {len(routes.riser_zones)} riser "
         f"zone(s), {len(routes.warnings)} warning(s)"
     )
+
+
+def _check_refs_bib(log: _Log) -> None:
+    """Check that ``refs.bib`` is in the bundle and parses; raise on failure.
+
+    The file may have no entries yet: 0 keys is a valid result, a missing file is not.
+    """
+    from mrfoundry.app.source_keys import load_known_keys, refs_bib_path
+
+    path = refs_bib_path()
+    if not path.is_file():
+        raise RuntimeError(f"refs.bib missing from the bundle: {path}")
+    keys = load_known_keys(path)
+    log(f"refs.bib: {len(keys)} keys")
 
 
 def _check_step(log: _Log) -> None:
