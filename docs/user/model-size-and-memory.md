@@ -137,8 +137,10 @@ would exceed it stops the analysis with an error before the field is computed.
 
 ## Hot spots and feeding zones
 
-Only the `mrf hot-spots` command runs this step ([cli.md](../cli.md#mrf-hot-spots); the desktop
-app does not yet, see [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#not-yet)).
+The step runs in the desktop app (**Analysis > Find hot spots**) and in the `mrf hot-spots`
+command ([cli.md](../cli.md#mrf-hot-spots)). From 5 x 10^6 inside voxels the app first asks
+whether to continue, with a time range and a memory estimate taken from the table below
+([hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#in-the-desktop-app)).
 Time of the step with the distance field already in memory, median of 3 runs, and the memory
 the step added ([hot-spots.md](../measurements/hot-spots.md#result)):
 
@@ -165,6 +167,10 @@ the step added ([hot-spots.md](../measurements/hot-spots.md#result)):
   voxels and the block at 3 x 10^7 ([hot-spots.md](../measurements/hot-spots.md#not-run-skipped-not-failed)).
   The largest completed process peak was 1.38 GiB, which includes the grid and distance field
   made before the step.
+- The memory estimate in the app's question is the inside voxel count times 592 bytes, the highest
+  measured value, so it overestimates large models (at 5.0 x 10^6 voxels it gives about 2.8 GiB
+  where 828 MiB were measured). The time range is 5.66 to 12.50 s, the three rows at or above
+  5 x 10^6 voxels. Both come from one loaded machine and are a rough guide.
 - The step loads the stored distance field and imports the model again first, so a run of
   `mrf hot-spots` takes longer than the step alone. That extra time was not measured.
 
@@ -189,7 +195,7 @@ Measured on a shared CI runner, not on a PC of a user
 - Any PC like the one a casting engineer uses (TODO(source), see the first paragraph).
 - Real casting models, and models larger than the sizes above, in the app and in `mrf`.
 - Rotating and zooming the 3D view.
-- The convergence step and the feeding routes of
+- The convergence step and the feeding routes (not in the app yet) of
   [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md), and a hot spot run on an
   unloaded machine.
 

@@ -2,11 +2,10 @@
 
 This page explains the hot spot and feeding zone analysis: what it computes from the distance
 field of a casting, how to read its table, and what each warning means. It describes what the
-code on `main` does. **The desktop app does not show this analysis yet** (see
-[Not yet](#not-yet)). You can run it with the [`mrf hot-spots`](../cli.md#mrf-hot-spots)
-command, which prints the zones, their moduli and the necks, or by calling the Python
-packages. Read the numbers on this page as the behavior of that code, not as a feature of the
-window you see after [getting started](getting-started.md).
+code on `main` does. In the desktop app you start it with **Analysis > Find hot spots** (see
+[In the desktop app](#in-the-desktop-app)); the [`mrf hot-spots`](../cli.md#mrf-hot-spots)
+command prints the same zones, moduli and necks. **The app shows the result but does not store
+it in the project yet** (see [Not yet](#not-yet)).
 
 Terms follow the [glossary](../GLOSSARY.md).
 
@@ -41,7 +40,8 @@ still **proposed**.
 The hot spots are found from the geometry alone. The analysis does **not** model overheated
 corners, cores or chills, and it does not simulate heat flow or solidification. A hot spot
 here means "thickest place in the geometric sense". Whatever you decide from it, keep that
-label in mind; the report will have to carry it too (see [Not yet](#not-yet)).
+label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
+carries it already (see below).
 
 ## How to read the table
 
@@ -169,6 +169,64 @@ It gives two warnings:
   hot spots whose neck is thinner than the lower one. It is not a pass/fail test; its number
   is how much padding the weakest neck would need.
 
+## In the desktop app
+
+**Start.** Run **Analyze** first, so that a distance field is shown, then choose
+**Analysis > Find hot spots** (Polish: **Analiza > Znajdź gorące węzły**). The menu item is
+disabled until an analysis is shown and while another job runs. The status bar shows
+"Finding hot spots..." (Polish: "Szukanie gorących węzłów...") and then "Computing the moduli of
+the feeding zones..." ("Obliczanie modułów stref zasilania..."). The prominence threshold is the
+default one; the app has no setting for it, unlike `--min-prominence-mm` of the command.
+
+**A question before a large step.** From 5 x 10^6 inside voxels the app asks first, in a dialog
+titled "Find hot spots" with the buttons Yes and No (No is the default). The text gives the
+number of voxels ("The solid has N voxels."), the time range ("Finding hot spots took about
+L to H s on the measurement computer for grids of this size."), the memory estimate ("The memory
+estimate is about M GiB (the highest measured use per voxel, so it overestimates large
+models).") and, outside the measured sizes, "The solid is outside the measured sizes, so these
+figures are an extrapolation." It ends "The figures come from one computer only and are a rough
+guide. Continue?". The time range is 5.66 to 12.50 s and the memory is 592 bytes per inside
+voxel, both from
+[measurements/hot-spots.md](../measurements/hot-spots.md#for-a-gui-warning-threshold); the
+measured sizes run from 1 009 714 to 10 091 250 inside voxels. Below 5 x 10^6 inside voxels the
+app does not ask. The memory figure is the highest measured per voxel and overestimates large
+models: the measurement itself added 828 MiB at 5.0 x 10^6 voxels.
+
+**The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
+opens at the bottom of the window. It shows:
+
+- the note "Geometric method: hot spots are the local maxima of the distance field, found from
+  the shape of the casting alone. Overheating at corners is not modeled, and neither are cores
+  and chills.";
+- the label "Not stored in the project yet: these results are lost when the analysis changes or
+  the project is closed." (Polish: "Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie
+  analizy lub zamknięciu projektu.");
+- the summary "Feeding zones: N. Minimum prominence of a hot spot: T mm. Computed in S s.";
+  before any run: "No hot spots yet. Use Analysis > Find hot spots.";
+- the check box "Show markers in the 3D view" (on by default);
+- the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Prominence (mm)",
+  "V (cm³)", "M (mm)", "Cooling surface (cm²)", "Contact area (cm²)", "k = r/M" and "Warnings"
+  (the number of warnings of the zone). The columns are those of
+  [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
+  The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
+  "Powierzchnia chłodzenia (cm²)", "Pole styku (cm²)" and Ostrzeżenia;
+- the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
+  spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
+  zones touch.";
+- the warnings, as "Warnings:" and a list, or "No warnings.".
+
+Numbers have four significant digits; the Polish interface writes the decimal comma.
+
+**Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
+largest inscribed sphere there, and a label with the zone number. The color only tells the zones
+apart. Choosing a row of the table highlights its sphere. The check box switches the markers on
+and off. The markers do not show the extent of a zone, only its hot spot.
+
+**What it does not do.** The result lives in memory. It disappears when you analyze again, open
+another project or close the project, and nothing is written to the `.mrcast` file. If the step
+fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
+"The hot spots could not be found:" and the reason.
+
 ## Time and memory
 
 Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
@@ -190,16 +248,17 @@ roughly with the memory for a plain block and does not agree for tilted shapes o
 
 ## Not yet
 
-What exists on `main` is the analysis code. Not available to a user yet:
+The desktop app shows the zones (see [In the desktop app](#in-the-desktop-app)). Not available
+to a user yet:
 
-- **The desktop app does not show it yet.** No menu item, button or panel starts the analysis
-  or shows zones. The app already has the English and Polish texts of the warnings above,
-  ready for when it does.
-- **Only the `mrf` command shows the result.** [`mrf hot-spots`](../cli.md#mrf-hot-spots)
-  prints it and changes nothing in the project. The names of the future menu entries are not
-  settled, so none are given here.
+- **Convergence and feeding routes in the app.** The comparison of `h` with `h / 2` and the
+  feeding routes with the Heuvers check described above exist in the code, but no menu item or
+  panel of the app runs them; the panel shows only the zones, necks and their warnings.
+- **The app has no setting for the prominence threshold.** Only
+  [`mrf hot-spots`](../cli.md#mrf-hot-spots) takes `--min-prominence-mm`.
 - **Not stored in the `.mrcast` project.** The project file (schema 3) has no place for hot
-  spots or zones, so a result lives only in memory and is lost when the program ends. Storing
+  spots or zones, so a result lives only in memory and is lost when the analysis changes or the
+  project is closed. Storing
   them needs a schema change.
 - **Not in the report.** [report.md](../report.md) has no section for them, so the "geometric
   method" label has not been added to a report yet.
