@@ -190,7 +190,9 @@ The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bu
 and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) is listed with
 its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
 or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
-the Markdown report go to the job summary. The inventory states facts only; it draws no
+the Markdown report go to the job summary. The workflow also runs on pushes to `main`
+that change the bundle inputs, so `main` always has an inventory artifact to compare a pull request
+against. The inventory states facts only; it draws no
 license conclusion (issue #30).
 
 ## Measurements

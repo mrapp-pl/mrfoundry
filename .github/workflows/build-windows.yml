@@ -4,6 +4,23 @@ name: Build Windows
 # bundle, Inno Setup installer, install test. See installer/README.md.
 
 on:
+  # Pushes to main build only when something that goes into the bundle changed, so main has a
+  # run (and the native-binaries-inventory artifact) to compare pull requests against.
+  push:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - "packages/*/src/**"
+      - "packages/*/pyproject.toml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "tools/build_app_icon.py"
+      - "tools/check_qt_gpl_only.py"
+      - "tools/exe_version_info.py"
+      - "tools/native_binaries_inventory.py"
+      - "tools/notices_*.py"
+      - "tools/third_party_licenses.py"
+      - ".github/workflows/build-windows.yml"
   pull_request:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
@@ -23,9 +40,10 @@ concurrency:
   # github.workflow is the caller's name in a workflow_call run, so a called run does not
   # cancel the standalone run of the same ref (and the other way round).
   group: build-windows-${{ github.workflow }}-${{ github.ref }}
-  # Only PR runs are superseded. In a workflow_call run github.event_name is the caller's
-  # event (e.g. a release), so a release build is never cancelled.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PR runs and runs for pushes to main are superseded by newer ones. In a workflow_call run
+  # github.event_name and github.ref are the caller's (a release is a push of a tag, not of
+  # main), so a release build is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   build:
