@@ -2347,7 +2347,7 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
                 f"in vtk.libs of the vtk wheel (the bundled VTK modules that depend on it; "
                 f"evidence: {lib.evidence})"
             )
-        note += f" (DLL names without the version suffix). Version: {lib.version_source}."
+        note += f" (DLL names without the version or hash suffix). Version: {lib.version_source}."
         if lib.text_paths:
             note += (
                 f" The license files are copied verbatim from the VTK source tree at the tag "
@@ -2361,6 +2361,12 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
                 f"copied verbatim from {source.url} (the repository and tag of its update.sh; "
                 f"commit {source.commit}; {source.cross_check})."
             )
+        for key in lib.openxr_texts:
+            github = vtk.OPENXR_SOURCES[key]
+            note += (
+                f" {github.path} is copied verbatim from {github.url} (commit {github.commit}; "
+                f"{github.cross_check})."
+            )
         if lib.todo:
             note += f" TODO(source): {lib.todo}."
         prefix = f"{lib.folder}/"
@@ -2371,6 +2377,10 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
         files += [
             LicenseFile(vtk.UPSTREAM_SOURCES[key].path, vtk.UPSTREAM_TEXTS[key].encode("utf-8"))
             for key in lib.upstream_texts
+        ]
+        files += [
+            LicenseFile(vtk.OPENXR_SOURCES[key].path, vtk.OPENXR_TEXTS[key].encode("utf-8"))
+            for key in lib.openxr_texts
         ]
         found.append(
             PackageNotice(

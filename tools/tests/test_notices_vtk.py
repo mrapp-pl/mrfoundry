@@ -138,9 +138,46 @@ def test_every_library_has_texts_or_says_what_is_missing(vtk: ModuleType) -> Non
             assert path.startswith(f"{lib.folder}/"), path
         if lib.folder:
             assert lib.home_page == f"{vtk.VTK_TREE_URL}/{lib.folder}"
+            assert not lib.openxr_texts
+            assert not lib.upstream_home
         else:
-            assert "TODO(source)" in lib.home_page
-            assert "TODO(source)" in lib.license_name
+            # Not vendored by VTK: the texts come from the project's own repository.
+            assert lib.home_page == lib.upstream_home != ""
+            assert lib.openxr_texts
+            assert not lib.text_paths
+            assert not lib.upstream_texts
+
+
+def test_openxr_texts_are_the_files_of_the_release_tag(vtk: ModuleType) -> None:
+    (openxr,) = [lib for lib in vtk.LIBRARIES if lib.openxr_texts]
+    assert openxr.name == "OpenXR Loader (in vtk.libs)"
+    assert openxr.dlls == ("openxr_loader",)
+    assert openxr.version == vtk.OPENXR_VERSION == "1.1.45"
+    assert "download_openxr.cmake" in openxr.version_source
+    assert "FileVersion 1.1.45.0" in openxr.version_source
+    assert openxr.home_page.endswith(f"/KhronosGroup/OpenXR-SDK/tree/release-{openxr.version}")
+    # Only the link from VTK's mirrored zip to the Khronos release asset stays open.
+    assert openxr.todo is not None
+    assert "not been compared byte for byte" in openxr.todo
+    assert "TODO(source)" not in openxr.license_name
+    keys = [f"OpenXR-SDK/{path}" for path in vtk.OPENXR_LICENSE_PATHS]
+    assert list(openxr.openxr_texts) == keys
+    assert set(keys) == set(vtk.OPENXR_SOURCES) == set(vtk.OPENXR_TEXTS)
+    assert set(keys) == set(vtk.OPENXR_BLOB_SHA1)
+    for key, text in vtk.OPENXR_TEXTS.items():
+        assert _blob_sha1(text.encode("utf-8")) == vtk.OPENXR_BLOB_SHA1[key], key
+        source = vtk.OPENXR_SOURCES[key]
+        assert key == f"OpenXR-SDK/{source.path}"
+        assert source.ref == f"release-{vtk.OPENXR_VERSION}"
+        assert re.fullmatch(r"[0-9a-f]{40}", source.commit), key
+        assert source.url == (
+            f"https://github.com/KhronosGroup/OpenXR-SDK/blob/{source.ref}/{source.path}"
+        )
+    assert "Apache License" in vtk.OPENXR_TEXTS["OpenXR-SDK/LICENSE"]
+    assert "Apache-2.0 OR MIT" in vtk.OPENXR_TEXTS["OpenXR-SDK/COPYING.adoc"]
+    # The jsoncpp license OpenXR vendors is the very file VTK vendors for its own jsoncpp.
+    jsoncpp = vtk.OPENXR_BLOB_SHA1["OpenXR-SDK/src/external/jsoncpp/LICENSE"]
+    assert jsoncpp == vtk.TEXT_BLOB_SHA1["ThirdParty/jsoncpp/vtkjsoncpp/LICENSE"]
 
 
 def test_versions_quote_the_update_sh_tag(vtk: ModuleType) -> None:
@@ -189,6 +226,18 @@ def test_header_only_binary_markers_are_in_the_dlls(vtk: ModuleType) -> None:
         assert marker.encode("ascii") in path.read_bytes(), name
 
 
+@pytest.mark.skipif(_vtk_libs() is None, reason="the installed vtk wheel has no vtk.libs")
+def test_openxr_loader_dll_is_the_release_named_in_the_entry(vtk: ModuleType) -> None:
+    folder = _vtk_libs()
+    assert folder is not None
+    (dll,) = folder.glob("openxr_loader-*.dll")
+    data = dll.read_bytes()
+    assert f"{vtk.OPENXR_VERSION}.0".encode("utf-16-le") in data  # FileVersion
+    assert "OpenXR Loader".encode("utf-16-le") in data  # ProductName
+    assert b"in Json::Value::" in data  # the jsoncpp copy is compiled in
+    assert dll.name in "".join(lib.version_source for lib in vtk.LIBRARIES)
+
+
 def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) -> None:
     found = tool.vtk_notices(vtk.VTK_VERSION)
     assert [n.name for n in found] == [lib.name for lib in vtk.LIBRARIES]
@@ -198,9 +247,12 @@ def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) 
     text = tool.render_notices(found)
     for notice, lib in zip(found, vtk.LIBRARIES, strict=True):
         assert notice.version == lib.version
+        assert notice.declared == lib.license_name, lib.name  # short enough to be a name
         assert f"{notice.name} {notice.version}" in text
         assert ", ".join(lib.dlls or lib.compiled_into) in (notice.license_note or "")
-        assert len(notice.license_files) == len(lib.text_paths) + len(lib.upstream_texts)
+        assert len(notice.license_files) == (
+            len(lib.text_paths) + len(lib.upstream_texts) + len(lib.openxr_texts)
+        )
         if not lib.dlls:
             assert "Header-only, no DLL of its own" in (notice.license_note or "")
         for key in lib.upstream_texts:
@@ -212,9 +264,14 @@ def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) 
     assert "May you do good and not evil." in text  # sqlite
     assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in text
     openxr = found[-1]
-    assert openxr.license_files == []
-    assert "TODO(source)" in openxr.declared
-    assert "TODO(source)" in (openxr.license_note or "")
+    assert openxr.name == "OpenXR Loader (in vtk.libs)"
+    assert [f.relative_path for f in openxr.license_files] == list(vtk.OPENXR_LICENSE_PATHS)
+    assert "Apache-2.0 OR MIT" in openxr.declared  # shown as a name, not as a pasted text
+    for key in vtk.LIBRARIES[-1].openxr_texts:
+        assert vtk.OPENXR_SOURCES[key].url in (openxr.license_note or "")
+    # The one open point (zip mirror vs. Khronos asset) is still flagged.
+    assert "TODO(source): the loader is not built from source by VTK" in (openxr.license_note or "")
+    assert vtk.OPENXR_TEXTS["OpenXR-SDK/LICENSES/MIT.txt"] in text
 
 
 def test_vtk_notices_flag_an_installed_vtk_of_another_version(tool: ModuleType) -> None:
@@ -244,7 +301,8 @@ def test_vtk_notices_names_do_not_collide_with_the_cpython_libraries(
     assert (folder["KISS FFT (vendored by VTK)"] / "LICENSES" / "BSD-3-Clause").is_file()
     eigen = folder["Eigen (header-only code vendored by VTK)"]
     assert (eigen / "vtkeigen" / "COPYING.MPL2").is_file()
-    # The header-only names keep readable folder names (no sanitizing hash).
+    # Every VTK entry keeps a readable folder name (no sanitizing hash).
     for lib in tool._sibling_module("notices_vtk").LIBRARIES:
-        if not lib.dlls:
-            assert folder[lib.name].name == f"{lib.name}-{lib.version}", lib.name
+        assert folder[lib.name].name == f"{lib.name}-{lib.version}", lib.name
+    openxr = folder["OpenXR Loader (in vtk.libs)"]
+    assert (openxr / "src" / "external" / "jsoncpp" / "LICENSE").is_file()
