@@ -13,9 +13,9 @@ mesh.
 The sphere is a nominal marker, not a clipped solid: its center is the reported hot spot
 position (a core voxel) and its radius is the distance field at the *peak* of the hot spot.
 At the position the field can be lower than at the peak (by up to the prominence of the
-peak within the core), so the sphere can reach beyond the casting surface, by about one
-voxel diagonal. The zones carry no distance field value at the position, so the marker
-radius is not reduced to stay inside.
+peak within the core), so the sphere can reach beyond the casting surface. The zones carry
+no distance field value at the position, so the marker radius is not reduced to stay
+inside.
 
 The marker colors only tell the zones apart. They carry no physical meaning.
 """
