@@ -14,6 +14,7 @@ the files out later cannot be tricked into writing outside its directory.
 """
 
 import json
+import lzma
 import os
 import zipfile
 import zlib
@@ -167,7 +168,9 @@ def load_project(
     try:
         with zipfile.ZipFile(source) as archive:
             entries = _read_entries(archive, source, max_uncompressed_bytes)
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
+        # The stdlib raises NotImplementedError for a ZIP version it does not know and
+        # UnicodeDecodeError for an entry name that is not valid UTF-8 despite the flag.
         msg = f"{source} is not a valid .mrcast project file (damaged ZIP archive: {exc})"
         raise CorruptedProjectError(msg) from exc
 
@@ -292,7 +295,16 @@ def _read_entry(
                     )
                     raise ArchiveTooLargeError(msg)
                 chunks.append(chunk)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+    except (
+        zipfile.BadZipFile,
+        zlib.error,
+        lzma.LZMAError,
+        EOFError,
+        NotImplementedError,
+        OSError,
+    ) as exc:
+        # OSError: a damaged header offset makes the stdlib seek to a negative position
+        # (EINVAL); bz2 and LZMA entries raise OSError and LZMAError on bad data.
         msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
         raise CorruptedProjectError(msg) from exc
     return b"".join(chunks), budget
