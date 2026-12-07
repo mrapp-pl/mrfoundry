@@ -85,17 +85,28 @@ hiddenimports = ["mrfoundry.cad"]
 
 
 def without_gpl_only_qt(toc):
-    """``toc`` without the Qt Virtual Keyboard files (Qt6VirtualKeyboard.dll, its
-    platforminputcontexts plugin, QML modules).
+    """``toc`` without the files of the Qt modules available only under the GPL that
+    PyInstaller collects: Qt Virtual Keyboard (Qt6VirtualKeyboard.dll, its
+    platforminputcontexts plugin, QML modules) and Qt Data Visualization
+    (Qt6DataVisualization.dll, QtDataVisualization.pyd and any QML files of the module).
 
     Qt Virtual Keyboard is available only under the GPL (Qt licensing,
     https://doc.qt.io/qt-6/licensing.html). The app does not use it: PyInstaller's PySide6
     hook collects the whole platforminputcontexts plugin folder with QtGui, and that
     brings in the plugin and the library it links against. Other input context plugins
-    (for example the Linux ones) stay. tools/check_qt_gpl_only.py fails the build if any
-    GPL-only Qt file is left in the bundle.
+    (for example the Linux ones) stay.
+
+    Qt Data Visualization is not on that page's GPL-only list, but its sources are
+    "LicenseRef-Qt-Commercial OR GPL-3.0-only" (SPDX headers of qt/qtdatavis3d at tag
+    v6.12.1; see tools/check_qt_gpl_only.py). The app does not use it: qtpy (imported by
+    pyvistaqt) imports it at start-up inside contextlib.suppress(ImportError, ...), so
+    without the files the import fails quietly. PyInstaller follows that import, which is
+    why the files were collected (CI run 47728953057 bundled both).
+
+    tools/check_qt_gpl_only.py fails the build if any GPL-only Qt file is left in the bundle.
     """
-    return [e for e in toc if "virtualkeyboard" not in e[0].lower().replace("\\", "/")]
+    gpl_only = ("virtualkeyboard", "datavisualization")
+    return [e for e in toc if not any(m in e[0].lower().replace("\\", "/") for m in gpl_only)]
 
 # OpenSSL files that the bundle must not carry. Facts from CI (draft PR #164, runs
 # 47696240829 and 47697757220): _internal/libssl-3-x64.dll and libcrypto-3-x64.dll were
@@ -134,8 +145,8 @@ def without_stray_openssl(toc):
 #   Qt backend imports QtSvg without a fallback.
 # - The Direct2D platform plugin (the app runs on qwindows; qoffscreen and qminimal stay
 #   because the smoke test supports those platforms).
-# Kept although loaded only by an unused import: Qt6DataVisualization (qtpy, imported by
-# pyvistaqt, imports it at start-up inside contextlib.suppress(ImportError)).
+# Qt Data Visualization was loaded (by an unused qtpy import) and is not listed here: it is
+# removed as a GPL-only module by without_gpl_only_qt above.
 UNUSED_QT = (
     "qt6quick.dll",
     "qt6qml.dll",

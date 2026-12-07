@@ -138,7 +138,7 @@ def test_info_prints_the_parting_plane(tmp_path: Path) -> None:
 
     assert info.returncode == 0, info.stderr
     assert "mold top: +z" in info.stdout
-    assert "parting plane: 0.025 m along the mold top (flat)" in info.stdout
+    assert "parting plane: 25 mm along the mold top (flat)" in info.stdout
 
 
 def test_import_stl_defaults_to_mm_with_a_note(tmp_path: Path) -> None:

@@ -35,7 +35,6 @@ ALLOWED = [
     "Qt6Svg.dll",
     "QtCore.pyd",
     "qwindows.dll",
-    "Qt6DataVisualization.dll",  # not in the Qt 6.12 GPL-only list
 ]
 GPL = {
     "Qt6VirtualKeyboard.dll": "Qt Virtual Keyboard",
@@ -45,6 +44,10 @@ GPL = {
     "Qt6LottieVectorImageHelpers.dll": "Qt Lottie Animation",
     "Qt6HttpServer.dll": "Qt HTTP Server",
     "QT6MQTT.DLL": "Qt MQTT",
+    # Not on the licensing page; GPL_ONLY_QT_MODULES_NOT_ON_PAGE.
+    "Qt6DataVisualization.dll": "Qt Data Visualization",
+    "QtDataVisualization.pyd": "Qt Data Visualization",
+    "Qt6DataVisualizationQml.dll": "Qt Data Visualization",
 }
 
 
@@ -94,3 +97,21 @@ def test_warn_only_exits_zero_with_warning(
 
 def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
     assert tool.main([str(tmp_path / "nope")]) == 1
+
+
+def test_bundle_with_data_visualization_fails(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The two files CI run 47728953057 bundled before the spec filtered them out.
+    _touch(tmp_path, "_internal/PySide6/Qt6Core.dll")
+    _touch(tmp_path, "_internal/PySide6/Qt6DataVisualization.dll")
+    _touch(tmp_path, "_internal/PySide6/QtDataVisualization.pyd")
+    assert tool.main([str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "::error::2 file(s)" in out
+    assert "_internal/PySide6/Qt6DataVisualization.dll  (Qt Data Visualization)" in out
+    assert "_internal/PySide6/QtDataVisualization.pyd  (Qt Data Visualization)" in out
+
+
+def test_page_and_extra_lists_do_not_overlap(tool: ModuleType) -> None:
+    assert not set(tool.GPL_ONLY_QT_MODULES) & set(tool.GPL_ONLY_QT_MODULES_NOT_ON_PAGE)
