@@ -2283,14 +2283,27 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
                 f"TODO(source): the installed vtk is {installed}, not {vtk.VTK_VERSION}; the "
                 f"version and the texts below are those of VTK {vtk.VTK_VERSION}. "
             )
-        note += (
-            f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)} (DLL names "
-            f"without the version suffix). Version: {lib.version_source}."
-        )
+        if lib.dlls:
+            note += f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)}"
+        else:
+            note += (
+                f"Header-only, no DLL of its own: compiled into {', '.join(lib.compiled_into)} "
+                f"in vtk.libs of the vtk wheel (the bundled VTK modules that depend on it; "
+                f"evidence: {lib.evidence})"
+            )
+        note += f" (DLL names without the version suffix). Version: {lib.version_source}."
         if lib.text_paths:
             note += (
                 f" The license files are copied verbatim from the VTK source tree at the tag "
-                f"v{vtk.VTK_VERSION}."
+                f"v{vtk.VTK_VERSION}"
+            )
+            note += "." if not lib.upstream_texts else ", except:"
+        for key in lib.upstream_texts:
+            source = vtk.UPSTREAM_SOURCES[key]
+            note += (
+                f" {source.path}, named in a license file but not in the VTK source tree, is "
+                f"copied verbatim from {source.url} (the repository and tag of its update.sh; "
+                f"commit {source.commit}; {source.cross_check})."
             )
         if lib.todo:
             note += f" TODO(source): {lib.todo}."
@@ -2298,6 +2311,10 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
         files = [
             LicenseFile(path.removeprefix(prefix), vtk.TEXTS[path].encode("utf-8"))
             for path in lib.text_paths
+        ]
+        files += [
+            LicenseFile(vtk.UPSTREAM_SOURCES[key].path, vtk.UPSTREAM_TEXTS[key].encode("utf-8"))
+            for key in lib.upstream_texts
         ]
         found.append(
             PackageNotice(
