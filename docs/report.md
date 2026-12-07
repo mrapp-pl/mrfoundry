@@ -53,6 +53,15 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
   has no unit; the importer assumes millimeters unless `--unit` was given, so check this row when
   a model looks 1000 times too big or too small.
+- **Mold top direction**: the stored direction of the mold top, as a unit vector in the model's
+  coordinates, for example `+z axis, unit vector (0, 0, 1) in model coordinates`. The axis name
+  is shown only when the vector is an axis-aligned direction (`axis` is set); any other vector
+  shows the vector alone. `not set` when the project has no mold orientation.
+- **Parting plane**: the stored flat parting plane, as its signed offset along the mold top
+  direction from the model origin, for example `flat, 12.5 mm from the model origin along the
+  mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
+  attribute. `not set` when the project has no parting plane. A parting plane is only stored
+  together with a mold orientation.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
@@ -113,13 +122,52 @@ requested spacing, how the thinnest wall was estimated (every grid pass with its
 the voxels required across the wall, and the grid warnings. It is there for checking and
 reproducing a result, not for reading line by line.
 
+### Assumptions
+
+A table of the assumptions the project itself records. Each line has four columns: what it
+applies to, the assumption, its value and the **stored field** it is read from. Nothing is
+computed and no assumption is added: a line comes from a stored field only, and a field that an
+older project does not have reads `not recorded`.
+
+- **Length unit of the model** (`casting_model.original_units`) and **where the unit comes from**
+  (the stored `import` step: `reader`, `requested_unit`, `warnings`). An STL file has no unit, so
+  the unit is the one chosen by the user (`requested_unit`). A STEP file declares its own unit;
+  if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
+  were assumed) or inconsistent units, and the line says so. If the user requested another unit
+  and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or
+  for an unknown reader, the line reads `not recorded`.
+- For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
+  `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
+  found), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  `automatic`; `not recorded` for analyses stored without the grid generation record) and
+  **Voxels required across the wall** (`min_voxels_across_wall`).
+
+The assumptions of rules and methods are not listed yet; they come with the rules.
+
 ### Sources and validity ranges
 
-This section is a statement, not a table. The plan is that every number in a report names its
-source key (from `refs.bib`) and the range where it is valid. No rule produces a number yet, so
-the report says that no source key or validity range applies to it. The values above are
-**measured from the stored geometry and grid**; the only validity ranges stored are those
-attached to the warnings. Source keys per number arrive with the rules (not yet).
+A table with one row for every number that comes from a method: the analysis it belongs to, the
+quantity (largest distance, thinnest wall and its uncertainty, solidification modulus), and
+two separate notions:
+
+- **Literature source**: an entry of `docs/theory/refs.bib` (source key), or
+  `TODO(source): no source recorded` where there is none. `refs.bib` has no entries yet, so the
+  largest distance and the solidification modulus show `TODO(source)`; a key is never invented.
+- **Method and validation**: the method name and version, as stored in the record, so a
+  measured method does not look like a missing citation.
+
+The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
+numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
+`mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
+documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+looked up by quantity and a stable method identifier (name and version), not by the displayed
+label.
+
+A validity range is shown only where one is stored, and the only stored ranges are those
+attached to the warnings. Per-number source keys and validity ranges are planned for records
+with schema 4 (M1). Volume, area, grid size, spacings and hashes are **measured from the stored
+geometry and grid** and are not method results. Not covered yet: the required number of voxels
+across the wall.
 
 ### Software and schema versions
 
@@ -198,9 +246,9 @@ HTML report; the look is plainer. Known limitations:
 
 ## Not yet
 
-- **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
 - **A finished PDF**: `mrf report -o report.pdf` writes a draft, see [PDF (draft)](#pdf-draft).
   The desktop app (File > Export report...) still writes HTML only.
-- **A source key and validity range for every number**, and a recorded **constants hash**: not
-  yet; they come with the rules and the constants registry.
+- **Real source keys and validity ranges**: the sources table exists but every key is still
+  `TODO(source)`; keys come with the entries of `refs.bib`. A recorded **constants hash**: not
+  yet; it comes with the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.

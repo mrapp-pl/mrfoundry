@@ -29,6 +29,19 @@ uv run pytest -m acceptance
 It takes a few seconds, so it is part of the default check (`uv run pytest -m "not slow"`).
 The nightly job prints the report in its job summary.
 
+## Nightly EDT benchmark
+
+The Nightly workflow (`.github/workflows/nightly.yml`) runs the EDT benchmark
+(`tools/bench_edt.py --t0`, T0 solids) 5 times (`EDT_BENCH_REPETITIONS`) and uploads the
+artifact `edt-benchmark`, with `summary.json`, `report.md` and the single runs `run-*.json`. `tools/bench_compare.py`
+reduces the runs to the median total time per case and records the spread across the
+repetitions (`(max - min) / median`), so the runner's noise is measured first.
+
+The summary is compared with the `edt-benchmark` artifact of the previous successful nightly
+on the default branch. A median more than 20 % above it (`REGRESSION_THRESHOLD` in
+`tools/bench_compare.py`) is reported as a `::warning::` annotation and in the report. The
+job never fails because of a regression, and no baseline number is stored in the repository.
+
 ## What is checked
 
 All T0 solids have a characteristic size of 100 mm and, for the plate and the junctions, a

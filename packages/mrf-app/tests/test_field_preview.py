@@ -34,15 +34,6 @@ _NOT_SAVED = "Without a project, analysis results are not saved."
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
@@ -109,7 +100,7 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
 def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis":
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    window.analyze_action.trigger()
+    assert window.start_analysis()
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
     assert finished == [True]
     result = window.shown_analysis

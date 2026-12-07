@@ -2,6 +2,29 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AnalysisResolutionDialog</name>
+    <message>
+        <source>Invalid length: {reason}</source>
+        <translation>Nieprawidłowa długość: {reason}</translation>
+    </message>
+    <message>
+        <source>Analysis resolution</source>
+        <translation>Rozdzielczość analizy</translation>
+    </message>
+    <message>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, rozmiar woksela jest podanym, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+    </message>
+    <message>
+        <source>Given &amp;thinnest wall thickness (mm):</source>
+        <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
+    </message>
+    <message>
+        <source>Explicit &amp;voxel spacing (mm):</source>
+        <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
@@ -277,6 +300,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
     </message>
     <message>
+        <source>&amp;Orientation</source>
+        <translation>&amp;Orientacja</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>The mold top is in the {direction} direction of the model</source>
+        <translation>Góra formy jest w kierunku {direction} modelu</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -397,6 +432,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisano projekt: {file}</translation>
     </message>
     <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes. Save them?</source>
+        <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The parting plane was removed: place it again for the new mold top.</source>
+        <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
+    </message>
+    <message>
         <source>HTML reports (*.html)</source>
         <translation>Raporty HTML (*.html)</translation>
     </message>
@@ -469,6 +516,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</source>
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Open a project to choose the mold top.</source>
+        <translation>Otwórz projekt, aby wybrać górę formy.</translation>
     </message>
 </context>
 <context>
@@ -547,6 +598,49 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     </message>
 </context>
 <context>
+    <name>PartingPlanePanel</name>
+    <message>
+        <source>Parting plane</source>
+        <translation>Płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Flat parting plane</source>
+        <translation>Płaska płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>A flat parting plane perpendicular to the mold-top direction</source>
+        <translation>Płaska płaszczyzna podziału prostopadła do kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Height along the mold top:</source>
+        <translation>&amp;Wysokość w kierunku góry formy:</translation>
+    </message>
+    <message>
+        <source> mm</source>
+        <translation> mm</translation>
+    </message>
+    <message>
+        <source>Distance from the model origin to the plane, along the mold-top direction</source>
+        <translation>Odległość płaszczyzny od początku układu współrzędnych modelu, w kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Mid-height</source>
+        <translation>W &amp;połowie wysokości</translation>
+    </message>
+    <message>
+        <source>Move the plane halfway between the lowest and highest point of the model</source>
+        <translation>Przesuń płaszczyznę w połowę odległości między najniższym a najwyższym punktem modelu</translation>
+    </message>
+    <message>
+        <source>Choose the mold top first (Orientation menu).</source>
+        <translation>Najpierw wybierz górę formy (menu Orientacja).</translation>
+    </message>
+    <message>
+        <source>Undercuts are not checked yet.</source>
+        <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectPanel</name>
     <message>
         <source>Project</source>
@@ -601,6 +695,22 @@ wall [mm]</source>
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Mold top: not set</source>
+        <translation>Góra formy: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>Parting plane: not set</source>
+        <translation>Płaszczyzna podziału: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Parting plane: {offset} mm along the mold top</source>
+        <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>

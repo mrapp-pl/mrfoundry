@@ -217,3 +217,69 @@ def test_definition_based_values(
 def test_conversions_keep_the_sign_of_negative_values() -> None:
     assert units.mm_to_m(-1000.0) == -1.0
     assert units.m2_to_cm2(-1.0) == -1e4
+
+
+@pytest.mark.parametrize(
+    ("value", "digits", "expected"),
+    [
+        # Where "g" stays plain, the text is the same as "g" gives.
+        (1234.5678, 4, "1235"),
+        (0.5, 6, "0.5"),
+        (40.0, 3, "40"),
+        (0.0, 6, "0"),
+        (-2.5, 6, "-2.5"),
+        # Where "g" would use an exponent: large values become whole numbers ...
+        (12000.0, 4, "12000"),
+        (1.2345678e6, 6, "1234570"),
+        (1e12, 6, "1000000000000"),
+        # ... a value that rounds up into a new power of ten does too ...
+        (9999.6, 4, "10000"),
+        # ... and small values are written in plain decimals.
+        (4e-05, 6, "0.00004"),
+        (1.234567e-5, 4, "0.00001235"),
+        (-2.5e-7, 6, "-0.00000025"),
+        (1e-5, 12, "0.00001"),
+    ],
+)
+def test_format_significant_never_uses_an_exponent(
+    value: float, digits: int, expected: str
+) -> None:
+    text = units.format_significant(value, digits)
+
+    assert text == expected
+    assert "e" not in text.lower()
+
+
+def test_format_significant_default_is_six_digits() -> None:
+    assert units.format_significant(1234.56789) == "1234.57"
+    assert units.format_significant(2.0e-5) == "0.00002"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (1e300, "1e+300"),
+        (-1.5e20, "-1.5e+20"),
+        (1e15, "1e+15"),
+        (1e-300, "1e-300"),
+        (1e-16, "1e-16"),
+        # Just inside the guard the text stays plain (this one rounds up to 1e15 at 6 digits).
+        (999999999999999.0, "1000000000000000"),
+        (1e-15, "0.000000000000001"),
+        (0.0, "0"),
+        (float("inf"), "inf"),
+        (float("nan"), "nan"),
+    ],
+)
+def test_format_significant_keeps_the_text_short_at_absurd_magnitudes(
+    value: float, expected: str
+) -> None:
+    text = units.format_significant(value)
+
+    assert text == expected
+    assert len(text) < 40
+
+
+def test_format_significant_rounds_large_values_to_its_digits() -> None:
+    # format_length_mm in mrf-app keeps all integer digits instead; each is pinned.
+    assert units.format_significant(12345.6, 4) == "12350"

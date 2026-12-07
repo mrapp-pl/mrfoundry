@@ -8,27 +8,14 @@ for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY``
 import importlib.util
 import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QCoreApplication
     from PySide6.QtWidgets import QApplication
-
-
-@pytest.fixture
-def qapp() -> "QApplication":
-    """The process-wide ``QApplication`` (Qt allows one), created on first use.
-
-    Qt tests use this fixture, so the application is a ``QApplication`` whichever test runs
-    first. Code under test that needs an application (the PDF report) reuses the existing one
-    and, when it has to create one, creates a ``QApplication`` too.
-    """
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
 
 
 def _gui_skip_reason() -> str | None:
@@ -40,6 +27,59 @@ def _gui_skip_reason() -> str | None:
     ):
         return "no display: set QT_QPA_PLATFORM=offscreen or DISPLAY to run GUI tests"
     return None
+
+
+def _qt_application() -> "QCoreApplication | None":
+    """Return the process-wide Qt application, creating it on first use.
+
+    Qt allows one application object per process and ``QApplication`` cannot replace an
+    existing ``QCoreApplication``, so every test goes through here instead of creating its own.
+    Without a usable Qt platform a plain ``QCoreApplication`` is enough (the GUI tests are
+    skipped); with PySide6 missing there is none.
+    """
+    if importlib.util.find_spec("PySide6") is None:
+        return None
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance()
+    if app is None:
+        if _gui_skip_reason() is None:
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication([])
+        else:
+            app = QCoreApplication([])
+    return app
+
+
+def _in_app_package(path: Path, rootpath: Path) -> bool:
+    """Whether a test file lives in ``packages/mrf-app`` (by its workspace-relative path)."""
+    try:
+        return path.relative_to(rootpath).parts[:2] == ("packages", "mrf-app")
+    except ValueError:
+        return False
+
+
+@pytest.fixture(scope="session")
+def qapp() -> "QApplication":
+    """The session-wide ``QApplication`` shared by all Qt tests."""
+    from PySide6.QtWidgets import QApplication
+
+    app = _qt_application()
+    assert isinstance(app, QApplication)
+    return app
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _qt_application_first(request: pytest.FixtureRequest) -> None:
+    """Create the Qt application before any test of the app package runs.
+
+    The first application object decides its type for the whole process; creating it here,
+    once, makes the result independent of the order and the selection of the test files (a
+    test that needed a ``QCoreApplication`` used to make a later ``qapp`` fail).
+    """
+    if any(_in_app_package(item.path, request.config.rootpath) for item in request.session.items):
+        _qt_application()
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
