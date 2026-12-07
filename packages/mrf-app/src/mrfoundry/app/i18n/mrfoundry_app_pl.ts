@@ -120,6 +120,149 @@
     </message>
 </context>
 <context>
+    <name>FeedingZonePanel</name>
+    <message>
+        <source>Feeding zones</source>
+        <translation>Strefy zasilania</translation>
+    </message>
+    <message>
+        <source>Show &amp;markers in the 3D view</source>
+        <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
+    </message>
+    <message>
+        <source>A sphere at each hot spot with the radius of the largest inscribed sphere there; the color tells the zones apart and means nothing else</source>
+        <translation>Kula w każdym gorącym węźle o promieniu największej kuli wpisanej w tym miejscu; kolor tylko odróżnia strefy i nic innego nie znaczy</translation>
+    </message>
+    <message>
+        <source>Geometric method: hot spots are the local maxima of the distance field, found from the shape of the casting alone. Overheating at corners is not modeled, and neither are cores and chills.</source>
+        <translation>Metoda geometryczna: gorące węzły to lokalne maksima pola odległości, wyznaczone tylko z kształtu odlewu. Przegrzanie w narożach nie jest modelowane, podobnie jak rdzenie i ochładzalniki.</translation>
+    </message>
+    <message>
+        <source>Not stored in the project yet: these results are lost when the analysis changes or the project is closed.</source>
+        <translation>Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie analizy lub zamknięciu projektu.</translation>
+    </message>
+    <message>
+        <source>No hot spots yet. Use Analysis &gt; Find hot spots.</source>
+        <translation>Brak gorących węzłów. Użyj Analiza &gt; Znajdź gorące węzły.</translation>
+    </message>
+    <message>
+        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. Computed in {seconds} s.</source>
+        <translation>Strefy zasilania: {count}. Minimalna wybitność gorącego węzła: {threshold} mm. Obliczono w {seconds} s.</translation>
+    </message>
+    <message>
+        <source>Necks: no two zones touch.</source>
+        <translation>Szyjki: żadne dwie strefy się nie stykają.</translation>
+    </message>
+    <message>
+        <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
+        <translation>Szyjki między stykającymi się strefami (promień szyjki to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+    </message>
+    <message>
+        <source>No warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>Find hot spots</source>
+        <translation>Znajdź gorące węzły</translation>
+    </message>
+    <message>
+        <source>The solid has {count} voxels. Finding hot spots on a grid this size can take {seconds} s or more and about {memory} GiB of memory. These are rough figures from measurements on one computer. Continue?</source>
+        <translation>Bryła ma {count} wokseli. Szukanie gorących węzłów na siatce tej wielkości może trwać {seconds} s lub dłużej i zająć około {memory} GiB pamięci. To przybliżone wartości z pomiarów na jednym komputerze. Kontynuować?</translation>
+    </message>
+    <message>
+        <source>Zone</source>
+        <translation>Strefa</translation>
+    </message>
+    <message>
+        <source>Hot spot x; y; z (mm)</source>
+        <translation>Gorący węzeł x; y; z (mm)</translation>
+    </message>
+    <message>
+        <source>Position of the hot spot, the point of the largest inscribed sphere</source>
+        <translation>Położenie gorącego węzła, czyli punktu największej kuli wpisanej</translation>
+    </message>
+    <message>
+        <source>r (mm)</source>
+        <translation>r (mm)</translation>
+    </message>
+    <message>
+        <source>Radius of the largest inscribed sphere at the hot spot</source>
+        <translation>Promień największej kuli wpisanej w gorącym węźle</translation>
+    </message>
+    <message>
+        <source>Prominence (mm)</source>
+        <translation>Wybitność (mm)</translation>
+    </message>
+    <message>
+        <source>How far the distance field falls from the hot spot before it reaches a higher one; empty for the highest hot spot of a connected body</source>
+        <translation>O ile pole odległości spada od gorącego węzła, zanim dojdzie do wyższego; puste dla najwyższego gorącego węzła spójnej bryły</translation>
+    </message>
+    <message>
+        <source>V (cm³)</source>
+        <translation>V (cm³)</translation>
+    </message>
+    <message>
+        <source>Voxel volume of the zone</source>
+        <translation>Objętość wokseli strefy</translation>
+    </message>
+    <message>
+        <source>M (mm)</source>
+        <translation>M (mm)</translation>
+    </message>
+    <message>
+        <source>Modulus of the zone, volume divided by cooling surface</source>
+        <translation>Moduł strefy: objętość podzielona przez powierzchnię chłodzenia</translation>
+    </message>
+    <message>
+        <source>Cooling surface (cm²)</source>
+        <translation>Powierzchnia chłodzenia (cm²)</translation>
+    </message>
+    <message>
+        <source>Casting surface attributed to the zone</source>
+        <translation>Powierzchnia odlewu przypisana do strefy</translation>
+    </message>
+    <message>
+        <source>Contact area (cm²)</source>
+        <translation>Pole styku (cm²)</translation>
+    </message>
+    <message>
+        <source>Area of the sections shared with neighboring zones; not cooling surface</source>
+        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia chłodzenia</translation>
+    </message>
+    <message>
+        <source>k = r/M</source>
+        <translation>k = r/M</translation>
+    </message>
+    <message>
+        <source>For comparison only; it does not classify the zone</source>
+        <translation>Tylko do porównań; nie klasyfikuje strefy</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>Number of warnings of the zone, listed below</source>
+        <translation>Liczba ostrzeżeń strefy, wypisanych poniżej</translation>
+    </message>
+    <message>
+        <source>Zone A</source>
+        <translation>Strefa A</translation>
+    </message>
+    <message>
+        <source>Zone B</source>
+        <translation>Strefa B</translation>
+    </message>
+    <message>
+        <source>Neck radius (mm)</source>
+        <translation>Promień szyjki (mm)</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
@@ -435,6 +578,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
     </message>
     <message>
+        <source>Find &amp;hot spots</source>
+        <translation>Znajdź &amp;gorące węzły</translation>
+    </message>
+    <message>
+        <source>Find the hot spots and feeding zones of the shown distance field; the result is not saved in the project</source>
+        <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
+    </message>
+    <message>
         <source>&amp;Orientation</source>
         <translation>&amp;Orientacja</translation>
     </message>
@@ -465,6 +616,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Analyzing: saving the results in the project...</source>
         <translation>Analiza: zapisywanie wyników w projekcie...</translation>
+    </message>
+    <message>
+        <source>Finding hot spots...</source>
+        <translation>Szukanie gorących węzłów...</translation>
+    </message>
+    <message>
+        <source>Computing the moduli of the feeding zones...</source>
+        <translation>Obliczanie modułów stref zasilania...</translation>
     </message>
     <message>
         <source>Analyzing...</source>
@@ -614,6 +773,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <source>The report {name} could not be written:
 {reason}</source>
         <translation>Nie można zapisać raportu {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Hot spots failed</source>
+        <translation>Szukanie gorących węzłów nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The hot spots could not be found:
+{reason}</source>
+        <translation>Nie udało się znaleźć gorących węzłów:
 {reason}</translation>
     </message>
     <message>
