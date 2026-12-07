@@ -1,0 +1,461 @@
+"""Tests for mrfoundry.rules.riser: sizing a cylindrical riser by the modulus method.
+
+The margins, ratios, efficiencies and shrinkages below are test inputs chosen for easy hand
+arithmetic, not literature values. The source keys are made up and are not real references.
+"""
+
+import math
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from mrfoundry.core.validity import WarningCode
+from mrfoundry.rules.riser import (
+    CHVORINOV_EXPONENT_QUANTITY,
+    FEED_EFFICIENCY_QUANTITY,
+    FEED_VOLUME_RATIO_QUANTITY,
+    HEIGHT_TO_DIAMETER_QUANTITY,
+    MODULUS_MARGIN_QUANTITY,
+    SHRINKAGE_QUANTITY,
+    cylinder_modulus_m,
+    required_riser_modulus_m,
+    riser_feed_volume_check,
+    size_cylindrical_riser,
+)
+
+KEY = ("Fixture2000",)
+OTHER_KEY = ("Fixture2001",)
+
+lengths_m = st.floats(min_value=1e-3, max_value=10.0, allow_nan=False, allow_infinity=False)
+ratios = st.floats(min_value=0.1, max_value=10.0, allow_nan=False, allow_infinity=False)
+
+
+def direct_v_over_a(diameter_m: float, height_m: float, end_faces: int) -> float:
+    """V/A of a cylinder computed from its volume and area, without simplifying."""
+    volume = math.pi * diameter_m**2 / 4.0 * height_m
+    area = math.pi * diameter_m * height_m + end_faces * math.pi * diameter_m**2 / 4.0
+    return volume / area
+
+
+def codes(result: object) -> set[tuple[WarningCode, str]]:
+    warnings = getattr(result, "warnings", ())
+    return {(warning.code, warning.quantity) for warning in warnings}
+
+
+# ---------------------------------------------------------------------------
+# cylinder_modulus_m
+# ---------------------------------------------------------------------------
+
+
+def test_modulus_h_equals_d_lateral_and_top() -> None:
+    # H = D, one cooling end face: M = D H / (4 H + D) = D / 5.
+    result = cylinder_modulus_m(0.1, 0.1, top_cools=True, bottom_cools=False)
+    assert result.value == pytest.approx(0.1 / 5.0, rel=1e-15)
+    assert result.value == pytest.approx(direct_v_over_a(0.1, 0.1, 1), rel=1e-14)
+    assert result.unit == "m"
+    assert result.warnings == ()
+    assert result.source_keys == ()
+
+
+def test_modulus_h_equals_d_both_ends() -> None:
+    result = cylinder_modulus_m(0.12, 0.12, top_cools=True, bottom_cools=True)
+    assert result.value == pytest.approx(0.12 / 6.0, rel=1e-15)
+
+
+def test_modulus_lateral_only_is_infinite_cylinder() -> None:
+    # No cooling end face: V/A = r / 2 = D / 4 for any height.
+    for height_m in (0.01, 0.2, 5.0):
+        result = cylinder_modulus_m(0.2, height_m, top_cools=False, bottom_cools=False)
+        assert result.value == pytest.approx(0.2 / 4.0, rel=1e-15)
+
+
+def test_modulus_h_twice_d_top_only() -> None:
+    # H = 2 D, one end face: M = D (2 D) / (8 D + D) = 2 D / 9.
+    result = cylinder_modulus_m(0.09, 0.18, top_cools=True, bottom_cools=False)
+    assert result.value == pytest.approx(2.0 * 0.09 / 9.0, rel=1e-15)
+
+
+def test_modulus_top_and_bottom_are_symmetric() -> None:
+    top = cylinder_modulus_m(0.1, 0.07, top_cools=True, bottom_cools=False)
+    bottom = cylinder_modulus_m(0.1, 0.07, top_cools=False, bottom_cools=True)
+    assert top.value == bottom.value
+
+
+@given(diameter_m=lengths_m, height_m=lengths_m, top=st.booleans(), bottom=st.booleans())
+def test_modulus_matches_direct_v_over_a(
+    diameter_m: float, height_m: float, top: bool, bottom: bool
+) -> None:
+    result = cylinder_modulus_m(diameter_m, height_m, top_cools=top, bottom_cools=bottom)
+    assert result.value == pytest.approx(
+        direct_v_over_a(diameter_m, height_m, int(top) + int(bottom)), rel=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    ("diameter_m", "height_m"),
+    [(-0.1, 0.1), (0.1, -0.1), (0.0, 0.1), (0.1, 0.0), (math.nan, 0.1), (0.1, math.inf)],
+)
+def test_modulus_rejects_invalid_dimensions(diameter_m: float, height_m: float) -> None:
+    with pytest.raises(ValueError, match=r"positive|finite"):
+        cylinder_modulus_m(diameter_m, height_m, top_cools=True, bottom_cools=False)
+
+
+# ---------------------------------------------------------------------------
+# required_riser_modulus_m
+# ---------------------------------------------------------------------------
+
+
+def test_required_modulus_on_modulus_basis() -> None:
+    result = required_riser_modulus_m(0.02, margin=1.2, basis="modulus", source_keys=KEY)
+    assert result.value == pytest.approx(1.2 * 0.02, rel=1e-15)
+    assert result.unit == "m"
+    assert result.source_keys == KEY
+    assert result.warnings == ()
+
+
+def test_required_modulus_on_time_basis_is_square_root() -> None:
+    result = required_riser_modulus_m(0.02, margin=1.21, basis="time", source_keys=KEY)
+    # sqrt(1.21) = 1.1 exactly: the time ratio (M_R / M_C)^2 equals the margin.
+    assert result.value == pytest.approx(1.1 * 0.02, rel=1e-15)
+    assert (result.value / 0.02) ** 2 == pytest.approx(1.21, rel=1e-15)
+    assert result.source_keys == KEY
+    # Chvorinov's rule has no source in refs.bib yet: TODO(source).
+    assert codes(result) == {(WarningCode.MISSING_SOURCE, CHVORINOV_EXPONENT_QUANTITY)}
+
+
+def test_time_basis_needs_a_smaller_riser_than_modulus_basis() -> None:
+    by_time = required_riser_modulus_m(0.03, margin=1.2, basis="time", source_keys=KEY)
+    by_modulus = required_riser_modulus_m(0.03, margin=1.2, basis="modulus", source_keys=KEY)
+    assert 0.03 < by_time.value < by_modulus.value
+
+
+def test_required_modulus_without_source_warns() -> None:
+    result = required_riser_modulus_m(0.02, margin=1.2, basis="modulus", source_keys=())
+    assert result.value == pytest.approx(0.024, rel=1e-15)
+    assert result.source_keys == ()
+    assert codes(result) == {(WarningCode.MISSING_SOURCE, MODULUS_MARGIN_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 1.2
+    assert "TODO(source)" in warning.message
+
+
+@pytest.mark.parametrize("basis", ["modulus", "time"])
+def test_margin_below_one_warns(basis: str) -> None:
+    result = required_riser_modulus_m(
+        0.02,
+        margin=0.9,
+        basis=basis,  # type: ignore[arg-type]
+        source_keys=KEY,
+    )
+    assert result.value < 0.02
+    assert (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY) in codes(result)
+    warning = next(w for w in result.warnings if w.code is WarningCode.OUT_OF_RANGE)
+    assert "solidifies before" in warning.message
+
+
+def test_margin_of_one_does_not_warn() -> None:
+    result = required_riser_modulus_m(0.02, margin=1.0, basis="modulus", source_keys=KEY)
+    assert result.value == 0.02
+    assert result.warnings == ()
+
+
+def test_duplicate_source_keys_are_merged() -> None:
+    result = required_riser_modulus_m(
+        0.02, margin=1.2, basis="modulus", source_keys=(*KEY, *OTHER_KEY, *KEY)
+    )
+    assert result.source_keys == (*KEY, *OTHER_KEY)
+
+
+@pytest.mark.parametrize(
+    ("zone_modulus_m", "margin"),
+    [(-0.02, 1.2), (0.0, 1.2), (math.nan, 1.2), (0.02, 0.0), (0.02, -1.2), (0.02, math.inf)],
+)
+def test_required_modulus_rejects_invalid_numbers(zone_modulus_m: float, margin: float) -> None:
+    with pytest.raises(ValueError, match=r"positive|finite"):
+        required_riser_modulus_m(zone_modulus_m, margin=margin, basis="modulus", source_keys=KEY)
+
+
+def test_required_modulus_rejects_unknown_basis() -> None:
+    with pytest.raises(ValueError, match="basis"):
+        required_riser_modulus_m(
+            0.02,
+            margin=1.2,
+            basis="volume",  # type: ignore[arg-type]
+            source_keys=KEY,
+        )
+
+
+# ---------------------------------------------------------------------------
+# size_cylindrical_riser
+# ---------------------------------------------------------------------------
+
+
+def test_size_h_equals_d_top_cooling() -> None:
+    # M = D / 5 for H = D and a cooling top, so M = 0.02 m gives D = H = 0.1 m.
+    result = size_cylindrical_riser(
+        0.02,
+        height_to_diameter=1.0,
+        height_to_diameter_source_keys=KEY,
+        top_cools=True,
+        bottom_cools=False,
+    )
+    riser = result.value
+    assert riser.diameter_m == pytest.approx(0.1, rel=1e-15)
+    assert riser.height_m == pytest.approx(0.1, rel=1e-15)
+    assert riser.volume_m3 == pytest.approx(math.pi * 0.1**3 / 4.0, rel=1e-15)
+    assert riser.modulus_m == pytest.approx(0.02, rel=1e-15)
+    assert result.unit == "m"
+    assert result.source_keys == KEY
+    assert result.warnings == ()
+
+
+def test_size_closed_form_for_other_ratio() -> None:
+    # r = 1.5, n = 1: D = M (4 r + n) / r = 0.02 * 7 / 1.5, H = 1.5 D = 0.14 m.
+    result = size_cylindrical_riser(
+        0.02,
+        height_to_diameter=1.5,
+        height_to_diameter_source_keys=KEY,
+        top_cools=True,
+        bottom_cools=False,
+    )
+    assert result.value.diameter_m == pytest.approx(0.02 * 7.0 / 1.5, rel=1e-15)
+    assert result.value.height_m == pytest.approx(0.14, rel=1e-15)
+
+
+@given(
+    modulus_m=st.floats(min_value=1e-4, max_value=1.0),
+    ratio=ratios,
+    top=st.booleans(),
+    bottom=st.booleans(),
+)
+def test_size_round_trip(modulus_m: float, ratio: float, top: bool, bottom: bool) -> None:
+    riser = size_cylindrical_riser(
+        modulus_m,
+        height_to_diameter=ratio,
+        height_to_diameter_source_keys=KEY,
+        top_cools=top,
+        bottom_cools=bottom,
+    ).value
+    assert riser.height_m == pytest.approx(ratio * riser.diameter_m, rel=1e-12)
+    assert riser.modulus_m == pytest.approx(modulus_m, rel=1e-12)
+    recomputed = cylinder_modulus_m(
+        riser.diameter_m, riser.height_m, top_cools=top, bottom_cools=bottom
+    )
+    assert recomputed.value == pytest.approx(modulus_m, rel=1e-12)
+    # The smallest such cylinder: a slightly smaller one of the same ratio falls short.
+    smaller = cylinder_modulus_m(
+        riser.diameter_m * 0.999,
+        riser.height_m * 0.999,
+        top_cools=top,
+        bottom_cools=bottom,
+    )
+    assert smaller.value < modulus_m
+
+
+def test_size_without_source_warns() -> None:
+    result = size_cylindrical_riser(
+        0.02,
+        height_to_diameter=1.0,
+        height_to_diameter_source_keys=(),
+        top_cools=True,
+        bottom_cools=False,
+    )
+    assert codes(result) == {(WarningCode.MISSING_SOURCE, HEIGHT_TO_DIAMETER_QUANTITY)}
+    assert result.source_keys == ()
+
+
+@pytest.mark.parametrize(
+    ("modulus_m", "ratio"),
+    [(-0.02, 1.0), (0.0, 1.0), (math.inf, 1.0), (0.02, 0.0), (0.02, -1.0), (0.02, math.nan)],
+)
+def test_size_rejects_invalid_numbers(modulus_m: float, ratio: float) -> None:
+    with pytest.raises(ValueError, match=r"positive|finite"):
+        size_cylindrical_riser(
+            modulus_m,
+            height_to_diameter=ratio,
+            height_to_diameter_source_keys=KEY,
+            top_cools=True,
+            bottom_cools=False,
+        )
+
+
+def test_full_chain_from_zone_modulus() -> None:
+    required = required_riser_modulus_m(0.025, margin=1.2, basis="modulus", source_keys=KEY)
+    sized = size_cylindrical_riser(
+        required.value,
+        height_to_diameter=1.0,
+        height_to_diameter_source_keys=OTHER_KEY,
+        top_cools=True,
+        bottom_cools=False,
+    )
+    # M_R = 0.03 m, H = D = 5 M_R = 0.15 m.
+    assert sized.value.diameter_m == pytest.approx(0.15, rel=1e-14)
+    combined = sized.with_source_keys(*required.source_keys).with_warnings(*required.warnings)
+    assert set(combined.source_keys) == {*KEY, *OTHER_KEY}
+
+
+# ---------------------------------------------------------------------------
+# riser_feed_volume_check
+# ---------------------------------------------------------------------------
+
+
+def test_feed_volume_sufficient() -> None:
+    # eta V_R = 0.2 * 4e-4 = 8e-5; beta (V_C + V_R) = 0.05 * 1.4e-3 = 7e-5.
+    result = riser_feed_volume_check(
+        4e-4,
+        1e-3,
+        feed_efficiency=0.2,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=0.05,
+        shrinkage_source_keys=OTHER_KEY,
+    )
+    check = result.value
+    assert check.available_m3 == pytest.approx(8e-5, rel=1e-14)
+    assert check.required_m3 == pytest.approx(7e-5, rel=1e-14)
+    assert check.sufficient
+    # V_R,min = beta V_C / (eta - beta) = 5e-5 / 0.15.
+    assert check.minimum_riser_volume_m3 == pytest.approx(5e-5 / 0.15, rel=1e-14)
+    assert result.unit == "m3"
+    assert result.warnings == ()
+    assert result.source_keys == (*KEY, *OTHER_KEY)
+
+
+def test_feed_volume_insufficient_warns() -> None:
+    # eta V_R = 6e-5 < beta (V_C + V_R) = 6.5e-5.
+    result = riser_feed_volume_check(
+        3e-4,
+        1e-3,
+        feed_efficiency=0.2,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=0.05,
+        shrinkage_source_keys=OTHER_KEY,
+    )
+    assert not result.value.sufficient
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, FEED_VOLUME_RATIO_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == pytest.approx(6e-5 / 6.5e-5, rel=1e-14)
+    assert "at least" in warning.message
+
+
+def test_minimum_riser_volume_is_the_balance_point() -> None:
+    first = riser_feed_volume_check(
+        1e-4,
+        2e-3,
+        feed_efficiency=0.3,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=0.06,
+        shrinkage_source_keys=KEY,
+    ).value
+    minimum = first.minimum_riser_volume_m3
+    assert minimum is not None
+    at_minimum = riser_feed_volume_check(
+        minimum,
+        2e-3,
+        feed_efficiency=0.3,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=0.06,
+        shrinkage_source_keys=KEY,
+    ).value
+    assert at_minimum.available_m3 == pytest.approx(at_minimum.required_m3, rel=1e-12)
+
+
+def test_efficiency_not_above_shrinkage_can_never_feed() -> None:
+    result = riser_feed_volume_check(
+        1.0,
+        1e-3,
+        feed_efficiency=0.05,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=0.05,
+        shrinkage_source_keys=KEY,
+    )
+    assert not result.value.sufficient
+    assert result.value.minimum_riser_volume_m3 is None
+    (warning,) = result.warnings
+    assert warning.quantity == FEED_VOLUME_RATIO_QUANTITY
+    assert "no riser volume" in warning.message
+    assert result.source_keys == KEY
+
+
+def test_zero_shrinkage_needs_no_feed() -> None:
+    result = riser_feed_volume_check(
+        1e-4,
+        1e-3,
+        feed_efficiency=0.2,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=0.0,
+        shrinkage_source_keys=KEY,
+    )
+    assert result.value.sufficient
+    assert result.value.required_m3 == 0.0
+    assert result.value.minimum_riser_volume_m3 == 0.0
+    assert result.warnings == ()
+
+
+def test_feed_volume_without_sources_warns() -> None:
+    result = riser_feed_volume_check(
+        4e-4,
+        1e-3,
+        feed_efficiency=0.2,
+        feed_efficiency_source_keys=(),
+        shrinkage=0.05,
+        shrinkage_source_keys=(),
+    )
+    assert codes(result) == {
+        (WarningCode.MISSING_SOURCE, FEED_EFFICIENCY_QUANTITY),
+        (WarningCode.MISSING_SOURCE, SHRINKAGE_QUANTITY),
+    }
+    assert result.source_keys == ()
+
+
+@given(
+    riser_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
+    fed_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
+    efficiency=st.floats(min_value=0.01, max_value=1.0),
+    shrinkage=st.floats(min_value=0.0, max_value=0.2),
+)
+def test_feed_volume_balance_agrees_with_minimum(
+    riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    check = riser_feed_volume_check(
+        riser_volume_m3,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    ).value
+    assert check.sufficient == (check.available_m3 >= check.required_m3)
+    minimum = check.minimum_riser_volume_m3
+    if minimum is None:
+        assert not check.sufficient
+    elif not math.isclose(riser_volume_m3, minimum, rel_tol=1e-9):
+        assert check.sufficient == (riser_volume_m3 > minimum)
+
+
+@pytest.mark.parametrize(
+    ("riser_volume_m3", "fed_volume_m3", "efficiency", "shrinkage"),
+    [
+        (-1e-4, 1e-3, 0.2, 0.05),
+        (0.0, 1e-3, 0.2, 0.05),
+        (1e-4, -1e-3, 0.2, 0.05),
+        (1e-4, math.nan, 0.2, 0.05),
+        (1e-4, 1e-3, 0.0, 0.05),
+        (1e-4, 1e-3, 1.1, 0.05),
+        (1e-4, 1e-3, 0.2, -0.01),
+        (1e-4, 1e-3, 0.2, 1.0),
+        (1e-4, 1e-3, 0.2, math.inf),
+    ],
+)
+def test_feed_volume_rejects_invalid_numbers(
+    riser_volume_m3: float, fed_volume_m3: float, efficiency: float, shrinkage: float
+) -> None:
+    with pytest.raises(ValueError, match=r"positive|finite|above 1|below 1|negative"):
+        riser_feed_volume_check(
+            riser_volume_m3,
+            fed_volume_m3,
+            feed_efficiency=efficiency,
+            feed_efficiency_source_keys=KEY,
+            shrinkage=shrinkage,
+            shrinkage_source_keys=KEY,
+        )
