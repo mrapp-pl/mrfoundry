@@ -57,13 +57,15 @@ def test_every_dll_of_the_folder_is_covered_exactly_once(ocp: ModuleType) -> Non
 
 def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
     """On Windows the installed wheel's .libs folder must hold exactly the listed DLLs."""
+    if sys.platform != "win32":
+        pytest.skip("the table describes the Windows wheel")
     try:
         dist = distribution(ocp.WHEEL)
     except PackageNotFoundError:
         pytest.skip(f"{ocp.WHEEL} is not installed")
     libs = Path(str(dist.locate_file(ocp.LIBS_DIRNAME)))
     if not libs.is_dir():
-        pytest.skip(f"no {ocp.LIBS_DIRNAME} folder (not a Windows wheel)")
+        pytest.skip(f"no {ocp.LIBS_DIRNAME} folder")
     if dist.version != ocp.WHEEL_VERSION:
         pytest.skip(f"{ocp.WHEEL} {dist.version} installed, table is for {ocp.WHEEL_VERSION}")
     names = sorted(re.sub(r"-[0-9a-f]{32}\.dll$", "", p.name) for p in libs.glob("*.dll"))
