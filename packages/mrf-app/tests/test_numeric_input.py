@@ -137,3 +137,86 @@ def test_qt_internal_interpretation_also_rejects_a_group_separated_reading(
     spin.lineEdit().setText("1,2,3")
     QDoubleSpinBox.interpretText(spin)  # the C++ path, bypassing any Python override
     assert spin.value() == pytest.approx(10.0)
+
+
+def _type_keys(spin: DecimalSpinBox, typed: str) -> None:
+    """Type ``typed`` key by key into the box's line edit, replacing the number."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    edit = spin.lineEdit()
+    spin.selectAll()
+    for character in typed:
+        if not character.isascii():  # QTest.keyClicks crashes on non-ASCII (U+2212, digits)
+            for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                event = QKeyEvent(
+                    kind, Qt.Key.Key_unknown, Qt.KeyboardModifier.NoModifier, character
+                )
+                QApplication.sendEvent(edit, event)
+        else:
+            QTest.keyClicks(edit, character)
+
+
+def _confirm(spin: DecimalSpinBox) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(spin.lineEdit(), Qt.Key.Key_Return)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("1 234,5", 1234.5),  # the space key is refused, the digits go on: the number meant
+        ("1 234.5", 1234.5),
+        ("12 5", 125.0),
+        (" 12,5", 12.5),
+        ("12,5 ", 12.5),
+        ("12.5", 12.5),
+        ("12,5", 12.5),
+        ("1\u00a0234,5", 1234.5),  # a non-breaking space is whitespace too
+        ("\u221212,5", -12.5),  # U+2212 is a minus sign, not dropped
+        ("-12,5", -12.5),
+    ],
+)
+def test_keystrokes_read_the_number_the_user_meant(
+    language: str, typed: str, expected: float
+) -> None:
+    spin = _spin(language)
+    _type_keys(spin, typed)
+    _confirm(spin)
+    assert spin.value() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_keystroke_space_is_not_shown_and_suffix_stays(language: str) -> None:
+    spin = _spin(language)
+    _type_keys(spin, "1 234,5")
+    assert spin.lineEdit().text() == "1234,5 mm"
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_keystroke_arabic_indic_and_fullwidth_digits_are_refused(language: str) -> None:
+    spin = _spin(language)
+    _type_keys(spin, "\u0661\u0662")  # Arabic-Indic 12
+    _type_keys(spin, "\uff11\uff12")  # fullwidth 12
+    _confirm(spin)
+    assert spin.value() == pytest.approx(10.0)
+
+
+def test_parse_decimal_is_ascii_only_and_reads_u2212_as_minus() -> None:
+    assert parse_decimal("\u0661\u0662") is None
+    assert parse_decimal("\uff11\uff12") is None
+    assert parse_decimal("\u221212,5") == pytest.approx(-12.5)
+    assert parse_decimal("\u221212.5") == pytest.approx(-12.5)
+    assert parse_decimal("1 234,5") is None
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_suffix_is_removed_exactly(language: str) -> None:
+    spin = _spin(language)
+    assert spin._bare("12,5 mm") == "12,5"
+    assert spin._bare("12,5  mm") == "12,5 "  # the typed space stays, to be refused
