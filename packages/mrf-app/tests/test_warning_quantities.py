@@ -163,6 +163,33 @@ def test_a_coordinate_band_just_above_the_limit_differs_from_the_limit() -> None
     assert "is 0.0101 (more than 0.01)" in _panel().warning_message(warning)
 
 
+def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="coordinate_band_voxels",
+        value=0.010004,
+        valid_max=0.01,
+    )
+    panel = _panel()
+
+    assert "is 0.010004 (more than 0.01)" in panel.warning_message(warning)
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        panel.decimal_point = lambda: ","
+        polish = panel.warning_message(warning)
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert "0,010004" in polish
+    assert "0,0100 " not in polish
+
+
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
     warning = AnalysisWarning(code="x", message=_SENTINEL, quantity="not_a_quantity", value=1.0)
 
