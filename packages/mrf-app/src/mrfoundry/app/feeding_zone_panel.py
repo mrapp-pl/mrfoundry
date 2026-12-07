@@ -266,18 +266,37 @@ class FeedingZonePanel(QDockWidget):
         The numbers are measured on one machine and are only a guide
         (:mod:`mrfoundry.app.hot_spot_cost`); the text says so.
         """
-        lower_s = cost.time_lower_bound_s
-        gib = cost.memory_upper_bytes / _BYTES_PER_GIB
-        text = self.tr(
-            "The solid has {count} voxels. Finding hot spots on a grid this size can take "
-            "{seconds} s or more and about {memory} GiB of memory. These are rough "
-            "figures from measurements on one computer. Continue?"
-        ).format(
-            count=self._grouped_integer(cost.inside_voxels),
-            seconds=self.number(f"{lower_s:.0f}") if lower_s is not None else "?",
-            memory=self.number(f"{gib:.1f}"),
+        gib = cost.memory_estimate_bytes / _BYTES_PER_GIB
+        parts = [
+            self.tr("The solid has {count} voxels.").format(
+                count=self._grouped_integer(cost.inside_voxels)
+            )
+        ]
+        if cost.time_range_s is not None:
+            low_s, high_s = cost.time_range_s
+            parts.append(
+                self.tr(
+                    "Finding hot spots took about {low} to {high} s on the measurement "
+                    "computer for grids of this size."
+                ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
+            )
+        parts.append(
+            self.tr(
+                "The memory estimate is about {memory} GiB (the highest measured use per "
+                "voxel, so it overestimates large models)."
+            ).format(memory=self.number(f"{gib:.1f}"))
         )
-        return text
+        if cost.outside_measured_range:
+            parts.append(
+                self.tr(
+                    "The solid is outside the measured sizes, so these figures are an "
+                    "extrapolation."
+                )
+            )
+        parts.append(
+            self.tr("The figures come from one computer only and are a rough guide. Continue?")
+        )
+        return " ".join(parts)
 
     def _fill_headers(self) -> None:
         zone_headers = [

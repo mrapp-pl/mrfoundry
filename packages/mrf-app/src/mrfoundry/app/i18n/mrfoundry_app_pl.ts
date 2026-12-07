@@ -170,8 +170,24 @@
         <translation>Znajdź gorące węzły</translation>
     </message>
     <message>
-        <source>The solid has {count} voxels. Finding hot spots on a grid this size can take {seconds} s or more and about {memory} GiB of memory. These are rough figures from measurements on one computer. Continue?</source>
-        <translation>Bryła ma {count} wokseli. Szukanie gorących węzłów na siatce tej wielkości może trwać {seconds} s lub dłużej i zająć około {memory} GiB pamięci. To przybliżone wartości z pomiarów na jednym komputerze. Kontynuować?</translation>
+        <source>The solid has {count} voxels.</source>
+        <translation>Bryła ma {count} wokseli.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
+        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
+        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
+    </message>
+    <message>
+        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+    </message>
+    <message>
+        <source>The figures come from one computer only and are a rough guide. Continue?</source>
+        <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
     </message>
     <message>
         <source>Zone</source>
