@@ -115,6 +115,15 @@ jobs:
           # pyside6-addons (it owns no file of the bundle in the native binaries inventory of
           # run 47730625657; the Qt files the app uses are in PySide6_Essentials).
           grep -Ev '^(pyside6-addons|pyside6-pdf|pyside6-webengine)==' "$RUNNER_TEMP/runtime-win.txt" > "$SBOM_INPUT/requirements.txt"
+          # Added back: packages of the dev and installer groups that the build installs
+          # (uv sync --group installer, dev is a default group) and that PyInstaller then
+          # bundles because an optional import finds them. Measured in the onedir of run
+          # 47730625657 (mrf.exe archive listing and _internal): jsonschema (+ jsonschema-
+          # specifications, referencing, rpds-py) via trimesh, setuptools via PyInstaller.
+          # Versions come from uv.lock. The guard step below fails if the bundle holds a
+          # distribution that is not listed.
+          uv export --locked --all-groups --all-packages --no-emit-workspace --no-hashes --no-annotate --no-header --format requirements-txt --output-file "$RUNNER_TEMP/all-groups.txt"
+          grep -E '^(jsonschema|jsonschema-specifications|referencing|rpds-py|setuptools)==' "$RUNNER_TEMP/all-groups.txt" >> "$SBOM_INPUT/requirements.txt"
           # Any other environment marker would need a human decision.
           if grep -q ';' "$SBOM_INPUT/requirements.txt"; then
             echo "::error::unexpected environment marker in the runtime requirements"
@@ -173,7 +182,7 @@ jobs:
           count() { jq --arg p "$2" "[.$3[].name | ascii_downcase | gsub(\"_\"; \"-\") | select(. == \$p)] | length" "$1"; }
           bad=0
           # Runtime packages that must be in both files.
-          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy; do
+          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy jsonschema rpds-py; do
             spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
             cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
             echo "present: $pkg: SPDX $spdx, CycloneDX $cdx"
@@ -185,6 +194,20 @@ jobs:
             cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
             if [ "$spdx" -ne 0 ] || [ "$cdx" -ne 0 ]; then echo "::error::$pkg is in an SBOM (SPDX $spdx, CycloneDX $cdx)"; bad=1; fi
           done
+          # Every distribution the bundle holds must be listed: the owners of the native files
+          # (inventory of the build) and the *.dist-info folders in _internal. The own packages
+          # (mrf-*) are not in the SBOMs. Names are compared lowercase with _ and . as -.
+          norm='ascii_downcase | gsub("[_.]"; "-")'
+          { jq -r ".groups[].owner | select(startswith(\"(\") | not) | split(\" \")[0] | $norm" "$RUNNER_TEMP/inventory/native-binaries.json"
+            for d in "$RUNNER_TEMP"/mrfoundry/_internal/*.dist-info; do b=$(basename "$d"); echo "${b%%-*}" | jq -R "$norm"; done | tr -d '"'
+          } | grep -v '^mrf-' | sort -u > "$RUNNER_TEMP/bundle-dists.txt"
+          echo "distributions in the bundle: $(tr '\n' ' ' < "$RUNNER_TEMP/bundle-dists.txt")"
+          [ -s "$RUNNER_TEMP/bundle-dists.txt" ] || { echo "::error::no distributions found in the bundle"; bad=1; }
+          while read -r pkg; do
+            spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
+            cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
+            if [ "$spdx" -eq 0 ] || [ "$cdx" -eq 0 ]; then echo "::error::$pkg is in the bundle but not in an SBOM"; bad=1; fi
+          done < "$RUNNER_TEMP/bundle-dists.txt"
           if [ "$bad" -ne 0 ]; then echo "::error::the SBOMs do not match the runtime packages"; exit 1; fi
 
       - name: Check the native SBOM supplement
