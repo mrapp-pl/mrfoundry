@@ -8,12 +8,16 @@ PySide6 6.12.1 wraps Qt 6.12). Re-read the page when PySide6 moves to another Qt
 
 The page is not complete. ``GPL_ONLY_QT_MODULES_NOT_ON_PAGE`` adds modules that the page does
 not list but whose own sources offer no LGPL: their SPDX headers say
-``LicenseRef-Qt-Commercial OR GPL-3.0-only`` and their ``LICENSES/`` folder has no LGPL text.
-Each entry names the file it was read from. Check these again on a Qt minor version change too.
+``LicenseRef-Qt-Commercial OR GPL-3.0-only`` (optionally ``WITH Qt-GPL-exception-1.0``) and
+neither their ``LICENSES/`` folder nor ``licenseRule.json`` offers LGPL for them. Each entry
+names the file it was read from. Check these again on a Qt minor version change too.
 
 The page names modules, not files. ``GPL_ONLY_QT_MODULES`` maps each module name from the page
 to the file-name stem that Qt uses for it (``Qt6<stem>*.dll``, ``Qt<stem>*.pyd`` and plugins named
-``qt<stem>*``). The stem is a naming convention, not text from the page.
+``qt<stem>*``). The stem is a naming convention, not text from the page. Files that do not follow
+it are caught by ``GPL_ONLY_QT_FILES_OTHER_NAMES`` and by the QML folder of the module
+(:func:`gpl_only_module_in_path`). The PyInstaller spec (``installer/mrfoundry.spec``) loads this
+file and drops the same files from the bundle, so the lists live only here.
 
 Usage (from the repository root)::
 
@@ -51,36 +55,127 @@ GPL_ONLY_QT_MODULES: dict[str, str] = {
 
 # GPL-only modules that the licensing page does not list (see the module docstring).
 # Module name -> lowercase file-name stem, same convention as above.
+# Every Qt library in the PySide6 6.12.1 wheels was checked the same way (SPDX header of a
+# source file of the library, LICENSES/ and the module rules of licenseRule.json at tag
+# v6.12.1, 2026-12-07); these are the ones with no LGPL that the page does not list.
 GPL_ONLY_QT_MODULES_NOT_ON_PAGE: dict[str, str] = {
+    # "SPDX-License-Identifier: LicenseRef-Qt-Commercial OR GPL-3.0-only" in
+    # https://github.com/qt/qtcharts/blob/v6.12.1/src/charts/qchart.cpp and
+    # https://github.com/qt/qtcharts/blob/v6.12.1/src/chartsqml2/declarativeareaseries.cpp
+    # (read 2026-12-07); licenseRule.json at that tag gives "src/" the same expression, and
+    # LICENSES/ has BSD-3-Clause, GFDL-1.3-no-invariants-only, GPL-3.0-only and
+    # LicenseRef-Qt-Commercial, no LGPL. Files: Qt6Charts.dll, Qt6ChartsQml.dll, QtCharts.pyd.
+    "Qt Charts": "charts",
     # "SPDX-License-Identifier: LicenseRef-Qt-Commercial OR GPL-3.0-only" in
     # https://github.com/qt/qtdatavis3d/blob/v6.12.1/src/datavisualization/axis/qabstract3daxis.cpp
     # (read 2026-12-07); LICENSES/ at that tag has BSD-3-Clause, GFDL-1.3-no-invariants-only,
     # GPL-3.0-only, LicenseRef-Qt-Commercial and Qt-GPL-exception-1.0, no LGPL.
     "Qt Data Visualization": "datavisualization",
+    # The Qt Designer libraries (Qt6Designer.dll, Qt6DesignerComponents.dll, QtDesigner.pyd):
+    # "SPDX-License-Identifier: LicenseRef-Qt-Commercial OR GPL-3.0-only WITH
+    # Qt-GPL-exception-1.0" in
+    # https://github.com/qt/qttools/blob/v6.12.1/src/designer/src/lib/sdk/abstractformeditor.cpp
+    # and .../src/designer/src/components/formeditor/formeditor.cpp (read 2026-12-07).
+    # licenseRule.json at that tag gives "src/designer/" that expression; only
+    # "src/designer/src/lib/uilib/" and "src/designer/src/plugins/" get the LGPL one. The
+    # exception covers output of the tool, not linking, so this is no LGPL offer: the same
+    # expression as Qt Qml Compiler (src/qmlcompiler/ in qtdeclarative), which the page lists.
+    "Qt Designer": "designer",
 }
 
 ALL_GPL_ONLY_QT_MODULES: dict[str, str] = GPL_ONLY_QT_MODULES | GPL_ONLY_QT_MODULES_NOT_ON_PAGE
 
+# Native files of GPL-only modules whose names do not start with ``qt`` + the module stem.
+# "parent folder/file name" (lowercase) -> module name. Source: licenseRule.json at tag v6.12.1
+# gives "src/" of qtquick3d and qtlottie "LicenseRef-Qt-Commercial OR GPL-3.0-only", and so do
+# the SPDX headers of src/plugins/assetimporters/assimp/assimpimporter.cpp,
+# src/plugins/qmldbg_quick3dprofiler/qquick3dprofileradapter.cpp (qtquick3d) and
+# src/plugins/vectorimageformats/lottie/main.cpp (qtlottie) (read 2026-12-07). The names are
+# the ones in the Windows PySide6 6.12.1 wheel (PySide6/plugins/).
+GPL_ONLY_QT_FILES_OTHER_NAMES: dict[str, str] = {
+    "assetimporters/assimp.dll": "Qt Quick 3D",
+    "qmltooling/qmldbg_quick3dprofiler.dll": "Qt Quick 3D",
+    "vectorimageformats/qlottievectorimage.dll": "Qt Lottie Animation",
+}
+
 NATIVE_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
 
 
+def _module_for(rest: str) -> str | None:
+    """The GPL-only module whose stem starts ``rest`` (longest stem wins), else ``None``."""
+    matches = [
+        (len(module_stem), module)
+        for module, module_stem in ALL_GPL_ONLY_QT_MODULES.items()
+        if rest.startswith(module_stem)
+    ]
+    return max(matches)[1] if matches else None  # quick3dphysics before quick3d
+
+
+def _without_qt_prefix(name: str) -> str:
+    for prefix in ("qt6", "qt"):
+        if name.startswith(prefix):
+            return name[len(prefix) :]
+    return name
+
+
 def gpl_only_module(filename: str) -> str | None:
-    """The GPL-only module a native file belongs to, else ``None``."""
+    """The GPL-only module a native file belongs to, judged by its name, else ``None``."""
     name = filename.lower()
     if not name.endswith(NATIVE_SUFFIXES):
         return None
     stem = name.split(".", 1)[0]
-    for prefix in ("qt6", "qt"):
-        if stem.startswith(prefix):
-            rest = stem[len(prefix) :]
-            matches = [
-                (len(module_stem), module)
-                for module, module_stem in ALL_GPL_ONLY_QT_MODULES.items()
-                if rest.startswith(module_stem)
-            ]
-            if matches:
-                return max(matches)[1]  # longest stem: quick3dphysics before quick3d
+    if not stem.startswith("qt"):
+        return None
+    return _module_for(_without_qt_prefix(stem))
+
+
+def _qml_module(parts: list[str]) -> str | None:
+    """GPL-only module of a file under ``PySide6/qml/`` (any file type), else ``None``.
+
+    QML modules sit at ``qml/<URI as folders>``: ``QtCharts/``, ``QtDataVisualization/``,
+    ``QtGraphs/``, ``QtQuick3D/``, ``QtQuick/VirtualKeyboard/``, ``QtQuick/Timeline/``. Their
+    plugin DLLs do not follow the ``qt<stem>`` naming (``graphsplugin.dll``,
+    ``virtualkeyboardplugin.dll``), so the folder decides. Only the first folder, and the
+    second one below ``QtQuick``, are looked at: deeper ``designer`` folders are Qt Design
+    Studio files of LGPL modules, not Qt Designer.
+    """
+    for i in range(len(parts) - 2):
+        if parts[i] == "pyside6" and parts[i + 1] == "qml":
+            folders = parts[i + 2 : -1]
+            break
+    else:
+        return None
+    if not folders:
+        return None
+    first = _without_qt_prefix(folders[0])
+    candidates = [first]
+    if folders[0] == "qtquick" and len(folders) > 1:
+        candidates += [first + folders[1], folders[1]]
+    for candidate in candidates:
+        module = _module_for(candidate)
+        if module:
+            return module
     return None
+
+
+def gpl_only_module_in_path(path: str) -> str | None:
+    """The GPL-only module a bundled file belongs to, else ``None``.
+
+    ``path`` is relative (bundle path or PyInstaller destination name), with ``/`` or ``\\``.
+    Checks the native file name (:func:`gpl_only_module`), the files of
+    ``GPL_ONLY_QT_FILES_OTHER_NAMES`` and every file under ``PySide6/qml/`` of a GPL-only
+    QML module.
+    """
+    parts = [p for p in path.replace("\\", "/").lower().split("/") if p]
+    if not parts:
+        return None
+    module = gpl_only_module(parts[-1])
+    if module:
+        return module
+    module = GPL_ONLY_QT_FILES_OTHER_NAMES.get("/".join(parts[-2:]))
+    if module:
+        return module
+    return _qml_module(parts)
 
 
 def find_gpl_only_files(bundle: Path) -> list[tuple[str, str]]:
@@ -88,9 +183,10 @@ def find_gpl_only_files(bundle: Path) -> list[tuple[str, str]]:
     found = []
     for path in sorted(bundle.rglob("*")):
         if path.is_file():
-            module = gpl_only_module(path.name)
+            rel = path.relative_to(bundle).as_posix()
+            module = gpl_only_module_in_path(rel)
             if module:
-                found.append((path.relative_to(bundle).as_posix(), module))
+                found.append((rel, module))
     return found
 
 

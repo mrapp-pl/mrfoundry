@@ -372,6 +372,18 @@ mrf analyze: error: argument --spacing-mm: must be positive and finite, got '-1'
 (exit 2)
 ```
 
+When `mrf analyze` or `mrf run` has computed the distance field but storing it would take the
+project over its size limit (2 GiB of uncompressed content), the result is lost, the project
+file is unchanged and the error says so, with sizes in MB (10^6 bytes) and the remedy. Exit code 1:
+
+```text
+$ mrf analyze big.mrcast --spacing-mm 0.5
+error: the analysis finished, but its result is too large to store in the project file: the project content would be 2301.9 MB, over the limit of 2147.5 MB (the project file is unchanged); use a coarser voxel spacing (--spacing-mm), or --no-field to store no distance field
+(exit 1)
+```
+
+(The sizes in this example are illustrative, not measured.)
+
 `mrf import`, `mrf report` and `mrf export-step` refuse to overwrite an existing output file unless `--force` is
 given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before

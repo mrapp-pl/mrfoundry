@@ -84,29 +84,40 @@ excludes = [
 hiddenimports = ["mrfoundry.cad"]
 
 
-def without_gpl_only_qt(toc):
-    """``toc`` without the files of the Qt modules available only under the GPL that
-    PyInstaller collects: Qt Virtual Keyboard (Qt6VirtualKeyboard.dll, its
-    platforminputcontexts plugin, QML modules) and Qt Data Visualization
-    (Qt6DataVisualization.dll, QtDataVisualization.pyd and any QML files of the module).
+# The list of Qt modules available only under the GPL, and the rule that maps a bundled file
+# to one of them, live in tools/check_qt_gpl_only.py (the CI check of the finished bundle).
+# The spec loads it so that the filter below and the check use one list.
+_gpl_spec = importlib.util.spec_from_file_location(
+    "check_qt_gpl_only", REPO_ROOT / "tools" / "check_qt_gpl_only.py"
+)
+_gpl_tool = importlib.util.module_from_spec(_gpl_spec)
+sys.modules[_gpl_spec.name] = _gpl_tool
+_gpl_spec.loader.exec_module(_gpl_tool)
 
-    Qt Virtual Keyboard is available only under the GPL (Qt licensing,
+
+def without_gpl_only_qt(toc):
+    """``toc`` without the files of the Qt modules available only under the GPL
+    (``gpl_only_module_in_path`` of tools/check_qt_gpl_only.py: native files by name, and
+    every file of the module's QML folder). The ones PyInstaller is known to collect:
+
+    Qt Virtual Keyboard (Qt6VirtualKeyboard.dll, its platforminputcontexts plugin, QML
+    modules) is available only under the GPL (Qt licensing,
     https://doc.qt.io/qt-6/licensing.html). The app does not use it: PyInstaller's PySide6
     hook collects the whole platforminputcontexts plugin folder with QtGui, and that
     brings in the plugin and the library it links against. Other input context plugins
     (for example the Linux ones) stay.
 
-    Qt Data Visualization is not on that page's GPL-only list, but its sources are
-    "LicenseRef-Qt-Commercial OR GPL-3.0-only" (SPDX headers of qt/qtdatavis3d at tag
-    v6.12.1; see tools/check_qt_gpl_only.py). The app does not use it: qtpy (imported by
-    pyvistaqt) imports it at start-up inside contextlib.suppress(ImportError, ...), so
-    without the files the import fails quietly. PyInstaller follows that import, which is
-    why the files were collected (CI run 47728953057 bundled both).
+    Qt Data Visualization (Qt6DataVisualization.dll, QtDataVisualization.pyd) is not on that
+    page's GPL-only list, but its sources are "LicenseRef-Qt-Commercial OR GPL-3.0-only"
+    (SPDX headers of qt/qtdatavis3d at tag v6.12.1; see tools/check_qt_gpl_only.py). The app
+    does not use it: qtpy (imported by pyvistaqt) imports it at start-up inside
+    contextlib.suppress(ImportError, ...), so without the files the import fails quietly.
+    PyInstaller follows that import, which is why the files were collected (CI run
+    47728953057 bundled both).
 
     tools/check_qt_gpl_only.py fails the build if any GPL-only Qt file is left in the bundle.
     """
-    gpl_only = ("virtualkeyboard", "datavisualization")
-    return [e for e in toc if not any(m in e[0].lower().replace("\\", "/") for m in gpl_only)]
+    return [e for e in toc if not _gpl_tool.gpl_only_module_in_path(e[0])]
 
 # OpenSSL files that the bundle must not carry. Facts from CI (draft PR #164, runs
 # 47696240829 and 47697757220): _internal/libssl-3-x64.dll and libcrypto-3-x64.dll were

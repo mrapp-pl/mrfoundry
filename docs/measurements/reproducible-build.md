@@ -1,8 +1,8 @@
 # Reproducibility of the PyInstaller onedir bundle
 
 Question: do two independent builds of the same commit give the same bytes? This is a
-measurement. Nothing was done to make the build reproducible, and the result is not a release
-requirement.
+measurement. The first run changes nothing in the build; the second run sets `PYTHONHASHSEED` and
+`SOURCE_DATE_EPOCH` (see "Seeded run"). Neither result is a release requirement.
 
 Workflow: [`.github/workflows/build-reproducibility.yml`](../../.github/workflows/build-reproducibility.yml).
 Two independent jobs (`build a`, `build b`) run the same steps as `build-windows.yml` up to the
@@ -14,7 +14,7 @@ and writes `bundle-comparison.json` and `bundle-comparison.md` (artifact `bundle
 an artifact named `mrfoundry-onedir-windows`, and artifact names are unique within one run. The
 build steps are duplicated instead.
 
-## Result of one run
+## Result of the unseeded run
 
 Run: [47734713826](https://github.com/mrapp-pl/mrfoundry/actions/runs/47734713826)
 (event `pull_request` of PR #217, commit `9700afb`, 2026-12-07). `workflow_dispatch` was not
@@ -66,8 +66,8 @@ to the current time unless that is set.
   are in a different order in the two archives, which shifts everything after the first
   differing member. The cause of the order is not isolated: the PyInstaller documentation names
   `PYTHONHASHSEED` as the source of nondeterminism in its internal data structures, which fits
-  an order that depends on hash iteration, but no build with `PYTHONHASHSEED` set has been run.
-  TODO(source): confirm with a run that sets `PYTHONHASHSEED`.
+  an order that depends on hash iteration. The seeded run below settles it (member order no
+  longer differs once `PYTHONHASHSEED=0` is set).
 - **`uv_cache.json`.** Established from the content, not from PyInstaller documentation. The
   file is written by uv into the installed workspace packages and holds timestamps (seconds and
   nanoseconds since the epoch) of the source directory, for example 1796609984.925993900 in
@@ -77,7 +77,48 @@ to the current time unless that is set.
 - **`RECORD`.** Established from the content. The only differing line is the one for
   `uv_cache.json` (its SHA-256 hash), so this group follows from the previous one.
 
+## Seeded run
+
+The workflow has a `workflow_dispatch` input `seeded` (boolean, default false). When true, both
+build jobs write `PYTHONHASHSEED=0` and `SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)` to
+`GITHUB_ENV` right after checkout, before `uv sync` and PyInstaller; the "Record the build
+environment" step logs them. Default behavior (unseeded) is unchanged, and `build-windows.yml` is
+not touched.
+
+Run: [47737864822](https://github.com/mrapp-pl/mrfoundry/actions/runs/47737864822)
+(event `pull_request` of PR #225, 2026-12-07). The seeded setting was forced for that run by a
+temporary commit that is not part of the merged change. Both jobs recorded `PYTHONHASHSEED: 0`
+and `SOURCE_DATE_EPOCH: 1796611592`; the other environment values equal the unseeded run. On a
+`pull_request` run the checkout is the merge commit, so the epoch is that commit's timestamp; on
+a `workflow_dispatch` run it is the timestamp of the dispatched commit. One run only.
+
+Comparison: 1881 files in both bundles (the unseeded run had 1875, on a different commit),
+**1875 identical, 6 different**, none missing or extra.
+
+| Group | Unseeded run | Seeded run |
+| --- | --- | --- |
+| `mrf.exe`, `mrfoundry.exe` | differ (PE `TimeDateStamp`, `CheckSum`) | identical |
+| `base_library.zip` | differs (member order) | identical |
+| `uv_cache.json` of `mrf_app`, `mrf_mesh`, `mrf_report` | differ | still differ (A 194 bytes, B 192 bytes) |
+| `RECORD` of the same three packages | differ | still differ (42 to 44 bytes) |
+
+Reading, against the PyInstaller section cited above:
+
+- **PE executables: gone.** Consistent with the documented behavior that the PE header timestamp
+  is the current time unless `SOURCE_DATE_EPOCH` is set; the `CheckSum` difference followed from
+  it.
+- **`base_library.zip`: gone.** The documentation names `PYTHONHASHSEED` for PyInstaller's
+  internal data structures. Both variables were set together, so the run shows that the pair
+  removes the difference, not which one does it. This resolves the earlier TODO(source) on the
+  member order.
+- **`uv_cache.json` and `RECORD`: remain.** uv writes these files when it installs the workspace
+  packages, before PyInstaller runs, and the PyInstaller documentation does not cover them. The
+  `RECORD` difference is the line for `uv_cache.json`, as before. The files now also differ in
+  size (194 against 192 bytes), which they did not in the unseeded run. TODO(source): which field
+  of `uv_cache.json` changes length was not inspected.
+
 ## Not measured
 
-Other runner images or dates, other Python patch versions, a build with `PYTHONHASHSEED` and
-`SOURCE_DATE_EPOCH` set, the Inno Setup installer, and a second run of the same workflow.
+Other runner images or dates, other Python patch versions, the Inno Setup installer, a second run
+of either variant, and the effect of `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` separately (they
+were set together).
