@@ -183,8 +183,8 @@
         <translation>Gorący węzeł znaleziony przy jednym rozmiarze woksela nie ma odpowiednika przy drugim; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>
     <message>
-        <source>A hot spot moves by {offset} mm when the voxel spacing is halved, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
-        <translation>Gorący węzeł przesuwa się o {offset} mm po zmniejszeniu rozmiaru woksela o połowę, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
+        <source>When the voxel spacing is halved, a hot spot lies {offset} mm from where the finer grid places it, more than the two voxel sizes allow; its position depends on the grid. Use the finer voxel spacing.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę gorący węzeł leży {offset} mm od miejsca, w którym umieszcza go drobniejsza siatka, bardziej niż pozwalają oba rozmiary woksela; jego położenie zależy od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>
     <message>
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>

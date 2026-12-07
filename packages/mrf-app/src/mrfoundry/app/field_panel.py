@@ -497,9 +497,9 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
             return self.tr(
-                "A hot spot moves by {offset} mm when the voxel spacing is halved, more than "
-                "the two voxel sizes allow; its position depends on the grid. Use the finer "
-                "voxel spacing."
+                "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
+                "finer grid places it, more than the two voxel sizes allow; its position "
+                "depends on the grid. Use the finer voxel spacing."
             ).format(offset=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max

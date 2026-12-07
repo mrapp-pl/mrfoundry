@@ -63,13 +63,19 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    (:data:`CELL_REACH_DIAGONALS`), so ``|x* - c| <= g / 2``. The true distance is
    1-Lipschitz, so the true distance at ``c`` is at least ``R - g / 2``.
 2. The field never underestimates the true distance, so ``D(c) >= R - g / 2``.
-3. The field overestimates the true distance by up to about half a diagonal, so the peak
-   of the hot spot is at most ``R + g / 2``.
-4. Together: ``D(c) >= D_peak - g``. The voxel ``c`` therefore lies in the **position
-   region** of the hot spot: the connected set of voxels of its feeding zone, containing
-   the peak, whose distance is at least ``D_peak - g``
-   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal, the sum of the two half
-   diagonals of steps 2 and 3). With the default prominence threshold (one diagonal) the
+3. The field overestimates the true distance by up to one diagonal in general
+   (:mod:`.hot_spots`, "Threshold"), so the peak of the hot spot is at most ``R + g``, and
+   steps 2 and 3 together guarantee only ``D(c) >= D_peak - 1.5 g``. The overestimate at
+   the peak of a hot spot is much smaller in practice, because the peak lies deep inside
+   the solid, where the nearest surface is a face and not an edge or a corner.
+4. The **position region** of the hot spot is the connected set of voxels of its feeding
+   zone, containing the peak, whose distance is at least ``D_peak - g``
+   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal). This depth is a measured
+   tolerance, not the bound of step 3: on 400 spheres and rotated cubes (radius 1.2 to 5
+   voxels, spacing anisotropic up to 1:3) and 60 T0-type solids the voxel holding the true
+   center always lay in the position region, and the largest distance from the true center
+   to the reported position was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot``
+   checks it on the T0 solids. With the default prominence threshold (one diagonal) the
    position region is the core of the hot spot.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
@@ -77,9 +83,9 @@ reach is the largest distance from the reported position to a voxel center of th
 position region plus half a voxel diagonal. It is a few voxel diagonals for a compact hot
 spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid-plane of a
 plate or the axis of a bar, where the position of the hot spot is not determined by the
-geometry either. The bound inherits the "about" of step 3 (an approximate bound in
-:mod:`.hot_spots`, "Threshold") and assumes that the voxel ``c`` lies in the feeding zone of
-the hot spot and is connected to its peak above ``D_peak - g``. It is a numerical
+geometry either. The bound rests on the measured depth of step 4 and assumes that the
+voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
+``D_peak - g``. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
@@ -167,10 +173,11 @@ CELL_REACH_DIAGONALS: Final = 0.5
 half diagonal, a property of the box (module docstring, "Match tolerance", step 1)."""
 
 POSITION_REGION_DEPTH_DIAGONALS: Final = 1.0
-"""Depth of the position region below the peak, in voxel diagonals: half a diagonal for
-the sampling of the true location (step 2) plus half a diagonal for the overestimate of
-the distance field (step 3, :mod:`.hot_spots`, "Threshold"). A numerical tolerance derived
-from the grid, not a physical constant (module docstring, "Match tolerance")."""
+"""Depth of the position region below the peak, in voxel diagonals. A measured numerical
+tolerance (module docstring, "Match tolerance", step 4), not a derived bound and not a
+physical constant: the guaranteed bound would be 1.5 diagonals, but no tested solid needed
+more than the half diagonal of the sampling (step 2) plus a small overestimate at the
+peak."""
 
 HOT_SPOT_COUNT_CHANGE_QUANTITY: Final = "hot_spot_count_change"
 """Quantity name of the warning about a different number of hot spots on the two grids
