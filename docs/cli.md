@@ -2,7 +2,7 @@
 
 `mrf` runs the Cast Design workflow without the desktop app: import a casting model into a
 `.mrcast` project, run the distance-field analysis (or the whole pipeline with `mrf run`),
-read the stored results and write an HTML report. It needs no display. It uses the same reading and analysis code as the desktop app.
+read the stored results and write a report (HTML or a draft PDF). It needs no display. It uses the same reading and analysis code as the desktop app.
 
 In a checkout of the repository, run it with `uv run mrf ...`. In the Windows installer it is
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
@@ -377,7 +377,7 @@ analysis (`run 'mrf analyze' first`) and a project whose analyses stored no dist
 
 ### `mrf report`
 
-Writes a self-contained HTML report of the project and its stored analyses. It only shows
+Writes a report of the project and its stored analyses: a self-contained HTML file, or a draft PDF. It only shows
 values stored in the project; nothing is recomputed. Every section of the report is explained in
 [report.md](report.md).
 
@@ -390,10 +390,10 @@ for both formats.
 $ mrf report --help
 usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--force] project
 
-Write an HTML report of the project and its stored analyses. The report only
-shows values stored in the project; nothing is recomputed. The format follows
-the suffix of the output file (.pdf writes a draft PDF, anything else HTML)
-unless --format is given.
+Write a report of the project and its stored analyses, as an HTML file (the
+default) or a draft PDF. The report only shows values stored in the project;
+nothing is recomputed. The format follows the suffix of the output file (.pdf
+writes a draft PDF, anything else HTML) unless --format is given.
 
 positional arguments:
   project              the .mrcast project file

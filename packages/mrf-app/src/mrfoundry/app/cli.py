@@ -276,10 +276,10 @@ def _parser() -> argparse.ArgumentParser:
         "report",
         help="write a report of a .mrcast project (HTML; PDF is a draft)",
         description=(
-            "Write an HTML report of the project and its stored analyses. The report only "
-            "shows values stored in the project; nothing is recomputed. The format follows "
-            "the suffix of the output file (.pdf writes a draft PDF, anything else HTML) "
-            "unless --format is given."
+            "Write a report of the project and its stored analyses, as an HTML file (the "
+            "default) or a draft PDF. The report only shows values stored in the project; "
+            "nothing is recomputed. The format follows the suffix of the output file (.pdf "
+            "writes a draft PDF, anything else HTML) unless --format is given."
         ),
     )
     report.add_argument("project", help="the .mrcast project file")

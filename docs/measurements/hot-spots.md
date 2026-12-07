@@ -3,8 +3,8 @@
 Measurement of `tools/bench_hot_spots.py`: `mrfoundry.workflow.analyze_hot_spots` (`find_hot_spots` + `zone_moduli`)
 on generated models, natively on Windows. It checks the cost that ADR 0011 (proposed) states for the step and
 the figures of the review of #179 (S3), and gives the input for a possible GUI warning before the step. This page only
-reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are not
-measured here (not part of this task).
+reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are measured
+in their own section below.
 
 ## How to read it
 
@@ -116,7 +116,6 @@ measured. These are measured peaks polled every 5 ms, so they are lower bounds o
 ## Not measured
 
 - Real castings (not in the repository), inside voxel counts of 1.5e7 and above for tilted shapes, and 3e7 at all.
-- The convergence step and the feeding routes.
 - The peak between two polls (5 ms); a native spike shorter than that would be missed.
 - An unloaded machine.
 

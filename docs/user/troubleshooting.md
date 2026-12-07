@@ -332,8 +332,8 @@ Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong com
 code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
-The STEP export is not in the desktop app on `main`; use `mrf export-step`
-([cli.md](../cli.md#mrf-export-step)).
+The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
+([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command; the app shows the same text.
 
 | `mrf` text | Cause and what to do | Code |
 | --- | --- | --- |
@@ -342,7 +342,7 @@ The STEP export is not in the desktop app on `main`; use `mrf export-step`
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
 | `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
-| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by the desktop app, which does not store a solid yet. Run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
+| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: ... the STEP model is not a closed solid` (during `mrf import`) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py`, `mrf-cad/src/mrfoundry/cad/project_solids.py` |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
