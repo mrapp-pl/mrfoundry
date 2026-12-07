@@ -3,7 +3,8 @@
 The solid is read from the project with :func:`mrfoundry.cad.read_cad_solid`, checked with
 OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 :func:`mrfoundry.cad.write_step`, which reads the new file back and compares it with the solid
-(validity, face count, volume, area; see :func:`mrfoundry.cad.verify_step_file`).
+(validity, solid, shell and face counts, volume, area, centre of mass and inertia matrix; see
+:func:`mrfoundry.cad.verify_step_file`).
 The solid is not changed: it is read in meters and written in millimeters, as every
 STEP file of mrFOUNDRY.
 
@@ -175,8 +176,10 @@ def store_casting_solid(project: Path) -> str | None:
         ValueError: the solid file name is taken (see :func:`mrfoundry.cad.add_cad_solid`).
         StepError: the model cannot be read or the solid cannot be written; this includes
             :class:`~mrfoundry.cad.NotClosedSolidError` for a model that is not a closed
-            solid and :class:`~mrfoundry.cad.InvalidShapeError` for a solid that fails the
-            OCCT validity check.
+            solid, :class:`~mrfoundry.cad.InvalidShapeError` for a solid that fails the
+            OCCT validity check and :class:`~mrfoundry.cad.StepVerificationError` for a solid
+            whose STEP file, read back, differs from the model (the same check as
+            ``export-step``).
         ProjectFileError: the project cannot be read again, or saved (e.g.
             :class:`~mrfoundry.project.ArchiveTooLargeError` with the solid added).
         OSError: the project cannot be read or written.
