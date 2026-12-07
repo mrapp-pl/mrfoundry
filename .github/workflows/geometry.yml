@@ -1,10 +1,12 @@
 name: Geometry
 
-# Solid and STEP tests of mrf-cad (OCP/OpenCascade). Runs on changes to the CAD package and
-# nightly, so kernel/wheel drift is caught even when nobody touches the package.
+# Solid and STEP tests of mrf-cad (OCP/OpenCascade). Runs on changes to the CAD package
+# (pushes to main and pull requests) and nightly, so kernel/wheel drift is caught even when
+# nobody touches the package.
 
 on:
   push:
+    branches: [main]
     paths:
       - "packages/mrf-cad/**"
       - ".github/workflows/geometry.yml"
@@ -38,6 +40,8 @@ jobs:
       UV_PYTHON_DOWNLOADS: automatic
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
