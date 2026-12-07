@@ -51,7 +51,7 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
 
         return check
 
-    for name in ("_check_app", "_check_analysis", "_check_step"):
+    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
         monkeypatch.setattr(smoke_test, name, make(name))
     return ran
 
@@ -69,7 +69,7 @@ def test_success_exits_zero_and_writes_the_log_file(
     ran = _stub_checks(monkeypatch)
     log_path = tmp_path / "nested" / "smoke.log"
     assert run_smoke_test(["mrf-app"], log_path) == 0
-    assert ran == ["_check_app", "_check_analysis", "_check_step"]
+    assert ran == ["_check_app", "_check_analysis", "_check_hot_spots", "_check_step"]
     text = log_path.read_text(encoding="utf-8")
     assert "frozen bundle: False" in text
     assert text.rstrip().endswith("PASSED")
@@ -124,6 +124,36 @@ def test_demo_solid_analysis_check_logs_a_populated_grid() -> None:
     text = stream.getvalue()
     assert re.search(r"analysis: grid \d+ x \d+ x \d+ cells \(\d+ inside\)", text)
     assert "e+" not in text
+
+
+def test_hot_spot_check_logs_the_zones_and_routes() -> None:
+    stream = io.StringIO()
+    log = _Log(stream)
+    smoke_test._check_hot_spots(smoke_test._check_analysis(log), log)
+    match = re.search(
+        r"hot spots: (\d+) zone\(s\), .*feeding routes: \d+ route\(s\)", stream.getvalue()
+    )
+    assert match is not None
+    assert int(match.group(1)) >= 1
+    assert "e+" not in stream.getvalue()
+
+
+def test_a_failing_hot_spot_step_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An error of the real step, such as a SciPy module missing from the bundle."""
+    import mrfoundry.workflow
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("No module named 'scipy.optimize'")
+
+    _Watchdog(monkeypatch)
+    monkeypatch.setattr(smoke_test, "_check_app", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_step", lambda *_a: None)
+    monkeypatch.setattr(mrfoundry.workflow, "analyze_hot_spots", broken)
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert "FAILED: ImportError" in log_path.read_text(encoding="utf-8")
 
 
 def test_step_round_trip_check_logs_the_import() -> None:
