@@ -270,7 +270,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --analysis N          number of the stored analysis as 'mrf info' lists it
-                        (default: the last one)
+                        (default: the last one that stored a distance field)
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
                         (default: one voxel diagonal)
@@ -291,17 +291,17 @@ $ mrf import dumbbell.stl --unit m -o dumbbell.mrcast
 $ mrf analyze dumbbell.mrcast --spacing-mm 4
 $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
-min prominence: 6.9282 mm
+min prominence: 6.928 mm
 zones: 2
-zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.33786 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
-zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.33786 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
 necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
 ```
 
-Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI). Per
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
 zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
 modulus `M` of the zone, the cooling area and the contact area, the
 shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
@@ -318,7 +318,7 @@ command line.
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --analysis 5
-error: the project has 1 analyses, no analysis 5
+error: the project has 1 analysis, no analysis 5
 (exit 1)
 
 $ mrf hot-spots dumbbell.mrcast --min-prominence-mm -1
