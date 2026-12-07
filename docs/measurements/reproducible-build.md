@@ -216,7 +216,7 @@ Run 2: [47888746700](https://github.com/mrapp-pl/mrfoundry/actions/runs/47888746
 `installer/mrfoundry.iss`. Result: **the two setups are identical** (1 of 1 files identical).
 The only difference between the runs is this flag (and the later commit), so the flag removes the
 difference. Effect of the flag, from the same documentation page: files are stored without a
-timestamp, so installed files presumably carry the install time; the installed result was not
-inspected here. The `SOURCE_DATE_EPOCH` variable is not documented for Inno Setup on the pages
+timestamp. The documentation does not say which timestamp the installed files get; the installed
+result was not inspected here (TODO(source)). The `SOURCE_DATE_EPOCH` variable is not documented for Inno Setup on the pages
 read (TODO(source): whether ISCC reads it). One pair of runs only; the unseeded variant was not
 run for the installer.
