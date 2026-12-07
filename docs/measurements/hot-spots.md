@@ -129,3 +129,49 @@ uv run python tools/bench_hot_spots.py --shape tilted_plate tilted_cylinder --vo
 
 Each case runs in a fresh process; check the free memory and the number of running pytest processes first. A case is
 aborted at `--limit-gb` (default 2.0) working set.
+
+## Convergence step h vs h/2 and feeding routes (G2)
+
+Measurement of `tools/bench_hot_spots.py --step convergence` (`mrfoundry.analysis.hot_spot_convergence`, the call
+behind the on-demand background job) and `--step routes` (`mrfoundry.analysis.feeding_routes`). The figures of the
+sections above are unchanged. This section reports numbers only; it states no conclusion and no threshold.
+
+- **What is timed (`convergence`).** The whole call from the surface mesh: the grids and distance fields at h and at h/2
+  (h/2 holds about eight times as many voxels), `find_hot_spots` on both, and the comparison. Nothing is built upstream,
+  so `peak +MiB` (working set during the call minus the working set just before it, mesh only) includes both grids
+  and both fields. The target voxel count sets h, the coarse grid; the table gives the real counts at h and h/2.
+  Memory is read as in the section above (polled every 5 ms, a lower bound). Each case is a fresh process with 3 runs;
+  time is `median [min-max]`, memory the median of 3.
+- Shapes and dimensions as above. Windows 11 Home 10.0.26300, AMD Ryzen 5 4600H, 16 GB RAM, Python 3.13.18, NumPy 2.5.5,
+  SciPy 1.18.1, repository at 9a54679 (`origin/main` when the work began) plus the `--step` option. Cap
+  `--limit-gb 2.0` working set; a case starts only with at least 3 GB free (`--min-free-gb 3`, else skipped).
+- **Machine load.** Shared with other agents; at the start of each case 4 `python.exe` processes, 2 of them running
+  pytest, free physical memory as in the last column. Timings are indicative.
+
+### Result: `--step convergence`
+
+| Shape | Inside voxels at h | Inside voxels at h/2 | Cells at h/2 | Hot spots at h / h/2 (matched) | Total s | Peak +MiB | Process peak MiB | Load at start (python / pytest procs, free MiB) |
+|---|---:|---:|---:|---|---|---:|---:|---|
+| block | 105 105 | 813 345 | 868 923 | 1 / 1 (1) | 0.61 [0.59-0.66] | 42 | 147 | 4 / 2, 3326 |
+| block | 305 970 | 2 421 720 | 2 536 120 | 1 / 1 (1) | 1.56 [1.53-1.67] | 140 | 244 | 4 / 2, 3335 |
+| block | 1 021 650 | 8 076 178 | 8 330 280 | 1 / 1 (1) | 4.41 [4.39-4.80] | 475 | 580 | 4 / 2, 3067 |
+| tilted_plate | 102 383 | 807 648 | 3 586 440 | 1 / 1 (1) | 2.12 [1.94-2.67] | 114 | 210 | 4 / 2, 2967 |
+
+No case produced a warning. Peak +MiB of the three runs: 42, 51, 42; 140, 141, 137; 477, 475, 471; 115, 114, 109.
+
+### Not run
+
+| Step | Case (inside voxels at h, target) | Reason |
+|---|---|---|
+| convergence | tilted_plate 3e5 and 1e6 | not run (memory): free memory was 2.89 GB, below the 3 GB gate |
+| convergence | tilted_cylinder 1e5, 3e5, 1e6 | not run (memory): same |
+| convergence | block 3e6 | not run (stopped): waiting for 3 GB free, work stopped before it started |
+| convergence | tilted_plate, tilted_cylinder, queued again | not run (stopped) |
+| routes | all shapes and sizes (1e6 and 3e6 planned) | not run (stopped); `--step routes` is implemented and tested on a tiny block (2e4 inside voxels) only |
+
+### Reproduce
+
+```
+uv run python tools/bench_hot_spots.py --step convergence --shape block tilted_plate --voxels 1e5 3e5 1e6 --min-free-gb 3 --out result.json
+uv run python tools/bench_hot_spots.py --step routes --shape block --voxels 1e6 3e6 --min-free-gb 3 --out result.json
+```
