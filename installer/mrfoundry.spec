@@ -216,6 +216,23 @@ def without_unused_qt_translations(toc):
     return [e for e in toc if not unused(e[0])]
 
 
+# uv's own cache files in the dist-info folders of the workspace packages (uv_cache.json,
+# file times of the sources) differ between two builds of the same commit, and so do the RECORD
+# files that list them. importlib.metadata does not read them. See tools/bundle_metadata.py and
+# docs/measurements/reproducible-build.md.
+_meta_spec = importlib.util.spec_from_file_location(
+    "bundle_metadata", REPO_ROOT / "tools" / "bundle_metadata.py"
+)
+_meta_tool = importlib.util.module_from_spec(_meta_spec)
+sys.modules[_meta_spec.name] = _meta_tool
+_meta_spec.loader.exec_module(_meta_tool)
+
+
+def without_uv_cache(toc):
+    """``toc`` without uv_cache.json; RECORD files lose the row of it (copies in build/)."""
+    return _meta_tool.without_uv_cache(toc, BUILD_DIR / "dist_info_records")
+
+
 # Universal C Runtime files that the bundle must not carry (issue #30, backlog C7).
 # PyInstaller copies ucrtbase.dll and the api-ms-win-*.dll forwarders from the build
 # machine's Windows (44 files in the checked CI bundle). The installer requires Windows 10
@@ -258,6 +275,7 @@ a.binaries = without_unused_qt_translations(a.binaries)
 a.datas = without_unused_qt_translations(a.datas)
 a.binaries = without_ucrt(a.binaries)
 a.datas = without_ucrt(a.datas)
+a.datas = without_uv_cache(a.datas)
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -302,6 +320,7 @@ cli_a.binaries = without_unused_qt_translations(cli_a.binaries)
 cli_a.datas = without_unused_qt_translations(cli_a.datas)
 cli_a.binaries = without_ucrt(cli_a.binaries)
 cli_a.datas = without_ucrt(cli_a.datas)
+cli_a.datas = without_uv_cache(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
 
 cli_exe = EXE(
@@ -344,3 +363,8 @@ _notices, _problems = _licenses_tool.collect_notices()
 if _problems:
     raise SystemExit("third-party licenses: " + "; ".join(_problems))
 _licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")
+
+# The finished bundle must hold no uv_cache.json (it could still arrive as a binary or by a hook).
+_left = _meta_tool.find_uv_cache(Path(DISTPATH) / "mrfoundry")
+if _left:
+    raise SystemExit("uv_cache.json in the bundle: " + ", ".join(_left))
