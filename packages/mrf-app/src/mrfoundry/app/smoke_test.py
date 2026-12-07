@@ -246,10 +246,10 @@ def _check_analysis(log: _Log) -> "_DemoAnalysis":
 def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
     """Run the hot spot step, the feeding routes and the hot spot convergence study.
 
-    All run on the demo solid. The convergence study (hot spots at h and h/2, matched with
-    ``scipy.optimize.linear_sum_assignment``) needs a SciPy module beyond what the distance
-    field uses, so a submodule missing from the bundle fails here, not for the user. Raise on
-    failure.
+    All run on the demo solid. The convergence study analyses the hot spots at h and h/2 and
+    matches them with ``scipy.optimize.linear_sum_assignment``. ``scipy.optimize`` is already
+    imported by ``_check_app`` (through the main window); this step actually calls it and runs
+    the h/2 analysis, so a failure there is caught here, not by the user. Raise on failure.
     """
     from mrfoundry.analysis.feeding import feeding_routes
     from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
@@ -268,11 +268,11 @@ def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
     start_s = time.perf_counter()
     study = hot_spot_convergence(demo.mesh, demo.result.analysis.grid.spacing_m)
     elapsed_s = time.perf_counter() - start_s
-    coarse_count, fine_count = len(study.coarse.zones), len(study.fine.zones)
+    coarse_count, fine_count = study.comparison.coarse_count, study.comparison.fine_count
     if coarse_count == 0 or fine_count == 0:
-        raise RuntimeError("the hot spot convergence study of the demo solid found no zone")
+        raise RuntimeError("the hot spot convergence study of the demo solid found no hot spot")
     log(
-        f"hot spot convergence: {coarse_count} zone(s) at h, {fine_count} zone(s) at h/2, "
+        f"hot spot convergence: {coarse_count} hot spot(s) at h, {fine_count} hot spot(s) at h/2, "
         f"{len(study.comparison.matches)} match(es), {elapsed_s:.3f} s, "
         f"{len(study.warnings)} warning(s)"
     )
