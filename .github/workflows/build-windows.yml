@@ -443,9 +443,17 @@ jobs:
           if (Test-Path 'HKLM:\Software\Classes\.mrcast') { throw "unexpected machine-wide association" }
           Write-Host "association check passed (HKCU only, no administrator rights used)"
 
-      - name: "[installer checks] uninstall removes the association"
+      - name: "[installer checks] uninstall removes the association, files, shortcut and Uninstall key"
         run: |
           $dir = "$env:RUNNER_TEMP\installed"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\mrFOUNDRY Cast Design.lnk"
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9EDE1AB1-7F25-46F4-99B4-D0934C815D3D}_is1'
+          $appKey = 'HKCU:\Software\Classes\Applications\mrfoundry.exe'
+          # Before: everything the uninstaller is expected to remove is really there.
+          Write-Host "before uninstall: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal=$(Test-Path "$dir\_internal") shortcut=$(Test-Path $lnk) Uninstall key=$(Test-Path $uninstallKey) Applications key=$(Test-Path $appKey)"
+          if (-not (Test-Path $lnk)) { throw "no Start-menu shortcut before the uninstall: $lnk" }
+          if (-not (Test-Path $uninstallKey)) { throw "no Uninstall key before the uninstall: $uninstallKey" }
+          if (-not (Test-Path $appKey)) { throw "no Applications\mrfoundry.exe key before the uninstall" }
           $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
           $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
@@ -455,6 +463,19 @@ jobs:
           if ($prog) { throw "uninstall left the ProgID key" }
           $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
           if ($ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project') { throw "uninstall left the .mrcast default value" }
+          # FACT (printed first, enforced only after it is known): does the Applications key survive?
+          Write-Host "FACT: HKCU\Software\Classes\Applications\mrfoundry.exe present after uninstall: $(Test-Path $appKey)"
+          if (Test-Path $appKey) {
+            Get-ChildItem $appKey -Recurse | ForEach-Object { Write-Host "FACT: leftover subkey $($_.Name)"; $_.GetValueNames() | ForEach-Object { Write-Host "FACT:   value '$_'" } }
+          }
+          $exe = Test-Path "$dir\mrfoundry.exe"; $int = Test-Path "$dir\_internal"
+          $lnkLeft = Test-Path $lnk; $uninLeft = Test-Path $uninstallKey; $userLeft = Test-Path "$dir\user-file.txt"
+          Write-Host "after uninstall: mrfoundry.exe=$exe _internal=$int shortcut=$lnkLeft Uninstall key=$uninLeft user file=$userLeft"
+          if ($exe) { throw "uninstall left mrfoundry.exe" }
+          if ($int) { throw "uninstall left _internal" }
+          if ($lnkLeft) { throw "uninstall left the Start-menu shortcut" }
+          if ($uninLeft) { throw "uninstall left the Uninstall key" }
+          if (-not $userLeft) { throw "uninstall removed the user file in the install folder" }
           Write-Host "uninstall check passed"
 
       # ---- end of the installer checks ----------------------------------------------
