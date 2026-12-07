@@ -1,0 +1,653 @@
+"""Feeding routes and the Heuvers check on the feeding-zone graph (ADR 0011, follow-up).
+
+:func:`mrfoundry.analysis.hot_spots.find_hot_spots` splits a casting into feeding zones,
+one per hot spot, and gives the **neck** between every two zones that touch: the highest
+pass of the distance field between them, the radius of the largest sphere that can move
+from one zone to the other. This module takes those zones and the zones that carry a riser,
+and answers, for every other zone, through which zones and necks the riser can feed it,
+how much thinner than the hot spots behind them those necks are, and whether the hot spots
+along the route grow toward the riser.
+
+The method is pure geometry on the zone graph: nothing here is a physical constant or a
+number from the literature. The Heuvers criterion (``lit_modulus.md`` in
+``mrfoundry-internal``) says that the radii of the inscribed spheres must grow monotonically
+toward the riser: a section can only be fed through a section at least as thick as itself.
+Its computer form via the medial axis is Ransing, Sood and Pao 2005 (``lit_modulus.md``
+ref. 13, read as an abstract only; TODO(source): no BibTeX key in ``docs/theory/refs.bib``
+yet). The citation only names the criterion: no number of this module comes from it. ADR
+0011 is still proposed (``mrfoundry-internal``, branch ``docs/adr-0011-hot-spots-feeding-
+zones``).
+
+Riser position
+--------------
+
+A riser is given by its zone, not by its position: a riser zone is assumed to be fed at its
+hot spot, so the riser feeds the whole zone and nothing is checked inside it. A casting with
+a single zone (a stepped taper without a neck, for example) therefore has no route and no
+warning, wherever on it the riser would sit. This assumption is recorded in the provenance
+(``riser_position``). A riser that sits away from the hot spot of its zone, for example on
+the thin end of a taper, is not checked here.
+
+Method
+------
+
+1. **Zone graph.** The zones are the nodes; two touching zones are joined by their neck,
+   weighted by its radius ``neck_radius_m``.
+2. **Feeding route.** For every zone without a riser, the route to a riser zone that
+   maximizes the narrowest neck along the way (the widest path, also called the maximum
+   bottleneck path). All the routes are read from one **maximum spanning forest** of the
+   zone graph in which the riser zones are joined by a common root: the path in a maximum
+   spanning tree between two nodes is a widest path between them. The forest is built by
+   Kruskal's algorithm with the necks in the order of decreasing radius, ties by the
+   labels of the two zones, so the result is deterministic; among routes with the same
+   bottleneck, the one in this forest is reported. Every route ends at the first riser
+   zone it reaches, and the routes form a tree: the route of a zone continues with the
+   route of the next zone on it. A zone whose connected body has no riser zone is
+   **unfed**.
+
+   The widest path is our own choice: no literature was found for how to choose the route,
+   and like the partition into zones (:mod:`.hot_spots`) it needs validation on the T0 and
+   T3 castings. It maximizes the narrowest neck, not the deficits (step 3) nor the length
+   of the route. A zone may therefore be routed around through several zones to avoid a
+   slightly thinner direct neck to a riser zone: on a ring of four blocks with the riser on
+   one of them, a neighbor of the riser zone can be routed around the ring through the two
+   other blocks rather than through its own thinner neck to the riser zone (a test in
+   ``tests/test_feeding.py``).
+3. **Heuvers check.** Along a route ``z_0, z_1, ..., z_k`` (``z_0`` the fed zone, ``z_k``
+   the riser zone), the neck ``n_i`` between ``z_(i-1)`` and ``z_i`` feeds everything
+   farther from the riser on the route, ``z_0 ... z_(i-1)``. Its **far peak** is the
+   largest inscribed radius among those zones, and its **deficit** is
+   ``max(0, r_far_peak - r_neck)``: how much thinner the neck is than the thickest section
+   it has to feed, so how much padding the neck would need to satisfy the criterion.
+4. **Monotonicity.** The route is also checked for an **inversion**: a zone farther from
+   the riser with a larger hot spot than a zone nearer to it. Padding the necks alone does
+   not remove an inversion: the thinner zone nearer to the riser needs padding too.
+5. **Neck position.** Every neck on a route is located on the grid: the pair of
+   neighboring voxels (26-connected), one in each zone, whose smaller distance value is
+   the neck radius. Among several such pairs, the one with the lowest voxel index in the
+   zone with the smaller label is taken, then the lowest index in the other zone. The
+   position is the midpoint of the two voxel centers.
+
+Every zone without a riser is an isolated hot spot
+--------------------------------------------------
+
+The deficit is not a pass/fail check, because on the zones of :func:`find_hot_spots` it is
+always larger than the grid can resolve. Two zones that touch hold two hot spots. The lower
+one (either one, if they are equal), of radius ``r_low``, is not the highest maximum of its
+body, so it is a hot spot only because its prominence is larger than ``min_prominence_m``.
+The zones are flooded in the order of decreasing pass height, so each hot spot reaches the
+neck through its own zone without descending below the neck: the neck is a pass from the
+lower hot spot to a higher one, and not higher than the pass that defines the prominence.
+Hence ``r_low - r_neck >= prominence > min_prominence_m``. The first neck
+of every route therefore has a deficit larger than ``min_prominence_m``, whichever of the
+two zones is thicker. In the words of ``lit_modulus.md``: every maximum without a
+monotonic path to a riser is an **isolated hot spot**, and every zone without a riser of
+its own is one. The Heuvers warning (below) is therefore given for every fed zone: it says
+that the hot spot needs its own riser, padding of the necks on its route by the deficit, or
+a chill. Its value, the largest deficit, is how much padding that would take.
+
+The inversion, by contrast, compares the hot spots of two zones, which can differ by any
+amount. A difference of two values of the distance field is only taken as real when it is
+larger than ``analysis.min_prominence_m``, the threshold that :func:`find_hot_spots` uses
+for the same purpose (by default one voxel diagonal, the bound on how much the distance
+field overestimates the true distance). An inversion not larger than that tolerance is not
+reported. The tolerance is recorded in the provenance.
+
+Warnings (rule 11)
+------------------
+
+- An unfed zone (:data:`FEEDING_UNFED_ZONE_QUANTITY`, the inscribed radius of its hot
+  spot in meters): its connected body has no riser zone.
+- An isolated hot spot (:data:`FEEDING_HEUVERS_DEFICIT_QUANTITY`, the largest deficit of
+  the necks of its route in meters; given whenever that deficit is larger than zero, which
+  is every fed zone of a :func:`find_hot_spots` analysis): the message names the worst
+  neck and its voxel, and the inversion, if any.
+
+All quantities are SI.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+import operator
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Final
+
+import numpy as np
+from numpy.typing import NDArray
+
+from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, HotSpotAnalysis
+from mrfoundry.core.validity import RuleWarning, WarningCode
+
+__all__ = [
+    "FEEDING_HEUVERS_DEFICIT_QUANTITY",
+    "FEEDING_METHOD",
+    "FEEDING_METHOD_VERSION",
+    "FEEDING_RISER_POSITION",
+    "FEEDING_UNFED_ZONE_QUANTITY",
+    "FeedingAnalysis",
+    "FeedingRoute",
+    "NeckCheck",
+    "feeding_routes",
+]
+
+FEEDING_METHOD: Final = "mrfoundry.analysis.feeding.widest_path_heuvers"
+"""Name of the feeding-route method recorded in the provenance."""
+
+FEEDING_METHOD_VERSION: Final = "1"
+"""Version of the method. Bump it whenever the same hot spot analysis and risers would give
+different routes, checks or warnings."""
+
+FEEDING_UNFED_ZONE_QUANTITY: Final = "feeding_unfed_zone"
+"""Quantity name of the warning about a zone that no riser zone can reach; its value is the
+inscribed radius of the zone's hot spot, in meters."""
+
+FEEDING_HEUVERS_DEFICIT_QUANTITY: Final = "feeding_heuvers_deficit"
+"""Quantity name of the warning about an isolated hot spot: a fed zone without a riser of its
+own, whose route has a neck thinner than the hot spot behind it (Heuvers criterion). Its
+value is the largest deficit ``r_far_peak - r_neck`` of the necks of the route, in meters.
+Every fed zone of a :func:`find_hot_spots` analysis gets one (module docstring)."""
+
+FEEDING_RISER_POSITION: Final = "hot_spot_of_riser_zone"
+"""How the position of a riser is modeled, recorded in the provenance: a riser zone is
+assumed to be fed at its hot spot (module docstring, "Riser position")."""
+
+_HALF_OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
+    (i, j, k) for i, j, k in itertools.product((-1, 0, 1), repeat=3) if (i, j, k) > (0, 0, 0)
+)
+"""13 offsets, one of each pair ``o`` and ``-o``, to visit every neighbor pair once."""
+
+_BLOCK_CELLS: Final = 1 << 18
+"""Cells of one block of the blockwise search for the neck voxels: a cache size for speed,
+not a physical constant. It does not change the result."""
+
+
+@dataclass(frozen=True)
+class NeckCheck:
+    """The Heuvers check at one neck of a feeding route.
+
+    Attributes:
+        near_zone: The zone on the riser side of the neck.
+        far_zone: The zone on the other side, farther from the riser.
+        neck_radius_m: Radius of the neck (:attr:`ZoneConnection.neck_radius_m`).
+        near_index: Voxel of the neck in ``near_zone``.
+        far_index: Voxel of the neck in ``far_zone``; it neighbors ``near_index``.
+        position_m: Midpoint of the centers of the two voxels, in meters.
+        far_peak_zone: The zone with the largest hot spot on the far side of the neck along
+            the route (ties go to the smaller label).
+        far_peak_radius_m: Inscribed radius of that hot spot.
+        deficit_m: ``max(0, far_peak_radius_m - neck_radius_m)``: the padding the neck
+            would need to satisfy the Heuvers criterion. Larger than
+            ``min_prominence_m`` at the first neck of every route (module docstring).
+    """
+
+    near_zone: int
+    far_zone: int
+    neck_radius_m: float
+    near_index: tuple[int, int, int]
+    far_index: tuple[int, int, int]
+    position_m: tuple[float, float, float]
+    far_peak_zone: int
+    far_peak_radius_m: float
+    deficit_m: float
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the check."""
+        return {
+            "near_zone": self.near_zone,
+            "far_zone": self.far_zone,
+            "neck_radius_m": self.neck_radius_m,
+            "near_index": list(self.near_index),
+            "far_index": list(self.far_index),
+            "position_m": list(self.position_m),
+            "far_peak_zone": self.far_peak_zone,
+            "far_peak_radius_m": self.far_peak_radius_m,
+            "deficit_m": self.deficit_m,
+        }
+
+
+@dataclass(frozen=True)
+class FeedingRoute:
+    """The feeding route of one zone without a riser.
+
+    Attributes:
+        zone: The fed zone.
+        riser_zone: The riser zone at the end of the route; ``None`` when the zone is unfed.
+        zones: The zones of the route from ``zone`` to ``riser_zone``, both included; only
+            ``(zone,)`` when unfed.
+        necks: The checks at the necks of the route, from ``zone`` toward the riser.
+        bottleneck_radius_m: Radius of the narrowest neck of the route; ``None`` when
+            unfed.
+        max_deficit_m: Largest deficit of the necks (0 when unfed): the padding the route
+            would need to satisfy the Heuvers criterion.
+        inversion: ``(farther, nearer)``: the pair of zones on the route where a zone
+            farther from the riser has the largest excess of inscribed radius over a zone
+            nearer to it, beyond the inversion tolerance; ``None`` when the radii grow
+            monotonically toward the riser.
+        inversion_m: That excess of radius (0 without an inversion).
+        warnings: Warnings (rule 11).
+    """
+
+    zone: int
+    riser_zone: int | None
+    zones: tuple[int, ...]
+    necks: tuple[NeckCheck, ...]
+    bottleneck_radius_m: float | None
+    max_deficit_m: float
+    inversion: tuple[int, int] | None
+    inversion_m: float
+    warnings: tuple[RuleWarning, ...] = ()
+
+    @property
+    def fed(self) -> bool:
+        """Whether a riser zone can be reached from the zone."""
+        return self.riser_zone is not None
+
+    @property
+    def monotone(self) -> bool:
+        """Whether the hot spots of the route grow monotonically toward the riser (within
+        the inversion tolerance). The necks never do (module docstring)."""
+        return self.inversion is None
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the route."""
+        return {
+            "zone": self.zone,
+            "status": "fed" if self.fed else "unfed",
+            "riser_zone": self.riser_zone,
+            "zones": list(self.zones),
+            "bottleneck_radius_m": self.bottleneck_radius_m,
+            "max_deficit_m": self.max_deficit_m,
+            "inversion": None if self.inversion is None else list(self.inversion),
+            "inversion_m": self.inversion_m,
+            "necks": [neck.to_provenance() for neck in self.necks],
+        }
+
+
+@dataclass(frozen=True, eq=False)
+class FeedingAnalysis:
+    """Feeding routes of all zones without a riser (:func:`feeding_routes`).
+
+    Attributes:
+        analysis: The hot spot analysis the routes were found on.
+        riser_zones: The zones that carry a riser, sorted. Each is assumed to be fed at
+            its hot spot (:data:`FEEDING_RISER_POSITION`).
+        routes: One route per zone without a riser, in the order of the zone labels.
+        inversion_tolerance_m: An inversion of the hot spot radii not larger than this is
+            not reported: ``analysis.min_prominence_m`` (module docstring).
+        warnings: All warnings of the routes (rule 11).
+    """
+
+    analysis: HotSpotAnalysis
+    riser_zones: tuple[int, ...]
+    routes: tuple[FeedingRoute, ...]
+    inversion_tolerance_m: float
+    warnings: tuple[RuleWarning, ...] = ()
+
+    @property
+    def has_warnings(self) -> bool:
+        """Whether the analysis carries at least one warning."""
+        return bool(self.warnings)
+
+    @property
+    def unfed_zones(self) -> tuple[int, ...]:
+        """The zones that no riser zone can reach."""
+        return tuple(route.zone for route in self.routes if not route.fed)
+
+    def route(self, zone: int) -> FeedingRoute | None:
+        """The route of ``zone``; ``None`` for a riser zone or a label without a zone."""
+        return next((route for route in self.routes if route.zone == zone), None)
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the method, the parameters and the results."""
+        return {
+            "method": FEEDING_METHOD,
+            "version": FEEDING_METHOD_VERSION,
+            "hot_spot_method": HOT_SPOT_METHOD,
+            "hot_spot_method_version": HOT_SPOT_METHOD_VERSION,
+            "min_prominence_m": self.analysis.min_prominence_m,
+            "inversion_tolerance_m": self.inversion_tolerance_m,
+            "riser_zones": list(self.riser_zones),
+            "riser_position": FEEDING_RISER_POSITION,
+            "routes": [route.to_provenance() for route in self.routes],
+        }
+
+
+def _riser_zone_labels(riser_zones: Iterable[int], zone_count: int) -> tuple[int, ...]:
+    labels: set[int] = set()
+    for zone in riser_zones:
+        if isinstance(zone, bool):
+            raise TypeError(f"a riser zone must be an integer zone label, got {zone!r}")
+        try:
+            label = operator.index(zone)
+        except TypeError:
+            raise TypeError(f"a riser zone must be an integer zone label, got {zone!r}") from None
+        if not 1 <= label <= zone_count:
+            raise ValueError(
+                f"riser zone {label} is not a zone label of the analysis (1 to {zone_count})"
+            )
+        labels.add(label)
+    return tuple(sorted(labels))
+
+
+def _feeding_forest(
+    analysis: HotSpotAnalysis, risers: tuple[int, ...]
+) -> tuple[dict[int, int], dict[tuple[int, int], float]]:
+    """Parent of every zone reachable from a riser zone in the maximum spanning forest
+    (module docstring, step 2), the riser zones pointing to 0, and the neck radius of every
+    edge ``(smaller label, larger label)`` of the forest."""
+    zone_count = len(analysis.hot_spots)
+    root = list(range(zone_count + 1))  # union-find; node 0 joins the riser zones
+
+    def find(i: int) -> int:
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+
+    for zone in risers:
+        root[find(zone)] = 0
+    adjacency: dict[int, list[int]] = {zone: [] for zone in range(1, zone_count + 1)}
+    tree: dict[tuple[int, int], float] = {}
+    for connection in sorted(
+        analysis.connections, key=lambda c: (-c.neck_radius_m, c.zone_a, c.zone_b)
+    ):
+        a, b = find(connection.zone_a), find(connection.zone_b)
+        if a == b:
+            continue
+        # Keep 0 as the root of the riser component.
+        if a == 0:
+            root[b] = 0
+        else:
+            root[a] = b
+        adjacency[connection.zone_a].append(connection.zone_b)
+        adjacency[connection.zone_b].append(connection.zone_a)
+        tree[(connection.zone_a, connection.zone_b)] = connection.neck_radius_m
+
+    parent = dict.fromkeys(risers, 0)
+    frontier = list(risers)
+    while frontier:
+        reached: list[int] = []
+        for zone in frontier:
+            for other in sorted(adjacency[zone]):
+                if other not in parent:
+                    parent[other] = zone
+                    reached.append(other)
+        frontier = reached
+    return parent, tree
+
+
+def _neck_voxels(
+    analysis: HotSpotAnalysis, necks: dict[tuple[int, int], float]
+) -> dict[tuple[int, int], tuple[int, int]]:
+    """For every neck ``(a, b)`` (``a < b``), the flat grid indices of the voxel pair in
+    zones ``a`` and ``b`` whose smaller distance is the neck radius (module docstring,
+    step 5)."""
+    if not necks:
+        return {}
+    zones = analysis.zones
+    values = analysis.field.values_m
+    shape = zones.shape
+    zone_count = len(analysis.hot_spots) + 1
+    wanted_keys = np.array([a * zone_count + b for a, b in necks], dtype=np.int64)
+    wanted_values = np.array(list(necks.values()), dtype=np.float64)
+    order = np.argsort(wanted_keys)
+    wanted_keys, wanted_values = wanted_keys[order], wanted_values[order]
+    best: dict[tuple[int, int], tuple[int, int]] = {}
+    rows = max(1, _BLOCK_CELLS // (shape[1] * shape[2]))
+
+    def span(delta: int, size: int, low: int = 0, high: int | None = None) -> tuple[int, int]:
+        """Range ``[start, stop)`` of the voxels in ``[low, high)`` along one axis whose
+        neighbor at ``delta`` lies inside the grid."""
+        high = size if high is None else high
+        start, stop = max(low, -delta), min(high, size - delta)
+        return start, max(start, stop)
+
+    for i0 in range(0, shape[0], rows):
+        i1 = min(shape[0], i0 + rows)
+        for offset in _HALF_OFFSETS:
+            bounds = [
+                span(offset[0], shape[0], i0, i1),
+                span(offset[1], shape[1]),
+                span(offset[2], shape[2]),
+            ]
+            here_slices = tuple(slice(lo, hi) for lo, hi in bounds)
+            there_slices = tuple(
+                slice(lo + d, hi + d) for (lo, hi), d in zip(bounds, offset, strict=True)
+            )
+            here, there = zones[here_slices], zones[there_slices]
+            cross = (here > 0) & (there > 0) & (here != there)
+            if not cross.any():
+                continue
+            local = np.nonzero(cross)
+            za, zb = here[local].astype(np.int64), there[local].astype(np.int64)
+            key = np.minimum(za, zb) * zone_count + np.maximum(za, zb)
+            slot = np.clip(np.searchsorted(wanted_keys, key), 0, wanted_keys.size - 1)
+            value = np.minimum(values[here_slices][local], values[there_slices][local])
+            hit = (wanted_keys[slot] == key) & (value == wanted_values[slot])
+            if not hit.any():
+                continue
+            here_coords = tuple(c[hit] + lo for c, (lo, _) in zip(local, bounds, strict=True))
+            there_coords = tuple(c + d for c, d in zip(here_coords, offset, strict=True))
+            fa = np.ravel_multi_index(here_coords, shape)
+            fb = np.ravel_multi_index(there_coords, shape)
+            swap = za[hit] > zb[hit]
+            first = np.where(swap, fb, fa)  # the voxel in the zone with the smaller label
+            second = np.where(swap, fa, fb)
+            for k, f, s in zip(key[hit].tolist(), first.tolist(), second.tolist(), strict=True):
+                pair = (k // zone_count, k % zone_count)
+                if pair not in best or (f, s) < best[pair]:
+                    best[pair] = (f, s)
+    return best
+
+
+def _check_finite(analysis: HotSpotAnalysis) -> None:
+    """Raise ``ValueError`` for a non-finite radius or threshold: a NaN radius would give a
+    deficit of 0 and no warning (``max(0, nan)`` is 0)."""
+    values = [("the hot spot threshold", analysis.min_prominence_m)]
+    values += [
+        (f"the inscribed radius of zone {s.zone}", s.inscribed_radius_m) for s in analysis.hot_spots
+    ]
+    values += [
+        (f"the neck radius between zones {c.zone_a} and {c.zone_b}", c.neck_radius_m)
+        for c in analysis.connections
+    ]
+    for name, value in values:
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value!r}")
+
+
+def _triple(flat_index: int, shape: tuple[int, ...]) -> tuple[int, int, int]:
+    i, j, k = np.unravel_index(flat_index, shape)
+    return (int(i), int(j), int(k))
+
+
+def _inversion(
+    zones: tuple[int, ...], radius: dict[int, float], tolerance_m: float
+) -> tuple[tuple[int, int] | None, float]:
+    """The pair ``(farther, nearer)`` of zones of a route with the largest excess of radius
+    of the farther one, if it is larger than the tolerance."""
+    worst: tuple[int, int] | None = None
+    worst_m = 0.0
+    farthest = zones[0]  # the largest radius so far, from the start of the route
+    for zone in zones[1:]:
+        excess = radius[farthest] - radius[zone]
+        if excess > tolerance_m and excess > worst_m:
+            worst, worst_m = (farthest, zone), excess
+        if radius[zone] > radius[farthest]:
+            farthest = zone
+    return worst, worst_m
+
+
+def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> FeedingAnalysis:
+    """Feeding routes and the Heuvers check for every zone without a riser (module
+    docstring).
+
+    Args:
+        analysis: Result of :func:`mrfoundry.analysis.hot_spots.find_hot_spots`.
+        riser_zones: Labels of the zones that carry a riser (:attr:`HotSpot.zone`). A
+            riser zone is assumed to be fed at its hot spot; nothing is checked inside it
+            (module docstring, "Riser position"). May be empty: then every zone is unfed.
+
+    Returns:
+        The routes of the zones without a riser, with their Heuvers checks and warnings:
+        one warning for every zone without a riser (module docstring).
+
+    Raises:
+        TypeError: If ``analysis`` is not a :class:`HotSpotAnalysis` or a riser zone is not
+            an integer.
+        ValueError: If a riser zone is not a zone label of the analysis, if a hot spot
+            radius, a neck radius or the threshold is not finite, or if a neck radius is
+            not found on the boundary of its two zones (an analysis that was not built by
+            :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` from its own zones).
+    """
+    if not isinstance(analysis, HotSpotAnalysis):
+        raise TypeError(f"feeding_routes takes a HotSpotAnalysis, got {type(analysis).__name__}")
+    zone_count = len(analysis.hot_spots)
+    risers = _riser_zone_labels(riser_zones, zone_count)
+    _check_finite(analysis)
+    inversion_tolerance_m = analysis.min_prominence_m
+    radius = {spot.zone: spot.inscribed_radius_m for spot in analysis.hot_spots}
+    parent, tree = _feeding_forest(analysis, risers)
+
+    paths: dict[int, tuple[int, ...]] = {}
+    for zone in range(1, zone_count + 1):
+        if zone in risers or zone not in parent:
+            continue
+        walk = [zone]
+        while walk[-1] not in risers:
+            walk.append(parent[walk[-1]])
+        paths[zone] = tuple(walk)
+    used = {(min(a, b), max(a, b)) for path in paths.values() for a, b in itertools.pairwise(path)}
+    voxels = _neck_voxels(analysis, {edge: tree[edge] for edge in sorted(used)})
+    missing = sorted(used - voxels.keys())
+    if missing:
+        a, b = missing[0]
+        raise ValueError(
+            f"the neck radius {tree[(a, b)]!r} m between zones {a} and {b} is not the smaller "
+            f"distance of any voxel pair on their boundary; the analysis does not match its "
+            f"zones and distance field"
+        )
+
+    grid = analysis.field.grid
+    shape = grid.shape
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+
+    def center(index: tuple[int, int, int]) -> NDArray[np.float64]:
+        return np.asarray(origin + (np.asarray(index, dtype=np.float64) + 0.5) * spacing)
+
+    routes: list[FeedingRoute] = []
+    all_warnings: list[RuleWarning] = []
+    for zone in range(1, zone_count + 1):
+        if zone in risers:
+            continue
+        if zone not in paths:
+            warning = RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=FEEDING_UNFED_ZONE_QUANTITY,
+                value=radius[zone],
+                message=(
+                    f"zone {zone} (hot spot of inscribed radius {radius[zone] * 1e3:.2f} mm) "
+                    "is in a body without a riser zone: it is not fed"
+                ),
+            )
+            all_warnings.append(warning)
+            routes.append(
+                FeedingRoute(
+                    zone=zone,
+                    riser_zone=None,
+                    zones=(zone,),
+                    necks=(),
+                    bottleneck_radius_m=None,
+                    max_deficit_m=0.0,
+                    inversion=None,
+                    inversion_m=0.0,
+                    warnings=(warning,),
+                )
+            )
+            continue
+        path = paths[zone]
+        checks: list[NeckCheck] = []
+        peak_zone = path[0]
+        for far, near in itertools.pairwise(path):
+            if radius[far] > radius[peak_zone] or (
+                radius[far] == radius[peak_zone] and far < peak_zone
+            ):
+                peak_zone = far
+            edge = (min(far, near), max(far, near))
+            neck_m = tree[edge]
+            first, second = voxels[edge]
+            far_flat, near_flat = (first, second) if far < near else (second, first)
+            far_index, near_index = _triple(far_flat, shape), _triple(near_flat, shape)
+            midpoint = (center(far_index) + center(near_index)) / 2
+            deficit_m = max(0.0, radius[peak_zone] - neck_m)
+            checks.append(
+                NeckCheck(
+                    near_zone=near,
+                    far_zone=far,
+                    neck_radius_m=neck_m,
+                    near_index=near_index,
+                    far_index=far_index,
+                    position_m=(float(midpoint[0]), float(midpoint[1]), float(midpoint[2])),
+                    far_peak_zone=peak_zone,
+                    far_peak_radius_m=radius[peak_zone],
+                    deficit_m=deficit_m,
+                )
+            )
+        inversion, inversion_m = _inversion(path, radius, inversion_tolerance_m)
+        max_deficit_m = max(check.deficit_m for check in checks)
+        warnings: list[RuleWarning] = []
+        if max_deficit_m > 0.0:
+            worst = max(checks, key=lambda check: check.deficit_m)  # first of equal ones
+            x, y, z = (value * 1e3 for value in worst.position_m)
+            message = (
+                f"zone {zone} has no riser of its own and is an isolated hot spot: from the "
+                f"riser on zone {path[-1]} it can only be fed through necks thinner than the "
+                f"hot spot behind them (Heuvers criterion); the worst, between zones "
+                f"{worst.far_zone} and {worst.near_zone} at voxel {worst.far_index} "
+                f"({x:.1f}, {y:.1f}, {z:.1f}) mm, has a radius of "
+                f"{worst.neck_radius_m * 1e3:.2f} mm against "
+                f"{worst.far_peak_radius_m * 1e3:.2f} mm of hot spot {worst.far_peak_zone}"
+            )
+            if inversion is not None:
+                message += (
+                    f"; zone {inversion[0]}, farther from the riser, is thicker than zone "
+                    f"{inversion[1]} by {inversion_m * 1e3:.2f} mm, so padding the necks "
+                    f"alone is not enough"
+                )
+            message += (
+                f": give the zone its own riser, pad the necks on its route by up to "
+                f"{max_deficit_m * 1e3:.2f} mm of radius, or put a chill on it"
+            )
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=FEEDING_HEUVERS_DEFICIT_QUANTITY,
+                    value=max_deficit_m,
+                    message=message,
+                )
+            )
+        all_warnings.extend(warnings)
+        routes.append(
+            FeedingRoute(
+                zone=zone,
+                riser_zone=path[-1],
+                zones=path,
+                necks=tuple(checks),
+                bottleneck_radius_m=min(check.neck_radius_m for check in checks),
+                max_deficit_m=max_deficit_m,
+                inversion=inversion,
+                inversion_m=inversion_m,
+                warnings=tuple(warnings),
+            )
+        )
+    return FeedingAnalysis(
+        analysis=analysis,
+        riser_zones=risers,
+        routes=tuple(routes),
+        inversion_tolerance_m=inversion_tolerance_m,
+        warnings=tuple(all_warnings),
+    )
