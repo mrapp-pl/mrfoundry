@@ -10,6 +10,13 @@ on:
   pull_request:
     paths:
       - "packages/mrf-cad/**"
+      - "packages/mrf-app/src/mrfoundry/app/cli.py"
+      - "packages/mrf-app/src/mrfoundry/app/step_export.py"
+      - "packages/mrf-app/src/mrfoundry/app/model_readers.py"
+      - "packages/mrf-workflow/**"
+      - "packages/mrf-project/**"
+      - "packages/mrf-geometry/**"
+      - "uv.lock"
       - "tools/step_interop_freecad*.py"
       - ".github/workflows/step-interop.yml"
   schedule:
