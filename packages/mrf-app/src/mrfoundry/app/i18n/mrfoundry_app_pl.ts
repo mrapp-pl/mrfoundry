@@ -147,15 +147,15 @@
     </message>
     <message>
         <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. Computed in {seconds} s.</source>
-        <translation>Strefy zasilania: {count}. Minimalna wybitność gorącego węzła: {threshold} mm. Obliczono w {seconds} s.</translation>
+        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. Obliczono w {seconds} s.</translation>
     </message>
     <message>
         <source>Necks: no two zones touch.</source>
-        <translation>Szyjki: żadne dwie strefy się nie stykają.</translation>
+        <translation>Przewężenia: żadne dwie strefy się nie stykają.</translation>
     </message>
     <message>
         <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
-        <translation>Szyjki między stykającymi się strefami (promień szyjki to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+        <translation>Przewężenia między stykającymi się strefami (promień przewężenia to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -195,7 +195,7 @@
     </message>
     <message>
         <source>Prominence (mm)</source>
-        <translation>Wybitność (mm)</translation>
+        <translation>Wysokość maksimum (mm)</translation>
     </message>
     <message>
         <source>How far the distance field falls from the hot spot before it reaches a higher one; empty for the highest hot spot of a connected body</source>
@@ -259,7 +259,7 @@
     </message>
     <message>
         <source>Neck radius (mm)</source>
-        <translation>Promień szyjki (mm)</translation>
+        <translation>Promień przewężenia (mm)</translation>
     </message>
 </context>
 <context>

@@ -171,6 +171,15 @@ class FeedingZonePanel(QDockWidget):
         """Return the number ``text`` with the decimal separator of the UI language."""
         return localize_number(text, self.decimal_point())
 
+    def _grouped_integer(self, value: int) -> str:
+        """Return ``value`` in groups of three digits, as the UI language writes it.
+
+        A comma groups English, a no-break space groups Polish (the language whose decimal
+        separator is a comma); the panel knows the language only by its decimal separator.
+        """
+        separator = "\u00a0" if self.decimal_point() == "," else ","
+        return f"{value:,}".replace(",", separator)
+
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
@@ -264,7 +273,7 @@ class FeedingZonePanel(QDockWidget):
             "{seconds} s or more and about {memory} GiB of memory. These are rough "
             "figures from measurements on one computer. Continue?"
         ).format(
-            count=cost.inside_voxels,
+            count=self._grouped_integer(cost.inside_voxels),
             seconds=self.number(f"{lower_s:.0f}") if lower_s is not None else "?",
             memory=self.number(f"{gib:.1f}"),
         )

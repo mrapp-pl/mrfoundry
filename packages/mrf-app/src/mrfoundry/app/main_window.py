@@ -1361,6 +1361,9 @@ class MainWindow(QMainWindow):
             return
         self.feeding_zone_panel.set_analysis(result)
         self.feeding_zone_panel.show()
+        if self._zone_markers is not None:
+            self._zone_markers.clear()
+            self._zone_markers = None
         if self.plotter is not None:
             self._zone_markers = ZoneMarkerView(self.plotter)
             self._zone_markers.show(
