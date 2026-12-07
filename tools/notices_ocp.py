@@ -43,8 +43,12 @@ Where the facts come from (all checked on 2026-12-07):
 * The licenses: the ``license`` field of each conda-forge package build
   (https://api.anaconda.org/release/conda-forge/<name>/<version>, file
   ``win-64/<name>-<version>-<build>.conda``), and the license files of the upstream tag of that
-  version. Where upstream offers a choice of licenses all of its texts are included; this file
-  does not choose.
+  version. Where the upstream files state a different license than the conda-forge field
+  (LibRaw, FreeType, Zstandard), the license expression is the upstream one and the note keeps
+  the conda-forge field. Where upstream offers a choice of licenses all of its texts are
+  included; this file does not choose.
+* pybind11, which is header-only and compiled into ``OCP.cp313-win_amd64.pyd``, has an entry
+  of its own; its version comes from the pybind11 strings in that module (see its entry).
 """
 
 # ruff: noqa: E501
@@ -96,12 +100,10 @@ UNCONFIRMED = (
     "TODO(source): the texts of the code that LibRaw's COPYRIGHT says it uses (dcraw, DCB and "
     "FBDD, X3F, Adobe DNG SDK) are not included; LibRaw 0.22.2 ships no separate files for them "
     "at the top level.",
-    "TODO(source): code compiled into OCP.cp313-win_amd64.pyd from headers of other projects "
-    "is not covered here. The recipe pins PYBIND11=2.13 and the job's micromamba transaction "
-    "installs conda-forge pybind11-2.13.6-pyhc790b64_3, but the job restored the compiled "
-    "module from the cache key OCP-8.0.1.1-VTK-novtk-windows-latest-py3.13- instead of "
-    "compiling it, so the pybind11 version in the module is not established and no pybind11 "
-    "text is included.",
+    "TODO(source): code compiled into OCP.cp313-win_amd64.pyd from headers of projects other "
+    "than OCCT and pybind11 (both have entries here) was not reviewed; for example the "
+    "Windows build passes /DFMT_HEADER_ONLY (.github/actions/build-ocp/action.yml of "
+    "ocp-build-system v8.0.1.1.0), and whether fmt code is in the module was not checked.",
 )
 
 
@@ -126,7 +128,13 @@ class UpstreamFile:
 
 @dataclass(frozen=True)
 class Component:
-    """One library in ``cadquery_ocp_novtk.libs``: its DLLs, version and license files."""
+    """One library of the wheel: its DLLs, version and license files.
+
+    Most are DLLs in ``cadquery_ocp_novtk.libs``; one with ``compiled_into`` has no DLL of its
+    own and is compiled into that file of the wheel instead. ``license_expression`` is what
+    ``license_source`` states; where it is the upstream license files and the conda-forge
+    package declares something else, ``conda_license`` keeps the conda-forge field.
+    """
 
     name: str
     version: str
@@ -137,6 +145,8 @@ class Component:
     dlls: tuple[str, ...]
     files: tuple[UpstreamFile, ...]
     remark: str | None = None
+    conda_license: str | None = None
+    compiled_into: str | None = None
 
 
 def git_blob_sha(content: bytes) -> str:
@@ -158,6 +168,18 @@ def _conda_license(package: str, version: str, build: str) -> str:
     )
 
 
+def _conda_declares(value: str, package: str, version: str, build: str) -> str:
+    return f'"{value}" (the {_conda_license(package, version, build)})'
+
+
+def where(component: Component) -> str:
+    """Where the component is in the bundle: its DLLs, or the file it is compiled into."""
+    if component.compiled_into:
+        return f"Compiled into {component.compiled_into} (from the {WHEEL} {WHEEL_VERSION} wheel)."
+    dlls = ", ".join(f"{name}-<hash>.dll" for name in component.dlls)
+    return f"Bundled as {dlls} in {LIBS_DIRNAME} (from the {WHEEL} {WHEEL_VERSION} wheel)."
+
+
 def version_label(component: Component, installed: str | None) -> str:
     """The version, with a TODO when the installed wheel is not the one that was checked."""
     if installed == WHEEL_VERSION:
@@ -170,11 +192,14 @@ def version_label(component: Component, installed: str | None) -> str:
 
 def note(component: Component) -> str:
     """The note of the entry: which DLLs it covers and where the facts come from."""
-    dlls = ", ".join(f"{name}-<hash>.dll" for name in component.dlls)
     parts = [
-        f"Bundled as {dlls} in {LIBS_DIRNAME} (from the {WHEEL} {WHEEL_VERSION} wheel).",
+        where(component),
         f"Version: {component.version_source}.",
-        f"Declared license: {component.license_source}.",
+        f"License: {component.license_source}.",
+    ]
+    if component.conda_license:
+        parts.append(f"The conda-forge package declares {component.conda_license} instead.")
+    parts += [
         "License files: copied from "
         + "; ".join(f.url for f in component.files)
         + ". This file does not decide which license applies (issue #30, ADR 0002).",
@@ -4595,6 +4620,48 @@ Public License instead of this License.""",
 )
 
 
+# https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE
+#   1684 bytes, sha256 83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb, git blob e466b0dfda14f3a7c8ece512937eb99c8b7b6d68
+#   (the same git blob is at the tag v2.12.1, the other release the module's strings allow)
+_PYBIND11_LICENSE = UpstreamFile(
+    name="LICENSE",
+    url="https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE",
+    git_blob="e466b0dfda14f3a7c8ece512937eb99c8b7b6d68",
+    sha256="83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb",
+    text="""\
+Copyright (c) 2016 Wenzel Jakob <wenzel.jakob@epfl.ch>, All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Please also refer to the file .github/CONTRIBUTING.md, which clarifies licensing of
+external contributions to this project including patches, pull requests, etc.
+""",
+)
+
+
 # --- The license files of the bindings themselves (see BINDING_PACKAGES) ----------------
 
 # https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE
@@ -5161,9 +5228,14 @@ COMPONENTS: tuple[Component, ...] = (
         name="LibRaw",
         version="0.22.2",
         version_source=_NO_RESOURCE + _conda("libraw", "0.22.2", "h345c428_0"),
-        license_expression="LGPL-2.1-only",
-        license_source=_conda_license("libraw", "0.22.2", "h345c428_0")
-        + "; the upstream COPYRIGHT file offers LGPL 2.1 or CDDL 1.0",
+        license_expression="LGPL-2.1-only OR CDDL-1.0",
+        license_source=(
+            "the upstream COPYRIGHT file of the tag 0.22.2 offers LibRaw under one of two "
+            'licenses "as you choose": the GNU Lesser General Public License version 2.1 '
+            "(LICENSE.LGPL) or the Common Development and Distribution License (CDDL) Version "
+            "1.0 (LICENSE.CDDL)"
+        ),
+        conda_license=_conda_declares("LGPL-2.1-only", "libraw", "0.22.2", "h345c428_0"),
         home_page="https://www.libraw.org/",
         dlls=("raw",),
         files=(_LIBRAW_COPYRIGHT, _LIBRAW_LICENSE_LGPL, _LIBRAW_LICENSE_CDDL),
@@ -5218,10 +5290,14 @@ COMPONENTS: tuple[Component, ...] = (
             "file version 2.12.1 in the DLL's version resource; "
             + _conda("freetype", "2.12.1", "hdaf720e_2")
         ),
-        license_expression="GPL-2.0-only OR FTL",
-        license_source=_conda_license("freetype", "2.12.1", "hdaf720e_2")
-        + "; the upstream LICENSE.TXT offers the FreeType License or the GNU GPL version 2 "
-        "(or any later version)",
+        license_expression="FTL OR GPL-2.0-or-later",
+        license_source=(
+            "the upstream LICENSE.TXT of the tag VER-2-12-1 offers two mutually exclusive "
+            "licenses, one of which must be chosen: the FreeType License (docs/FTL.TXT) or the "
+            'GNU General Public License version 2 (docs/GPLv2.TXT, "any later version can be '
+            'used also")'
+        ),
+        conda_license=_conda_declares("GPL-2.0-only OR FTL", "freetype", "2.12.1", "hdaf720e_2"),
         home_page="https://freetype.org/",
         dlls=("freetype",),
         files=(_FREETYPE_LICENSE_TXT, _FREETYPE_FTL_TXT, _FREETYPE_GPLV2_TXT),
@@ -5259,13 +5335,54 @@ COMPONENTS: tuple[Component, ...] = (
             "file version 1.5.7 in the DLL's version resource; "
             + _conda("zstd", "1.5.7", "h534d264_7")
         ),
-        license_expression="BSD-3-Clause",
-        license_source=_conda_license("zstd", "1.5.7", "h534d264_7")
-        + "; the upstream tag ships LICENSE (BSD) and COPYING (GNU GPL version 2), and its "
-        "README.md says it is dual-licensed under BSD OR GPLv2",
+        license_expression="BSD-3-Clause OR GPL-2.0-only",
+        license_source=(
+            "the upstream tag v1.5.7 ships LICENSE (a 3-clause BSD license) and COPYING (GNU "
+            'GPL version 2), and its README.md says "Zstandard is dual-licensed under BSD OR '
+            'GPLv2" (https://github.com/facebook/zstd/blob/v1.5.7/README.md, git blob '
+            "d91ef5df1b269a71bd784949a6dd72443f2f47ad)"
+        ),
+        conda_license=_conda_declares("BSD-3-Clause", "zstd", "1.5.7", "h534d264_7"),
         home_page="https://facebook.github.io/zstd/",
         dlls=("zstd",),
         files=(_ZSTD_LICENSE, _ZSTD_COPYING),
+    ),
+    Component(
+        name="pybind11",
+        version="2.13.6",
+        version_source=(
+            "the strings of OCP/OCP.cp313-win_amd64.pyd (sha256 "
+            "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d, as in the RECORD "
+            f"of the {WHEEL} {WHEEL_VERSION} wheel): it contains the pybind11 internals ID "
+            '"__pybind11_internals_v5_msvc_mscver1951__" and the method name '
+            '"_pybind11_conduit_v1_". In include/pybind11/detail/internals.h of the pybind11 '
+            "release tags v2.10.4 to v3.1.0, internals version 5 with an MSVC _mscver ABI tag "
+            "is in v2.12.0 to v2.13.6 only (v2.10.4 uses version 4, v2.11.x has no _mscver "
+            "tag, v3.0.0 to v3.0.4 use version 11, v3.1.0 uses 12); among those, "
+            "include/pybind11/pybind11.h defines _pybind11_conduit_v1_ only at v2.12.1 and "
+            "v2.13.6 (git blobs of internals.h and pybind11.h: v2.12.1 3025ea067a5d and "
+            "1697fbb3c4c7, v2.13.6 232bc32d8233 and 5219c0ff8562). The build recipe pins "
+            f"pybind11 2.13 ({BUILD_RECIPE_URL}: PYBIND11: 2.13 in .github/workflows/"
+            "build-ocp.yml at every commit with OCP: 8.0.1.1, pybind11=2.13.* in "
+            "environment.yml), which leaves v2.13.6; the job's micromamba transaction installs "
+            "conda-forge pybind11-2.13.6-pyhc790b64_3, but the job restored the compiled module "
+            "from the cache key OCP-8.0.1.1-VTK-novtk-windows-latest-py3.13- instead of "
+            f"compiling it ({BUILD_LOG_URL})"
+        ),
+        license_expression="BSD-3-Clause",
+        license_source=(
+            "the upstream LICENSE of the tag v2.13.6, a 3-clause BSD license (Copyright (c) 2016 "
+            "Wenzel Jakob); the tag v2.12.1 has the same file (git blob e466b0dfda14), so the "
+            "text does not depend on which of the two versions the module was built with"
+        ),
+        home_page="https://github.com/pybind/pybind11",
+        dlls=(),
+        files=(_PYBIND11_LICENSE,),
+        remark=(
+            "pybind11 is a header-only library: it has no DLL, its code is compiled into the "
+            "OCP module. " + UNCONFIRMED[3]
+        ),
+        compiled_into="OCP/OCP.cp313-win_amd64.pyd",
     ),
 )
 
