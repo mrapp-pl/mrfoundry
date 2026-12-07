@@ -21,6 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -457,6 +461,25 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == MODULUS_VOLUME_QUANTITY:
             return self.tr("The solidification modulus is undefined: the region contains no voxel.")
+        if warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "A hot spot has an inscribed diameter of only {count} voxels (at least "
+                "{minimum} are needed); its position and its existence depend on the grid. "
+                "Give a finer voxel spacing."
+            ).format(
+                count=self.number(f"{warning.value:.2f}"),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if (
+            warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "A feeding zone holds a local maximum {prominence} mm high that is below the "
+                "hot spot threshold; it may be a separate hot spot that the grid does not "
+                "resolve. Repeat the analysis with a finer voxel spacing."
+            ).format(prominence=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
