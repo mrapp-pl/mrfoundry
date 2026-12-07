@@ -1,8 +1,10 @@
 name: Release
 
-# Release artifacts: onedir bundle + Inno Setup installer (build-windows.yml), SBOMs (Syft reads
-# uv.lock since Syft v1.29.0), a CycloneDX supplement for the bundled native components
-# (tools/sbom_native.py), SHA256SUMS and, on a v* tag only, a build provenance attestation.
+# Release artifacts: onedir bundle + Inno Setup installer (build-windows.yml), SBOMs of the
+# locked runtime Python packages (Syft on a requirements file from `uv export --no-dev`, minus
+# the distributions that are not in the bundle), a CycloneDX supplement for the bundled native
+# components (tools/sbom_native.py), SHA256SUMS and, on a v* tag only, a build provenance
+# attestation.
 #
 # This workflow never creates a tag and never publishes a GitHub release. A pull request that
 # changes this file or build-windows.yml runs the "package" job as a dry run: it uploads the
@@ -90,13 +92,44 @@ jobs:
           (cd "$RUNNER_TEMP" && zip -q -r "$OUT/mrfoundry-$VERSION-windows-onedir.zip" mrfoundry)
           ls -l "$OUT"
 
+      # The SBOMs describe what ships, not everything in uv.lock (the earlier scan of the
+      # checkout listed pytest, ruff, mypy, pyinstaller, the Qt WebEngine and Qt PDF wheels, the
+      # GitHub Actions of .github/workflows and the files of release-files; dry run 47730625657).
+      # Syft gets a pinned requirements file instead: the locked runtime dependencies of the
+      # workspace (`uv export`, default groups only, so no dev and no installer group), without
+      # the Python distributions that put no file into the bundle. Syft reads it with its
+      # requirements.txt cataloger (glob **/*requirements*.txt, syft/pkg/cataloger/python).
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Runtime dependencies for the SBOMs (from uv.lock)
+        env:
+          SBOM_INPUT: ${{ runner.temp }}/sbom-input
+        run: |
+          mkdir -p "$SBOM_INPUT"
+          uv export --locked --no-dev --all-packages --no-emit-workspace --no-hashes --no-annotate --no-header --format requirements-txt --output-file "$RUNNER_TEMP/runtime-all.txt"
+          # The release is a Windows bundle: drop the macOS-only dependencies of PySide6/pyvista.
+          grep -v "sys_platform == 'darwin'" "$RUNNER_TEMP/runtime-all.txt" > "$RUNNER_TEMP/runtime-win.txt"
+          # Left out because the wheels put no file into the bundle: pyside6-pdf and
+          # pyside6-webengine (see NOT_IN_BUNDLE in tools/third_party_licenses.py) and
+          # pyside6-addons (it owns no file of the bundle in the native binaries inventory of
+          # run 47730625657; the Qt files the app uses are in PySide6_Essentials).
+          grep -Ev '^(pyside6-addons|pyside6-pdf|pyside6-webengine)==' "$RUNNER_TEMP/runtime-win.txt" > "$SBOM_INPUT/requirements.txt"
+          # Any other environment marker would need a human decision.
+          if grep -q ';' "$SBOM_INPUT/requirements.txt"; then
+            echo "::error::unexpected environment marker in the runtime requirements"
+            grep ';' "$SBOM_INPUT/requirements.txt"
+            exit 1
+          fi
+          echo "uv.lock runtime packages: $(grep -c '==' "$RUNNER_TEMP/runtime-all.txt"), in the SBOM input: $(grep -c '==' "$SBOM_INPUT/requirements.txt")"
+
       # Inputs per https://github.com/anchore/sbom-action (README, "Configuration").
       # upload-artifact and upload-release-assets are off: this job uploads the files itself and
       # must not touch a GitHub release.
       - name: SBOM (SPDX JSON)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          path: .
+          path: ${{ runner.temp }}/sbom-input
           format: spdx-json
           output-file: ${{ env.OUT }}/mrfoundry-sbom.spdx.json
           upload-artifact: false
@@ -105,7 +138,7 @@ jobs:
       - name: SBOM (CycloneDX JSON)
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          path: .
+          path: ${{ runner.temp }}/sbom-input
           format: cyclonedx-json
           output-file: ${{ env.OUT }}/mrfoundry-sbom.cdx.json
           upload-artifact: false
@@ -132,20 +165,27 @@ jobs:
           cat SHA256SUMS
           sha256sum --check SHA256SUMS
 
-      - name: Check that the SBOMs list the uv.lock packages
+      - name: Check that the SBOMs list the runtime packages and only those
         working-directory: ${{ env.OUT }}
         run: |
-          # Syft reads uv.lock since v1.29.0. Names below are in uv.lock (name = "...").
           echo "SPDX packages:      $(jq '.packages | length' mrfoundry-sbom.spdx.json)"
           echo "CycloneDX components: $(jq '.components | length' mrfoundry-sbom.cdx.json)"
-          missing=0
-          for pkg in pyside6 numpy cadquery-ocp-novtk scipy; do
-            spdx=$(jq --arg p "$pkg" '[.packages[].name | ascii_downcase | gsub("_"; "-") | select(. == $p)] | length' mrfoundry-sbom.spdx.json)
-            cdx=$(jq --arg p "$pkg" '[.components[].name | ascii_downcase | gsub("_"; "-") | select(. == $p)] | length' mrfoundry-sbom.cdx.json)
-            echo "$pkg: SPDX $spdx, CycloneDX $cdx"
-            if [ "$spdx" -eq 0 ] || [ "$cdx" -eq 0 ]; then missing=1; fi
+          count() { jq --arg p "$2" "[.$3[].name | ascii_downcase | gsub(\"_\"; \"-\") | select(. == \$p)] | length" "$1"; }
+          bad=0
+          # Runtime packages that must be in both files.
+          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy; do
+            spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
+            cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
+            echo "present: $pkg: SPDX $spdx, CycloneDX $cdx"
+            if [ "$spdx" -eq 0 ] || [ "$cdx" -eq 0 ]; then bad=1; fi
           done
-          if [ "$missing" -ne 0 ]; then echo "::error::uv.lock packages missing from an SBOM"; exit 1; fi
+          # Dev, installer and not-in-the-bundle packages must be in neither.
+          for pkg in pytest ruff mypy pyinstaller pyinstaller-hooks-contrib hypothesis import-linter pyside6-addons pyside6-pdf pyside6-webengine; do
+            spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
+            cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
+            if [ "$spdx" -ne 0 ] || [ "$cdx" -ne 0 ]; then echo "::error::$pkg is in an SBOM (SPDX $spdx, CycloneDX $cdx)"; bad=1; fi
+          done
+          if [ "$bad" -ne 0 ]; then echo "::error::the SBOMs do not match the runtime packages"; exit 1; fi
 
       - name: Check the native SBOM supplement
         working-directory: ${{ env.OUT }}
