@@ -393,6 +393,15 @@ jobs:
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
+      - name: Compare the CPython notices with the native files in the bundle (backlog H9)
+        run: |
+          # Fails on an ownerless .dll/.pyd of the bundle without a CPython notice assignment
+          # (CPYTHON_BUNDLE_FILES in tools/third_party_licenses.py) and on an assignment for a
+          # file that is not shipped. Reads the inventory written by the step above; the
+          # notices go to a temporary folder (the bundled ones were checked earlier).
+          uv run --no-sync python tools/third_party_licenses.py "$env:RUNNER_TEMP\licenses-native-check" --native-inventory "$env:RUNNER_TEMP\native-binaries\native-binaries.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
           # The guard also flags Qt Data Visualization (GPL-only, not on Qt's licensing page).
