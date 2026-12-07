@@ -57,6 +57,13 @@ NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
 PACKAGES_DIRNAME = "packages"
 OWN_OUTPUTS = frozenset({NOTICES_NAME, PACKAGES_DIRNAME})
 NO_LICENSE_FILE_NOTE = "license file not found in package metadata"
+# Distributions in the runtime closure of mrf-app (PySide6 requires them) that put no file into
+# the Windows bundle: the onedir artifact of Build Windows run 47728632079 has no Qt WebEngine or
+# Qt PDF file (Qt6Pdf is left out by installer/mrfoundry.spec, UNUSED_QT), and the only Python
+# files these wheels have (PySide6/__init__.py, _config.py, _git_pyside_version.py) are the same
+# files that PySide6_Essentials ships (same RECORD hash for __init__.py). License audit
+# 2026-12-07, N3. Their entries are left out of the notices of mrf-app.
+NOT_IN_BUNDLE = frozenset({"pyside6-pdf", "pyside6-webengine"})
 # Top-level .dist-info files that older build backends use for license texts.
 _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNORECASE)
 # A ``License`` metadata field this long (or multi-line) holds a license text, not a name.
@@ -2388,6 +2395,7 @@ def runtime_notices(
         found += cpython_internal_notices()
         found += vtk_notices()
         found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
+        found += _sibling_module("notices_qt").qt_notices(PackageNotice, LicenseFile)
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -2397,9 +2405,11 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     """Notices of the runtime closure of ``root``, sorted by name, and the problems found.
 
     For the real application (``mrf-app``) the bundled CPython and VC++ runtime entries are
-    included as well.
+    included as well, and the distributions in ``NOT_IN_BUNDLE`` are left out.
     """
     dists, problems = runtime_closure(root)
+    if root == ROOT_DISTRIBUTION:
+        dists = [d for d in dists if canonicalize_name(d.metadata["Name"]) not in NOT_IN_BUNDLE]
     notices = [collect_notice(d) for d in dists]
     if root == ROOT_DISTRIBUTION:
         extra, extra_problems = runtime_notices()
