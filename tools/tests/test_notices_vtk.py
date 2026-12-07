@@ -108,7 +108,7 @@ def test_branch_pins_record_the_imported_upstream_commit(vtk: ModuleType) -> Non
         "KWSys (vendored by VTK)",
         "MetaIO (vendored by VTK)",
         "token (vendored by VTK)",
-        "KWIML (header-only, vendored by VTK)",
+        "KWIML (header-only code vendored by VTK)",
     ]:
         lib = by_name[name]
         short = re.fullmatch(r"\d{4}-\d{2}-\d{2} \(([0-9a-f]{8})\)", lib.version)
@@ -239,6 +239,12 @@ def test_vtk_notices_names_do_not_collide_with_the_cpython_libraries(
     tool.write_output(on_windows, out)
     assert tool.check_output(on_windows, out) == []
     copy = out / tool.PACKAGES_DIRNAME
-    assert list(copy.glob("HDF5 (vendored by VTK)-*/vtkhdf5/COPYING_LBNL_HDF5"))
-    assert list(copy.glob("KISS FFT (vendored by VTK)-*/LICENSES/BSD-3-Clause"))
-    assert list(copy.glob("Eigen (header-only, vendored by VTK)-*/vtkeigen/COPYING.MPL2"))
+    folder = {n.name: copy / n.directory for n in on_windows}
+    assert (folder["HDF5 (vendored by VTK)"] / "vtkhdf5" / "COPYING_LBNL_HDF5").is_file()
+    assert (folder["KISS FFT (vendored by VTK)"] / "LICENSES" / "BSD-3-Clause").is_file()
+    eigen = folder["Eigen (header-only code vendored by VTK)"]
+    assert (eigen / "vtkeigen" / "COPYING.MPL2").is_file()
+    # The header-only names keep readable folder names (no sanitizing hash).
+    for lib in tool._sibling_module("notices_vtk").LIBRARIES:
+        if not lib.dlls:
+            assert folder[lib.name].name == f"{lib.name}-{lib.version}", lib.name

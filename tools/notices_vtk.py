@@ -483,7 +483,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
     ),
     # Header-only libraries: no DLL of their own, compiled into the VTK modules named.
     VendoredLibrary(
-        "DIY2 (header-only, vendored by VTK)",
+        "DIY2 (header-only code vendored by VTK)",
         "ThirdParty/diy2",
         (),
         "e5f2edf6f",
@@ -496,7 +496,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "vtkFiltersExtraction-9.7.2.dll of the installed vtk 9.7.2 wheel",
     ),
     VendoredLibrary(
-        "Eigen (header-only, vendored by VTK)",
+        "Eigen (header-only code vendored by VTK)",
         "ThirdParty/eigen",
         (),
         "3.4.0",
@@ -520,7 +520,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "vtkPCAStatistics",
     ),
     VendoredLibrary(
-        "ExprTk (header-only, vendored by VTK)",
+        "ExprTk (header-only code vendored by VTK)",
         "ThirdParty/exprtk",
         (),
         "0.0.3",
@@ -533,7 +533,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         '"exprtk.hpp:" strings in vtkCommonMisc-9.7.2.dll of the installed vtk 9.7.2 wheel',
     ),
     VendoredLibrary(
-        "fast_float (header-only, vendored by VTK)",
+        "fast_float (header-only code vendored by VTK)",
         "ThirdParty/fast_float",
         (),
         "8.2.8",
@@ -549,7 +549,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "<vtkfast_float.h> and calls fast_float::from_chars",
     ),
     VendoredLibrary(
-        "KWIML (header-only, vendored by VTK)",
+        "KWIML (header-only code vendored by VTK)",
         "Utilities/KWIML",
         (),
         "2022-06-14 (7b9bd7fe)",
@@ -570,7 +570,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "VTK_SIZEOF_* from KWIML_ABI_* macros",
     ),
     VendoredLibrary(
-        "nlohmann_json (header-only, vendored by VTK)",
+        "nlohmann_json (header-only code vendored by VTK)",
         "ThirdParty/nlohmannjson",
         (),
         "3.11.3",
@@ -596,7 +596,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "vtk.libs of the installed vtk 9.7.2 wheel",
     ),
     VendoredLibrary(
-        "PEGTL (header-only, vendored by VTK)",
+        "PEGTL (header-only code vendored by VTK)",
         "ThirdParty/pegtl",
         (),
         "2.8.3",
@@ -611,7 +611,7 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "wheel",
     ),
     VendoredLibrary(
-        "UTF8-CPP (header-only, vendored by VTK)",
+        "UTF8-CPP (header-only code vendored by VTK)",
         "ThirdParty/utf8",
         (),
         "2.3.4",
@@ -682,15 +682,15 @@ NOT_BUNDLED: dict[str, str] = {
 # For header-only entries whose evidence is in the binaries: (DLL, bytes it holds), checked
 # by the tests against the installed wheel.
 BINARY_MARKERS: dict[str, tuple[str, str]] = {
-    "DIY2 (header-only, vendored by VTK)": ("vtkParallelDIY", "vtkdiy2@@"),
-    "ExprTk (header-only, vendored by VTK)": ("vtkCommonMisc", "vtkexprtk@@"),
-    "fast_float (header-only, vendored by VTK)": ("vtkscn", "fast_float: invalid_argument"),
-    "nlohmann_json (header-only, vendored by VTK)": (
+    "DIY2 (header-only code vendored by VTK)": ("vtkParallelDIY", "vtkdiy2@@"),
+    "ExprTk (header-only code vendored by VTK)": ("vtkCommonMisc", "vtkexprtk@@"),
+    "fast_float (header-only code vendored by VTK)": ("vtkscn", "fast_float: invalid_argument"),
+    "nlohmann_json (header-only code vendored by VTK)": (
         "vtkCommonCore",
         "json_abi_v3_11_3@vtknlohmann@@",
     ),
-    "PEGTL (header-only, vendored by VTK)": ("vtkIOMotionFX", "pegtl@tao@@"),
-    "UTF8-CPP (header-only, vendored by VTK)": ("vtkIOCore", "invalid_utf8@vtk_utf8@@"),
+    "PEGTL (header-only code vendored by VTK)": ("vtkIOMotionFX", "pegtl@tao@@"),
+    "UTF8-CPP (header-only code vendored by VTK)": ("vtkIOCore", "invalid_utf8@vtk_utf8@@"),
 }
 
 # Companion texts, fetched from the repository and tag of the library's update.sh at VTK
