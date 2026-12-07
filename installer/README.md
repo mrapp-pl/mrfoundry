@@ -277,8 +277,7 @@ for a cloud service, the provider's own tooling; the "Prepare the signing certif
 changed then. That is a decision for when the certificate is chosen.
 
 Not verified, because no certificate was available: that `mrfoundry.exe` still starts after it
-is signed (PyInstaller documents nothing about this on Windows; the signature is added at the
-end of the file, where PyInstaller may keep its archive), and the exact `signtool` path and
+is signed (PyInstaller documents nothing about signing on Windows), and the exact `signtool` path and
 `iscc` quoting on the runner. When the first certificate is configured, the smoke tests of the
 signed bundle and of the installed app in `build-windows.yml` are the check; look at them first.
 
