@@ -146,6 +146,23 @@ project" says "The project <name> could not be saved:\n<reason>". The reasons co
 - **Cause:** the limit on the uncompressed size is 2 GiB (`DEFAULT_MAX_UNCOMPRESSED_BYTES` in
   `archive.py`); it protects against decompression bombs.
 
+### The analysis finished, but its result is too large to store
+
+- **You see:** the dialog "Analysis could not be stored": "The analysis finished, but its result is
+  too large to store in the project file: the project would hold X MB, over the limit of Y MB. The
+  project file is unchanged and the result is lost." In `mrf analyze` and `mrf run` the same case is
+  one line on stderr starting with `error: the analysis finished, but its result is too large to
+  store in the project file`, with exit code 1 ([cli.md](../cli.md)). Sizes are in MB of 10^6
+  bytes, so the 2 GiB limit reads as 2147.5 MB.
+- **Cause:** the distance field, stored in the project, would take the content of the project
+  (the model, the results of every stored analysis) over the 2 GiB limit above. The field is
+  computed first and stored last, so the computed result is lost; the project file is not
+  changed (`AnalysisTooLargeToStoreError` in `mrf-workflow/src/mrfoundry/workflow/distance_analysis.py`).
+- **What to do:** run the analysis again with a coarser analysis resolution (a larger voxel
+  spacing: "Explicit voxel spacing" in the dialog, `--spacing-mm` in `mrf`). `mrf` also has
+  `--no-field`, which stores only the provenance and no distance field. The limit is not raised
+  by the app.
+
 ### Save says the file holds another casting model
 
 - **You see:** a warning from **File > Save**; the reason reads `the file holds another casting

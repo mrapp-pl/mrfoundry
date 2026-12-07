@@ -526,6 +526,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis could not be stored</source>
+        <translation>Nie udało się zapisać analizy</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
+Run the analysis again with a coarser analysis resolution (a larger voxel spacing).</source>
+        <translation>Analiza zakończyła się, ale jej wynik jest zbyt duży, by zapisać go w pliku projektu: projekt zajmowałby {size} MB, a limit wynosi {limit} MB. Plik projektu nie został zmieniony, a wynik przepadł.
+Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmiarem woksela).</translation>
+    </message>
+    <message>
         <source>Open a project to choose the mold top.</source>
         <translation>Otwórz projekt, aby wybrać górę formy.</translation>
     </message>
