@@ -26,6 +26,8 @@ positional arguments:
     run          run the project's whole pipeline and store the results in the
                  project
     info         show the content of a .mrcast project
+    set-mold     set the mold top and the flat parting plane of a .mrcast
+                 project
     hot-spots    list the hot spots and feeding zones of a stored analysis
                  (nothing is stored)
     report       write a self-contained HTML report of a .mrcast project
@@ -244,7 +246,49 @@ provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+
+### `mrf set-mold`
+
+Sets the mold top and the flat parting plane, the two choices the desktop app offers in its
+Orientation menu and parting plane panel, and saves them in the project. It replaces the
+casting model's `mold_orientation` and `parting_plane` (validated like the app does),
+updates the modification date and leaves the files, the provenance and the stored analyses
+as they are.
+
+- `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
+  negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
+  the parting plane, because its offset is measured along the mold top (a note on stderr
+  says so); give `--parting-height` in the same call to place it again.
+- `--parting-height MM`: the signed offset of the plane in mm from the model origin along
+  the mold top, as the panel shows it. It must lie within the range of the model along the
+  mold top (the range of the panel's controls); otherwise the command fails and the project
+  is unchanged. A negative value is written `--parting-height=-30`. It needs a mold top,
+  stored or given with `--top`.
+- `--no-parting-plane`: removes the plane, keeping the mold top.
+
+At least one option is required. Setting what is stored already changes nothing, and the
+command prints `unchanged`.
+
+```text
+$ mrf set-mold block.mrcast --top +z --parting-height 20
+updated block.mrcast
+mold top: +z
+parting plane: 20 mm along the mold top (flat)
+
+$ mrf set-mold block.mrcast --top +x
+note: the parting plane was removed: place it again for the new mold top
+updated block.mrcast
+mold top: +x
+parting plane: not set
+
+$ mrf set-mold block.mrcast --parting-height 150
+error: the parting height 150 mm is outside the model along the mold top: 0 to 120 mm
+(exit 1)
+```
+
+The output is from real runs on the 120 x 80 x 40 mm block (along the mold top `+x` the block
+spans 0 to 120 mm).
 
 ### `mrf hot-spots`
 
