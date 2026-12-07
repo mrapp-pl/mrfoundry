@@ -117,7 +117,9 @@ class FeedingZonePanel(QDockWidget):
     """Dock widget with the zone table, the necks and the warnings of one analysis."""
 
     zone_selected = Signal(int)
-    """The user chose a zone row (its label), or none (:data:`NO_ZONE`)."""
+    """The user chose a zone row (its label), or none (:data:`NO_ZONE`).
+
+    With several rows chosen it is the row the user clicked or moved to last."""
     markers_visible_changed = Signal(bool)
     """The user switched the markers in the 3D view on or off."""
     convergence_requested = Signal()
@@ -296,7 +298,23 @@ class FeedingZonePanel(QDockWidget):
 
     def _on_selection_changed(self) -> None:
         self._update_buttons()
-        self.zone_selected.emit(self.selected_zone)
+        self.zone_selected.emit(self._highlighted_zone())
+
+    def _highlighted_zone(self) -> int:
+        """The zone to highlight in the 3D view: the row last clicked or moved to.
+
+        That is the current row when it is chosen; otherwise (it was just unchosen, or
+        the choice was set without a current row) the first chosen zone, or
+        :data:`NO_ZONE`.
+        """
+        row = self.zone_table.currentRow()
+        if (
+            self._analysis is not None
+            and 0 <= row < len(self._analysis.zones)
+            and self.zone_table.selectionModel().isRowSelected(row)
+        ):
+            return self._analysis.zones[row].zone
+        return self.selected_zone
 
     # -- texts -------------------------------------------------------------------------
 
@@ -554,10 +572,14 @@ class FeedingZonePanel(QDockWidget):
                     "figures do not include that."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
-        return " ".join(parts + self._cost_tail(cost))
+        memory_note = self.tr(
+            "The memory figure, too, covers only the hot-spot step at h/2; the check also "
+            "keeps the analysis at h, about 1/8 more."
+        )
+        return " ".join(parts + self._cost_tail(cost, memory_note))
 
-    def _cost_tail(self, cost: HotSpotCost) -> list[str]:
-        """The memory estimate, the extrapolation note and the question."""
+    def _cost_tail(self, cost: HotSpotCost, memory_note: str | None = None) -> list[str]:
+        """The memory estimate (with ``memory_note``), the extrapolation note and the question."""
         gib = cost.memory_estimate_bytes / _BYTES_PER_GIB
         parts: list[str] = []
         parts.append(
@@ -566,6 +588,8 @@ class FeedingZonePanel(QDockWidget):
                 "voxel, so it overestimates large models)."
             ).format(memory=self.number(f"{gib:.1f}"))
         )
+        if memory_note is not None:
+            parts.append(memory_note)
         if cost.outside_measured_range:
             parts.append(
                 self.tr(

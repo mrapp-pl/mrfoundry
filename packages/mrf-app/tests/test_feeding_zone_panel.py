@@ -447,6 +447,8 @@ def test_a_large_convergence_check_asks_first_with_the_h2_estimate(
     assert "about 5.7 to 12.5 s on the measurement computer" in text
     assert "do not include that" in text
     assert "3.3 GiB" in text
+    assert "memory figure, too, covers only the hot-spot step at h/2" in text
+    assert "about 1/8 more" in text
     assert "one computer only" in text
     assert _panel(analyzed).convergence is None
 
@@ -513,3 +515,29 @@ def test_mnemonics_of_the_feeding_zone_panel_are_unique(
     ]
     letters = [text[text.index("&") + 1].lower() for text in texts]
     assert len(set(letters)) == len(letters)
+
+
+def test_the_highlighted_zone_is_the_row_last_clicked_not_the_smallest_label(
+    analyzed: MainWindow,
+) -> None:
+    from PySide6.QtCore import QItemSelectionModel
+
+    from mrfoundry.app.feeding_zone_panel import NO_ZONE
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    emitted: list[int] = []
+    panel.zone_selected.connect(emitted.append)
+    model = panel.zone_table.selectionModel()
+    index = panel.zone_table.model().index
+    flags = QItemSelectionModel.SelectionFlag
+    model.select(index(0, 0), flags.Select | flags.Rows)  # zone 1 chosen first
+    model.setCurrentIndex(index(1, 0), flags.NoUpdate)
+    model.select(index(1, 0), flags.Select | flags.Rows)  # zone 2 clicked last
+    assert panel.selected_zones == (1, 2)
+    assert emitted[-1] == 2  # not selected_zones[0]
+    # unchoosing the current row falls back to the first chosen zone
+    model.select(index(1, 0), flags.Deselect | flags.Rows)
+    assert emitted[-1] == 1
+    panel.select_zone(NO_ZONE)
+    assert emitted[-1] == NO_ZONE

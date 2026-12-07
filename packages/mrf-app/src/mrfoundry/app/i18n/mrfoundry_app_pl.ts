@@ -242,6 +242,10 @@
         <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
     </message>
     <message>
+        <source>The memory figure, too, covers only the hot-spot step at h/2; the check also keeps the analysis at h, about 1/8 more.</source>
+        <translation>Wartość pamięci też obejmuje tylko krok szukania gorących węzłów przy h/2; sprawdzenie przechowuje też analizę przy h, czyli około 1/8 więcej.</translation>
+    </message>
+    <message>
         <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
         <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
     </message>
