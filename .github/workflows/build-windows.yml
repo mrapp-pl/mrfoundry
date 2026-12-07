@@ -87,13 +87,20 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
 
+      # Runtime dependencies and the installer group only. uv adds the default group `dev` to
+      # every `uv sync` and `uv run` unless told otherwise
+      # (https://docs.astral.sh/uv/concepts/projects/dependencies/#default-groups), and
+      # PyInstaller then bundled dev packages that an optional import finds (jsonschema,
+      # jsonschema-specifications, referencing, rpds-py via trimesh; onedir of run 47730625657).
+      # `--no-dev` leaves them out, and the later uv commands of this job use `--no-sync`, so
+      # none of them installs dev again. Keep in step with build-reproducibility.yml.
       - name: Install the workspace and PyInstaller
-        run: uv sync --all-packages --locked --group installer
+        run: uv sync --all-packages --locked --no-dev --group installer
 
       - name: Build the onedir bundle (PyInstaller)
         run: |
           $sw = [Diagnostics.Stopwatch]::StartNew()
-          uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+          uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
 

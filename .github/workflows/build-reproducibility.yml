@@ -50,12 +50,14 @@ jobs:
         with:
           enable-cache: false
 
+      # Same as build-windows.yml: runtime dependencies and the installer group only (no dev
+      # group, see the comment there), and no uv command after this one syncs again.
       - name: Install the workspace and PyInstaller
-        run: uv sync --all-packages --locked --group installer
+        run: uv sync --all-packages --locked --no-dev --group installer
 
       - name: Build the onedir bundle (PyInstaller)
         run: |
-          uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+          uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Record the build environment
