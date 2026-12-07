@@ -90,7 +90,7 @@ unsaved changes, the app asks "The project <name> has unsaved changes. Save them
 
 ## 7. Export the report
 
-**File > Export report...** writes the HTML report of the project **as saved in its file**, so
+**File > Export report...** writes the report of the project (HTML, or a draft PDF when you choose the PDF file type) **as saved in its file**, so
 save first. The report file must differ from the project file
 ([Report](../desktop-app.md#report)). From a terminal the same report is
 `mrf report project.mrcast -o report.html` ([cli.md](../cli.md#mrf-report)). How to read it:

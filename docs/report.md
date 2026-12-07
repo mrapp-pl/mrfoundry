@@ -249,7 +249,8 @@ HTML report; the look is plainer. Known limitations:
 ## Not yet
 
 - **A finished PDF**: `mrf report -o report.pdf` writes a draft, see [PDF (draft)](#pdf-draft).
-  The desktop app (File > Export report...) still writes HTML only.
+  The desktop app (File > Export report...) writes the same draft: HTML or PDF, chosen by the file
+  type filter of the save dialog (or by the suffix you type).
 - **Real source keys and validity ranges**: the sources table exists but `SOURCE_KEYS` is empty, so every
   literature source is still `TODO(source)` (the thinnest-wall rows are our own method and say so); keys come with the entries of `refs.bib`. A recorded **constants hash**: not
   yet; it comes with the constants registry.
