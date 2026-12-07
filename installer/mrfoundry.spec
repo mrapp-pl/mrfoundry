@@ -195,6 +195,27 @@ def without_unused_qt(toc):
 
     return [e for e in toc if not unused(e[0])]
 
+# Qt's own message catalogs (PySide6/translations/*.qm). PyInstaller's PySide6 hook collects
+# the qt_*, qt_help_* and qtbase_* catalogs of every language Qt ships (99 files, about 7.1 MB
+# in the PySide6 6.12.1 wheel). The app has two UI languages (SUPPORTED_LANGUAGES in
+# mrfoundry.app.languages; a test keeps this tuple equal to it), so the others are dead weight.
+# The languages stay, so the smoke test still loads qtbase_pl.qm.
+QT_TRANSLATION_LANGUAGES = ("en", "pl")
+
+
+def without_unused_qt_translations(toc):
+    """``toc`` without the Qt catalogs under PySide6/translations/ of other languages."""
+
+    def unused(name):
+        path = name.lower().replace("\\", "/")
+        if not (path.startswith("pyside6/") and "/translations/" in path and path.endswith(".qm")):
+            return False
+        stem = path.rsplit("/", 1)[-1][: -len(".qm")]
+        return not stem.endswith(tuple("_" + lang for lang in QT_TRANSLATION_LANGUAGES))
+
+    return [e for e in toc if not unused(e[0])]
+
+
 # Universal C Runtime files that the bundle must not carry (issue #30, backlog C7).
 # PyInstaller copies ucrtbase.dll and the api-ms-win-*.dll forwarders from the build
 # machine's Windows (44 files in the checked CI bundle). The installer requires Windows 10
@@ -233,6 +254,8 @@ a.binaries = without_stray_openssl(a.binaries)
 a.datas = without_stray_openssl(a.datas)
 a.binaries = without_unused_qt(a.binaries)
 a.datas = without_unused_qt(a.datas)
+a.binaries = without_unused_qt_translations(a.binaries)
+a.datas = without_unused_qt_translations(a.datas)
 a.binaries = without_ucrt(a.binaries)
 a.datas = without_ucrt(a.datas)
 pyz = PYZ(a.pure)
@@ -275,6 +298,8 @@ cli_a.binaries = without_stray_openssl(cli_a.binaries)
 cli_a.datas = without_stray_openssl(cli_a.datas)
 cli_a.binaries = without_unused_qt(cli_a.binaries)
 cli_a.datas = without_unused_qt(cli_a.datas)
+cli_a.binaries = without_unused_qt_translations(cli_a.binaries)
+cli_a.datas = without_unused_qt_translations(cli_a.datas)
 cli_a.binaries = without_ucrt(cli_a.binaries)
 cli_a.datas = without_ucrt(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
