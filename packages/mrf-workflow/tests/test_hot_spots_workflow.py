@@ -16,6 +16,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
     Shape,
@@ -29,6 +30,7 @@ from mrfoundry.workflow import (
     analyze_casting_model,
     analyze_hot_spots,
 )
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 H = 0.0025
 """Grid spacing of the dumbbell tests, in meters."""
@@ -95,7 +97,8 @@ def test_t0_solid_is_one_zone_with_the_shape_factor_of_its_ideal_solid(shape: Sh
     # the sphere put the mesh 0.1 % above 3). On the grid:
     # * the inscribed radius is within half a voxel diagonal e of the true one: the field
     #   overestimates the distance by at most e, and the nearest voxel center misses the
-    #   center by at most e (mrfoundry.analysis.hot_spots, "Threshold");
+    #   center by at most e (mrfoundry.analysis.hot_spots, "Threshold"; the module
+    #   docstring of mrfoundry.workflow.hot_spots, "Accuracy of k");
     # * with the whole surface attributed, the relative error of the zone modulus is the
     #   voxel-volume deviation, at most MODULUS_VOLUME_DEVIATION_RTOL without a warning
     #   (mrfoundry.analysis.modulus, "Accuracy"; no warning is asserted above).
@@ -215,6 +218,113 @@ def test_modulus_warnings_are_propagated_once() -> None:
         assert zone.warnings == (warning,)
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
     assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+
+
+@pytest.mark.parametrize("from_field", [False, True])
+def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
+    # The sphere at 6 voxels across: the voxel volume is 20.5 % too large, and the zone
+    # modulus carries the error (regression: the step gave no warning).
+    solid = SHAPE_SOLIDS["sphere"]
+    casting = analyze_casting_model(solid.mesh, 0.1 / 6)
+    source = casting.analysis.field if from_field else casting
+    result = analyze_hot_spots(source, solid.mesh)
+
+    expected = casting.modulus.volume_deviation
+    assert expected is not None
+    assert expected > MODULUS_VOLUME_DEVIATION_RTOL
+    (warning,) = result.warnings
+    assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    assert warning.value == pytest.approx(expected, rel=1e-9)
+    assert (warning.valid_min, warning.valid_max) == (
+        -MODULUS_VOLUME_DEVIATION_RTOL,
+        MODULUS_VOLUME_DEVIATION_RTOL,
+    )
+    assert result.volume_deviation == pytest.approx(expected, rel=1e-9)
+    assert result.voxel_volume_m3 == pytest.approx(casting.modulus.volume_m3)
+    assert result.reference_volume_m3 == solid.mesh.volume_m3
+    (zone,) = result.zones
+    assert zone.warnings == (warning,)
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+    assert record["warnings"] == [warning.model_dump(mode="json")]
+    assert record["zones"][0]["warnings"] == [warning.model_dump(mode="json")]
+    assert record["voxel_volume_m3"] == result.voxel_volume_m3
+    assert record["reference_volume_m3"] == result.reference_volume_m3
+
+
+def test_each_zone_gets_the_voxel_volume_warning_once() -> None:
+    # The dumbbell at 12 mm voxels: the voxel volume is 9.2 % too small.
+    casting = analyze_casting_model(DUMBBELL, 0.012)
+    result = analyze_hot_spots(casting, DUMBBELL)
+
+    deviation = result.volume_deviation
+    assert deviation is not None
+    assert abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL
+    volume_warnings = [
+        w for w in result.warnings if w.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    ]
+    assert len(volume_warnings) == 1
+    assert len(result.zones) == 2
+    for zone in result.zones:
+        assert volume_warnings[0] in zone.warnings
+
+
+def test_a_mesh_inside_the_solid_voxels_is_rejected() -> None:
+    # The field of a 50 mm sphere with the mesh of a 30 mm sphere at the same center:
+    # without the check the zone modulus was 2.8 times too large, without a warning.
+    casting = analyze_casting_model(SHAPE_SOLIDS["sphere"].mesh, 0.005)
+    small = t0.sphere(0.03).mesh
+    with pytest.raises(ValueError, match="not the one the distance field was computed from"):
+        analyze_hot_spots(casting, small)
+    with pytest.raises(ValueError, match="not the one the distance field was computed from"):
+        analyze_hot_spots(casting.analysis.field, small)
+
+
+def test_a_larger_mesh_warns_about_the_voxel_volume() -> None:
+    casting = analyze_casting_model(SHAPE_SOLIDS["sphere"].mesh, 0.005)
+    large = t0.sphere(0.08).mesh
+    result = analyze_hot_spots(casting, large)
+
+    quantities = {w.quantity for w in result.warnings}
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY in quantities
+    assert result.volume_deviation == pytest.approx(
+        casting.modulus.volume_m3 / large.volume_m3 - 1.0
+    )
+
+
+def test_an_inverted_mesh_cannot_be_checked_and_warns() -> None:
+    solid = SHAPE_SOLIDS["sphere"]
+    casting = analyze_casting_model(solid.mesh, 0.01)
+    inverted = SurfaceMesh.from_arrays(
+        solid.mesh.vertices_m, solid.mesh.faces[:, ::-1], merge_vertices=False
+    )
+    assert inverted.volume_m3 < 0.0
+
+    result = analyze_hot_spots(casting, inverted)
+
+    (warning,) = result.warnings
+    assert warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY
+    assert warning.value == inverted.volume_m3
+    assert result.reference_volume_m3 is None
+    assert result.volume_deviation is None
+    assert result.zones[0].warnings == (warning,)
+
+
+@pytest.mark.parametrize("shape", ["sphere", "cylinder"])
+def test_inscribed_radius_between_voxel_centers_is_biased_low(shape: Shape) -> None:
+    # The documented bias of k (module docstring, "Accuracy of k"): with an even number of
+    # voxels across, the true center lies between voxel centers, so the radius at the
+    # nearest center is too small, by at most half a voxel diagonal.
+    solid = SHAPE_SOLIDS[shape]
+    r = solid.inscribed_radius_m
+    assert r is not None
+    result = analyze_hot_spots(
+        analyze_casting_model(solid.mesh, r / VOXELS_PER_INSCRIBED_RADIUS), solid.mesh
+    )
+    (zone,) = result.zones
+    assert r - _half_diagonal_m(result) <= zone.inscribed_radius_m < r
+    assert zone.shape_factor is not None
+    assert zone.shape_factor < r / solid.modulus_m
+    assert not result.warnings
 
 
 def test_stages_are_reported_and_timed() -> None:

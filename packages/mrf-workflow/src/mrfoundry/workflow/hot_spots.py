@@ -12,10 +12,37 @@ distance field already in memory:
    necks left out of the cooling area.
 
 The result, a :class:`FeedingZoneAnalysis`, holds one :class:`FeedingZone` per hot spot,
-the necks, all warnings of both steps (rule 11), the time of each stage and a
-JSON-serializable provenance record with the names and versions of both methods. Nothing
-is stored: the ``.mrcast`` schema has no place for zones yet (a schema change, ADR 0011
-follow-ups).
+the necks, all warnings of both steps and of the volume check below (rule 11), the time of
+each stage and a JSON-serializable provenance record with the names and versions of both
+methods. Nothing is stored: the ``.mrcast`` schema has no place for zones yet (a schema
+change, ADR 0011 follow-ups).
+
+Checks of the mesh and of the voxel volume
+------------------------------------------
+
+The zone moduli take their volume from the voxels and their cooling area from the mesh,
+so the mesh has to be the one the distance field was computed from, and the zone moduli
+carry the voxel-volume error of the grid (:mod:`mrfoundry.analysis.modulus`, "Accuracy").
+A zone has no reference volume of its own, so the step checks the whole casting:
+
+* Every voxel inside the solid has its center inside the mesh (the voxel fill of
+  :mod:`mrfoundry.mesh.voxelize`), so the inside voxel centers lie within the bounding box
+  of the mesh. A center more than half a voxel edge outside it (far beyond the sampling
+  shift of the fill, a few hundredths of a voxel at most:
+  :data:`mrfoundry.mesh.alignment.MAX_COORDINATE_BAND_VOXELS`) means that the mesh is
+  not the one of the field, for example a different model or another unit scale; that is
+  an error (``ValueError``), not a result.
+* The voxel volume of all zones together is compared with the volume enclosed by the mesh.
+  A deviation beyond :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` gives
+  a warning with the quantity
+  :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY` on the analysis and
+  on every zone. For the mesh the field was computed from it is the same check, with the
+  same value, as the warning of the whole-casting modulus of
+  :func:`~mrfoundry.workflow.analyze_casting_model`, so a caller that passes only the
+  distance field gets it too. It also catches a mesh of another size whose bounding box
+  holds the solid voxels. A mesh that encloses no positive volume (open or inverted)
+  cannot be checked: that gives a warning with the quantity
+  :data:`ZONE_REFERENCE_VOLUME_QUANTITY`.
 
 Shape-factor descriptor
 -----------------------
@@ -31,6 +58,31 @@ only: it is not used to classify a zone. TODO(source): the plate and bar distinc
 zone (width over thickness, ``lit_risers.md``) for the feeding-distance rules needs
 thresholds with a source; until then no threshold is applied to ``k``.
 
+Accuracy of ``k`` on the grid. The values above are those of the solids; the reported ``k``
+carries two grid errors, with no warning beyond those of the inscribed radius (too few
+voxels across) and of the voxel volume:
+
+* ``r`` is the distance field at a voxel center, the peak of the zone. The field
+  overestimates the distance of that center to the surface by up to half a voxel diagonal
+  ``e`` (:mod:`mrfoundry.analysis.hot_spots`, "Threshold"), and the center can miss the
+  true center of the inscribed sphere by up to ``e``. So ``r`` lies within ``e`` of the
+  true inscribed radius. Where the true center falls between voxel centers (a sphere, or
+  the axis of a cylinder, with an even number of voxels across, which the default
+  bounding-box placement gives for a symmetric part) the second error dominates, and
+  ``r``, and with it ``k``, is biased **low** by up to ``e / r``. Where the voxel centers
+  hit the center (the mid-plane of a plate with an odd number of voxels across) ``r`` is
+  exact.
+* The zone modulus carries the voxel-volume error of its zone (see the volume check
+  above).
+
+So ``k`` lies between ``(1 - e/r) / (1 + d)`` and ``(1 + e/r) / (1 - d)`` times the ``k`` of
+the solid, with ``d`` the relative voxel-volume error of the zone. Measured with the
+default placement at 10 voxels per inscribed radius (``e / r = 8.7 %``, no warning):
+sphere of radius 50 mm, ``r`` -7.3 % and ``k = 2.76`` against 3.0; cylinder of radius
+20 mm and length 400 mm, ``r`` -5.7 % and ``k = 1.97`` against 2.1; plate 20 mm thick,
+``r`` exact and ``k = 1.2000001`` against 1.2. The bias shrinks in proportion to the voxel
+size.
+
 All quantities are SI.
 """
 
@@ -42,6 +94,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+import numpy as np
+
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
@@ -52,8 +106,14 @@ from mrfoundry.analysis.hot_spots import (
     find_hot_spots,
     zone_moduli,
 )
-from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION, RegionModulus
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD,
+    MODULUS_METHOD_VERSION,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_RTOL,
+    RegionModulus,
+)
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.distance_analysis import (
@@ -65,6 +125,7 @@ from mrfoundry.workflow.distance_analysis import (
 __all__ = [
     "STAGE_HOT_SPOTS",
     "STAGE_ZONE_MODULI",
+    "ZONE_REFERENCE_VOLUME_QUANTITY",
     "FeedingZone",
     "FeedingZoneAnalysis",
     "analyze_hot_spots",
@@ -75,6 +136,10 @@ STAGE_HOT_SPOTS: Final = "hot_spots"
 
 STAGE_ZONE_MODULI: Final = "zone_moduli"
 """Timing key of the moduli of the feeding zones."""
+
+ZONE_REFERENCE_VOLUME_QUANTITY: Final = "zone_moduli_reference_volume"
+"""Quantity of the warning that the surface mesh encloses no positive volume, so the voxel
+volume of the zones cannot be checked (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -98,8 +163,11 @@ class FeedingZone:
             surface; counted from voxel faces).
         shape_factor: ``inscribed_radius_m / modulus_m``, the shape-factor descriptor
             ``k`` (module docstring); ``None`` without a modulus. A number for comparison
-            only, not a classification.
-        warnings: Warnings of the hot spot and of the zone modulus (rule 11).
+            only, not a classification. On the grid it can be biased low by up to half a
+            voxel diagonal over the inscribed radius, besides the voxel-volume error of
+            the modulus (module docstring, "Accuracy of k").
+        warnings: Warnings of the hot spot, of the zone modulus and of the voxel volume of
+            the casting (rule 11).
     """
 
     zone: int
@@ -142,10 +210,14 @@ class FeedingZoneAnalysis:
         necks: Necks between touching zones, sorted by their zone labels.
         timings_s: Wall-clock time of each stage in seconds (:data:`STAGE_HOT_SPOTS`,
             :data:`STAGE_ZONE_MODULI`).
-        warnings: All warnings of the hot spots and of the zone moduli, each once, in the
-            form a project stores them (rule 11). The warnings of the grid, the distance
-            field and the modulus of the whole casting stay with the
-            :class:`~mrfoundry.workflow.CastingModelAnalysis`.
+        warnings: All warnings of the hot spots, of the zone moduli and of the voxel
+            volume of the casting (module docstring), each once, in the form a project
+            stores them (rule 11). The warnings of the grid and of the distance field stay
+            with the :class:`~mrfoundry.workflow.CastingModelAnalysis`; its warning on the
+            voxel volume comes again here, as the zone moduli carry the same error.
+        voxel_volume_m3: Voxel volume of all zones together.
+        reference_volume_m3: Volume enclosed by the surface mesh, or ``None`` when it is
+            not positive (a warning says so).
         requested_min_prominence_m: The prominence threshold the caller gave, or ``None``
             for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots`.
     """
@@ -156,7 +228,17 @@ class FeedingZoneAnalysis:
     necks: tuple[ZoneConnection, ...]
     timings_s: Mapping[str, float]
     warnings: tuple[AnalysisWarning, ...]
+    voxel_volume_m3: float
+    reference_volume_m3: float | None
     requested_min_prominence_m: float | None = None
+
+    @property
+    def volume_deviation(self) -> float | None:
+        """``(V_voxels - V_mesh) / V_mesh`` of the whole casting, or ``None`` without a
+        reference volume."""
+        if self.reference_volume_m3 is None:
+            return None
+        return (self.voxel_volume_m3 - self.reference_volume_m3) / self.reference_volume_m3
 
     @property
     def min_prominence_m(self) -> float:
@@ -179,6 +261,8 @@ class FeedingZoneAnalysis:
             "requested_min_prominence_m": self.requested_min_prominence_m,
             "min_prominence_m": self.min_prominence_m,
             "regional_maxima": self.hot_spots.regional_maxima,
+            "voxel_volume_m3": self.voxel_volume_m3,
+            "reference_volume_m3": self.reference_volume_m3,
             "zones": [zone.to_provenance() for zone in self.zones],
             "necks": [neck.to_provenance() for neck in self.necks],
             "warnings": [warning.model_dump(mode="json") for warning in self.warnings],
@@ -198,8 +282,9 @@ def analyze_hot_spots(
     Args:
         source: The distance-field analysis of the casting
             (:func:`~mrfoundry.workflow.analyze_casting_model`), or its distance field.
-        mesh: The surface mesh the distance field was computed from, in meters; its
-            triangles are the cooling surface of the zones.
+        mesh: The closed surface mesh the distance field was computed from, in meters; its
+            triangles are the cooling surface of the zones, and its enclosed volume is the
+            reference of the voxel-volume check (module docstring).
         min_prominence_m: Prominence a maximum needs to be a hot spot, in meters; ``None``
             for the default of :func:`~mrfoundry.analysis.hot_spots.find_hot_spots` (one
             voxel diagonal).
@@ -211,8 +296,9 @@ def analyze_hot_spots(
 
     Raises:
         TypeError: ``source`` is neither a casting-model analysis nor a distance field.
-        ValueError: ``min_prominence_m`` is negative or not finite, or the grid has no
-            voxel inside the solid.
+        ValueError: ``min_prominence_m`` is negative or not finite, the grid has no
+            voxel inside the solid, or a voxel inside the solid lies outside the bounding
+            box of the mesh (the mesh is not the one of the distance field).
     """
     if isinstance(source, CastingModelAnalysis):
         field = source.analysis.field
@@ -223,6 +309,7 @@ def analyze_hot_spots(
             "analyze_hot_spots takes a CastingModelAnalysis or a DistanceField, "
             f"got {type(source).__name__}"
         )
+    _check_mesh_bounds(field, mesh)
     if report_stage is not None:
         report_stage(STAGE_HOT_SPOTS)
     start = time.perf_counter()
@@ -234,14 +321,20 @@ def analyze_hot_spots(
     moduli = zone_moduli(hot_spots, mesh.triangles_m)
     moduli_s = time.perf_counter() - start
 
+    voxel_volume_m3 = int(np.count_nonzero(hot_spots.zones)) * field.grid.voxel_volume_m3
+    reference_volume_m3, volume_warnings = _volume_check(voxel_volume_m3, mesh)
     zones = tuple(
-        _feeding_zone(spot, modulus)
+        _feeding_zone(spot, modulus, volume_warnings)
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )
-    # The unattributed-surface warning is the same for every zone (the attribution is
-    # shared), so each distinct warning is listed once.
+    # The unattributed-surface and voxel-volume warnings are the same for every zone (the
+    # attribution and the volume check are shared), so each distinct warning is listed once.
     unique = dict.fromkeys(
-        (*hot_spots.warnings, *(w for modulus in moduli for w in modulus.warnings))
+        (
+            *hot_spots.warnings,
+            *(w for modulus in moduli for w in modulus.warnings),
+            *volume_warnings,
+        )
     )
     return FeedingZoneAnalysis(
         hot_spots=hot_spots,
@@ -251,13 +344,84 @@ def analyze_hot_spots(
         timings_s={STAGE_HOT_SPOTS: hot_spots_s, STAGE_ZONE_MODULI: moduli_s},
         warnings=tuple(_rule_warning(w) for w in unique),
         requested_min_prominence_m=min_prominence_m,
+        voxel_volume_m3=voxel_volume_m3,
+        reference_volume_m3=reference_volume_m3,
     )
 
 
-def _feeding_zone(spot: HotSpot, modulus: RegionModulus) -> FeedingZone:
+def _check_mesh_bounds(field: DistanceField, mesh: SurfaceMesh) -> None:
+    """Raise when an inside voxel center lies outside the mesh's bounding box (module
+    docstring). The tolerance of half a voxel edge per axis is far above the sampling
+    shift of the voxel fill and far below the mismatch of another model."""
+    grid = field.grid
+    bounds = mesh.bounds_m
+    for axis in range(3):
+        others = tuple(a for a in range(3) if a != axis)
+        occupied = np.flatnonzero(grid.mask.any(axis=others))
+        if occupied.size == 0:
+            return  # find_hot_spots raises for a grid without an inside voxel.
+        centers = grid.centers_m(axis)[[occupied[0], occupied[-1]]]
+        tolerance = 0.5 * grid.spacing_m[axis]
+        outside = float(max(bounds[0, axis] - centers[0], centers[1] - bounds[1, axis]))
+        if outside > tolerance:
+            raise ValueError(
+                f"the mesh is not the one the distance field was computed from: a voxel "
+                f"inside the solid has its center {outside:.6g} m outside the bounding box "
+                f"of the mesh along {'xyz'[axis]} (at most {tolerance:.6g} m, half a voxel "
+                f"edge, allowed); check the model and its unit"
+            )
+
+
+def _volume_check(
+    voxel_volume_m3: float, mesh: SurfaceMesh
+) -> tuple[float | None, tuple[RuleWarning, ...]]:
+    """The reference volume and the warnings of the voxel-volume check (module docstring)."""
+    volume = mesh.volume_m3
+    if not (math.isfinite(volume) and volume > 0.0):
+        return None, (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=ZONE_REFERENCE_VOLUME_QUANTITY,
+                value=volume if math.isfinite(volume) else None,
+                valid_range=ValidityRange(min=0.0, max=math.inf, unit="m3"),
+                message=(
+                    f"the zone moduli cannot be checked: the surface mesh encloses no "
+                    f"positive volume ({volume!r} m3), so it is open or inverted, and the "
+                    f"voxel volume of the zones has no reference"
+                ),
+            ),
+        )
+    deviation = (voxel_volume_m3 - volume) / volume
+    if abs(deviation) <= MODULUS_VOLUME_DEVIATION_RTOL:
+        return volume, ()
+    return volume, (
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
+            value=deviation,
+            valid_range=ValidityRange(
+                min=-MODULUS_VOLUME_DEVIATION_RTOL,
+                max=MODULUS_VOLUME_DEVIATION_RTOL,
+                unit="1",
+            ),
+            message=(
+                f"the zone moduli and shape factors are unreliable: the voxel volume of the "
+                f"zones differs from the volume enclosed by the surface mesh by "
+                f"{deviation:+.1%} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), "
+                f"and every zone modulus V/A carries the voxel-volume error of its zone; "
+                f"give a finer voxel spacing, and check that the mesh is the one the "
+                f"distance field was computed from"
+            ),
+        ),
+    )
+
+
+def _feeding_zone(
+    spot: HotSpot, modulus: RegionModulus, volume_warnings: tuple[RuleWarning, ...]
+) -> FeedingZone:
     if modulus.region != spot.zone:  # pragma: no cover - zone_moduli keeps the zone order
         raise RuntimeError(f"modulus of region {modulus.region} given for zone {spot.zone}")
-    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings)
+    warnings: tuple[RuleWarning, ...] = (*spot.warnings, *modulus.warnings, *volume_warnings)
     shape_factor = (
         spot.inscribed_radius_m / modulus.modulus_m
         if modulus.modulus_m is not None and modulus.modulus_m > 0.0
