@@ -35,7 +35,7 @@ def tool() -> ModuleType:
 
 def test_every_license_file_is_the_upstream_bytes(ocp: ModuleType) -> None:
     files = [f for c in ocp.COMPONENTS for f in c.files]
-    assert len(files) == 32
+    assert len(files) == 33
     for f in files:
         content = f.content
         assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
@@ -74,7 +74,7 @@ def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
 
 def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
     notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
-    assert len(notices) == len(ocp.COMPONENTS) == 19
+    assert len(notices) == len(ocp.COMPONENTS) == 20
     by_name = {n.name: n for n in notices}
     assert len(by_name) == len(notices)
     occt = by_name["Open CASCADE Technology (in cadquery-ocp-novtk)"]
@@ -218,6 +218,58 @@ def test_pybind11_is_compiled_into_the_module_with_its_upstream_license(
     assert notice.license_note.startswith("Compiled into OCP/OCP.cp313-win_amd64.pyd")
     assert "<hash>.dll" not in notice.license_note
     assert "TODO(source)" in notice.license_note  # other header code is still unreviewed
+
+
+def test_rapidjson_is_compiled_into_the_occt_dlls_with_its_upstream_license(
+    ocp: ModuleType, tool: ModuleType
+) -> None:
+    rapidjson = next(c for c in ocp.COMPONENTS if c.name == "RapidJSON")
+    assert rapidjson.version == "1.1.0.post20250205"
+    assert rapidjson.dlls == ()
+    assert "TKDEGLTF" in (rapidjson.compiled_into or "")
+    assert rapidjson.license_expression == "MIT"
+    (license_file,) = rapidjson.files
+    assert license_file.url == (
+        "https://github.com/Tencent/rapidjson/blob/24b5e7a8b27f42fa16b96fc70aade9106cf7102f/"
+        "license.txt"
+    )
+    assert license_file.git_blob == "7ccc161c84b243687498a0dae5043c1da6173ac4"
+    assert license_file.content.startswith(b"Tencent is pleased to support")
+    assert "24b5e7a8b27f42fa16b96fc70aade9106cf7102f" in rapidjson.version_source
+    notice = next(
+        n
+        for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
+        if n.name == f"RapidJSON (in {ocp.WHEEL})"
+    )
+    assert notice.license_note.startswith("Compiled into cadquery_ocp_novtk.libs/TKDEGLTF-<hash>")
+
+
+def test_installed_tkdegltf_has_the_rapidjson_strings(ocp: ModuleType) -> None:
+    if sys.platform != "win32":
+        pytest.skip("the table describes the Windows wheel")
+    try:
+        dist = distribution(ocp.WHEEL)
+    except PackageNotFoundError:
+        pytest.skip(f"{ocp.WHEEL} is not installed")
+    libs = Path(str(dist.locate_file(ocp.LIBS_DIRNAME)))
+    dlls = list(libs.glob("TKDEGLTF-*.dll"))
+    if dist.version != ocp.WHEEL_VERSION or len(dlls) != 1:
+        pytest.skip("not the wheel the table was checked for")
+    assert b"rapidjson" in dlls[0].read_bytes().lower()
+
+
+def test_lcms2_resource_version_gap_is_explained_by_the_recipe(ocp: ModuleType) -> None:
+    lcms2 = next(c for c in ocp.COMPONENTS if c.name == "Little CMS")
+    assert "TODO(source)" not in lcms2.version_source
+    assert "Projects/VC2022/lcms2.rc" in lcms2.version_source
+    assert "2,19,0,0" in lcms2.version_source
+
+
+def test_jxrlib_is_recorded_as_static_with_the_license_text_still_open(ocp: ModuleType) -> None:
+    freeimage = next(c for c in ocp.COMPONENTS if c.name == "FreeImage")
+    assert "statically" in (freeimage.remark or "")
+    assert "TODO(source)" in (freeimage.remark or "")
+    assert all("jxr" not in f.name.lower() for f in freeimage.files)
 
 
 def test_installed_module_has_the_pybind11_strings(ocp: ModuleType) -> None:
