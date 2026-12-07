@@ -23,6 +23,7 @@ from importlib import metadata
 from pathlib import Path
 
 from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
     VECTOR_COMPONENT_ZERO_BELOW,
     display_zero,
     format_significant,
@@ -292,10 +293,10 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
     codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
     fields = "import step: reader, requested_unit, warnings"
     if reader == "stl" and requested is not None:
-        text = (
-            f"an STL file has no unit; the import was run with {_e(requested)} "
-            "(given with --unit or in the app, or the millimeter default of mrf import)"
-        )
+        origin = "given with --unit or in the app"
+        if requested == "mm":
+            origin += ", or the millimeter default of mrf import"
+        text = f"an STL file has no unit; the import was run with {_e(requested)} ({origin})"
     elif reader == "step":
         if "unit_unknown" in codes:
             text = (
@@ -493,7 +494,7 @@ def _parting_plane(reference: CastingModelRef) -> str:
     plane = reference.parting_plane
     if plane is None:
         return "not set"
-    offset = _mm(display_zero(plane.offset_m))
+    offset = _mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M))
     return f"flat, {offset} from the model origin along the mold top direction"
 
 

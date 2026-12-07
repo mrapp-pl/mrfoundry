@@ -143,3 +143,14 @@ def test_empty_project_and_escaping(tmp_path: Path) -> None:
     )
     assert "<b>x</b>" not in _section(page)
     assert "&lt;b&gt;x&lt;/b&gt;" in _section(page)
+
+
+def test_millimeter_default_is_named_only_for_the_millimeter_unit(tmp_path: Path) -> None:
+    step = {"reader": "stl", "warnings": ""}
+    mm = _section(_page(tmp_path, analyses=[], step={**step, "requested_unit": "mm"}))
+    assert "the import was run with mm (given with --unit or in the app, or the millimeter" in mm
+    assert "millimeter default of mrf import)" in mm
+
+    cm = _section(_page(tmp_path, analyses=[], step={**step, "requested_unit": "cm"}, unit="cm"))
+    assert "the import was run with cm (given with --unit or in the app)" in cm
+    assert "millimeter default" not in cm

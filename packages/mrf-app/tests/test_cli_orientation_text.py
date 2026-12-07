@@ -14,6 +14,8 @@ from mrfoundry.project import MoldOrientation, PartingPlane
         (0.0125, "12.5 mm"),
         (5e-5, "0.05 mm"),
         (-5e-5, "-0.05 mm"),
+        (1e-19, "0 mm"),
+        (-2.78e-18, "0 mm"),
         (-0.0, "0 mm"),
         (0.0, "0 mm"),
     ],

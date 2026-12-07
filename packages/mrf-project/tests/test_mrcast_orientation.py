@@ -178,5 +178,5 @@ def test_load_migrates_a_v2_project(tmp_path: Path) -> None:
 
 
 def test_the_length_in_the_unit_vector_error_has_no_exponent() -> None:
-    with pytest.raises(ValueError, match=r"got length 0\.00001$|got length 0\.00001\b"):
+    with pytest.raises(ValueError, match=r"got length 0\.00001\b"):
         MoldOrientation(up=(0.0, 0.0, 1e-5))

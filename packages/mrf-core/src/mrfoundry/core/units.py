@@ -22,6 +22,7 @@ __all__ = [
     "CELSIUS_ZERO_K",
     "LENGTH_UNITS",
     "LENGTH_UNIT_SCALES_TO_M",
+    "LENGTH_ZERO_BELOW_M",
     "SI_UNIT_SYMBOLS",
     "VECTOR_COMPONENT_ZERO_BELOW",
     "LengthUnit",
@@ -359,6 +360,12 @@ def format_significant(value: float, digits: int = 6) -> str:
 VECTOR_COMPONENT_ZERO_BELOW: Final = 1e-12
 """Magnitude below which a direction component is shown as 0 (a rounding residue such as the
 ``6.1e-17`` of ``cos(90 degrees)``); see :func:`display_zero`."""
+
+
+LENGTH_ZERO_BELOW_M: Final = 1e-12
+"""Length in metres (one picometre) below which a length is shown as 0, e.g. a parting-plane
+offset that is a float residue such as ``1e-19``; see :func:`display_zero`. Same size as
+:data:`VECTOR_COMPONENT_ZERO_BELOW`, far below any real offset."""
 
 
 def display_zero(value: float, below: float = 0.0) -> float:

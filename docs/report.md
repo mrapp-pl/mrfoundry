@@ -132,7 +132,8 @@ older project does not have reads `not recorded`.
 - **Length unit of the model** (`casting_model.original_units`) and **where the unit comes from**
   (the stored `import` step: `reader`, `requested_unit`, `warnings`). An STL file has no unit, so
   the line shows the unit the import was run with (`requested_unit`); the report cannot tell
-  whether it was chosen (`--unit`, or in the app) or is the millimeter default of `mrf import`. A STEP file declares its own unit;
+  whether it was chosen (`--unit`, or in the app) or is the millimeter default of `mrf import`.
+  A STEP file declares its own unit;
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
   were assumed) or inconsistent units, and the line says so. If the user requested another unit
   and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or

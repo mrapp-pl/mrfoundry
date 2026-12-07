@@ -77,6 +77,7 @@ from mrfoundry.app.wall_text import (
 )
 from mrfoundry.core.units import (
     LENGTH_UNITS,
+    LENGTH_ZERO_BELOW_M,
     VECTOR_COMPONENT_ZERO_BELOW,
     display_zero,
     format_significant,
@@ -538,7 +539,7 @@ def _parting_plane_text(plane: PartingPlane | None) -> str:
     """Return the offset of the flat parting plane along the mold top, or ``not set``."""
     if plane is None:
         return "not set"
-    offset_mm = format_significant(m_to_mm(display_zero(plane.offset_m)))
+    offset_mm = format_significant(m_to_mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M)))
     return f"{offset_mm} mm along the mold top (flat)"
 
 
