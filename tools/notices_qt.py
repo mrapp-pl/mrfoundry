@@ -40,8 +40,9 @@ the one third-party statement of qtsvg (src/svg/REUSE.toml, for qsvghandler.cpp)
 Qt's own translation files (``PySide6/translations/*.qm``) are listed by the "Qt translations"
 unit. They are in the native-binaries inventory (``tools/native_binaries_inventory.py`` lists
 them next to the binaries); the unit's ``basis`` text says where the license expression comes
-from (qttranslations v6.12.1 licenseRule.json, the .ts files have no header). The spec keeps only the app's languages; PyInstaller's PySide6 hook collected 99
-files (``qt_*.qm``, ``qt_help_*.qm``, ``qtbase_*.qm``) before that.
+from (qttranslations v6.12.1 licenseRule.json, the .ts files have no header). The spec keeps
+only the app's languages; PyInstaller's PySide6 hook collected 99 files (``qt_*.qm``,
+``qt_help_*.qm``, ``qtbase_*.qm``) before that.
 """
 
 from __future__ import annotations
