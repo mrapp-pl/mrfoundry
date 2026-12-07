@@ -18,6 +18,7 @@ from mrfoundry.core.materials import (
     load_material_file,
     load_materials,
     lowest_confidence,
+    material_file_name,
 )
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import WarningCode
@@ -94,6 +95,10 @@ date = "2026-01-01"
 """
 
 
+ALLOY_FILE = "example_fictitious_alloy.toml"
+INTERFACE_FILE = "example_fictitious_interface.toml"
+
+
 def write(directory: Path, name: str, text: str) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / name
@@ -121,7 +126,7 @@ def test_fixture_loads(tmp_path: Path) -> None:
 
 
 def test_scalar_result_carries_sources_and_warnings(tmp_path: Path) -> None:
-    write(tmp_path, "a.toml", ALLOY)
+    write(tmp_path, ALLOY_FILE, ALLOY)
     alloy = load_materials(tmp_path)["example_fictitious_alloy"]
 
     liquidus = alloy.scalar("liquidus_temperature_k")
@@ -142,7 +147,7 @@ def test_scalar_result_carries_sources_and_warnings(tmp_path: Path) -> None:
 
 
 def test_table_interpolates_and_never_extrapolates(tmp_path: Path) -> None:
-    write(tmp_path, "a.toml", ALLOY)
+    write(tmp_path, ALLOY_FILE, ALLOY)
     alloy = load_materials(tmp_path)["example_fictitious_alloy"]
     prop = "thermal_conductivity_w_per_m_k"
 
@@ -162,7 +167,7 @@ def test_table_interpolates_and_never_extrapolates(tmp_path: Path) -> None:
 
 
 def test_lookups_need_the_exact_qualifiers(tmp_path: Path) -> None:
-    write(tmp_path, "a.toml", ALLOY)
+    write(tmp_path, ALLOY_FILE, ALLOY)
     alloy = load_materials(tmp_path)["example_fictitious_alloy"]
     with pytest.raises(KeyError, match="qualifiers"):
         alloy.scalar("density_liquid_kg_per_m3")
@@ -415,8 +420,8 @@ valid_range = { min = 900.0, max = 1100.0, unit = "K" }
 def test_user_layer_overrides_per_property(tmp_path: Path) -> None:
     public = tmp_path / "public"
     user = tmp_path / "user"
-    write(public, "a.toml", ALLOY)
-    write(user, "a.toml", USER_OVERRIDE)
+    write(public, ALLOY_FILE, ALLOY)
+    write(user, ALLOY_FILE, USER_OVERRIDE)
     alloy = load_materials(public, user)["example_fictitious_alloy"]
 
     liquidus = alloy.find("liquidus_temperature_k")
@@ -437,7 +442,7 @@ def test_user_layer_may_add_materials(tmp_path: Path) -> None:
     public = tmp_path / "public"
     public.mkdir()
     user = tmp_path / "user"
-    write(user, "a.toml", USER_OVERRIDE)
+    write(user, ALLOY_FILE, USER_OVERRIDE)
     registry = load_materials(public, user)
     assert list(registry) == ["example_fictitious_alloy"]
     assert registry["example_fictitious_alloy"].find("liquidus_temperature_k") is not None
@@ -446,8 +451,8 @@ def test_user_layer_may_add_materials(tmp_path: Path) -> None:
 def test_user_layer_may_not_change_identity(tmp_path: Path) -> None:
     public = tmp_path / "public"
     user = tmp_path / "user"
-    write(public, "a.toml", ALLOY)
-    write(user, "a.toml", replace(USER_OVERRIDE, '"cast_steel"', '"aluminum"'))
+    write(public, ALLOY_FILE, ALLOY)
+    write(user, ALLOY_FILE, replace(USER_OVERRIDE, '"cast_steel"', '"aluminum"'))
     with pytest.raises(MaterialLoadError, match="family"):
         load_materials(public, user)
 
@@ -475,18 +480,19 @@ def test_user_layer_keeps_the_form_of_an_entry(tmp_path: Path) -> None:
     user = tmp_path / "user"
     scalar = 'value = 100.0\nvalid_range = {{ min = 0.0, max = 1000.0, unit = "W/(m2*K)" }}'
     table = "temperature_k = [300.0, 1100.0]\nvalues = [100.0, 200.0]"
-    write(public, "a.toml", INTERFACE.format(entry="[[properties]]", values=scalar.format()))
-    write(user, "a.toml", INTERFACE.format(entry="[[tables]]", values=table))
-    load_material_file(user / "a.toml")  # valid on its own
+    write(public, INTERFACE_FILE, INTERFACE.format(entry="[[properties]]", values=scalar.format()))
+    write(user, INTERFACE_FILE, INTERFACE.format(entry="[[tables]]", values=table))
+    load_material_file(user / INTERFACE_FILE)  # valid on its own
     with pytest.raises(MaterialLoadError, match="must stay one"):
         load_materials(public, user)
 
 
-def test_duplicate_ids_in_a_layer_are_rejected(tmp_path: Path) -> None:
-    write(tmp_path, "a.toml", ALLOY)
+def test_file_name_must_be_the_material_id(tmp_path: Path) -> None:
+    # A file named after its id also makes ids unique within a layer.
     write(tmp_path, "b.toml", ALLOY)
-    with pytest.raises(MaterialLoadError, match="already defined"):
+    with pytest.raises(MaterialLoadError, match=r"must be named 'example_fictitious_alloy\.toml'"):
         load_materials(tmp_path)
+    assert material_file_name("example_fictitious_alloy") == ALLOY_FILE
 
 
 def test_missing_directory_is_an_error(tmp_path: Path) -> None:
@@ -505,3 +511,258 @@ def test_a_material_needs_data(tmp_path: Path) -> None:
         load_material_file(
             write(tmp_path, "a.toml", empty.replace('thermal_model = "cp_latent"', ""))
         )
+
+
+# Review of PR #105: the material-level fields of a material defined in both layers.
+ENTHALPY_ALLOY = """
+id = "example_fictitious_enthalpy_alloy"
+kind = "alloy"
+family = "other"
+description = "{description}"
+thermal_model = "enthalpy"
+reference_temperature_k = {reference}
+{table}
+"""
+ENTHALPY_TABLE = """
+[[tables]]
+property = "enthalpy_j_per_kg"
+unit = "J/kg"
+temperature_k = [{start}, 1100.0]
+values = [0.0, 1.0]
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = {{ bibtex_key = "Fixture2000", page = "3" }}
+"""
+LIQUIDUS = """
+[[properties]]
+property = "liquidus_temperature_k"
+value = 1000.0
+unit = "K"
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = { bibtex_key = "Fixture2000", page = "1" }
+valid_range = { min = 900.0, max = 1100.0, unit = "K" }
+"""
+ENTHALPY_FILE = "example_fictitious_enthalpy_alloy.toml"
+
+
+def enthalpy_alloy(*, description: str, reference: float, table: str) -> str:
+    return ENTHALPY_ALLOY.format(description=description, reference=reference, table=table)
+
+
+def test_user_reference_temperature_comes_with_its_enthalpy_table(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    public_table = ENTHALPY_TABLE.format(start=300.0)
+    user_table = ENTHALPY_TABLE.format(start=500.0)
+    write(
+        public, ENTHALPY_FILE, enthalpy_alloy(description="P.", reference=300.0, table=public_table)
+    )
+    write(user, ENTHALPY_FILE, enthalpy_alloy(description="U.", reference=500.0, table=user_table))
+    alloy = load_materials(public, user)["example_fictitious_enthalpy_alloy"]
+    enthalpy = alloy.find("enthalpy_j_per_kg")
+    assert enthalpy is not None
+    assert enthalpy.layer is Layer.USER
+    # The user table is written against 500 K: the merged material must say so.
+    assert alloy.material.reference_temperature_k == 500.0
+
+
+def test_user_reference_temperature_without_its_table_is_an_error(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    public_table = ENTHALPY_TABLE.format(start=300.0)
+    write(
+        public, ENTHALPY_FILE, enthalpy_alloy(description="P.", reference=300.0, table=public_table)
+    )
+    # The user layer overrides only the liquidus but states another reference temperature:
+    # the public enthalpy table would be read against it.
+    write(user, ENTHALPY_FILE, enthalpy_alloy(description="U.", reference=500.0, table=LIQUIDUS))
+    with pytest.raises(MaterialLoadError, match=r"reference_temperature_k = 500\.0 differs"):
+        load_materials(public, user)
+
+    write(user, ENTHALPY_FILE, enthalpy_alloy(description="U.", reference=300.0, table=LIQUIDUS))
+    alloy = load_materials(public, user)["example_fictitious_enthalpy_alloy"]
+    assert alloy.material.reference_temperature_k == 300.0
+    assert alloy.scalar("liquidus_temperature_k").value == 1000.0
+
+
+def test_user_descriptive_fields_replace_the_public_ones(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    write(user, ALLOY_FILE, USER_OVERRIDE)
+    merged = load_materials(public, user)["example_fictitious_alloy"].material
+    assert merged.description == "Foundry measurements of the fictitious alloy."
+    # Fields the user layer leaves out keep the public values.
+    assert merged.designation == "FICTITIOUS-1"
+    assert merged.standard == "none (test fixture)"
+
+    named = replace(
+        USER_OVERRIDE,
+        'family = "cast_steel"',
+        'family = "cast_steel"\ndesignation = "FICTITIOUS-1 (foundry)"\nstandard = "house"',
+    )
+    write(user, ALLOY_FILE, named)
+    merged = load_materials(public, user)["example_fictitious_alloy"].material
+    assert (merged.designation, merged.standard) == ("FICTITIOUS-1 (foundry)", "house")
+
+
+MOLD = """
+id = "example_fictitious_sand"
+kind = "mold"
+description = "{description}"
+{binder}
+
+[[properties]]
+property = "moisture_mass_fraction"
+value = {moisture}
+unit = "1"
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = {{ bibtex_key = "Fixture2000", page = "7" }}
+valid_range = {{ min = 0.0, max = 1.0, unit = "1" }}
+"""
+MOLD_FILE = "example_fictitious_sand.toml"
+
+
+def mold(*, description: str, binder: str | None, moisture: float = 0.1) -> str:
+    line = "" if binder is None else f'binder = "{binder}"'
+    return MOLD.format(description=description, binder=line, moisture=moisture)
+
+
+def test_user_binder_must_match_the_public_binder(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, MOLD_FILE, mold(description="Public.", binder="binder A"))
+    write(user, MOLD_FILE, mold(description="User.", binder="binder B", moisture=0.2))
+    with pytest.raises(MaterialLoadError, match="binder = 'binder B' differs"):
+        load_materials(public, user)
+
+    write(user, MOLD_FILE, mold(description="User.", binder=None, moisture=0.2))
+    sand = load_materials(public, user)["example_fictitious_sand"]
+    assert sand.material.binder == "binder A"
+    assert sand.material.description == "User."
+    assert sand.scalar("moisture_mass_fraction").value == 0.2
+
+    write(public, MOLD_FILE, mold(description="Public.", binder=None))
+    write(user, MOLD_FILE, mold(description="User.", binder="binder B", moisture=0.2))
+    assert load_materials(public, user)["example_fictitious_sand"].material.binder == "binder B"
+
+
+HTC_SCALAR = 'value = 100.0\nvalid_range = {{ min = 50.0, max = 1000.0, unit = "W/(m2*K)" }}'
+
+
+def interface(material_id: str = "example_fictitious_interface") -> str:
+    text = INTERFACE.format(entry="[[properties]]", values=HTC_SCALAR.format())
+    return text.replace("example_fictitious_interface", material_id)
+
+
+def test_scalar_of_either_form_ignores_the_temperature(tmp_path: Path) -> None:
+    write(tmp_path, ALLOY_FILE, ALLOY)
+    write(tmp_path, MOLD_FILE, mold(description="Fictitious.", binder=None))
+    write(tmp_path, INTERFACE_FILE, interface())
+    pair = load_materials(tmp_path)["example_fictitious_interface"]
+    prop = "heat_transfer_coefficient_w_per_m2_k"
+    # Documented behavior: the temperature is not checked for a scalar; its valid_range
+    # (50 to 1000 W/(m2*K) here) bounds the value, never the temperature.
+    for temperature_k in (1.0, 700.0, 1.0e6):
+        result = pair.at_temperature(prop, temperature_k)
+        assert result.value == 100.0
+        assert WarningCode.OUT_OF_RANGE not in [w.code for w in result.warnings]
+
+
+def test_interface_pair_must_be_loaded_materials_of_the_right_kind(tmp_path: Path) -> None:
+    write(tmp_path, INTERFACE_FILE, interface())
+    write(tmp_path, ALLOY_FILE, ALLOY)
+    with pytest.raises(MaterialLoadError, match="mold_id 'example_fictitious_sand' is not a"):
+        load_materials(tmp_path)
+
+    # A material with the mold's id that is an alloy is the wrong kind.
+    write(
+        tmp_path,
+        MOLD_FILE,
+        replace(ALLOY, '"example_fictitious_alloy"', '"example_fictitious_sand"'),
+    )
+    with pytest.raises(MaterialLoadError, match="is of kind 'alloy', not 'mold'"):
+        load_materials(tmp_path)
+
+    write(tmp_path, MOLD_FILE, mold(description="Fictitious.", binder=None))
+    assert "example_fictitious_interface" in load_materials(tmp_path)
+
+    # The pair may come from the other layer.
+    user = tmp_path / "user"
+    other = "example_fictitious_other_interface"
+    write(user, f"{other}.toml", interface(other))
+    assert other in load_materials(tmp_path, user)
+
+
+@pytest.mark.parametrize(
+    "date",
+    [
+        '"2026-02-30"',
+        '"01.02.2026"',
+        '"2026-1-1"',
+        '"20260101"',
+        '"2026-W01-1"',
+        "2026-01-01T10:00:00",
+    ],
+)
+def test_date_must_be_an_iso_calendar_date(tmp_path: Path, date: str) -> None:
+    text = replace(ALLOY, 'date = "2026-01-01"\nsample', f"date = {date}\nsample")
+    with pytest.raises(MaterialLoadError, match="date"):
+        load_material_file(write(tmp_path, "a.toml", text))
+
+
+def test_toml_local_date_is_accepted(tmp_path: Path) -> None:
+    text = replace(ALLOY, 'date = "2026-01-01"\nsample', "date = 2026-01-31\nsample")
+    material = load_material_file(write(tmp_path, "a.toml", text))
+    assert material.properties[2].date == "2026-01-31"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("value = 0.002", "value = 1.5", "composition must be from 0 to 1, not 1.5"),
+        ("values = [1.0, 0.0]", "values = [1.2, 0.0]", "solid_fraction must be from 0 to 1"),
+        (
+            "values = [10.0, 30.0, 20.0]",
+            "values = [10.0, -30.0, 20.0]",
+            "thermal_conductivity_w_per_m_k must be above 0",
+        ),
+    ],
+)
+def test_values_outside_their_domain_are_rejected(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    # Widen the composition's own valid_range, so only the domain check can reject 1.5.
+    fraction_range = 'valid_range = { min = 0.0, max = 1.0, unit = "1" }'
+    wide_range = 'valid_range = { min = 0.0, max = 2.0, unit = "1" }'
+    text = replace(replace(ALLOY, fraction_range, wide_range), old, new)
+    with pytest.raises(MaterialLoadError, match=message):
+        load_material_file(write(tmp_path, "a.toml", text))
+
+
+def test_solidus_above_liquidus_is_rejected(tmp_path: Path) -> None:
+    solidus = replace(LIQUIDUS, "liquidus_temperature_k", "solidus_temperature_k")
+    above = replace(solidus, "value = 1000.0", "value = 1050.0")
+    with pytest.raises(MaterialLoadError, match=r"solidus_temperature_k 1050\.0 K is above"):
+        load_material_file(write(tmp_path, "a.toml", ALLOY + above))
+    # Equal is allowed: a pure metal or a eutectic freezes at one temperature.
+    load_material_file(write(tmp_path, "b.toml", ALLOY + solidus))
+
+
+def test_user_layer_cannot_put_the_solidus_above_the_public_liquidus(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    solidus = replace(LIQUIDUS, "liquidus_temperature_k", "solidus_temperature_k")
+    header = USER_OVERRIDE[: USER_OVERRIDE.index("[[properties]]")]
+    write(user, ALLOY_FILE, header + replace(solidus, "value = 1000.0", "value = 1050.0"))
+    with pytest.raises(MaterialLoadError, match="is above liquidus"):
+        load_materials(public, user)

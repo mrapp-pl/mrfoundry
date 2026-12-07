@@ -6,6 +6,7 @@ are fictitious, made up for the tests.
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -58,7 +59,58 @@ UNKNOWN_KEY = GOOD.replace("example_fictitious_alloy", "example_fictitious_other
 )
 NON_SI = GOOD.replace('unit = "K"\ndescription', 'unit = "degC"\ndescription')
 
+# A fictitious laboratory measurement that cites a source: still not for the public layer.
+LAB_WITH_SOURCE = (
+    GOOD.replace("example_fictitious_alloy", "example_fictitious_lab")
+    .replace('origin = "literature"', 'origin = "lab_measurement"')
+    .replace(
+        "valid_range = {",
+        'method = "fictitious"\nlaboratory = "fictitious"\ninstrument = "fictitious"\n'
+        'date = "2026-01-01"\nvalid_range = {',
+    )
+)
+# A fictitious interface between GOOD and a mold that only some tests provide.
+INTERFACE = """
+id = "example_fictitious_interface"
+kind = "interface"
+alloy_id = "example_fictitious_alloy"
+mold_id = "example_fictitious_sand"
+description = "Fictitious."
+
+[[properties]]
+property = "heat_transfer_coefficient_w_per_m2_k"
+value = 100.0
+unit = "W/(m2*K)"
+description = "Fictitious, a calibrated parameter."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = { bibtex_key = "Fixture2000", page = "6" }
+valid_range = { min = 50.0, max = 1000.0, unit = "W/(m2*K)" }
+"""
+MOLD = """
+id = "example_fictitious_sand"
+kind = "mold"
+description = "Fictitious."
+
+[[properties]]
+property = "moisture_mass_fraction"
+value = 0.1
+unit = "1"
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = { bibtex_key = "Fixture2000", page = "7" }
+valid_range = { min = 0.0, max = 1.0, unit = "1" }
+"""
+
 BIB = "% fixture bibliography\n@book{Fixture2000,\n  title = {Fixture},\n}\n"
+
+
+def named(*texts: str) -> dict[str, str]:
+    """Files named after their material id, as every layer requires."""
+    return {f"{tomllib.loads(text)['id']}.toml": text for text in texts}
 
 
 def make_repo(root: Path, files: dict[str, str]) -> tuple[Path, Path]:
@@ -74,7 +126,7 @@ def make_repo(root: Path, files: dict[str, str]) -> tuple[Path, Path]:
 
 
 def test_good_sample_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    make_repo(tmp_path, {"a.toml": GOOD})
+    make_repo(tmp_path, named(GOOD))
     assert main([], root=tmp_path) == 0
     assert "OK: 1 material(s) with 1 entry in 1 file(s)" in capsys.readouterr().out
 
@@ -94,24 +146,28 @@ def test_empty_directory_passes(tmp_path: Path) -> None:
         (NO_SOURCE, "public layer needs a source"),
         (LICENSED, "data license 'ODbL-1.0' is not accepted"),
         (TODO, "source is TODO(source)"),
+        (NO_SOURCE, "origin 'foundry_measurement' is a measurement"),
+        (LAB_WITH_SOURCE, "origin 'lab_measurement' is a measurement"),
     ],
 )
 def test_bad_sample_fails(tmp_path: Path, text: str, message: str) -> None:
-    materials, bib = make_repo(tmp_path, {"a.toml": text})
+    materials, bib = make_repo(tmp_path, named(text))
     report = check_materials(materials, bib)
     assert not report.ok
     assert any(message in error for error in report.errors), report.errors
 
 
 def test_user_layer_allows_measurements_and_licenses(tmp_path: Path) -> None:
-    materials, bib = make_repo(tmp_path, {"a.toml": NO_SOURCE, "b.toml": LICENSED})
+    materials, bib = make_repo(tmp_path, named(NO_SOURCE, LICENSED))
     assert not check_materials(materials, bib).ok
     assert check_materials(materials, bib, public_layer=False).ok
     assert main(["--path", str(materials), "--user-layer"], root=tmp_path) == 0
 
 
 def test_all_problems_are_reported(tmp_path: Path) -> None:
-    materials, bib = make_repo(tmp_path, {"a.toml": UNKNOWN_KEY, "b.toml": NON_SI, "c.toml": TODO})
+    materials, bib = make_repo(
+        tmp_path, {**named(UNKNOWN_KEY, TODO), "example_fictitious_alloy.toml": NON_SI}
+    )
     report = check_materials(materials, bib)
     assert len(report.errors) == 3
 
@@ -125,7 +181,7 @@ def test_duplicate_id_across_files_fails(tmp_path: Path) -> None:
 def test_allow_todo_downgrades_to_warning(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    make_repo(tmp_path, {"a.toml": TODO})
+    make_repo(tmp_path, named(TODO))
     assert main(["--allow-todo"], root=tmp_path) == 0
     assert "warning:" in capsys.readouterr().out
 
@@ -136,7 +192,7 @@ def test_missing_directory_fails(tmp_path: Path) -> None:
 
 
 def test_missing_bib_fails(tmp_path: Path) -> None:
-    materials, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    materials, bib = make_repo(tmp_path, named(GOOD))
     bib.unlink()
     report = check_materials(materials, bib)
     assert any("cannot read BibTeX file" in error for error in report.errors)
@@ -152,3 +208,46 @@ def test_tool_script_on_repository() -> None:
     )
     assert completed.returncode == 0, completed.stderr
     assert "check_materials: OK" in completed.stdout
+
+
+def test_file_name_must_be_the_material_id(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    report = check_materials(materials, bib)
+    assert report.errors == [
+        f"{materials / 'a.toml'}: the file of material 'example_fictitious_alloy' must be named "
+        "'example_fictitious_alloy.toml'"
+    ]
+
+
+def test_interface_pair_must_exist_in_the_public_layer(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(GOOD, INTERFACE))
+    report = check_materials(materials, bib)
+    assert any("mold_id 'example_fictitious_sand' is not a" in e for e in report.errors)
+
+    (materials / "example_fictitious_sand.toml").write_text(MOLD, encoding="utf-8")
+    assert check_materials(materials, bib).ok
+
+
+def test_user_layer_is_checked_on_top_of_the_public_layer(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    public, bib = make_repo(tmp_path, named(GOOD, MOLD))
+    user = tmp_path / "user"
+    user.mkdir()
+    # The user interface pairs two public materials: fine with the public layer.
+    (user / "example_fictitious_interface.toml").write_text(INTERFACE, encoding="utf-8")
+    assert check_materials(user, bib, public_layer=False, public_dir=public).ok
+    assert main(["--path", str(user), "--user-layer"], root=tmp_path) == 0
+
+    alone = check_materials(user, bib, public_layer=False)
+    assert alone.ok
+    assert any("layering and interface pairs were not checked" in w for w in alone.warnings)
+
+    # A user file that changes the public family does not merge.
+    changed = GOOD.replace('family = "other"', 'family = "aluminum"')
+    (user / "example_fictitious_alloy.toml").write_text(changed, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=public)
+    assert any("family" in e and "differs from the public layer" in e for e in report.errors)
+    capsys.readouterr()
+    assert main(["--path", str(user), "--user-layer"], root=tmp_path) == 1
+    assert "differs from the public layer" in capsys.readouterr().err

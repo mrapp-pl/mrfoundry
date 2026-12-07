@@ -14,6 +14,7 @@ Rule 11 in AGENTS.md: a value of low confidence, from a default, or without a so
 warning, and a table is never extrapolated.
 """
 
+import datetime
 import math
 import re
 import tomllib
@@ -46,13 +47,16 @@ __all__ = [
     "ScalarProperty",
     "TableProperty",
     "ThermalModel",
+    "ValueDomain",
     "load_material_file",
     "load_materials",
     "lowest_confidence",
+    "material_file_name",
 ]
 
 _ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
 _ELEMENT_PATTERN: Final = re.compile(r"^[A-Z][a-z]?$")
+_DATE_PATTERN: Final = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
 
 class MaterialKind(StrEnum):
@@ -105,18 +109,51 @@ class PropertyForm(StrEnum):
     EITHER = "either"
 
 
+class ValueDomain(StrEnum):
+    """The values a property can take by its definition (not a plausibility range from data).
+
+    A value outside its domain is not a physical value of that quantity, so it is rejected at
+    load. Ranges that need a source (typical values of a grade) are not checked here.
+    """
+
+    ANY = "any"
+    """Any finite number, e.g. an enthalpy below its reference or a negative shrinkage."""
+    POSITIVE = "positive"
+    """Strictly above zero: absolute temperatures, densities, heat capacities, conductivities."""
+    FRACTION = "fraction"
+    """A fraction from 0 to 1, both included: mass fractions, solid fraction."""
+
+    def contains(self, value: float) -> bool:
+        """Whether ``value`` lies in this domain."""
+        if self is ValueDomain.POSITIVE:
+            return value > 0.0
+        if self is ValueDomain.FRACTION:
+            return 0.0 <= value <= 1.0
+        return True
+
+    def describe(self) -> str:
+        """The domain in words, for error messages."""
+        if self is ValueDomain.POSITIVE:
+            return "above 0"
+        if self is ValueDomain.FRACTION:
+            return "from 0 to 1"
+        return "any finite number"
+
+
 @dataclass(frozen=True)
 class PropertySpec:
     """A property the format knows: its SI unit, form, the kinds it applies to and qualifiers.
 
     ``qualifiers`` maps each required qualifier to its closed set of allowed values; ``None``
-    means a free value checked elsewhere (an element symbol, a temperature).
+    means a free value checked elsewhere (an element symbol, a temperature). ``domain`` is the
+    set of values the quantity can take by definition.
     """
 
     unit: str
     form: PropertyForm
     kinds: frozenset[MaterialKind]
     qualifiers: Mapping[str, frozenset[str] | None]
+    domain: ValueDomain = ValueDomain.ANY
 
 
 _ALLOY: Final = frozenset({MaterialKind.ALLOY})
@@ -131,19 +168,23 @@ Empty until the definitions are added with their sources (TODO(source), ADR 0010
 carbon equivalent cannot be entered, because a value without its definition is ambiguous.
 """
 
+_POSITIVE: Final = ValueDomain.POSITIVE
+_FRACTION: Final = ValueDomain.FRACTION
+
 PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
-    "composition": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {"element": None}),
+    "composition": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {"element": None}, _FRACTION),
     "carbon_equivalent": PropertySpec(
         "1", PropertyForm.SCALAR, _ALLOY, {"definition": CARBON_EQUIVALENT_DEFINITIONS}
     ),
-    "liquidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}),
-    "solidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}),
+    "liquidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE),
+    "solidus_temperature_k": PropertySpec("K", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE),
     "density_solid_kg_per_m3": PropertySpec(
-        "kg/m3", PropertyForm.SCALAR, _ALLOY_MOLD, {"at_temperature_k": None}
+        "kg/m3", PropertyForm.SCALAR, _ALLOY_MOLD, {"at_temperature_k": None}, _POSITIVE
     ),
     "density_liquid_kg_per_m3": PropertySpec(
-        "kg/m3", PropertyForm.SCALAR, _ALLOY, {"at_temperature_k": None}
+        "kg/m3", PropertyForm.SCALAR, _ALLOY, {"at_temperature_k": None}, _POSITIVE
     ),
+    # Shrinkage may be negative: graphitic irons can expand on solidification.
     "solidification_shrinkage": PropertySpec(
         "1",
         PropertyForm.SCALAR,
@@ -151,14 +192,19 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
         {"definition": frozenset({"relative_to_liquid_density", "relative_to_solid_density"})},
     ),
     "pattern_allowance": PropertySpec("1", PropertyForm.SCALAR, _ALLOY, {}),
-    "density_kg_per_m3": PropertySpec("kg/m3", PropertyForm.TABLE, _ALLOY_MOLD, {}),
-    "specific_heat_j_per_kg_k": PropertySpec("J/(kg*K)", PropertyForm.TABLE, _ALLOY_MOLD, {}),
-    "enthalpy_j_per_kg": PropertySpec("J/kg", PropertyForm.TABLE, _ALLOY, {}),
-    "latent_heat_j_per_kg": PropertySpec("J/kg", PropertyForm.SCALAR, _ALLOY, {}),
-    "solid_fraction": PropertySpec(
-        "1", PropertyForm.TABLE, _ALLOY, {"basis": frozenset({"mass", "volume"})}
+    "density_kg_per_m3": PropertySpec("kg/m3", PropertyForm.TABLE, _ALLOY_MOLD, {}, _POSITIVE),
+    "specific_heat_j_per_kg_k": PropertySpec(
+        "J/(kg*K)", PropertyForm.TABLE, _ALLOY_MOLD, {}, _POSITIVE
     ),
-    "thermal_conductivity_w_per_m_k": PropertySpec("W/(m*K)", PropertyForm.TABLE, _ALLOY_MOLD, {}),
+    # Enthalpy is zero at the reference temperature and negative below it.
+    "enthalpy_j_per_kg": PropertySpec("J/kg", PropertyForm.TABLE, _ALLOY, {}),
+    "latent_heat_j_per_kg": PropertySpec("J/kg", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE),
+    "solid_fraction": PropertySpec(
+        "1", PropertyForm.TABLE, _ALLOY, {"basis": frozenset({"mass", "volume"})}, _FRACTION
+    ),
+    "thermal_conductivity_w_per_m_k": PropertySpec(
+        "W/(m*K)", PropertyForm.TABLE, _ALLOY_MOLD, {}, _POSITIVE
+    ),
     "critical_liquid_fraction": PropertySpec(
         "1",
         PropertyForm.SCALAR,
@@ -167,12 +213,15 @@ PROPERTY_CATALOG: Final[Mapping[str, PropertySpec]] = {
             "refers_to": frozenset({"liquid_fraction", "solid_fraction"}),
             "feeding_mode": frozenset({"mass", "interdendritic"}),
         },
+        _FRACTION,
     ),
-    "liquid_dynamic_viscosity_pa_s": PropertySpec("Pa*s", PropertyForm.SCALAR, _ALLOY, {}),
-    "moisture_mass_fraction": PropertySpec("1", PropertyForm.SCALAR, _MOLD, {}),
-    "binder_mass_fraction": PropertySpec("1", PropertyForm.SCALAR, _MOLD, {}),
+    "liquid_dynamic_viscosity_pa_s": PropertySpec(
+        "Pa*s", PropertyForm.SCALAR, _ALLOY, {}, _POSITIVE
+    ),
+    "moisture_mass_fraction": PropertySpec("1", PropertyForm.SCALAR, _MOLD, {}, _FRACTION),
+    "binder_mass_fraction": PropertySpec("1", PropertyForm.SCALAR, _MOLD, {}, _FRACTION),
     "heat_transfer_coefficient_w_per_m2_k": PropertySpec(
-        "W/(m2*K)", PropertyForm.EITHER, _INTERFACE, {}
+        "W/(m2*K)", PropertyForm.EITHER, _INTERFACE, {}, _POSITIVE
     ),
 }
 """Every property the format accepts (ADR 0010, section 1). New properties are added by PR."""
@@ -227,6 +276,13 @@ def _not_blank(value: str | None, field: str) -> str | None:
     if value is not None and not value.strip():
         raise ValueError(f"{field} must not be blank")
     return value
+
+
+def _check_domain(prop: str, values: Iterable[float]) -> None:
+    domain = PROPERTY_CATALOG[prop].domain
+    for value in values:
+        if not domain.contains(value):
+            raise ValueError(f"{prop} must be {domain.describe()}, not {value}")
 
 
 class _Entry(BaseModel):
@@ -291,6 +347,31 @@ class _Entry(BaseModel):
     @classmethod
     def _strings_not_blank(cls, value: str | None, info: Any) -> str | None:
         return _not_blank(value, info.field_name)
+
+    @field_validator("date", mode="before")
+    @classmethod
+    def _date_from_toml(cls, value: object) -> object:
+        # A TOML local date (date = 2026-01-31) arrives as datetime.date; keep the ISO string.
+        if isinstance(value, datetime.datetime):
+            raise ValueError("date must be a calendar date (YYYY-MM-DD), not a date and time")
+        if isinstance(value, datetime.date):
+            return value.isoformat()
+        return value
+
+    @field_validator("date")
+    @classmethod
+    def _iso_calendar_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        valid = _DATE_PATTERN.match(value) is not None
+        if valid:
+            try:
+                datetime.date.fromisoformat(value)
+            except ValueError:
+                valid = False
+        if not valid:
+            raise ValueError(f"date {value!r} is not an ISO 8601 calendar date (YYYY-MM-DD)")
+        return value
 
     @field_validator("prop")
     @classmethod
@@ -411,6 +492,7 @@ class ScalarProperty(_Entry):
                 f"value {self.value} is outside its own valid_range "
                 f"[{self.valid_range.min}, {self.valid_range.max}] {self.unit}"
             )
+        _check_domain(self.prop, (self.value,))
         return self
 
 
@@ -436,6 +518,7 @@ class TableProperty(_Entry):
         if self.temperature_k[0] <= 0.0:
             raise ValueError("temperature_k must be above 0 K")
         self.table()  # validates lengths, finiteness and strictly increasing temperatures
+        _check_domain(self.prop, self.values)
         return self
 
     def table(self) -> PiecewiseLinearTable:
@@ -489,7 +572,18 @@ class Material(BaseModel):
             raise ValueError("thermal_model applies only to an alloy")
         self._check_entries()
         self._check_thermal_model()
+        self._check_freezing_range()
         return self
+
+    def _check_freezing_range(self) -> None:
+        scalars = {entry.prop: entry.value for entry in self.properties}
+        liquidus = scalars.get("liquidus_temperature_k")
+        solidus = scalars.get("solidus_temperature_k")
+        # Equal temperatures are allowed: a pure metal or a eutectic freezes at one temperature.
+        if liquidus is not None and solidus is not None and solidus > liquidus:
+            raise ValueError(
+                f"solidus_temperature_k {solidus} K is above liquidus_temperature_k {liquidus} K"
+            )
 
     def _check_entries(self) -> None:
         if not self.entries:
@@ -643,8 +737,13 @@ class ResolvedMaterial:
     ) -> Result[float | None]:
         """Evaluate a tabulated property at ``temperature_k``.
 
-        Outside the table the result has no value and an ``out_of_range`` warning; a scalar
-        property of the ``either`` form is returned as it is, with its own validity range check.
+        Outside the table the result has no value and an ``out_of_range`` warning.
+
+        A property of the ``either`` form may be stored as a scalar (a value that does not depend
+        on temperature). Such a scalar is returned as it is and ``temperature_k`` is **not**
+        checked against anything: its ``valid_range`` bounds the value itself, not the
+        temperature, and was checked when the file was loaded. The result carries the entry's
+        provenance warnings only.
 
         Raises:
             KeyError: if the material has no such property.
@@ -679,21 +778,75 @@ class MaterialRegistry(Mapping[str, ResolvedMaterial]):
         return len(self._materials)
 
 
+def material_file_name(material_id: str) -> str:
+    """The file name a material must have in a layer directory: ``<id>.toml``."""
+    return f"{material_id}.toml"
+
+
 def _load_layer(directory: Path) -> dict[str, tuple[Material, Path]]:
     if not directory.is_dir():
         raise MaterialLoadError(directory, "materials directory does not exist")
     found: dict[str, tuple[Material, Path]] = {}
     for path in sorted(directory.glob("*.toml")):
         material = load_material_file(path)
-        if material.id in found:
+        # File names are unique in a directory, so this also makes ids unique within a layer.
+        if path.name != material_file_name(material.id):
             raise MaterialLoadError(
-                path, f"material id {material.id!r} is already defined in {found[material.id][1]}"
+                path,
+                f"the file of material {material.id!r} must be named "
+                f"{material_file_name(material.id)!r}",
             )
         found[material.id] = (material, path)
     return found
 
 
 _IDENTITY_FIELDS: Final = ("kind", "family", "alloy_id", "mold_id", "thermal_model")
+"""Fields the user layer must repeat unchanged: they decide which checks and rules apply."""
+
+_DESCRIPTIVE_FIELDS: Final = ("description", "designation", "standard")
+"""Free-text fields the user layer may replace; a field it leaves out keeps the public value."""
+
+_ENTHALPY_KEY: Final = ("enthalpy_j_per_kg",)
+
+
+def _merged_fields(
+    public: tuple[Material, Path],
+    user: tuple[Material, Path],
+    entries: Mapping[tuple[str, ...], ResolvedEntry],
+) -> dict[str, Any]:
+    """Material-level fields of a material defined in both layers (rule 11: never silent)."""
+    fields = public[0].model_dump(exclude={"properties", "tables"})
+
+    def differs(name: str, note: str = "") -> MaterialLoadError:
+        return MaterialLoadError(
+            user[1],
+            f"{name} = {getattr(user[0], name)!r} differs from the public layer "
+            f"({getattr(public[0], name)!r}, {public[1]}){note}",
+        )
+
+    for name in _IDENTITY_FIELDS:
+        if getattr(public[0], name) != getattr(user[0], name):
+            raise differs(name)
+    for name in _DESCRIPTIVE_FIELDS:
+        if getattr(user[0], name) is not None:
+            fields[name] = getattr(user[0], name)
+    # The mold tables depend on the binder: another binder is another mold material.
+    if user[0].binder is not None:
+        if public[0].binder is not None and public[0].binder != user[0].binder:
+            raise differs("binder", "; a mold with another binder needs its own id")
+        fields["binder"] = user[0].binder
+    # The reference temperature belongs to the enthalpy table in use. The user layer may change
+    # it only together with that table; otherwise the public table would be read against it.
+    if user[0].reference_temperature_k is not None:
+        enthalpy = entries.get(_ENTHALPY_KEY)
+        if enthalpy is not None and enthalpy.layer is Layer.USER:
+            fields["reference_temperature_k"] = user[0].reference_temperature_k
+        elif user[0].reference_temperature_k != public[0].reference_temperature_k:
+            raise differs(
+                "reference_temperature_k",
+                "; it may change only together with the enthalpy_j_per_kg table",
+            )
+    return fields
 
 
 def _merge(
@@ -719,17 +872,10 @@ def _merge(
     if base is None:  # pragma: no cover - callers pass at least one layer
         raise ValueError("no layer given")
     if public is not None and user is not None:
-        for name in _IDENTITY_FIELDS:
-            if getattr(public[0], name) != getattr(user[0], name):
-                raise MaterialLoadError(
-                    user[1],
-                    f"{name} = {getattr(user[0], name)!r} differs from the public layer "
-                    f"({getattr(public[0], name)!r}, {public[1]})",
-                )
         resolved = [item.entry for item in entries.values()]
         merged = Material.model_validate(
             {
-                **public[0].model_dump(exclude={"properties", "tables"}),
+                **_merged_fields(public, user, entries),
                 "properties": [e for e in resolved if isinstance(e, ScalarProperty)],
                 "tables": [e for e in resolved if isinstance(e, TableProperty)],
             }
@@ -738,25 +884,54 @@ def _merge(
     return ResolvedMaterial(base, entries)
 
 
+_PAIR_KINDS: Final = (("alloy_id", MaterialKind.ALLOY), ("mold_id", MaterialKind.MOLD))
+
+
+def _check_pairs(resolved: Mapping[str, ResolvedMaterial]) -> Iterator[tuple[str, str]]:
+    """Yield ``(material id, message)`` for every interface whose pair is not loaded."""
+    for material_id, item in resolved.items():
+        if item.material.kind is not MaterialKind.INTERFACE:
+            continue
+        for name, kind in _PAIR_KINDS:
+            target_id = getattr(item.material, name)
+            target = resolved.get(target_id)
+            if target is None:
+                yield material_id, f"{name} {target_id!r} is not a material in the loaded layers"
+            elif target.material.kind is not kind:
+                found = target.material.kind.value
+                yield material_id, f"{name} {target_id!r} is of kind {found!r}, not {kind.value!r}"
+
+
 def load_materials(public_dir: Path, user_dir: Path | None = None) -> MaterialRegistry:
     """Load the public layer and, if given, the user/foundry layer on top of it.
 
     The user layer may add materials and override public ones per property (matched by the
     property and its qualifiers). It may not change a material's kind, family, interface pair
-    or thermal model, and the merged material must still pass every check (for example, a user
-    enthalpy table cannot be added to a public ``cp_latent`` alloy).
+    or thermal model, nor a mold's binder, and the merged material must still pass every check
+    (for example, a user enthalpy table cannot be added to a public ``cp_latent`` alloy). Its
+    ``description``, ``designation`` and ``standard`` replace the public ones when given. Its
+    ``reference_temperature_k`` is used only together with its own enthalpy table; a different
+    value next to the public table is an error.
 
     Raises:
-        MaterialLoadError: if a directory does not exist, a file fails to load, an id repeats
-            within a layer, or the layers are inconsistent.
+        MaterialLoadError: if a directory does not exist, a file fails to load, a file is not
+            named after its material id, the layers are inconsistent, or an interface names an
+            alloy or mold that is not loaded.
     """
     public = _load_layer(public_dir)
     user = _load_layer(user_dir) if user_dir is not None else {}
+
+    def path_of(material_id: str) -> Path:
+        return user[material_id][1] if material_id in user else public[material_id][1]
+
     resolved: dict[str, ResolvedMaterial] = {}
     for material_id in sorted(public.keys() | user.keys()):
         try:
             resolved[material_id] = _merge(public.get(material_id), user.get(material_id))
         except ValidationError as error:
-            path = user[material_id][1] if material_id in user else public[material_id][1]
-            raise MaterialLoadError(path, _format_validation_error(error)) from error
+            raise MaterialLoadError(
+                path_of(material_id), _format_validation_error(error)
+            ) from error
+    for material_id, message in _check_pairs(resolved):
+        raise MaterialLoadError(path_of(material_id), message)
     return MaterialRegistry(resolved)

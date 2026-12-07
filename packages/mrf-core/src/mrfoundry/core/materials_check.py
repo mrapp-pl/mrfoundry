@@ -1,7 +1,8 @@
 """Checker for material data (run as ``uv run python tools/check_materials.py``).
 
 By default it checks the public layer ``data/materials/*.toml``. With ``--path DIR --user-layer``
-it checks a user/foundry directory on the user's own computer.
+it checks a user/foundry directory on the user's own computer, layered on top of the public layer
+(``--public-path``, default ``data/materials``).
 
 The check fails (exit code 1) when:
 
@@ -10,12 +11,15 @@ The check fails (exit code 1) when:
   property, non-SI or wrong unit, missing qualifier, value outside its validity range, table
   temperatures not strictly increasing, both thermal models, missing provenance metadata,
   confidence above the ceiling of its origin, ...),
-- a material id is defined twice,
+- a file is not named ``<id>.toml``, or a material id is defined twice,
+- the layers do not merge (a user layer changes a material's identity, a reference temperature
+  without its enthalpy table, ...), or an interface names an alloy or mold that is not loaded,
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
-- in the public layer: an entry has no source, or declares a data license. Values derived from
-  licensed databases (for example ODbL) stay out of the public repo until the license question
-  is settled (ADR 0002, ADR 0010).
+- in the public layer: an entry has no source, is a foundry or laboratory measurement, or
+  declares a data license. Measurements belong to a foundry and stay in its user layer (rule 7).
+  Values derived from licensed databases (for example ODbL) stay out of the public repo until
+  the license question is settled (ADR 0002, ADR 0010).
 
 Exit code 0 means every material passed. Exit code 2 means wrong command-line arguments.
 """
@@ -29,15 +33,32 @@ from typing import TextIO
 
 from mrfoundry.core.bibtex import load_bibtex_keys
 from mrfoundry.core.constants import TODO_SOURCE
-from mrfoundry.core.materials import MaterialLoadError, load_material_file
+from mrfoundry.core.materials import (
+    MaterialLoadError,
+    Origin,
+    load_material_file,
+    load_materials,
+    material_file_name,
+)
 
-__all__ = ["PUBLIC_LAYER_LICENSES", "CheckReport", "check_materials", "main"]
+__all__ = [
+    "PUBLIC_LAYER_LICENSES",
+    "PUBLIC_LAYER_ORIGINS",
+    "CheckReport",
+    "check_materials",
+    "main",
+]
 
 MATERIALS_DIR_RELATIVE = Path("data") / "materials"
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 
 PUBLIC_LAYER_LICENSES: frozenset[str] = frozenset()
 """Data licenses accepted in the public layer: none until the lawyer decides (ADR 0002)."""
+
+PUBLIC_LAYER_ORIGINS: frozenset[Origin] = frozenset(
+    {Origin.CALPHAD, Origin.LITERATURE, Origin.DEFAULT}
+)
+"""Origins accepted in the public layer: measurements belong to a foundry's user layer."""
 
 
 @dataclass
@@ -62,6 +83,7 @@ def check_materials(
     *,
     allow_todo: bool = False,
     public_layer: bool = True,
+    public_dir: Path | None = None,
 ) -> CheckReport:
     """Check every ``*.toml`` file in ``materials_dir``; all files are checked, all errors listed.
 
@@ -69,7 +91,10 @@ def check_materials(
         materials_dir: directory with one material per file.
         bibtex_path: BibTeX file the source keys must exist in.
         allow_todo: report ``TODO(source)`` as a warning instead of an error.
-        public_layer: apply the public-layer rules (a source on every entry, no data license).
+        public_layer: apply the public-layer rules (a source on every entry, no measurement,
+            no data license).
+        public_dir: for a user layer, the public layer it is merged with when checking
+            the layering and the interface pairs. Without it, a user layer is checked alone.
     """
     report = CheckReport()
     if not materials_dir.is_dir():
@@ -90,6 +115,11 @@ def check_materials(
             report.errors.append(str(error))
             continue
         report.material_count += 1
+        if path.name != material_file_name(material.id):
+            report.errors.append(
+                f"{path}: the file of material {material.id!r} must be named "
+                f"{material_file_name(material.id)!r}"
+            )
         if material.id in origins:
             report.errors.append(
                 f"{path}: material id {material.id!r} is already defined in {origins[material.id]}"
@@ -104,6 +134,11 @@ def check_materials(
                 (report.warnings if allow_todo else report.errors).append(message)
             elif entry.source is None and public_layer:
                 report.errors.append(f"{where}: the public layer needs a source on every entry")
+            if public_layer and entry.origin not in PUBLIC_LAYER_ORIGINS:
+                report.errors.append(
+                    f"{where}: origin {entry.origin.value!r} is a measurement; it belongs in a "
+                    "user layer, not the public layer"
+                )
             if bibtex_keys is not None:
                 for key in entry.source_keys:
                     if key not in bibtex_keys:
@@ -117,7 +152,27 @@ def check_materials(
                     f"{where}: data license {entry.license!r} is not accepted in the public "
                     "layer until the license question is settled; keep it in a user layer"
                 )
+    if report.ok:
+        _check_layering(report, materials_dir, public_layer=public_layer, public_dir=public_dir)
     return report
+
+
+def _check_layering(
+    report: CheckReport, materials_dir: Path, *, public_layer: bool, public_dir: Path | None
+) -> None:
+    """Merge the layers as the loader does: identity, reference temperature, interface pairs."""
+    try:
+        if public_layer:
+            load_materials(materials_dir)
+        elif public_dir is not None:
+            load_materials(public_dir, materials_dir)
+        else:
+            report.warnings.append(
+                f"{materials_dir}: checked without a public layer; layering and interface pairs "
+                "were not checked"
+            )
+    except MaterialLoadError as error:
+        report.errors.append(str(error))
 
 
 def _print_report(report: CheckReport, out: TextIO) -> None:
@@ -167,11 +222,24 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
     parser.add_argument(
         "--user-layer",
         action="store_true",
-        help="check a user/foundry layer: entries may lack a source and may declare a license",
+        help=(
+            "check a user/foundry layer: entries may lack a source, may be measurements and may "
+            "declare a license"
+        ),
+    )
+    parser.add_argument(
+        "--public-path",
+        type=Path,
+        default=base / MATERIALS_DIR_RELATIVE,
+        help="with --user-layer: the public layer it is merged with (default: %(default)s)",
     )
     args = parser.parse_args(argv)
     report = check_materials(
-        args.path, args.bib, allow_todo=args.allow_todo, public_layer=not args.user_layer
+        args.path,
+        args.bib,
+        allow_todo=args.allow_todo,
+        public_layer=not args.user_layer,
+        public_dir=args.public_path if args.user_layer else None,
     )
     _print_report(report, sys.stdout if report.ok else sys.stderr)
     return 0 if report.ok else 1

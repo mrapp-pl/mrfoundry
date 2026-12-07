@@ -1,7 +1,7 @@
 """Check data/materials/*.toml against the schema and docs/theory/refs.bib.
 
 Usage: uv run python tools/check_materials.py [--path DIR] [--bib FILE] [--allow-todo]
-       [--user-layer]
+       [--user-layer] [--public-path DIR]
 
 The logic lives in :mod:`mrfoundry.core.materials_check`; this script only sets the default
 paths to the repository root.
