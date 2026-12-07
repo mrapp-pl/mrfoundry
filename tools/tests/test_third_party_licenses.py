@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -1096,3 +1097,13 @@ def test_pyside6_wheels_without_files_in_the_bundle_are_left_out(
     assert "pyside6_webengine" not in notices
     assert "pyside6_essentials" in notices
     assert "pyside6" in notices
+
+
+def test_windows_build_pin_matches_the_cpython_notices(tool: ModuleType) -> None:
+    """The interpreter pinned in build-windows.yml is the one the CPython notices describe."""
+    workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "build-windows.yml"
+    text = workflow.read_text(encoding="utf-8")
+    for name in ("PYTHON_BUILD_VERSION", "UV_PYTHON"):
+        match = re.search(rf'^\s+{name}: "([^"]+)"', text, re.MULTILINE)
+        assert match is not None, f"{name} is not set in build-windows.yml"
+        assert match.group(1) == tool.CPYTHON_NOTICES_FOR_PYTHON, name
