@@ -1,5 +1,6 @@
 """Tests for ``tools/notices_qt.py`` and its use in ``tools/third_party_licenses.py``."""
 
+import ast
 import dataclasses
 import hashlib
 import importlib.util
@@ -89,7 +90,7 @@ def test_units_list_each_bundle_file_once(qt: ModuleType) -> None:
     assert qt.OPENGL32SW not in files
     for f in files:
         assert f.startswith(("PySide6/", "shiboken6/")), f
-        assert f.endswith((".dll", ".pyd")), f
+        assert f.endswith((".dll", ".pyd", ".qm")), f
     names = [unit.name for unit in qt.UNITS]
     assert len(names) == len(set(names))
     for unit in qt.UNITS:
@@ -193,3 +194,82 @@ def test_runtime_notices_include_qt_only_on_windows(tool: ModuleType, tmp_path: 
     out = tmp_path / "licenses"
     tool.write_output(qt_only, out)
     assert tool.check_output(qt_only, out) == []
+
+
+_REPO = Path(__file__).resolve().parents[2]
+_SPEC = _REPO / "installer" / "mrfoundry.spec"
+_LANGUAGES = _REPO / "packages/mrf-app/src/mrfoundry/app/languages.py"
+
+
+def _spec_namespace() -> dict[str, Any]:
+    """Run the QT_TRANSLATION_LANGUAGES assignment and the filter function of the spec."""
+    tree = ast.parse(_SPEC.read_text(encoding="utf-8"))
+    wanted: list[ast.stmt] = [
+        node
+        for node in tree.body
+        if (isinstance(node, ast.FunctionDef) and node.name == "without_unused_qt_translations")
+        or (
+            isinstance(node, ast.Assign)
+            and any(getattr(t, "id", "") == "QT_TRANSLATION_LANGUAGES" for t in node.targets)
+        )
+    ]
+    assert len(wanted) == 2
+    namespace: dict[str, Any] = {}
+    exec(compile(ast.Module(wanted, []), str(_SPEC), "exec"), namespace)
+    return namespace
+
+
+def _supported_languages() -> tuple[str, ...]:
+    for node in ast.parse(_LANGUAGES.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", "") == (
+            "SUPPORTED_LANGUAGES"
+        ):
+            assert node.value is not None
+            value: tuple[str, ...] = ast.literal_eval(node.value)
+            return value
+    raise AssertionError("SUPPORTED_LANGUAGES not found")
+
+
+def test_spec_keeps_the_qt_catalogs_of_the_app_languages_only() -> None:
+    namespace = _spec_namespace()
+    assert set(namespace["QT_TRANSLATION_LANGUAGES"]) == set(_supported_languages())
+    keep = namespace["without_unused_qt_translations"]
+    toc = [
+        (f"PySide6/translations/{name}.qm", "src", "DATA")
+        for name in ("qtbase_pl", "qtbase_en", "qt_pl", "qt_help_en", "qtbase_pt_BR", "qt_zh_CN")
+    ] + [
+        ("PySide6/Qt6Core.dll", "src", "BINARY"),
+        ("mrfoundry/app/i18n/mrfoundry_app_pl.qm", "src", "DATA"),
+        ("PySide6\\translations\\qt_help_de.qm", "src", "DATA"),
+    ]
+    kept = [entry[0] for entry in keep(toc)]
+    assert kept == [
+        "PySide6/translations/qtbase_pl.qm",
+        "PySide6/translations/qtbase_en.qm",
+        "PySide6/translations/qt_pl.qm",
+        "PySide6/translations/qt_help_en.qm",
+        "PySide6/Qt6Core.dll",
+        "mrfoundry/app/i18n/mrfoundry_app_pl.qm",
+    ]
+
+
+def test_translations_unit_lists_the_files_the_spec_keeps(tool: ModuleType, qt: ModuleType) -> None:
+    languages = _spec_namespace()["QT_TRANSLATION_LANGUAGES"]
+    unit = next(u for u in qt.UNITS if u.name.startswith("Qt translations"))
+    expected = {
+        f"PySide6/translations/{catalog}_{lang}.qm"
+        for catalog in ("qt", "qt_help", "qtbase")
+        for lang in languages
+    }
+    assert set(unit.files) == expected
+    assert "PySide6/translations/qtbase_pl.qm" in unit.files  # the smoke test loads this one
+    assert "qttranslations/blob/v6.12.1/licenseRule.json" in unit.spdx_source
+    assert unit.third_party == ()
+    notice = next(n for n in _notices(tool, qt) if n.name == f"Qt 6 - {unit.name}")
+    assert notice.license_expression == qt.UNITS[0].spdx
+    for fact in (
+        "e74661e0e8c9fea8fc4a8fa1ee6f08610b5506f1",
+        "103d429b814908015e7e44f9c9d9636ff0f29eea",
+    ):
+        assert fact in notice.license_note
+    assert "inventory of" not in notice.license_note  # these files are not in the inventory

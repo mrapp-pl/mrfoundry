@@ -7,6 +7,7 @@ file without recomputing it.
 """
 
 import io
+import re
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -575,6 +576,82 @@ sizeHint 28, as under offscreen Qt on Windows 11).
 """
 _MAX_LAYOUT_PASSES = 20
 """How many event-loop passes the layout may take to settle (a test limit)."""
+
+
+def _analysis_over_the_size_limit(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    limit_bytes: int,
+) -> tuple[list[tuple[str, str]], Path]:
+    """Analyze with the project size limit lowered; return the dialogs shown and the project."""
+    from functools import partial
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.project import save_project
+    from mrfoundry.workflow import distance_analysis
+
+    project = _new_project(window, step_file, tmp_path)
+    monkeypatch.setattr(
+        distance_analysis, "save_project", partial(save_project, max_uncompressed_bytes=limit_bytes)
+    )
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [False]
+    return shown, project
+
+
+def test_analysis_over_the_size_limit_says_it_could_not_be_stored(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before_limit = 1_000
+    shown, project = _analysis_over_the_size_limit(
+        window, step_file, tmp_path, wait_until, monkeypatch, before_limit
+    )
+
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == "Analysis could not be stored"
+    assert text.startswith("The analysis finished, but its result is too large to store")
+    assert re.search(r"would hold \d+\.\d+ MB, over the limit of \d+\.\d+ MB", text)
+    assert "coarser analysis resolution" in text
+    assert "could not be computed" not in text
+    assert "e+" not in text
+    from mrfoundry.project import load_project
+
+    assert load_project(project).project.analyses == []  # the project file is unchanged
+
+
+def test_analysis_too_large_to_store_uses_the_polish_decimal_comma(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+) -> None:
+    window.language_actions["pl"].trigger()
+    shown, _project = _analysis_over_the_size_limit(
+        window, step_file, tmp_path, wait_until, monkeypatch, 1_000
+    )
+
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == ui_translation("pl", "MainWindow", "Analysis could not be stored")
+    assert re.search(r"zajmowałby \d+,\d+ MB, a limit wynosi \d+,\d+ MB", text)
 
 
 def _settle_layout(qapp: "QApplication", widgets: "list[QWidget]") -> None:

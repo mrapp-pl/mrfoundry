@@ -144,6 +144,39 @@ def test_analyze_prints_the_analysis_in_mm_and_stores_it(
     assert loaded.project.analyses[0].thinnest_wall_m == pytest.approx(0.040)
 
 
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_analysis_over_the_size_limit_is_one_error_line_and_exit_1(
+    command: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from functools import partial
+
+    from mrfoundry.project import save_project
+    from mrfoundry.workflow import distance_analysis
+
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "block.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    before = project.read_bytes()
+    capsys.readouterr()
+    monkeypatch.setattr(
+        distance_analysis, "save_project", partial(save_project, max_uncompressed_bytes=1_000)
+    )
+
+    code = cli.main([command, str(project), "--thinnest-wall-mm", "40"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_ERROR
+    lines = captured.err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("error: the analysis finished, but its result is too large")
+    assert "--spacing-mm" in lines[0]
+    assert "e+" not in lines[0]
+    assert project.read_bytes() == before
+
+
 def test_info_prints_the_project_and_each_analysis(
     analyzed_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

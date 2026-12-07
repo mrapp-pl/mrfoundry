@@ -30,6 +30,7 @@ from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
 __all__ = [
+    "BIBTEX_KEY_PATTERN",
     "TODO_SOURCE",
     "Confidence",
     "Constant",
@@ -45,7 +46,9 @@ TODO_SOURCE: Final = "TODO(source)"
 """Placeholder for a source that is not known yet (rule 4 in AGENTS.md)."""
 
 _ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
-_BIBTEX_KEY_PATTERN: Final = r"^[^\s,{}()]+$"
+BIBTEX_KEY_PATTERN: Final = r"^[^\s,{}()]+$"
+"""Regular expression a BibTeX key cited in mrFOUNDRY must match (no blanks, commas,
+braces or parentheses, so ``TODO(source)`` is never a key)."""
 
 
 class Confidence(StrEnum):
@@ -61,7 +64,7 @@ class SourceRef(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    bibtex_key: str = Field(pattern=_BIBTEX_KEY_PATTERN)
+    bibtex_key: str = Field(pattern=BIBTEX_KEY_PATTERN)
     page: str = Field(min_length=1)
 
     @field_validator("page", mode="before")

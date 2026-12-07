@@ -19,8 +19,10 @@ from PySide6.QtWidgets import QDoubleSpinBox, QWidget
 
 __all__ = ["DecimalSpinBox", "parse_decimal"]
 
-_FULL: Final = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)")
-"""A sign, digits and at most one separator (``.`` or ``,``); no exponent, no grouping."""
+_MINUS_SIGN: Final = "\u2212"
+"""U+2212 MINUS SIGN: typed or pasted for a minus, it is read as ``-`` (never dropped)."""
+_FULL: Final = re.compile(r"[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)")
+"""A sign, ASCII digits and at most one separator (``.`` or ``,``); no exponent, no grouping."""
 _PARTIAL: Final = re.compile(r"[+-]?[.,]?")
 """What can still become a number while the user types: ``""``, ``-``, ``,``, ``-.``."""
 
@@ -31,9 +33,10 @@ def parse_decimal(text: str) -> float | None:
     Both ``.`` and ``,`` are the decimal separator, so ``"12.5"``, ``"12,5"`` and
     ``"1,234"`` (1.234, not 1234) read as written. Group separators, an exponent, spaces
     inside the number, a second separator (``1.234,5``, ``1,2,3``) and non-finite words
-    are rejected: ``None``, never a guess. Surrounding whitespace is ignored.
+    are rejected: ``None``, never a guess. Surrounding whitespace is ignored. Only the ASCII
+    digits 0-9 count (not Arabic-Indic or fullwidth ones), and U+2212 is a minus sign.
     """
-    candidate = text.strip()
+    candidate = text.strip().replace(_MINUS_SIGN, "-")
     if _FULL.fullmatch(candidate) is None:
         return None
     value = float(candidate.replace(",", "."))
@@ -48,6 +51,12 @@ class DecimalSpinBox(QDoubleSpinBox):
     the user confirms it. Typed ``1,234`` is 1.234 (a spin box in millimeters has no use
     for a thousands separator), but a box showing 2 decimals refuses it, like any number with
     more digits after the separator than the box shows: it is never rounded silently.
+
+    While typing, a whitespace character anywhere in the number (the Polish thousands
+    separator is a space) is refused, so the key is ignored and the digits that follow are
+    still accepted: ``1 234,5`` typed key by key reads 1234.5, the number meant, and a space
+    is never a decimal separator, so this reading is unambiguous. (A pasted text with a space
+    in it is refused as a whole.)
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -55,12 +64,16 @@ class DecimalSpinBox(QDoubleSpinBox):
         self.setKeyboardTracking(False)
 
     def _bare(self, text: str) -> str:
-        """The number part of ``text``, without the box's prefix and suffix."""
+        """The number part of ``text``, without the box's exact prefix and suffix.
+
+        The suffix is removed as it is set (``" mm"`` with its space), not stripped: a space
+        typed after the number stays in the result, where :meth:`_state` refuses it.
+        """
         prefix, suffix = self.prefix(), self.suffix()
         if prefix and text.startswith(prefix):
             text = text[len(prefix) :]
-        if suffix and text.rstrip().endswith(suffix.strip()):
-            text = text.rstrip()[: len(text.rstrip()) - len(suffix.strip())]
+        if suffix and text.endswith(suffix):
+            text = text[: len(text) - len(suffix)]
         return text
 
     def validate(self, input: str, pos: int) -> tuple[QValidator.State, str, int]:
@@ -74,7 +87,9 @@ class DecimalSpinBox(QDoubleSpinBox):
         return separator >= 0 and len(text) - separator - 1 > self.decimals()
 
     def _state(self, bare: str) -> QValidator.State:
-        text = bare.strip()
+        if any(character.isspace() for character in bare):
+            return QValidator.State.Invalid
+        text = bare.replace(_MINUS_SIGN, "-")
         if _PARTIAL.fullmatch(text) is not None:
             return QValidator.State.Intermediate
         value = parse_decimal(text)
