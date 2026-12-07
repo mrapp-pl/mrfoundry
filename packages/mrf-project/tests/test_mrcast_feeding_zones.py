@@ -424,6 +424,7 @@ def test_migrate_v3_to_v4_adds_no_feeding_zones_to_every_analysis() -> None:
 
     expected = _v3_project()
     expected["schema_version"] = 4
+    expected["remarks"] = []
     for entry in expected["analyses"]:
         entry["feeding_zones"] = None
     assert migrated.project == expected
@@ -443,7 +444,8 @@ def test_migrate_v3_to_v4_keeps_existing_feeding_zones() -> None:
 
 def test_migrate_v3_to_v4_without_analyses() -> None:
     project = {"schema_version": 3, "name": "Empty"}
-    assert migrate_v3_to_v4(RawDocuments(project=project, provenance={})).project == project
+    migrated = migrate_v3_to_v4(RawDocuments(project=project, provenance={}))
+    assert migrated.project == {**project, "remarks": []}
 
 
 @pytest.mark.parametrize("make", [_v2_project, _v3_project], ids=["v2", "v3"])
