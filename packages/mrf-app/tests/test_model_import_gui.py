@@ -194,3 +194,67 @@ def test_imported_step_model_is_analyzed(
     result = analyze_casting_model(mesh).analysis
     assert result.grid.inside_count > 0
     assert result.max_distance_m > 0.0
+
+
+def test_model_panel_shows_area_and_volume_of_the_import(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _open_through_the_dialog(window, monkeypatch, _stl_file(tmp_path / "block.stl"))
+    text = window.model_panel.info_text()
+    box_x, box_y, box_z = BOX_M
+    volume_cm3 = box_x * box_y * box_z * 1e6
+    area_cm2 = 2 * (box_x * box_y + box_x * box_z + box_y * box_z) * 1e4
+    assert f"Volume: {volume_cm3:.4g} cm³" in text
+    assert f"Surface area: {area_cm2:.4g} cm²" in text
+    assert "Triangles: 12" in text
+    assert "Watertight: yes" in text
+    assert "Mass" not in text  # no density source yet
+
+
+def test_model_panel_withholds_the_volume_of_an_open_surface(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.update_faces(list(range(len(block.faces) - 1)))  # drop one triangle: a hole
+    path = tmp_path / "open.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    text = window.model_panel.info_text()
+    assert "Watertight: no" in text
+    assert "Volume: not available (the surface is not watertight)" in text
+    assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import trimesh
+
+    from mrfoundry.geometry import ImportWarningCode
+
+    block = trimesh.creation.box(extents=[1e3 * size_m for size_m in BOX_M])
+    block.faces[0] = block.faces[0][::-1]  # one triangle with the opposite winding
+    path = tmp_path / "flipped.stl"
+    block.export(path, file_type="stl")
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    result = window.import_result
+    assert result is not None
+    assert ImportWarningCode.INCONSISTENT_WINDING in [w.code for w in result.warnings]
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_overlapping_bodies(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _open_through_the_dialog(
+        window, monkeypatch, _overlapping_boxes_stl_file(tmp_path / "bodies.stl")
+    )
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
