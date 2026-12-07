@@ -1,0 +1,138 @@
+"""``mrf set-mold`` called in-process: the same fields the desktop app writes."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.app import cli
+from mrfoundry.project import PartingPlane, load_project
+
+BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    block = trimesh.creation.box(extents=BLOCK_M)
+    vertices = np.asarray(block.vertices) + BLOCK_M / 2
+    stl = tmp_path / "block.stl"
+    trimesh.Trimesh(vertices, block.faces, process=False).export(stl, file_type="stl")
+    path = tmp_path / "block.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+    return path
+
+
+def test_sets_top_and_parting_plane(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    before = load_project(project)
+    code = cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert "mold top: +z" in captured.out
+    assert "parting plane: 20 mm along the mold top (flat)" in captured.out
+    after = load_project(project)
+    reference = after.project.casting_model
+    assert reference is not None
+    assert reference.mold_orientation is not None
+    assert reference.mold_orientation.axis == "+z"
+    assert reference.parting_plane == PartingPlane(offset_m=0.02)
+    assert after.provenance == before.provenance
+    assert after.files == before.files
+    assert after.project.modified_at >= before.project.modified_at
+    assert after.project.analyses == before.project.analyses
+
+
+def test_another_top_removes_the_plane_with_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    assert cli.main(["set-mold", str(project), "--top", "+x"]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "parting plane was removed" in captured.err
+    assert "parting plane: not set" in captured.out
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane is None
+
+
+def test_another_top_with_a_height_places_the_plane_again_without_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    assert cli.main(["set-mold", str(project), "--top", "+y", "--parting-height", "30"]) == 0
+    captured = capsys.readouterr()
+    assert "removed" not in captured.err
+    assert "parting plane: 30 mm along the mold top (flat)" in captured.out
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane == PartingPlane(offset_m=0.03)
+
+
+def test_same_top_keeps_the_plane_and_the_file(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    content = project.read_bytes()
+    assert cli.main(["set-mold", str(project), "--top", "+z"]) == cli.EXIT_OK
+    assert "unchanged" in capsys.readouterr().out
+    assert project.read_bytes() == content
+
+
+def test_negative_axis_range_is_measured_along_the_mold_top(project: Path) -> None:
+    # Along -z the block spans -40 to 0 mm.
+    assert cli.main(["set-mold", str(project), "--top=-z", "--parting-height=-20"]) == 0
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane == PartingPlane(offset_m=-0.02)
+
+
+def test_no_parting_plane_removes_it(project: Path) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    assert cli.main(["set-mold", str(project), "--no-parting-plane"]) == cli.EXIT_OK
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane is None
+    assert reference.mold_orientation is not None
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--parting-height", "20"], "needs a mold top"),
+        ([], "nothing to set"),
+        (["--top", "+z", "--parting-height", "41"], "outside the model along the mold top"),
+        (["--top", "+z", "--parting-height", "-1"], "0 to 40 mm"),
+    ],
+)
+def test_invalid_requests_are_errors_and_change_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str], args: list[str], message: str
+) -> None:
+    content = project.read_bytes()
+    assert cli.main(["set-mold", str(project), *args]) == cli.EXIT_ERROR
+    assert message in capsys.readouterr().err
+    assert project.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--top", "up"],
+        ["--top", "+z", "--parting-height", "nan"],
+        ["--top", "+z", "--parting-height", "abc"],
+        ["--top", "+z", "--parting-height", "5", "--no-parting-plane"],
+    ],
+)
+def test_bad_command_line_is_a_usage_error(project: Path, args: list[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["set-mold", str(project), *args])
+    assert raised.value.code == cli.EXIT_USAGE
+
+
+def test_missing_project_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["set-mold", str(tmp_path / "no.mrcast"), "--top", "+z"]) == cli.EXIT_ERROR
+    assert capsys.readouterr().err.startswith("error:")

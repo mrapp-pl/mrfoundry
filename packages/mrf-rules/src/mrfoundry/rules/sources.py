@@ -1,0 +1,88 @@
+"""Source keys of caller-supplied parameters (rules 4 and 11 in AGENTS.md).
+
+A rule that takes a literature number as a parameter (a safety margin, an efficiency, a
+shrinkage) does not know where the number comes from. The caller passes the BibTeX keys of
+its sources next to it, and the rule copies them into the ``source_keys`` of its
+:class:`~mrfoundry.core.validity.Result`. A parameter given with no key is used, but the
+result carries a ``missing_source`` warning: it is a low-confidence result until a human
+names the source (the M1 "low confidence" label of the plan).
+
+The rules cannot check that a key exists in ``docs/theory/refs.bib``: that would be I/O
+(rule 5). The caller that loads the numbers checks it, as ``tools/check_constants.py`` does
+for ``data/constants/``. Here a key only has to look like a BibTeX key.
+"""
+
+import math
+import re
+from typing import Final
+
+from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, TODO_SOURCE
+from mrfoundry.core.validity import RuleWarning, WarningCode
+
+__all__ = [
+    "SourceKeys",
+    "check_finite",
+    "check_source_keys",
+    "missing_source_warning",
+]
+
+SourceKeys = tuple[str, ...]
+"""BibTeX keys (entries of ``docs/theory/refs.bib``) that a parameter is taken from."""
+
+_KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
+
+
+def check_source_keys(source_keys: SourceKeys, *, parameter: str) -> SourceKeys:
+    """Validate the source keys of ``parameter`` and return them without duplicates.
+
+    An empty tuple is allowed: it means the parameter has no source yet.
+
+    Raises:
+        TypeError: if ``source_keys`` is a single string instead of a tuple of keys (a
+            string would be read as a tuple of one-letter keys).
+        ValueError: if a key is not a valid BibTeX key, e.g. blank, with a space, or the
+            ``TODO(source)`` placeholder (pass no key instead).
+    """
+    if isinstance(source_keys, str):
+        raise TypeError(f"source keys of {parameter} must be a tuple of keys, not a string")
+    for key in source_keys:
+        if not isinstance(key, str):
+            raise TypeError(f"source key {key!r} of {parameter} is not a string")
+        if TODO_SOURCE in key:
+            raise ValueError(
+                f"source key {key!r} of {parameter}: pass no key instead of {TODO_SOURCE}"
+            )
+        if _KEY_RE.fullmatch(key) is None:
+            raise ValueError(f"source key {key!r} of {parameter} is not a valid BibTeX key")
+    return tuple(dict.fromkeys(source_keys))
+
+
+def missing_source_warning(*, quantity: str, value: float) -> RuleWarning:
+    """Return the ``missing_source`` warning for a parameter given without a source key."""
+    return RuleWarning(
+        code=WarningCode.MISSING_SOURCE,
+        quantity=quantity,
+        value=value,
+        message=(
+            f"{quantity} = {value} was given without a source ({TODO_SOURCE}); "
+            "the result has low confidence"
+        ),
+    )
+
+
+def check_finite(value: float, *, name: str) -> float:
+    """Return ``value`` as a float, or raise when it is not a finite number.
+
+    Raises:
+        TypeError: if ``value`` is a bool or not a real number.
+        ValueError: if ``value`` is NaN or infinite, or an integer too large for a float.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} = {value} is not a finite number") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} = {value} is not a finite number")
+    return number

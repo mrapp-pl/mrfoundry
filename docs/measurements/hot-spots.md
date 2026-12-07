@@ -1,0 +1,131 @@
+# Time and memory of the hot spot / feeding zone step
+
+Measurement of `tools/bench_hot_spots.py`: `mrfoundry.workflow.analyze_hot_spots` (`find_hot_spots` + `zone_moduli`)
+on generated models, natively on Windows. It checks the cost that ADR 0011 (proposed) states for the step and
+the figures of the review of #179 (S3), and gives the input for a possible GUI warning before the step. This page only
+reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are not
+measured here (not part of this task).
+
+## How to read it
+
+- **What is timed.** Only `analyze_hot_spots`, with the distance-field analysis (`analyze_casting_model`) already
+  in memory. `total_s` is the whole call; the split is `find_hot_spots` / `zone_moduli` (`timings_s` of the result).
+- **Memory.** `peak +MiB` is the highest working set of the process during the step minus its working set just before
+  the step (grid, distance field and mesh already loaded). The parent process polls the child's working set every 5 ms
+  from outside (`GetProcessMemoryInfo`), so a short spike between two polls would be missed: values are lower bounds.
+  It is the working set (RSS), not tracemalloc, so it includes native buffers. `B/voxel` is `peak +MiB` over the
+  inside voxels, `B/cell` over all grid cells.
+- Each case is a fresh process, one model, 3 runs of the step in it. Cells are `median [min-max]` for time; the memory of
+  the 3 runs differed by under 3 %.
+- Models are generated, nothing is committed (rule 7). Sizes are set by the spacing so that the solid holds about the
+  target number of inside voxels; the real count is in the table.
+  - `block`: axis-aligned box 200 x 150 x 100 mm (one maximum, flat ridge).
+  - `tilted_plate`: box 240 x 240 x 80 mm rotated 23 deg about x and 31 deg about y (the ADR names a tilted plate as the
+    worst case for spurious maxima).
+  - `tilted_cylinder`: cylinder of radius 50 mm and length 200 mm, 128 sections, same rotation.
+  - The dimensions are bench values, not castings. `max.` is the number of regional maxima found (before the
+    prominence threshold); every case ended with a single zone and hot spot.
+
+## Machine and conditions
+
+- Windows 11 Home 10.0.26300, AMD Ryzen 5 4600H (6 cores), 16 GB RAM (15.4 GB visible). Python 3.13.18,
+  NumPy 2.5.5, SciPy 1.18.1, repository at 4418255 (`origin/main`, 2026-12-07).
+- **The machine was loaded** by other agents: 16 to 26 `python.exe` processes were running at the start of every case,
+  16 to 22 of them running pytest, free physical memory 2.1 to 3.8 GB. The `load` column gives the reading at the start
+  of each case. Timings are therefore **indicative** (the 3-run ranges are the honest statement); the memory figures
+  are far less sensitive to load. The wait for fewer pytest runs was not possible in the time available.
+- Cap: the child was killed when its whole working set passed 2.0 GB (`--limit-gb 2.0`), so that the shared machine was
+  not starved.
+
+## Result
+
+Time in seconds, median [min-max] of 3 runs, memory in MiB.
+
+| Shape | Inside voxels | Cells | Max. | Total s | find_hot_spots s | zone_moduli s | Peak +MiB | B/voxel | B/cell | Load at start (python / pytest procs, free MiB) |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---|
+| block | 1 021 650 | 1 086 264 | 1 | 0.87 [0.83-0.89] | 0.52 | 0.34 | 137 | 140 | 132 | 22 / 20, 2384 |
+| block | 3 000 000 | 3 131 808 | 1 | 1.80 [1.74-2.12] | 1.18 | 0.64 | 296 | 103 | 99 | 22 / 18, 2722 |
+| block | 10 091 250 | 10 385 704 | 1 | 5.66 [5.62-5.71] | 4.17 | 1.50 | 700 | 73 | 71 | 22 / 20, 2137 |
+| tilted_plate | 1 009 714 | 4 468 156 | 157 | 2.13 [2.08-2.30] | 1.65 | 0.47 | 220 | 228 | 52 | 22 / 20, 2298 |
+| tilted_plate | 3 023 973 | 13 238 784 | 51 | 5.75 [5.34-6.15] | 4.57 | 1.16 | 509 | 176 | 40 | 21 / 18, 3796 |
+| tilted_plate | 5 023 517 | 21 917 348 | 2 015 | 12.50 [11.87-12.83] | 10.84 | 1.64 | 752 | 157 | 36 | 22 / 20, 2635 |
+| tilted_cylinder | 1 010 137 | 4 553 440 | 27 | 4.42 [3.60-4.55] | 2.02 | 2.38 | 570 | 592 | 131 | 22 / 20, 2270 |
+| tilted_cylinder | 3 023 308 | 13 476 650 | 44 | 8.55 [7.67-12.04] | 5.72 | 2.49 | 682 | 237 | 53 | 22 / 18, 3500 |
+| tilted_cylinder | 5 037 498 | 22 365 200 | 47 | 9.65 [9.65-9.82] | 7.17 | 2.46 | 828 | 172 | 39 | 20 / 18, 3064 |
+
+Peak +MiB is the median of 3 runs; the three runs agreed within 3 % (for example block 1.0e6: 133, 137, 137).
+
+### Not run (skipped, not failed)
+
+Each of these ended because the working set passed 2.0 GB **before the step started** (in the grid generation and
+distance field of `analyze_casting_model`, which are not the subject here), so the step itself was not measured:
+
+| Case | Inside voxels (target) | Reason |
+|---|---:|---|
+| tilted_plate | 1e7 (about 4.5e7 cells) | upstream passed 2.0 GB |
+| tilted_cylinder | 1e7 (about 4.5e7 cells) | upstream passed 2.0 GB |
+| block | 3e7 | upstream passed 2.0 GB |
+
+So the 3e7 size of the task was **not reached**, and 1e7 only for the block. At 1.0e7 inside voxels the whole process
+peaked at about 1.0 GiB for the block (`process peak` of the child, upstream included); the largest process peak of a
+completed case was 1.38 GiB (tilted_cylinder, 5.0e6).
+
+## Comparison with ADR 0011 and with the review of #179
+
+ADR 0011 states: about 30 B per inside voxel plus 8 B per grid cell, up to about 70 B per voxel with many spurious
+maxima; 1.56e7 inside voxels take 3 to 5 s and 0.8 GB; 6.4e7 inside voxels take 18 to 20 s and 2.9 GB. The review of
+#179 (S3) measured 192 B per inside voxel (NumPy allocation peak, tracemalloc, a sphere of 4.2e6 voxels, before the fixes).
+
+What these runs show, with the caveats that the step here includes `zone_moduli` (the ADR figures are for the
+analysis step; the split is in the table) and that the machine was loaded:
+
+- **Axis-aligned block (one maximum): the ADR memory figure is roughly right.** 73 B/voxel at 1.0e7 inside voxels
+  (0.7 GiB), falling with size (140, 103, 73 B/voxel at 1.0e6, 3.0e6, 1.0e7) because of a fixed cost. That is about
+  twice the 30 + 8 B of the ADR text and just above its 70 B ceiling. ADR's 0.8 GB at 1.56e7 was not run; the block
+  at 1.0e7 needs 0.70 GiB, so the 1.56e7 figure is plausible but **not measured**.
+- **Tilted shapes (many maxima): the review's S3 magnitude holds, the ADR's 70 B ceiling does not.** 157 to 237 B per
+  inside voxel at 3e6 to 5e6 voxels (176 and 157 for the plate, 237 and 172 for the cylinder), against 192 in S3. Per
+  grid cell it is 36 to 53 B. These shapes have bounding boxes much larger than their volume (cells 4 to 5 times the
+  inside voxels); even with the ADR's 8 B per cell added (30 + 8 x 4.4 = 65 B per voxel) the measured values are
+  two to three times higher.
+- **Time: not confirmed.** The ADR says 3 to 5 s at 1.56e7; the block took 5.7 s already at 1.0e7 and the tilted plate
+  12.5 s at 5.0e6, where `find_hot_spots` alone took 10.8 s. The time grows faster than the voxel count when the
+  field has many maxima (plate: 5.75 s at 3.0e6 with 51 maxima, 12.5 s at 5.0e6 with 2 015 maxima, with only 1.7 times
+  more voxels). The load on the machine may add to this; the 3-run ranges of the plate are narrow (11.9-12.8 s).
+- **PLAN section 4 trigger (15 to 30 s):** no completed case reached 15 s (largest 12.5 s). Whether larger tilted
+  models cross it is **not measured**: they did not fit the 2 GB cap upstream.
+- Verdict: the data do **not** confirm the ADR's per-voxel bound or its times for geometries with many spurious
+  maxima, and do agree with review S3 for those; for the plain block the memory is near the ADR value and the time is
+  higher than stated. TODO(source): the ADR's own measurement setup (machine, shape) is not documented, so a
+  like-for-like comparison is not possible.
+
+## For a GUI warning threshold
+
+A suggestion for the humans, not a decision. The step costs time more than memory in the range reached: the model
+sizes that fit (up to 1.0e7 inside voxels for a plain solid, 5e6 for tilted ones) took 5 to 13 s and under 0.85 GiB for
+the step itself. If the GUI warns before running the step, the measured basis is: **5.7 to 12.5 s at or above
+5e6 inside voxels (9.65 and 12.50 s for the tilted shapes at about 5e6, 5.66 s for the block at 1.0e7), and 0.7 GiB at
+1.0e7 plain-block voxels**; a warning at 5e6 inside voxels would not be early on this machine.
+The warning should use the inside voxel count (known before the step from the grid), not the cell count.
+Memory per voxel varies between shapes by about 4x at 1.0e6 inside voxels (140 B for the block, 592 B for the tilted
+cylinder) and by about 2.3x at 3.0e6 (103 to 237 B); at 5.0e6 the two tilted shapes are close (157 and 172 B), so a single B/voxel figure is not reliable; use the
+highest measured value, 592 B per inside voxel (tilted cylinder at 1.0e6), if memory is the criterion; about 240 B
+per inside voxel is the upper value only for 3e6 to 5e6 and would give about 231 MiB at 1.0e6, where 570 MiB was
+measured. These are measured peaks polled every 5 ms, so they are lower bounds of the true peak.
+
+## Not measured
+
+- Real castings (not in the repository), inside voxel counts of 1.5e7 and above for tilted shapes, and 3e7 at all.
+- The convergence step and the feeding routes.
+- The peak between two polls (5 ms); a native spike shorter than that would be missed.
+- An unloaded machine.
+
+## Reproduce
+
+```
+uv run python tools/bench_hot_spots.py --shape block --voxels 1e6 3e6 1e7 --out result.json
+uv run python tools/bench_hot_spots.py --shape tilted_plate tilted_cylinder --voxels 1e6 3e6 5e6 --out result.json
+```
+
+Each case runs in a fresh process; check the free memory and the number of running pytest processes first. A case is
+aborted at `--limit-gb` (default 2.0) working set.
