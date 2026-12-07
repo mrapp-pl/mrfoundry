@@ -590,7 +590,16 @@ class FeedingZonePanel(QDockWidget):
         )
         if memory_note is not None:
             parts.append(memory_note)
-        if cost.outside_measured_range:
+        if cost.only_block_measured:
+            # docs/measurements/hot-spots.md: above 5.0e6 inside voxels only the plain block
+            # was measured (up to 1.0e7); the tilted shapes did not fit the 2.0 GB cap.
+            parts.append(
+                self.tr(
+                    "Sizes like this were measured only on a plain block; shapes with many "
+                    "maxima need more time and memory."
+                )
+            )
+        elif cost.outside_measured_range:
             parts.append(
                 self.tr(
                     "The solid is outside the measured sizes, so these figures are an "

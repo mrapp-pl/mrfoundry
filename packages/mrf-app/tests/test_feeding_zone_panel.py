@@ -217,9 +217,49 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     assert "6,000,000 voxels" in text
     assert "about 5.7 to 12.5 s on the measurement computer" in text
     assert "3.3 GiB" in text  # 6e6 voxels x 592 B
-    assert "extrapolation" not in text  # 6e6 is inside the measured sizes
+    assert "measured only on a plain block" in text  # 6e6: only the block was measured
+    assert "extrapolation" not in text
     assert "one computer only" in text
     assert _panel(analyzed).analysis is None
+
+
+@pytest.mark.parametrize(
+    ("voxels", "block_only", "extrapolation"),
+    [
+        (500_000, False, True),  # below 1 009 714: outside every measurement
+        (3_000_000, False, False),  # inside 1e6 to 5e6: neither sentence
+        (6_000_000, True, False),  # above 5 023 517: only the block was measured
+        (20_000_000, False, True),  # above 10 091 250: outside every measurement
+    ],
+)
+def test_the_cost_text_names_the_basis_of_the_figures(
+    analyzed: MainWindow, voxels: int, block_only: bool, extrapolation: bool
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    text = _panel(analyzed).cost_warning_text(hot_spot_step_cost(voxels))
+    assert ("measured only on a plain block" in text) is block_only
+    assert ("extrapolation" in text) is extrapolation
+
+
+@pytest.mark.parametrize(
+    ("voxels", "block_only", "extrapolation"),
+    [
+        (500_000, False, True),
+        (3_000_000, False, False),
+        (6_000_000, True, False),
+        (20_000_000, False, True),
+    ],
+)
+def test_the_convergence_cost_text_names_the_basis_of_the_figures_too(
+    analyzed: MainWindow, voxels: int, block_only: bool, extrapolation: bool
+) -> None:
+    from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+
+    text = _panel(analyzed).convergence_cost_text(hot_spot_step_cost(voxels), voxels // 8)
+    assert ("measured only on a plain block" in text) is block_only
+    assert ("extrapolation" in text) is extrapolation
+    assert "keeps the analysis at h" in text  # the convergence-only memory note stays
 
 
 def test_a_large_step_runs_after_the_user_agrees(
