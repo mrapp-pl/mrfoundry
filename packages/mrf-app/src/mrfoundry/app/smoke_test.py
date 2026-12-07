@@ -244,13 +244,15 @@ def _check_analysis(log: _Log) -> "_DemoAnalysis":
 
 
 def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
-    """Run the hot spot and feeding zone step and the feeding routes on the demo solid.
+    """Run the hot spot step, the feeding routes and the hot spot convergence study.
 
-    The step needs SciPy modules beyond what the distance field uses (``scipy.ndimage``,
-    ``scipy.optimize``), so a hidden import missing from the bundle fails here, not for the
-    user. Raise on failure.
+    All run on the demo solid. The convergence study analyses the hot spots at h and h/2 and
+    matches them with ``scipy.optimize.linear_sum_assignment``. ``scipy.optimize`` is already
+    imported by ``_check_app`` (through the main window); this step actually calls it and runs
+    the h/2 analysis, so a failure there is caught here, not by the user. Raise on failure.
     """
     from mrfoundry.analysis.feeding import feeding_routes
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
     from mrfoundry.workflow import analyze_hot_spots
 
     zones = analyze_hot_spots(demo.result, demo.mesh)
@@ -262,6 +264,17 @@ def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
         f"{zones.total_time_s:.3f} s, {len(zones.warnings)} warning(s); "
         f"feeding routes: {len(routes.routes)} route(s) to {len(routes.riser_zones)} riser "
         f"zone(s), {len(routes.warnings)} warning(s)"
+    )
+    start_s = time.perf_counter()
+    study = hot_spot_convergence(demo.mesh, demo.result.analysis.grid.spacing_m)
+    elapsed_s = time.perf_counter() - start_s
+    coarse_count, fine_count = study.comparison.coarse_count, study.comparison.fine_count
+    if coarse_count == 0 or fine_count == 0:
+        raise RuntimeError("the hot spot convergence study of the demo solid found no hot spot")
+    log(
+        f"hot spot convergence: {coarse_count} hot spot(s) at h, {fine_count} hot spot(s) at h/2, "
+        f"{len(study.comparison.matches)} match(es), {elapsed_s:.3f} s, "
+        f"{len(study.warnings)} warning(s)"
     )
 
 

@@ -17,6 +17,7 @@ on:
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
       - "tools/check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
@@ -111,8 +112,9 @@ jobs:
       # substituted into this step (the expressions below give ''), so a pull request or a push to
       # main is never signed, whatever secrets exist. The secrets are read only by this step and by
       # "Import the signing certificate"; no command line gets the PFX or its password. With no
-      # secret set the job builds the same unsigned bundle and setup as before and every signing
-      # step is skipped.
+      # secret set (a run where signing is not requested) the job builds the same unsigned bundle
+      # and setup as before and every signing step is skipped; a v* tag release with empty secrets
+      # fails here instead.
       - name: Detect the code-signing configuration
         id: sign-config
         env:
@@ -125,10 +127,11 @@ jobs:
             Write-Host "Signing not requested ($env:GITHUB_EVENT_NAME, $env:GITHUB_REF): this build is not code-signed and reads no signing secret."
             exit 0
           }
+          # Here SIGN_REQUESTED is true: a v* tag release. Empty secrets then mean the setup is
+          # wrong (environment, secret name or forwarding), and a green but unsigned release
+          # would hide that, so the job fails.
           if (-not $env:PFX_BASE64) {
-            "enabled=false" >> $env:GITHUB_OUTPUT
-            Write-Host "No WINDOWS_SIGN_PFX_BASE64 secret: this build is not code-signed."
-            exit 0
+            throw "Signing was requested for this tag release ($env:GITHUB_REF) but WINDOWS_SIGN_PFX_BASE64 is empty. Check the windows-signing environment and its secrets (installer/README.md, 'When signing runs'); this build is not published unsigned."
           }
           # A certificate without a password or a timestamp server is a misconfiguration, not a
           # reason to ship unsigned files silently.
@@ -444,6 +447,15 @@ jobs:
           # names is in tools/check_bundle_packages.py; it reads the executables with
           # PyInstaller's archive reader, so it runs in the build environment.
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test the bundle package check against real PyInstaller archives
+        run: |
+          # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
+          # (the checks job in ci.yml syncs without the installer group and skips them). The
+          # build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment).
+          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory

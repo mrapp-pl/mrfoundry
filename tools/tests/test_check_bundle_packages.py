@@ -64,6 +64,11 @@ def test_forbidden_internal_entries_folders_and_dist_info(tool: ModuleType) -> N
     ]
 
 
+def test_group_by_top_level_counts_modules(tool: ModuleType) -> None:
+    modules = ["setuptools", "setuptools._distutils.core", "setuptools.command", "_distutils_hack"]
+    assert tool.group_by_top_level(modules) == "_distutils_hack: 1 module, setuptools: 3 modules"
+
+
 def _write_exe(path: Path, modules: list[str], tmp_path: Path) -> None:
     """Write a CArchive with one PYZ holding ``modules``.
 
@@ -90,9 +95,10 @@ def test_clean_bundle_passes(
 ) -> None:
     bundle = _bundle(tmp_path, ["mrfoundry", "mrfoundry.app", "numpy"])
     assert tool.main([str(bundle)]) == 0
-    out = capsys.readouterr().out
-    assert "mrfoundry.exe PYZ.pyz: 3 modules checked, forbidden: 0" in out
-    assert "mrf.exe PYZ.pyz: 3 modules checked, forbidden: 0" in out
+    captured = capsys.readouterr()
+    assert "mrfoundry.exe PYZ.pyz: 3 modules checked, forbidden: 0" in captured.out
+    assert "mrf.exe PYZ.pyz: 3 modules checked, forbidden: 0" in captured.out
+    assert captured.err == ""
 
 
 def test_setuptools_in_the_pyz_fails(
@@ -100,9 +106,12 @@ def test_setuptools_in_the_pyz_fails(
 ) -> None:
     bundle = _bundle(tmp_path, ["mrfoundry", "setuptools", "_distutils_hack"])
     assert tool.main([str(bundle)]) == 1
-    err = capsys.readouterr().err
-    assert "mrfoundry.exe PYZ.pyz: dev or build-only modules in the PYZ" in err
-    assert "_distutils_hack, setuptools" in err
+    captured = capsys.readouterr()
+    assert "mrfoundry.exe PYZ.pyz: dev or build-only modules in the PYZ" in captured.err
+    assert "_distutils_hack: 1 module, setuptools: 1 module" in captured.err
+    # each forbidden module is reported once per executable, on stderr only
+    assert captured.err.count("setuptools") == 2
+    assert "setuptools" not in captured.out
 
 
 def test_a_pyz_without_the_app_fails(tool: ModuleType, tmp_path: Path) -> None:
