@@ -2,10 +2,11 @@
 
 This page explains the hot spot and feeding zone analysis: what it computes from the distance
 field of a casting, how to read its table, and what each warning means. It describes what the
-code on `main` does. **The desktop app and the `mrf` command do not run this analysis yet**
-(see [Not yet](#not-yet)), so today the analysis is available only to people who call the
-Python packages. Read the numbers on this page as the behavior of that code, not as a feature
-of the window you see after [getting started](getting-started.md).
+code on `main` does. **The desktop app does not show this analysis yet** (see
+[Not yet](#not-yet)). You can run it with the [`mrf hot-spots`](../cli.md#mrf-hot-spots)
+command, which prints the zones, their moduli and the necks, or by calling the Python
+packages. Read the numbers on this page as the behavior of that code, not as a feature of the
+window you see after [getting started](getting-started.md).
 
 Terms follow the [glossary](../GLOSSARY.md).
 
@@ -81,7 +82,8 @@ a hot spot. The default is one voxel diagonal, a numerical tolerance tied to the
 a physical constant. It was checked by measurement: on 120 solids with random orientation the
 largest spurious prominence was 0.45 of the default threshold. A larger threshold gives fewer
 hot spots, and a smaller one risks hot spots that are only grid noise. The value used is
-recorded in the provenance of the result.
+recorded in the provenance of the result. In [`mrf hot-spots`](../cli.md#mrf-hot-spots) the
+threshold is set with `--min-prominence-mm`, and the value used is printed.
 
 ## Warnings
 
@@ -171,12 +173,13 @@ It gives two warnings:
 
 Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
 natively on Windows (AMD Ryzen 5 4600H, 16 GB RAM), on a machine shared with other test runs, so
-the times are indicative. Full table, conditions and command lines:
-[measurements/hot-spots.md](../measurements/hot-spots.md) (added in #262).
+the times are indicative. Memory is the highest working set polled during the step, so it is
+a lower bound. Full table, conditions and command lines:
+[measurements/hot-spots.md](../measurements/hot-spots.md).
 
-- Block, 1.0e7 inside voxels: 5.7 s, about 0.7 GiB added by the step (73 bytes per inside voxel).
-- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 12.5 s, about 0.75 GiB added
-  (157 bytes per voxel). Tilted cylinder, 5.0e6: 9.7 s, about 0.8 GiB (172 bytes per voxel).
+- Block, 1.0e7 inside voxels: 5.66 s, 700 MiB added by the step (73 bytes per inside voxel).
+- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 12.50 s, 752 MiB added
+  (157 bytes per voxel). Tilted cylinder, 5.0e6: 9.65 s, 828 MiB (172 bytes per voxel).
 - The time grows faster than the voxel count when the field has many spurious maxima.
 - Larger sizes were not measured: the grid generation before the step already passed the
   2 GB cap of the measurement at 1.0e7 inside voxels for the tilted shapes and at 3e7 for the block.
@@ -189,10 +192,12 @@ roughly with the memory for a plain block and does not agree for tilted shapes o
 
 What exists on `main` is the analysis code. Not available to a user yet:
 
-- **No menu item, button or panel in the desktop app** starts the analysis or shows zones. The
-  app already has the English and Polish texts of the warnings above, ready for when it does.
-- **No `mrf` command** runs it. [cli.md](../cli.md) has no entry for it, and the names of the
-  future menu entries and command are not settled, so none are given here.
+- **The desktop app does not show it yet.** No menu item, button or panel starts the analysis
+  or shows zones. The app already has the English and Polish texts of the warnings above,
+  ready for when it does.
+- **Only the `mrf` command shows the result.** [`mrf hot-spots`](../cli.md#mrf-hot-spots)
+  prints it and changes nothing in the project. The names of the future menu entries are not
+  settled, so none are given here.
 - **Not stored in the `.mrcast` project.** The project file (schema 3) has no place for hot
   spots or zones, so a result lives only in memory and is lost when the program ends. Storing
   them needs a schema change.
