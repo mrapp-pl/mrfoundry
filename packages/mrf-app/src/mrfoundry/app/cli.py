@@ -85,6 +85,7 @@ from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.parting_range import parting_height_in_range
 from mrfoundry.app.report_export import (
     REPORT_FORMATS,
     PdfFontsMissingError,
@@ -628,7 +629,7 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if orientation is None:
             raise ValueError("a parting plane needs a mold top: give --top")
         offset_m = mm_to_m(height_mm)
-        _check_parting_range(loaded, orientation, offset_m)
+        offset_m = _check_parting_range(loaded, orientation, offset_m)
         plane = PartingPlane(offset_m=offset_m)
     if removed_by_top and plane is None:
         print(
@@ -652,18 +653,23 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def _check_parting_range(
     loaded: LoadedProject, orientation: MoldOrientation, offset_m: float
-) -> None:
-    """Refuse an offset outside the model's range along the mold top (the panel's range)."""
+) -> float:
+    """Return the offset clamped to the model's range along the mold top, or refuse it.
+
+    The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
+    a model with float32 vertices is accepted and then stored as the true edge.
+    """
     surface = import_casting_model_from_project(loaded, build_registry()).mesh
     heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
     low_m, high_m = float(heights.min()), float(heights.max())
-    if not low_m <= offset_m <= high_m:
+    if not parting_height_in_range(offset_m, low_m, high_m):
         low = format_significant(m_to_mm(display_zero(low_m, LENGTH_ZERO_BELOW_M)))
         high = format_significant(m_to_mm(display_zero(high_m, LENGTH_ZERO_BELOW_M)))
         raise ValueError(
             f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
             f"model along the mold top: {low} to {high} mm"
         )
+    return min(max(offset_m, low_m), high_m)
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
