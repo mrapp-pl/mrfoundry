@@ -27,7 +27,7 @@ from numpy.typing import NDArray
 
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.feeding_zone_rows import NeckRow, ZoneRow, neck_rows, zone_rows
-from mrfoundry.app.hot_spot_markers import HotSpotMarkers, _marker
+from mrfoundry.app.hot_spot_markers import HotSpotMarkers, markers_from_zones
 from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.project import (
     AnalysisRecord,
@@ -110,12 +110,12 @@ class StoredFeedingZones:
         The sphere, label and color of a marker are those of the zone; with
         ``include_cores`` the core centroid is the stored ``core_centroid_m``.
         """
-        cores = {spot.zone: spot.core_centroid_m for spot in self.record.hot_spots}
-        return HotSpotMarkers(
-            markers=tuple(
-                _marker(zone, cores[zone.zone] if include_cores else None) for zone in self.zones
-            )
+        cores = (
+            {spot.zone: spot.core_centroid_m for spot in self.record.hot_spots}
+            if include_cores
+            else None
         )
+        return markers_from_zones(self.zones, cores)
 
 
 def load_stored_feeding_zones(
