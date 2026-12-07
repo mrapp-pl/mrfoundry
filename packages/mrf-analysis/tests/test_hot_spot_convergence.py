@@ -396,7 +396,10 @@ def test_a_position_that_moves_with_the_grid_warns() -> None:
 
     assert comparison.coarse_count == comparison.fine_count == 1
     (match,) = comparison.matches
-    assert 0.04 < match.coarse_position_m[0] < 0.12  # in the bar
+    # The coarse grid cannot tell the two cubes apart (the core of its hot spot stops at
+    # the saddle of the other maximum, so the position is in a cube, not in the bar) and
+    # picks the smaller one; the fine grid finds the larger one.
+    assert match.coarse_position_m[0] < 0.04  # in the smaller cube
     assert 0.12 < match.fine_position_m[0] < 0.162  # in the larger cube
     assert match.shift_m <= match.tolerance_m
     assert not match.position_converged
