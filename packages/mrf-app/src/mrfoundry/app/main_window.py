@@ -94,6 +94,7 @@ from mrfoundry.app.legend_labels import (
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
+from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
@@ -113,8 +114,10 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
+    AnalysisTooLargeToStoreError,
     CastingModelAnalysis,
     ImportResult,
+    format_megabytes,
     load_distance_field,
 )
 
@@ -1447,6 +1450,23 @@ class MainWindow(QMainWindow):
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
+        if isinstance(error, AnalysisTooLargeToStoreError):
+            size_text, limit_text = (
+                localize_number(text, self.decimal_point())
+                for text in format_megabytes(error.size_bytes, error.limit_bytes)
+            )
+            QMessageBox.warning(
+                self,
+                self.tr("Analysis could not be stored"),
+                self.tr(
+                    "The analysis finished, but its result is too large to store in the "
+                    "project file: the project would hold {size} MB, over the limit of "
+                    "{limit} MB. The project file is unchanged and the result is lost.\n"
+                    "Run the analysis again with a coarser analysis resolution (a larger "
+                    "voxel spacing)."
+                ).format(size=size_text, limit=limit_text),
+            )
+            return
         show_error_dialog(
             self,
             self.tr("Analysis failed"),

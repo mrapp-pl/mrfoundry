@@ -86,7 +86,8 @@ def test_stl_unit_chosen_by_user_and_given_wall(tmp_path: Path) -> None:
         unit="cm",
     )
     text = _section(page)
-    assert "an STL file has no unit; chosen by the user: cm" in text
+    assert "an STL file has no unit; the import was run with cm" in text
+    assert "chosen by the user" not in text
     assert "<td>Thinnest wall: given or estimated</td><td>given</td>" in text
     assert "<td>Voxel spacing source</td><td>explicit (given)</td>" in text
     assert "<td>Voxels required across the wall</td><td>4</td>" in text
@@ -142,3 +143,14 @@ def test_empty_project_and_escaping(tmp_path: Path) -> None:
     )
     assert "<b>x</b>" not in _section(page)
     assert "&lt;b&gt;x&lt;/b&gt;" in _section(page)
+
+
+def test_millimeter_default_is_named_only_for_the_millimeter_unit(tmp_path: Path) -> None:
+    step = {"reader": "stl", "warnings": ""}
+    mm = _section(_page(tmp_path, analyses=[], step={**step, "requested_unit": "mm"}))
+    assert "the import was run with mm (given with --unit or in the app, or the millimeter" in mm
+    assert "millimeter default of mrf import)" in mm
+
+    cm = _section(_page(tmp_path, analyses=[], step={**step, "requested_unit": "cm"}, unit="cm"))
+    assert "the import was run with cm (given with --unit or in the app)" in cm
+    assert "millimeter default" not in cm

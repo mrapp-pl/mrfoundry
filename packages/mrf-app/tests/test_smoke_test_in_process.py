@@ -9,12 +9,19 @@ import faulthandler
 import io
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+from PySide6.QtCore import QLibraryInfo
 
 from mrfoundry.app import smoke_test
+from mrfoundry.app.languages import LanguageSwitcher
 from mrfoundry.app.smoke_test import _Log, _opengl_details, run_smoke_test
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
 
 
 class _Watchdog:
@@ -125,3 +132,39 @@ def test_step_round_trip_check_logs_the_import() -> None:
     text = stream.getvalue()
     assert "STEP round trip:" in text
     assert re.search(r"\d+ triangles", text)
+
+
+@pytest.fixture
+def polish_switcher(qapp: "QApplication") -> Iterator[LanguageSwitcher]:
+    instance = LanguageSwitcher(qapp)
+    yield instance
+    instance.set_language("en")
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_logs_the_translated_standard_button(
+    polish_switcher: LanguageSwitcher,
+) -> None:
+    polish_switcher.set_language("pl")
+    stream = io.StringIO()
+    smoke_test._check_qt_catalog(_Log(stream))
+    assert re.search(r"Qt catalog for 'pl' loaded: 'Cancel' -> 'Anuluj'", stream.getvalue())
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_fails_when_the_qt_catalog_is_missing(
+    polish_switcher: LanguageSwitcher, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The app's own catalog loads, Qt's does not (no ``qtbase_pl.qm`` in the directory)."""
+    monkeypatch.setattr(QLibraryInfo, "path", lambda _which: str(tmp_path))
+    polish_switcher.set_language("pl")
+    stream = io.StringIO()
+    with pytest.raises(RuntimeError, match=r"Qt's own catalog for 'pl' did not load.*'Cancel'"):
+        smoke_test._check_qt_catalog(_Log(stream))
+    assert stream.getvalue() == ""
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> None:
+    with pytest.raises(RuntimeError, match="did not load"):
+        smoke_test._check_qt_catalog(_Log(io.StringIO()))
