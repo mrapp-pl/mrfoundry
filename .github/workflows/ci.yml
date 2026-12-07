@@ -65,6 +65,9 @@ jobs:
       - name: Constants check
         run: uv run python tools/check_constants.py
 
+      - name: Geometry fixtures manifest (licence + SHA-256 per file)
+        run: uv run python tools/check_fixtures_manifest.py
+
       - name: Import contracts (import-linter)
         run: uv run lint-imports
 
