@@ -143,6 +143,10 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["packages", "tools"]
+# Only test_*.py: the default also matches *_test.py, which would import the application
+# module mrfoundry/app/smoke_test.py as a test module under a second name (app.smoke_test)
+# and make coverage report it at 0 %.
+python_files = ["test_*.py"]
 # importlib mode: tests of different packages do not collide on module names.
 addopts = ["--import-mode=importlib", "--strict-markers", "-ra"]
 markers = [

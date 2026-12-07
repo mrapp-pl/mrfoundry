@@ -1,0 +1,218 @@
+"""Characterization tests of the STEP reader for assemblies, several bodies and bare shells.
+
+They record what the reader does today (volume, bounding box, import warnings, placement of
+instances); they are not a specification. If a result is wrong, the test says so and is
+marked ``xfail(strict=True)``, and the fix belongs in a separate change.
+
+All STEP files are generated in ``tmp_path`` with OCP, in millimeters; no CAD files are
+committed.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from OCP.BRep import BRep_Builder
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_Transform
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.STEPCAFControl import STEPCAFControl_Writer
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.TDocStd import TDocStd_Document
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopLoc import TopLoc_Location
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.XCAFApp import XCAFApp_Application
+from OCP.XCAFDoc import XCAFDoc_DocumentTool
+
+from mrfoundry.cad import StepReader
+from mrfoundry.geometry.model_readers import SurfaceMeshReadResult
+from mrfoundry.geometry.surface_mesh import ImportWarningCode
+
+# Box edge lengths in millimeters (the unit the files are written in) and in meters.
+BOX_MM = (100.0, 50.0, 20.0)
+BOX_M = tuple(edge / 1000.0 for edge in BOX_MM)
+BOX_VOLUME_M3 = float(np.prod(BOX_M))
+GAP_MM = 300.0  # distance between the two instances along x
+ATOL_M = 1e-9
+RTOL = 1e-9
+
+
+def _box() -> TopoDS_Shape:
+    return BRepPrimAPI_MakeBox(*BOX_MM).Shape()
+
+
+def _translation(x_mm: float, y_mm: float, z_mm: float) -> gp_Trsf:
+    trsf = gp_Trsf()
+    trsf.SetTranslation(gp_Vec(x_mm, y_mm, z_mm))
+    return trsf
+
+
+def _quarter_turn_about_z_then_move(x_mm: float) -> gp_Trsf:
+    rotation = gp_Trsf()
+    rotation.SetRotation(gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0)), np.pi / 2)
+    return _translation(x_mm, 0.0, 0.0).Multiplied(rotation)
+
+
+def _write_assembly(path: Path, placements: list[gp_Trsf]) -> Path:
+    """Write an XCAF assembly with one instance of a single box part per placement."""
+    application = XCAFApp_Application.GetApplication_s()
+    document = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+    application.NewDocument(TCollection_ExtendedString("MDTV-XCAF"), document)
+    shape_tool = XCAFDoc_DocumentTool.ShapeTool_s(document.Main())
+    part = shape_tool.AddShape(_box(), False)
+    assembly = shape_tool.NewShape()
+    for placement in placements:
+        shape_tool.AddComponent(assembly, part, TopLoc_Location(placement))
+    shape_tool.UpdateAssemblies()
+    writer = STEPCAFControl_Writer()
+    assert writer.Transfer(document, STEPControl_AsIs)
+    writer.Write(str(path))
+    return path
+
+
+def _write_shape(path: Path, shape: TopoDS_Shape) -> Path:
+    writer = STEPControl_Writer()
+    writer.Transfer(shape, STEPControl_AsIs)
+    writer.Write(str(path))
+    return path
+
+
+def _compound(shapes: list[TopoDS_Shape]) -> TopoDS_Compound:
+    builder = BRep_Builder()
+    compound = TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for shape in shapes:
+        builder.Add(compound, shape)
+    return compound
+
+
+def _moved(shape: TopoDS_Shape, trsf: gp_Trsf) -> TopoDS_Shape:
+    return BRepBuilderAPI_Transform(shape, trsf, True).Shape()
+
+
+def _read(path: Path) -> SurfaceMeshReadResult:
+    return StepReader().read(path, None)
+
+
+def _codes(result: SurfaceMeshReadResult) -> list[ImportWarningCode]:
+    return [warning.code for warning in result.warnings]
+
+
+def _x_clusters_m(result: SurfaceMeshReadResult) -> list[tuple[float, float]]:
+    """(min x, max x) of each group of vertices separated by a gap along x, in meters."""
+    xs = np.unique(np.round(result.mesh.vertices_m[:, 0], 9))
+    gaps = np.flatnonzero(np.diff(xs) > 1.2 * BOX_M[0])
+    starts = np.concatenate([[0], gaps + 1])
+    ends = np.concatenate([gaps, [len(xs) - 1]])
+    return [(float(xs[s]), float(xs[e])) for s, e in zip(starts, ends, strict=True)]
+
+
+def test_assembly_with_two_instances_of_one_part_places_both_instances(tmp_path: Path) -> None:
+    path = _write_assembly(
+        tmp_path / "assembly.step", [_translation(0, 0, 0), _translation(GAP_MM, 0, 0)]
+    )
+    result = _read(path)
+    mesh = result.mesh
+
+    assert mesh.is_watertight
+    assert mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
+    np.testing.assert_allclose(
+        mesh.bounds_m,
+        [[0.0, 0.0, 0.0], [GAP_MM / 1000.0 + BOX_M[0], BOX_M[1], BOX_M[2]]],
+        atol=ATOL_M,
+    )
+    first, second = _x_clusters_m(result)
+    np.testing.assert_allclose(first, (0.0, BOX_M[0]), atol=ATOL_M)
+    np.testing.assert_allclose(second, (GAP_MM / 1000.0, GAP_MM / 1000.0 + BOX_M[0]), atol=ATOL_M)
+    assert result.warnings == ()
+    assert result.source_unit == "mm"
+    assert result.parameters["collapsed_triangles_removed"] == 0
+
+
+def test_assembly_instance_rotation_is_applied(tmp_path: Path) -> None:
+    # The second instance is turned by 90 degrees about z, so its x extent is the box's y
+    # edge and its y extent is the box's x edge.
+    path = _write_assembly(
+        tmp_path / "rotated.step", [_translation(0, 0, 0), _quarter_turn_about_z_then_move(GAP_MM)]
+    )
+    result = _read(path)
+
+    assert result.mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
+    first, second = _x_clusters_m(result)
+    np.testing.assert_allclose(first, (0.0, BOX_M[0]), atol=ATOL_M)
+    # A quarter turn maps x to y and y to -x, so the box spans [-50, 0] mm in x before the move.
+    np.testing.assert_allclose(second, (GAP_MM / 1000.0 - BOX_M[1], GAP_MM / 1000.0), atol=ATOL_M)
+    np.testing.assert_allclose(result.mesh.extent_m[1], BOX_M[0], atol=ATOL_M)
+    assert result.warnings == ()
+
+
+def test_assembly_with_coincident_instances_is_flagged_not_watertight(tmp_path: Path) -> None:
+    # Two instances at the same place: the reader neither merges nor rejects them. Every
+    # edge is then shared by four triangles, so the only warning is "not watertight" (not
+    # "overlapping shells"), and the signed volume still counts the box twice.
+    path = _write_assembly(tmp_path / "coincident.step", [_translation(0, 0, 0)] * 2)
+    result = _read(path)
+
+    assert result.mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
+    np.testing.assert_allclose(result.mesh.extent_m, BOX_M, atol=ATOL_M)
+    assert not result.mesh.is_watertight
+    assert _codes(result) == [ImportWarningCode.NOT_WATERTIGHT]
+
+
+def test_compound_of_two_disjoint_solids_is_one_surface_with_both_bodies(tmp_path: Path) -> None:
+    compound = _compound([_box(), _moved(_box(), _translation(GAP_MM, 0, 0))])
+    result = _read(_write_shape(tmp_path / "compound.step", compound))
+    mesh = result.mesh
+
+    assert mesh.is_watertight
+    assert mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
+    np.testing.assert_allclose(
+        mesh.bounds_m,
+        [[0.0, 0.0, 0.0], [GAP_MM / 1000.0 + BOX_M[0], BOX_M[1], BOX_M[2]]],
+        atol=ATOL_M,
+    )
+    assert len(_x_clusters_m(result)) == 2
+    # No warning tells the user that the file holds several separate bodies.
+    assert result.warnings == ()
+
+
+def test_compound_of_overlapping_solids_warns_about_the_overlap(tmp_path: Path) -> None:
+    compound = _compound([_box(), _moved(_box(), _translation(BOX_MM[0] / 2, 0, 0))])
+    result = _read(_write_shape(tmp_path / "overlap.step", compound))
+
+    assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
+    # The enclosed volume counts the overlap twice.
+    assert result.mesh.volume_m3 == pytest.approx(2 * BOX_VOLUME_M3, rel=RTOL)
+
+
+def test_closed_shell_without_a_solid_reads_like_the_solid(tmp_path: Path) -> None:
+    explorer = TopExp_Explorer(_box(), TopAbs_SHELL)
+    shell = explorer.Current()
+    assert shell.ShapeType() == TopAbs_SHELL
+    result = _read(_write_shape(tmp_path / "shell.step", shell))
+    mesh = result.mesh
+
+    assert mesh.is_watertight
+    assert mesh.volume_m3 == pytest.approx(BOX_VOLUME_M3, rel=RTOL)
+    np.testing.assert_allclose(mesh.extent_m, BOX_M, atol=ATOL_M)
+    # A closed shell is indistinguishable from a solid: nothing says the file has no solid.
+    assert result.warnings == ()
+
+
+def test_open_shell_warns_that_it_is_not_watertight(tmp_path: Path) -> None:
+    # Five of the six faces of the box, sewn into one shell.
+    sewing = BRepBuilderAPI_Sewing()
+    explorer = TopExp_Explorer(_box(), TopAbs_FACE)
+    for _ in range(5):
+        sewing.Add(explorer.Current())
+        explorer.Next()
+    sewing.Perform()
+    result = _read(_write_shape(tmp_path / "open_shell.step", sewing.SewedShape()))
+
+    assert not result.mesh.is_watertight
+    assert _codes(result) == [ImportWarningCode.NOT_WATERTIGHT]
+    assert "4 edges" in result.warnings[0].message
+    np.testing.assert_allclose(result.mesh.extent_m, BOX_M, atol=ATOL_M)

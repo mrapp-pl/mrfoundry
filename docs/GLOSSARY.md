@@ -74,9 +74,20 @@ Add new terms here in the same PR that first uses them.
 | nadlew górny / boczny | top / side riser | `top_riser` / `side_riser` | |
 | nadlew otwarty / zakryty | open / blind riser | `open_riser` / `blind_riser` | |
 | szyjka nadlewu | riser neck | `riser_neck` | |
+| kula wpisana | inscribed sphere | `inscribed_radius_m` | Largest sphere inside the casting around a point; its radius is the distance field there. |
+| przewężenie | neck | `neck_radius_m` | Narrowest passage between two touching feeding zones: the highest pass of the distance field between them. Not the riser neck. |
+| kryterium Heuversa | Heuvers criterion | — | The inscribed spheres must grow toward the riser (Heuvers' circle method). |
+| izolowany gorący węzeł | isolated hot spot | — | A hot spot that cannot be fed by the Heuvers criterion: it needs its own riser, padding or a chill. |
+| droga zasilania | feeding route | `FeedingRoute` | The feeding zones and necks from a zone to a riser zone. ADR 0011 (proposed) says "feeding path"; not yet settled. |
+| naddatek technologiczny | padding | `padding` | Metal added to a section so that it can feed a thicker one; not the machining allowance. |
 | otulina | sleeve | `sleeve` | |
 | współczynnik wydłużenia modułu | modulus extension factor | `modulus_extension_factor` | MEF, f = M_A/M_G. |
 | ochładzalnik | chill | `chill` | "end chill" at the end of a section. |
+| metoda modułów | modulus method | — | Riser sizing from the solidification modulus, `mrfoundry.rules.riser`. |
+| zapas modułu | modulus margin | `margin` | M_riser ≥ margin·M_zone (`basis="modulus"`) or t_riser ≥ margin·t_zone (`basis="time"`). Always passed with its source. |
+| smukłość nadlewu | height-to-diameter ratio | `height_to_diameter` | H/D of a cylindrical riser. |
+| sprawność nadlewu | riser feed efficiency | `feed_efficiency` | Largest fraction of the riser volume the pipe may take up. |
+| skurcz objętościowy | volumetric shrinkage | `shrinkage` | Fraction of the volume lost on solidification; input to the feed volume check. |
 
 ## Gating
 

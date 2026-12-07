@@ -1,0 +1,158 @@
+name: Build reproducibility
+
+# Measurement, not a gate: two independent jobs build the PyInstaller onedir bundle the same way
+# build-windows.yml does (same steps up to the bundle), and a third job lists the files that
+# differ between the two bundles (tools/compare_bundles.py). The job succeeds when the bundles
+# differ; the result is in the job summary and the report artifact. See
+# docs/measurements/reproducible-build.md.
+#
+# build-windows.yml is not called twice with workflow_call: both runs would upload an artifact
+# named mrfoundry-onedir-windows, and artifact names must be unique within one workflow run.
+# The build steps are duplicated here instead.
+
+on:
+  workflow_dispatch:
+    inputs:
+      seeded:
+        description: >-
+          Set PYTHONHASHSEED=0 and SOURCE_DATE_EPOCH (commit timestamp) for both builds, as
+          PyInstaller's "Creating a Reproducible Build" advises. Default false: the unseeded
+          build of build-windows.yml.
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - ".github/workflows/build-reproducibility.yml"
+      - "tools/compare_bundles.py"
+      - "tools/tests/test_compare_bundles.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-reproducibility-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build ${{ matrix.variant }} (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [a, b]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+      SEEDED: ${{ inputs.seeded }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only when the seeded input is true. GITHUB_ENV makes the values visible to all later
+      # steps, including "Record the build environment".
+      - name: Seed the build (PYTHONHASHSEED, SOURCE_DATE_EPOCH)
+        if: env.SEEDED == 'true'
+        run: |
+          $epoch = git log -1 --format=%ct
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PYTHONHASHSEED=0" >> $env:GITHUB_ENV
+          "SOURCE_DATE_EPOCH=$epoch" >> $env:GITHUB_ENV
+
+      # No cache: the two builds must not share anything but the locked inputs.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      # Same as build-windows.yml: runtime dependencies and the installer group only (no dev
+      # group, see the comment there), and no uv command after this one syncs again.
+      - name: Install the workspace and PyInstaller
+        run: uv sync --all-packages --locked --no-dev --group installer
+
+      - name: Build the onedir bundle (PyInstaller)
+        run: |
+          uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Record the build environment
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\info" | Out-Null
+          $info = "$env:RUNNER_TEMP\info\build-info-${{ matrix.variant }}.txt"
+          $lines = @(
+            "variant: ${{ matrix.variant }}",
+            "runner image: $env:ImageOS $env:ImageVersion",
+            "python: $(uv run --no-sync python -c "import sys; print(sys.version.replace(chr(10), ' '))")",
+            "python executable: $(uv run --no-sync python -c "import sys; print(sys.executable)")",
+            "pyinstaller: $(uv run --no-sync pyinstaller --version)",
+            "uv: $(uv --version)",
+            "PYTHONHASHSEED: $(if ($env:PYTHONHASHSEED) { $env:PYTHONHASHSEED } else { '(not set)' })",
+            "SOURCE_DATE_EPOCH: $(if ($env:SOURCE_DATE_EPOCH) { $env:SOURCE_DATE_EPOCH } else { '(not set)' })",
+            "commit: $env:GITHUB_SHA"
+          )
+          $lines | Set-Content $info
+          $lines | ForEach-Object { Write-Host $_ }
+          "### Build $('${{ matrix.variant }}'.ToUpper())`n" >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+          $lines >> $env:GITHUB_STEP_SUMMARY
+          '```' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repro-bundle-${{ matrix.variant }}
+          path: dist/mrfoundry/
+          retention-days: 7
+          compression-level: 1
+          if-no-files-found: error
+
+      - name: Upload the build environment record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repro-info-${{ matrix.variant }}
+          path: ${{ runner.temp }}/info/
+          retention-days: 30
+
+  compare:
+    name: compare the bundles
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Download both bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: repro-bundle-*
+          path: ${{ runner.temp }}/bundles
+
+      - name: Compare
+        run: |
+          uv run --no-project python tools/compare_bundles.py `
+            "$env:RUNNER_TEMP\bundles\repro-bundle-a" "$env:RUNNER_TEMP\bundles\repro-bundle-b" `
+            "$env:RUNNER_TEMP\report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content "$env:RUNNER_TEMP\report\bundle-comparison.md" -TotalCount 25
+          Get-Content "$env:RUNNER_TEMP\report\bundle-comparison.md" -TotalCount 400 >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-comparison
+          path: ${{ runner.temp }}/report/
+          retention-days: 30
