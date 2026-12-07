@@ -88,14 +88,14 @@ def test_the_worker_reports_a_value_error_as_a_failure() -> None:
     far = _surface(t0.boxes_union_mesh((((1.0, 1.0, 1.0), (1.04, 1.04, 1.04)),)))
     worker = JobWorker(lambda stage: analyze_shown_feeding_zones(shown, far, None, stage))
     results: list[object] = []
-    errors: list[str] = []
+    errors: list[BaseException] = []
     worker.succeeded.connect(results.append)
     worker.failed.connect(errors.append)
     worker.run()  # in this thread
     assert results == []
     assert len(errors) == 1
-    assert "not the one the distance field" in errors[0]
-    assert isinstance(worker.error, ValueError)
+    assert isinstance(errors[0], ValueError)
+    assert "not the one the distance field" in str(errors[0])
 
 
 def test_the_job_runs_in_the_worker_and_returns_the_result() -> None:
