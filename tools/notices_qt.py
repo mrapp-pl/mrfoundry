@@ -37,11 +37,11 @@ Public Suffix List and libpsl (Qt Network), and the Wayland, testlib and build-t
 (cmake/3rdparty) entries. qtsvg has no qt_attribution.json outside examples;
 the one third-party statement of qtsvg (src/svg/REUSE.toml, for qsvghandler.cpp) has an entry.
 
-Not covered: Qt's own translation files. The onedir artifact of Build Windows run 47728632079
-has 99 of them in ``_internal/PySide6/translations`` (``qt_*.qm``, ``qt_help_*.qm``,
-``qtbase_*.qm``; collected by PyInstaller's PySide6 hook). TODO(source): their license was not
-checked file by file; qttranslations v6.12.1 licenseRule.json gives its files the default
-expression of the Qt module entries.
+Qt's own translation files (``PySide6/translations/*.qm``) are listed by the "Qt translations"
+unit. They are not in the native-binaries inventory; the unit's ``basis`` text says where the
+license expression comes from (qttranslations v6.12.1 licenseRule.json, the .ts files have no
+header). The spec keeps only the app's languages; PyInstaller's PySide6 hook collected 99
+files (``qt_*.qm``, ``qt_help_*.qm``, ``qtbase_*.qm``) before that.
 """
 
 from __future__ import annotations
@@ -101,6 +101,9 @@ class Unit:
     spdx_source: str
     third_party: tuple[str, ...] = ()  # ThirdParty keys
     remark: str = ""
+    # Replaces the standard "inventory ... SPDX header" sentence of the notice, for a group whose
+    # files are not in the native-binaries inventory or have no SPDX header.
+    basis: str = ""
 
 
 def git_blob_sha(content: bytes) -> str:
@@ -117,12 +120,19 @@ _REFS = {
     "qtdeclarative": "v6.12.1",
     "qtsvg": "v6.12.1",
     "qtimageformats": "v6.12.1",
+    "qttranslations": "v6.12.1",
     "qtwebengine": "3a2e0225bb1a65795dcbd4b150279085d19d956a",
 }
 _PYSIDE = "https://code.qt.io/cgit/pyside/pyside-setup.git/tree/{}?h=v6.12.1"
 _LGPL_OR_GPL = "LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
 _P = "PySide6/"
 _PLUGINS = "PySide6/plugins/"
+# Catalog names (without .qm) of the Qt translations that stay in the bundle: the catalogs that
+# PyInstaller's PySide6 hook collects (qt, qt_help, qtbase) in the app's languages.
+# installer/mrfoundry.spec drops all other languages; a test keeps the two in step.
+QT_TRANSLATION_CATALOGS = tuple(
+    f"{catalog}_{lang}" for catalog in ("qt", "qt_help", "qtbase") for lang in ("en", "pl")
+)
 
 # The PySide6 bindings (Qt*.pyd) carry the expression of their pyside-setup typesystem file
 # (checked for QtCore and QtDataVisualization: _LGPL_OR_GPL); the Qt*.dll files and plugins
@@ -232,6 +242,37 @@ UNITS: tuple[Unit, ...] = (
         _qt("qtsvg", "src/svg/qsvgrenderer.cpp"),
         ("qtsvg-usc-isi",),
     ),
+    Unit(
+        "Qt translations (qt, qt_help and qtbase catalogs, en and pl)",
+        tuple(f"PySide6/translations/{name}.qm" for name in QT_TRANSLATION_CATALOGS),
+        _LGPL_OR_GPL,
+        _qt("qttranslations", "licenseRule.json"),
+        basis=(
+            "Compiled Qt message catalogs (.qm) of the languages the app supports "
+            "(without_unused_qt_translations in installer/mrfoundry.spec), from the "
+            "PySide6_Essentials "
+            "6.12.1 wheel. They are not in the native-binaries inventory. The qttranslations "
+            "sources (tag v6.12.1) carry no license header: qtbase_pl.ts (blob "
+            "e74661e0e8c9fea8fc4a8fa1ee6f08610b5506f1), qt_pl.ts (blob "
+            "6aa54f385401acbacc5dc8d8c8532251c6cc46d0) and qt_help_pl.ts (blob "
+            "f6650c1c64c8f3d78979575adb22a7c335025149) contain no SPDX, license or copyright "
+            "line (qtbase_pl.ts only has the text of Qt's About dialog). The license expression "
+            "is therefore the default entry ('All other files', file type 'module and plugin') "
+            f"of {_qt('qttranslations', 'licenseRule.json')} (blob "
+            "103d429b814908015e7e44f9c9d9636ff0f29eea). The LICENSES folder of qttranslations "
+            "holds GPL-3.0-only, LicenseRef-Qt-Commercial, BSD-3-Clause and Qt-GPL-exception-1.0 "
+            "but no LGPL-3.0 text; the LGPL-3.0 text is the one of qtbase (see the 'Qt 6 and Qt "
+            "for Python - LGPL-3.0 and GPL-3.0 texts' entry). Checked: pyside6-lrelease 6.12.1 "
+            "applied to those three .ts files gives .qm files byte-identical to qtbase_pl.qm, "
+            "qt_pl.qm and qt_help_pl.qm of the wheel. The English catalogs are built from an "
+            "empty .ts file (translations/CMakeLists.txt, generate_empty_ts_file) and hold no "
+            "translated text."
+        ),
+        remark=(
+            "Qt catalogs of other languages are left out of the bundle (99 qt, qt_help and "
+            "qtbase files before, 6 now)."
+        ),
+    ),
 )
 
 # The names of these files are kept out of ``UNITS`` on purpose: they are not Qt modules.
@@ -305,11 +346,15 @@ def qt_notices(notice_cls: Any, license_file_cls: Any, installed: str | None = N
         for key in unit.third_party:
             users.setdefault(key, []).append(unit.name)
         listed = [_THIRD_PARTY[key].name for key in unit.third_party]
-        note = (
-            f"{todo}Files in the bundle (under _internal/, inventory of {INVENTORY_RUN_URL}): "
-            f"{', '.join(unit.files)}. License expression: the SPDX-License-Identifier of "
-            f"{unit.spdx_source}. "
-        )
+        if unit.basis:
+            note = f"{todo}Files in the bundle (under _internal/): {', '.join(unit.files)}. "
+            note += unit.basis + " "
+        else:
+            note = (
+                f"{todo}Files in the bundle (under _internal/, inventory of {INVENTORY_RUN_URL}): "
+                f"{', '.join(unit.files)}. License expression: the SPDX-License-Identifier of "
+                f"{unit.spdx_source}. "
+            )
         if listed:
             note += f"Third-party code that Qt lists for these files: {', '.join(listed)}. "
         if unit.remark:
