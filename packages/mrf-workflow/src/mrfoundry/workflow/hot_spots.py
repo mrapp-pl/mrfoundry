@@ -32,12 +32,14 @@ A zone has no reference volume of its own, so the step checks the whole casting:
   :data:`mrfoundry.mesh.alignment.MAX_COORDINATE_BAND_VOXELS`) means that the mesh is
   not the one of the field, for example a different model or another unit scale; that is
   an error (``ValueError``), not a result.
-* The voxel volume of all zones together is compared with the volume enclosed by the mesh.
-  A deviation beyond :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` gives
-  a warning with the quantity
-  :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY` on the analysis and
-  on every zone. For the mesh the field was computed from it is the same check, with the
-  same value, as the warning of the whole-casting modulus of
+* The voxel volume of all zones together is compared with the volume enclosed by the mesh,
+  by :func:`~mrfoundry.analysis.hot_spots.zone_moduli` (given the volume as its
+  ``reference_volume_m3``). A deviation beyond
+  :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL` gives a warning with the
+  quantity :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY` on every
+  zone modulus, so on every zone and once on the analysis. For the mesh the field was
+  computed from it is the same check, with the same value, as the warning of the
+  whole-casting modulus of
   :func:`~mrfoundry.workflow.analyze_casting_model`, so a caller that passes only the
   distance field gets it too. It also catches a mesh of another size whose bounding box
   holds the solid voxels. A mesh that is not watertight, or that encloses no positive
@@ -119,8 +121,6 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
-    MODULUS_VOLUME_DEVIATION_QUANTITY,
-    MODULUS_VOLUME_DEVIATION_RTOL,
     RegionModulus,
 )
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -327,12 +327,12 @@ def analyze_hot_spots(
     hot_spots_s = time.perf_counter() - start
     if report_stage is not None:
         report_stage(STAGE_ZONE_MODULI)
+    reference_volume_m3, volume_warnings = _reference_volume(mesh)
     start = time.perf_counter()
-    moduli = zone_moduli(hot_spots, mesh.triangles_m)
+    moduli = zone_moduli(hot_spots, mesh.triangles_m, reference_volume_m3=reference_volume_m3)
     moduli_s = time.perf_counter() - start
 
     voxel_volume_m3 = int(np.count_nonzero(hot_spots.zones)) * field.grid.voxel_volume_m3
-    reference_volume_m3, volume_warnings = _volume_check(voxel_volume_m3, mesh)
     zones = tuple(
         _feeding_zone(spot, modulus, volume_warnings)
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
@@ -382,10 +382,10 @@ def _check_mesh_bounds(field: DistanceField, mesh: SurfaceMesh) -> None:
             )
 
 
-def _volume_check(
-    voxel_volume_m3: float, mesh: SurfaceMesh
-) -> tuple[float | None, tuple[RuleWarning, ...]]:
-    """The reference volume and the warnings of the voxel-volume check (module docstring)."""
+def _reference_volume(mesh: SurfaceMesh) -> tuple[float | None, tuple[RuleWarning, ...]]:
+    """The reference volume of the voxel-volume check, or ``None`` with the warning that the
+    mesh gives none (module docstring). The check itself is made by
+    :func:`~mrfoundry.analysis.hot_spots.zone_moduli`."""
     volume = mesh.volume_m3
     if not mesh.is_watertight:
         return None, (
@@ -415,29 +415,7 @@ def _volume_check(
                 ),
             ),
         )
-    deviation = (voxel_volume_m3 - volume) / volume
-    if abs(deviation) <= MODULUS_VOLUME_DEVIATION_RTOL:
-        return volume, ()
-    return volume, (
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
-            value=deviation,
-            valid_range=ValidityRange(
-                min=-MODULUS_VOLUME_DEVIATION_RTOL,
-                max=MODULUS_VOLUME_DEVIATION_RTOL,
-                unit="1",
-            ),
-            message=(
-                f"the zone moduli and shape factors are unreliable: the voxel volume of the "
-                f"zones differs from the volume enclosed by the surface mesh by "
-                f"{deviation:+.1%} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), "
-                f"and every zone modulus V/A carries the voxel-volume error of its zone; "
-                f"give a finer voxel spacing, and check that the mesh is the one the "
-                f"distance field was computed from"
-            ),
-        ),
-    )
+    return volume, ()
 
 
 def _feeding_zone(

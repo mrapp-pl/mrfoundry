@@ -14,7 +14,7 @@ from mrfoundry.analysis.distance_analysis import (
 )
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.core.validity import RuleWarning, WarningCode
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
@@ -60,6 +60,22 @@ def test_coarse_grid_warns_about_the_thinnest_wall() -> None:
     assert warning.value == pytest.approx(analysis.voxels_across_thinnest_wall)
     # The generator's own wall warning is replaced, not duplicated.
     assert any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in generated.warnings)
+
+
+def test_rechecked_given_wall_allows_the_rounding_of_the_grid() -> None:
+    # Issue #239 finding 3: a 38 mm plate moved off the origin and rounded to float32 (as
+    # read from an STL file) is 38.0000025 mm thick, so the bounding-box alignment makes a
+    # requested spacing of t / 6 longer by about 7e-8 and a given 38 mm wall counts
+    # 5.9999996 voxels. A different requirement than the generator's rechecks the count;
+    # that recheck must allow the same rounding as the generator.
+    plate = t0.plate(0.038, 0.026, 0.028).mesh
+    moved = plate.vertices_m + np.array([0.276, -0.275, -0.2])
+    vertices = moved.astype(np.float32).astype(np.float64)
+    mesh = SurfaceMesh.from_arrays(vertices, plate.faces, merge_vertices=False)
+    generated = generate_voxel_grid(mesh, 0.038 / 6, thinnest_wall_m=0.038)
+    assert generated.voxels_across_thinnest_wall == pytest.approx(6.0, rel=1e-6)
+    analysis = analyze_distance_field(generated, min_voxels_across_wall=6.0)
+    assert not _wall_warnings(analysis.warnings)
 
 
 def test_bare_grid_is_checked_with_the_default_minimum() -> None:
