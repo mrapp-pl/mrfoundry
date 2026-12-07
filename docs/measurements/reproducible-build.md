@@ -6,8 +6,8 @@ requirement.
 
 Workflow: [`.github/workflows/build-reproducibility.yml`](../../.github/workflows/build-reproducibility.yml).
 Two independent jobs (`build a`, `build b`) run the same steps as `build-windows.yml` up to the
-bundle (`uv sync --all-packages --locked --group installer`, then
-`pyinstaller installer/mrfoundry.spec --noconfirm`), without a uv cache. A third job compares the
+bundle (`uv sync --all-packages --locked --no-dev --group installer` since PR #229, before that
+without `--no-dev`; then `pyinstaller installer/mrfoundry.spec --noconfirm`), without a uv cache. A third job compares the
 two `dist/mrfoundry/` folders with [`tools/compare_bundles.py`](../../tools/compare_bundles.py)
 and writes `bundle-comparison.json` and `bundle-comparison.md` (artifact `bundle-comparison`).
 `build-windows.yml` is not called twice through `workflow_call`, because both calls would upload
