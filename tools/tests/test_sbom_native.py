@@ -186,7 +186,7 @@ def test_cli_writes_the_file_and_warns(
     sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     inventory = tmp_path / "native-binaries.json"
-    # With the carriers present only warnings remain (absent DLLs, the permanent .qm files).
+    # With the carriers present only warnings remain (absent DLLs).
     _write_inventory(inventory, _inventory(sbom) + _carrier_entries(sbom))
     out = tmp_path / "sbom.cdx.json"
     assert sbom.main([str(inventory), str(out)]) == 0
@@ -280,6 +280,22 @@ def test_cli_fails_when_a_carrier_is_missing_but_still_writes_the_file(
     assert "error: compiled-into file not in the inventory" in err
     for name in _carrier_rel(sbom):
         assert f"error: compiled-into file not in the inventory: {name}:" in err
+
+
+def test_qt_translations_in_the_inventory_are_found(sbom: ModuleType) -> None:
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    assert qm
+    bom, missing = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm)
+    assert not [m for m in missing if "translations" in m]
+    unit = next(c for c in bom["components"] if c["name"].startswith("Qt 6 - Qt translations"))
+    assert len(unit["components"]) == len(qm)
+    # Absent from the inventory: still one warning per catalog.
+    _, absent = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom))
+    assert len([m for m in absent if "translations" in m]) == len(qm)
 
 
 def test_cli_missing_dll_stays_a_warning(
