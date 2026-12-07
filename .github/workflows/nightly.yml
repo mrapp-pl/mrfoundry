@@ -4,6 +4,8 @@ name: Nightly
 # once a day and on demand. Both reports (Markdown) are appended to the job summary; the
 # JSON provenance of the convergence study is kept as an artifact.
 #
+# The hot-spot convergence h vs h/2 of the T0 solids is reported the same way (no threshold).
+#
 # It also runs the EDT benchmark (tools/bench_edt.py, T0 solids) several times and keeps the
 # summary with the spread across repetitions as an artifact, so that the noise of the runner
 # is known before a threshold is trusted. When a previous successful nightly on the default
@@ -25,6 +27,7 @@ on:
       - .github/workflows/nightly.yml
       - tools/bench_edt.py
       - tools/bench_compare.py
+      - tools/hot_spot_convergence_report.py
 
 permissions:
   contents: read
@@ -109,6 +112,33 @@ jobs:
         with:
           name: convergence-t0
           path: ${{ runner.temp }}/convergence-t0.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Hot-spot convergence h vs h/2 (PLAN section 5, ADR 0011 "To verify"). Report only: the
+      # repository has no threshold for it (TODO(source), see tools/hot_spot_convergence_report.py),
+      # so numbers and the function's warnings go to the summary and a step failure does not
+      # hide the other results.
+      - name: Hot-spot convergence report of the T0 solids
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          {
+            echo "## Hot-spot convergence (T0 solids)"
+            echo
+            echo "Commit ${GITHUB_SHA}, \`tools/hot_spot_convergence_report.py\`."
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run python tools/hot_spot_convergence_report.py \
+            --out "$RUNNER_TEMP/hot-spot-convergence-t0.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the hot-spot convergence provenance
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hot-spot-convergence-t0
+          path: ${{ runner.temp }}/hot-spot-convergence-t0.json
           if-no-files-found: ignore
           retention-days: 30
 

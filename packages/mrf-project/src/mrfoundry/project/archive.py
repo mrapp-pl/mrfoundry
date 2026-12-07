@@ -128,7 +128,7 @@ def save_project(
             f"project content is {total_bytes} bytes uncompressed, "
             f"over the limit of {max_uncompressed_bytes} bytes"
         )
-        raise ArchiveTooLargeError(msg)
+        raise ArchiveTooLargeError(msg, size_bytes=total_bytes, limit_bytes=max_uncompressed_bytes)
 
     target = Path(path)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")

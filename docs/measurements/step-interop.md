@@ -18,7 +18,11 @@ own STEP translation code and its own OCCT build, which catches regressions of t
 
 Test solids (built with `mrf-cad`, all in meters): the demo box with a cylinder
 (`make_box_with_cylinder`) and three T0 solids (`make_t0_solid`): an L junction, a cylinder and a
-sphere. The input STEP file of each is written with `write_step(verify=True)`.
+sphere. A fifth solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
+`fuse_with_casting`): a 0.2 x 0.15 x 0.1 m box, riser 0.06 m in diameter and 0.09 m high, neck
+0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The input STEP file of
+each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
+measure validity, solids, faces and volume.
 
 1. `mrf import` the file into a `.mrcast` project, then `mrf export-step` it as AP214 and as
    AP242 (two files per solid).
@@ -54,7 +58,7 @@ log and in the report.
 
 Run [47723006475](https://github.com/mrapp-pl/mrfoundry/actions/runs/47723006475) on the pull
 request branch `ci/step-interop-freecad`: green. FreeCAD 26.3.0, build 20261203. Tolerance 1e-6.
-All 16 checks passed; every solid was valid with one solid. Values from the run log:
+All 16 checks passed (the casting_with_riser rows come from the later run 47885660022 on branch g9-step-interop-riser, 20 checks in total, all passed); every solid was valid with one solid. Values from the run log:
 
 | check | file | solids | faces | volume (m3) | relative difference |
 |---|---|---|---|---|---|
@@ -66,6 +70,8 @@ All 16 checks passed; every solid was valid with one solid. Values from the run 
 | ours -> FreeCAD | t0_cylinder.AP242 | 1 | 3 | 0.0002261946711 | 3.59e-16 |
 | ours -> FreeCAD | t0_sphere.AP214 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
 | ours -> FreeCAD | t0_sphere.AP242 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
+| ours -> FreeCAD | casting_with_riser.AP214 | 1 | 10 | 0.003273318561 | 2.91e-15 |
+| ours -> FreeCAD | casting_with_riser.AP242 | 1 | 10 | 0.003273318561 | 2.91e-15 |
 | FreeCAD -> ours | box_with_cylinder.AP214 | 1 | 8 | 0.0004502654825 | 3.85e-15 |
 | FreeCAD -> ours | box_with_cylinder.AP242 | 1 | 8 | 0.0004502654825 | 3.85e-15 |
 | FreeCAD -> ours | t0_l_junction.AP214 | 1 | 8 | 0.00018 | 0 |
@@ -74,6 +80,8 @@ All 16 checks passed; every solid was valid with one solid. Values from the run 
 | FreeCAD -> ours | t0_cylinder.AP242 | 1 | 3 | 0.0002261946711 | 1.2e-16 |
 | FreeCAD -> ours | t0_sphere.AP214 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
 | FreeCAD -> ours | t0_sphere.AP242 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
+| FreeCAD -> ours | casting_with_riser.AP214 | 1 | 10 | 0.003273318561 | 2.65e-15 |
+| FreeCAD -> ours | casting_with_riser.AP242 | 1 | 10 | 0.003273318561 | 2.65e-15 |
 
 Later runs write the same table to the job summary and keep the STEP files and `report.json`
 as the artifact `step-interop`.
