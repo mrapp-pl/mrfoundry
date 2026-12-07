@@ -35,9 +35,46 @@ MODELS: dict[str, type[BaseModel]] = {
 }
 
 
+# Oldest ``schema_version`` that ``load_project`` accepts: it migrates 1 -> 2 -> ... -> current
+# in memory (``migrations.DEFAULT_MIGRATIONS``); version 0 has no migration and is refused.
+# ``tools/tests/test_project_schema.py`` checks this range against ``load_project``.
+MIN_LOADABLE_SCHEMA_VERSION = 1
+
+SCHEMA_VERSION_DESCRIPTION = (
+    "Version of the project schema. Required: load_project refuses a file without it. "
+    f"Allowed: {MIN_LOADABLE_SCHEMA_VERSION} to {CURRENT_SCHEMA_VERSION}. Files older than "
+    f"{CURRENT_SCHEMA_VERSION} are migrated in memory when loaded; this schema describes the "
+    f"current layout (version {CURRENT_SCHEMA_VERSION}). A newer version is refused as "
+    "unsupported."
+)
+
+
+def _constrain_schema_version(schema: dict[str, Any]) -> None:
+    """Make ``schema_version`` required and limited to the versions ``load_project`` accepts.
+
+    Pydantic's validation-mode schema leaves a field with a default optional and unbounded
+    above, but ``load_project`` has no default for it (missing -> ``CorruptedProjectError``,
+    newer than current -> ``UnsupportedSchemaVersionError``).
+    """
+    schema["required"] = sorted({*schema.get("required", []), "schema_version"})
+    schema["properties"]["schema_version"] = {
+        "description": SCHEMA_VERSION_DESCRIPTION,
+        "maximum": CURRENT_SCHEMA_VERSION,
+        "minimum": MIN_LOADABLE_SCHEMA_VERSION,
+        "title": "Schema Version",
+        "type": "integer",
+    }
+
+
 def build_schema(model: type[BaseModel]) -> dict[str, Any]:
-    """Return the JSON Schema of ``model`` with the dialect and the schema version added."""
+    """Return the JSON Schema of ``model`` with the dialect and the schema version added.
+
+    ``Provenance`` has no version field of its own; its layout follows ``project.json``'s
+    ``schema_version``.
+    """
     schema = model.model_json_schema()
+    if "schema_version" in schema.get("properties", {}):
+        _constrain_schema_version(schema)
     return {
         "$schema": JSON_SCHEMA_DIALECT,
         "x-mrcast-schema-version": CURRENT_SCHEMA_VERSION,

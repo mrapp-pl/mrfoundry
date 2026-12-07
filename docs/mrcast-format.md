@@ -65,7 +65,7 @@ Properties of `save_project` (`archive.py`):
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (3) | Version of the project schema. |
+| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (3) | Version of the project schema. The default applies to the model only; a file on disk must have it (see section 6). The JSON Schema requires it and allows 1 to `CURRENT_SCHEMA_VERSION`, the versions `load_project` accepts (older ones are migrated on load). |
 | `name` | str, non-empty | required | Human-readable project name. |
 | `units` | `"SI"` | `"SI"` | Internal unit system. Only `"SI"` is accepted. |
 | `casting_model` | `CastingModelRef` or null | null | The imported casting model, if any. |
