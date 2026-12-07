@@ -40,8 +40,8 @@ from zipfile import BadZipFile
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
     QInputDialog,
@@ -95,6 +95,8 @@ from mrfoundry.app.legend_labels import (
 from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
+from mrfoundry.app.notices import notices_file
+from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
@@ -114,8 +116,10 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
+    AnalysisTooLargeToStoreError,
     CastingModelAnalysis,
     ImportResult,
+    format_megabytes,
     load_distance_field,
 )
 
@@ -390,6 +394,12 @@ class MainWindow(QMainWindow):
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
+        self.licenses_action = QAction(self)
+        self.licenses_action.triggered.connect(self.show_third_party_notices)
+        self.help_menu.addAction(self.licenses_action)
+        self.about_qt_action = QAction(self)
+        self.about_qt_action.triggered.connect(self.show_about_qt)
+        self.help_menu.addAction(self.about_qt_action)
 
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         self._update_actions()
@@ -466,6 +476,8 @@ class MainWindow(QMainWindow):
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
+        self.licenses_action.setText(self.tr("&Third-party licenses"))
+        self.about_qt_action.setText(self.tr("About &Qt"))
         self._update_actions()  # the tool tips of the mold-top actions
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
@@ -588,6 +600,30 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Show the About dialog."""
         QMessageBox.about(self, self.about_title(), self.about_text())
+
+    def show_third_party_notices(self) -> None:
+        """Open the installed third-party notices file, or say that this run has none."""
+        path = notices_file()
+        if path is None:
+            QMessageBox.information(
+                self,
+                self.tr("Third-party licenses"),
+                self.tr(
+                    "The third-party license notices are installed with the {app} setup "
+                    "(the licenses folder next to the program). They are not available "
+                    "in this run."
+                ).format(app=APP_NAME),
+            )
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+            QMessageBox.warning(
+                self,
+                self.tr("Third-party licenses"),
+                self.tr("The file could not be opened: {path}").format(path=path),
+            )
+
+    def show_about_qt(self) -> None:
+        """Show the standard "About Qt" dialog."""
+        QMessageBox.aboutQt(self)
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
@@ -1455,6 +1491,23 @@ class MainWindow(QMainWindow):
         log_error(_log, "analysis", error)
         self._analysis_failed = True
         self.statusBar().showMessage(self.status_text())
+        if isinstance(error, AnalysisTooLargeToStoreError):
+            size_text, limit_text = (
+                localize_number(text, self.decimal_point())
+                for text in format_megabytes(error.size_bytes, error.limit_bytes)
+            )
+            QMessageBox.warning(
+                self,
+                self.tr("Analysis could not be stored"),
+                self.tr(
+                    "The analysis finished, but its result is too large to store in the "
+                    "project file: the project would hold {size} MB, over the limit of "
+                    "{limit} MB. The project file is unchanged and the result is lost.\n"
+                    "Run the analysis again with a coarser analysis resolution (a larger "
+                    "voxel spacing)."
+                ).format(size=size_text, limit=limit_text),
+            )
+            return
         show_error_dialog(
             self,
             self.tr("Analysis failed"),

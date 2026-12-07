@@ -1,0 +1,170 @@
+"""Display rows of the feeding-zone table (mrfoundry.app.feeding_zone_rows)."""
+
+import pytest
+
+from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.app.feeding_zone_rows import (
+    MISSING,
+    MISSING_ASCII,
+    POSITION_SEPARATOR,
+    length_mm_text,
+    neck_rows,
+    zone_row,
+    zone_rows,
+)
+from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow import FeedingZone
+
+
+def _zone(**changes: object) -> FeedingZone:
+    values: dict[str, object] = {
+        "zone": 1,
+        "position_m": (0.0125, -0.05, 0.1),
+        "index": (1, 2, 3),
+        "inscribed_radius_m": 0.025,
+        "prominence_m": None,
+        "volume_m3": 1.0e-3,
+        "modulus_m": 0.0125,
+        "cooling_area_m2": 0.06,
+        "contact_area_m2": 0.0004,
+        "shape_factor": 2.0,
+        "warnings": (),
+    }
+    values.update(changes)
+    return FeedingZone(**values)  # type: ignore[arg-type]
+
+
+def test_units_and_rounding() -> None:
+    row = zone_row(_zone(prominence_m=0.0123456))
+    assert row.zone == "1"
+    assert row.position_mm == ("12.5", "-50", "100")
+    assert row.inscribed_radius_mm == "25"
+    assert row.prominence_mm == "12.35"  # 12.3456 mm, four significant digits
+    assert row.volume_cm3 == "1000"  # 1e-3 m3
+    assert row.modulus_mm == "12.5"
+    assert row.cooling_area_cm2 == "600"  # 0.06 m2
+    assert row.contact_area_cm2 == "4"  # 4e-4 m2
+    assert row.shape_factor == "2"
+    assert row.warning_count == "0"
+
+
+def test_no_exponent_for_large_and_small_values() -> None:
+    row = zone_row(_zone(volume_m3=0.123456, cooling_area_m2=1.0e-7, contact_area_m2=1.0e-9))
+    assert row.volume_cm3 == "123500"  # 123456 cm3 to four significant digits
+    assert row.cooling_area_cm2 == "0.001"
+    assert row.contact_area_cm2 == "0.00001"
+    assert all("e" not in cell for cell in row.cells())
+
+
+def test_highest_hot_spot_has_no_prominence() -> None:
+    assert zone_row(_zone(prominence_m=None)).prominence_mm == MISSING
+    assert zone_row(_zone(prominence_m=0.002)).prominence_mm == "2"
+
+
+def test_zero_prominence_is_a_number_not_missing() -> None:
+    assert zone_row(_zone(prominence_m=0.0)).prominence_mm == "0"
+
+
+def test_undefined_modulus_and_shape_factor_show_the_missing_mark() -> None:
+    row = zone_row(_zone(modulus_m=None, shape_factor=None))
+    assert row.modulus_mm == MISSING
+    assert row.shape_factor == MISSING
+    text = " ".join(row.cells()).lower()
+    assert "nan" not in text
+    assert "none" not in text
+
+
+def test_non_finite_values_never_print_as_nan_or_inf() -> None:
+    row = zone_row(_zone(modulus_m=float("nan"), shape_factor=float("inf")))
+    assert row.modulus_mm == MISSING
+    assert row.shape_factor == MISSING
+
+
+def test_negative_zero_is_shown_as_zero() -> None:
+    row = zone_row(_zone(position_m=(-0.0, 0.0, 1e-9)))
+    assert row.position_mm[0] == "0"
+    assert row.position_mm[1] == "0"
+    assert row.position_mm[2] == "0.000001"
+
+
+def test_decimal_point_of_the_ui_language() -> None:
+    row = zone_row(_zone(prominence_m=0.0125), decimal_point=",")
+    assert row.position_mm == ("12,5", "-50", "100")
+    assert row.prominence_mm == "12,5"
+    assert row.modulus_mm == "12,5"
+    assert zone_row(_zone(shape_factor=2.76), decimal_point=",").shape_factor == "2,76"
+
+
+def test_warning_count() -> None:
+    warning = AnalysisWarning(code="out_of_range", message="x")
+    assert zone_row(_zone(warnings=(warning, warning, warning))).warning_count == "3"
+
+
+def test_cells_in_column_order_with_one_position_cell() -> None:
+    cells = zone_row(_zone(prominence_m=0.005, warnings=())).cells()
+    assert cells == (
+        "1",
+        POSITION_SEPARATOR.join(("12.5", "-50", "100")),
+        "25",
+        "5",
+        "1000",
+        "12.5",
+        "600",
+        "4",
+        "2",
+        "0",
+    )
+
+
+def test_rows_keep_the_order_of_the_zones() -> None:
+    zones = (_zone(zone=1), _zone(zone=2, prominence_m=0.01), _zone(zone=3, modulus_m=None))
+    rows = zone_rows(zones)
+    assert [row.zone for row in rows] == ["1", "2", "3"]
+    assert rows[2].modulus_mm == MISSING
+    assert zone_rows(()) == ()
+
+
+def test_modulus_order_can_differ_from_radius_order() -> None:
+    # ADR 0011: zone 2 has the smaller radius but the larger modulus; both are shown.
+    rows = zone_rows(
+        (
+            _zone(zone=1, inscribed_radius_m=0.03, modulus_m=0.01, shape_factor=3.0),
+            _zone(zone=2, inscribed_radius_m=0.02, modulus_m=0.012, shape_factor=1.667),
+        )
+    )
+    assert (rows[0].inscribed_radius_mm, rows[0].modulus_mm) == ("30", "10")
+    assert (rows[1].inscribed_radius_mm, rows[1].modulus_mm) == ("20", "12")
+
+
+def test_neck_rows() -> None:
+    rows = neck_rows(
+        (
+            ZoneConnection(zone_a=1, zone_b=2, neck_radius_m=0.0125),
+            ZoneConnection(zone_a=2, zone_b=3, neck_radius_m=0.004),
+        )
+    )
+    assert [row.cells() for row in rows] == [("1", "2", "12.5"), ("2", "3", "4")]
+    assert neck_rows(()) == ()
+    assert neck_rows((ZoneConnection(1, 2, 0.0125),), decimal_point=",")[0].neck_radius_mm == "12,5"
+
+
+@pytest.mark.parametrize("value_m", [float("nan"), float("inf")])
+def test_non_finite_neck_radius_is_missing(value_m: float) -> None:
+    assert neck_rows((ZoneConnection(1, 2, value_m),))[0].neck_radius_mm == MISSING
+
+
+def test_ascii_missing_marker_for_the_console() -> None:
+    row = zone_row(
+        _zone(prominence_m=None, modulus_m=None, shape_factor=None), missing=MISSING_ASCII
+    )
+    assert (row.prominence_mm, row.modulus_mm, row.shape_factor) == ("-", "-", "-")
+    neck = neck_rows((ZoneConnection(1, 2, float("nan")),), missing=MISSING_ASCII)[0]
+    assert neck.neck_radius_mm == "-"
+    assert all(cell.isascii() for cell in row.cells())
+
+
+def test_length_mm_text_and_picometre_residue() -> None:
+    assert length_mm_text(0.0069282) == "6.928"
+    assert length_mm_text(None) == MISSING
+    assert length_mm_text(1e-19) == "0"
+    assert zone_row(_zone(position_m=(4.3e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")
