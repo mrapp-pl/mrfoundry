@@ -49,8 +49,9 @@ memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.m
 
 The app writes `mrfoundry.log` (plus rotated copies `mrfoundry.log.1` to `.3`) to
 `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\`. **Help > About** shows the full path as "Log file:
-<path>" when the app could create the file. The uninstaller does not remove it; see
-[What uninstall leaves behind](../../installer/README.md#what-uninstall-leaves-behind). An
+<path>" when the app could create the file. The uninstaller removes this folder (and the app's
+settings in the registry) for the user who runs it, but never your projects (`.mrcast` files); see
+[What uninstall removes and what stays](../../installer/README.md#what-uninstall-removes-and-what-stays). An
 unexpected error in the app is written there with its traceback
 (`mrf-app/src/mrfoundry/app/logging_setup.py`: `configure_file_logging`, `install_excepthooks`).
 Attach this file when you report a problem. For the `mrf` command, `mrf --verbose <command>`
