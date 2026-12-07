@@ -183,12 +183,16 @@ titled "Find hot spots" with the buttons Yes and No (No is the default). The tex
 number of voxels ("The solid has N voxels."), the time range ("Finding hot spots took about
 L to H s on the measurement computer for grids of this size."), the memory estimate ("The memory
 estimate is about M GiB (the highest measured use per voxel, so it overestimates large
-models).") and, outside the measured sizes, "The solid is outside the measured sizes, so these
-figures are an extrapolation." It ends "The figures come from one computer only and are a rough
+models)."). Then one more sentence depends on the size: from 5 023 517 up to 10 091 250
+inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
+need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
+these figures are an extrapolation." It ends "The figures come from one computer only and are a rough
 guide. Continue?". The time range is 5.66 to 12.50 s and the memory is 592 bytes per inside
 voxel, both from
 [measurements/hot-spots.md](../measurements/hot-spots.md#for-a-gui-warning-threshold); the
-measured sizes run from 1 009 714 to 10 091 250 inside voxels. Below 5 x 10^6 inside voxels the
+figures were measured on three shapes between 1 009 714 and 5 023 517 inside voxels; above
+that only a plain block was measured, up to 10 091 250 (the tilted shapes did not fit the
+2.0 GB cap there). Below 5 x 10^6 inside voxels the
 app does not ask. The memory figure is the highest measured per voxel and overestimates large
 models: the measurement itself added 828 MiB at 5.0 x 10^6 voxels.
 
