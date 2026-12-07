@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 import json
 
 import numpy as np
@@ -12,6 +14,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_METHOD,
     FEEDING_METHOD_VERSION,
+    FEEDING_RISER_POSITION,
     FEEDING_UNFED_ZONE_QUANTITY,
     FeedingAnalysis,
     FeedingRoute,
@@ -66,6 +69,39 @@ TWO_WAYS = _boxes(
     ((0.14, 0.02, 0.02), (0.18, 0.04, 0.04)),
     ((0.18, 0.0, 0.0), (0.24, 0.06, 0.06)),
 )
+
+
+# A stepped taper of 60, 40 and 20 mm square sections, 40 mm long each, without a neck: one
+# hot spot, one zone.
+TAPER = _boxes(
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.01, 0.01), (0.1, 0.05, 0.05)),
+    ((0.1, 0.02, 0.02), (0.14, 0.04, 0.04)),
+)
+# A ring of four 60 mm cubes in the corners of a square, joined by 60 mm long bars of 30,
+# 20, 15 and 10 mm square section: necks of 15 mm (cube at x = y = 0 to cube at x = 0.12),
+# 10 mm (x = y = 0 to y = 0.12), 7.5 mm (x = 0.12 to x = y = 0.12) and 5 mm (y = 0.12 to
+# x = y = 0.12).
+RING = _boxes(
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.12, 0.0, 0.0), (0.18, 0.06, 0.06)),
+    ((0.0, 0.12, 0.0), (0.06, 0.18, 0.06)),
+    ((0.12, 0.12, 0.0), (0.18, 0.18, 0.06)),
+    ((0.06, 0.015, 0.015), (0.12, 0.045, 0.045)),
+    ((0.02, 0.06, 0.02), (0.04, 0.12, 0.04)),
+    ((0.1425, 0.06, 0.0225), (0.1575, 0.12, 0.0375)),
+    ((0.06, 0.145, 0.025), (0.12, 0.155, 0.035)),
+)
+
+
+def _zone_at_xy(analysis: HotSpotAnalysis, x_min: float, y_min: float) -> int:
+    """Label of the zone whose hot spot lies in the 60 mm cube at ``(x_min, y_min)``."""
+    (zone,) = [
+        s.zone
+        for s in analysis.hot_spots
+        if x_min <= s.position_m[0] <= x_min + 0.06 and y_min <= s.position_m[1] <= y_min + 0.06
+    ]
+    return zone
 
 
 def _zone_at(analysis: HotSpotAnalysis, x_min: float, x_max: float) -> int:
@@ -127,7 +163,6 @@ def test_riser_on_the_big_cube_feeds_the_small_one_through_the_bar() -> None:
     assert neck.far_peak_zone == small
     assert neck.deficit_m == pytest.approx(_radius(analysis, small) - neck_m)
     assert abs(neck.deficit_m - 0.02) <= H
-    assert neck.violated
     assert route.max_deficit_m == neck.deficit_m
     # The small cube is farther from the riser and thinner: monotone.
     assert route.monotone
@@ -142,8 +177,10 @@ def test_riser_on_the_big_cube_feeds_the_small_one_through_the_bar() -> None:
     _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
     (warning,) = feeding.warnings
     assert warning.value == neck.deficit_m
-    assert warning.valid_range is not None
-    assert warning.valid_range.max == feeding.tolerance_m
+    assert "isolated hot spot" in warning.message
+    assert "own riser" in warning.message
+    assert "chill" in warning.message
+    assert "thicker" not in warning.message
 
 
 def test_riser_on_the_small_cube_feeds_the_big_one_against_heuvers() -> None:
@@ -159,7 +196,6 @@ def test_riser_on_the_small_cube_feeds_the_big_one_against_heuvers() -> None:
     neck_m = _neck_radius(analysis, big, small)
     assert neck.deficit_m == pytest.approx(_radius(analysis, big) - neck_m)
     assert abs(neck.deficit_m - 0.04) <= H
-    assert neck.violated
     # The big cube is farther from the riser and thicker than the riser zone.
     assert not route.monotone
     assert route.inversion == (big, small)
@@ -196,8 +232,6 @@ def test_chain_of_decreasing_blocks_is_monotone_with_deficits_at_each_neck() -> 
     # The thickest section behind the second neck is the middle block.
     assert near.far_peak_zone == second
     assert near.deficit_m == pytest.approx(_radius(analysis, second) - neck_12)
-    assert far.violated
-    assert near.violated
     assert route_3.max_deficit_m == max(far.deficit_m, near.deficit_m)
     # The route of the middle block is the end of the route of the last one.
     assert route_2.necks == (near,)
@@ -330,17 +364,111 @@ def test_routes_are_deterministic_and_serializable() -> None:
     assert json.loads(json.dumps(record)) == record
     assert record["method"] == FEEDING_METHOD
     assert record["version"] == FEEDING_METHOD_VERSION
-    assert record["tolerance_m"] == analysis.min_prominence_m
+    assert record["inversion_tolerance_m"] == analysis.min_prominence_m
     assert record["riser_zones"] == [1]
+    assert record["riser_position"] == FEEDING_RISER_POSITION
     assert [route["status"] for route in record["routes"]] == ["fed", "fed"]
 
 
-def test_tolerance_is_the_hot_spot_threshold() -> None:
-    analysis = _analyze(DUMBBELL, min_prominence_m=2 * H)
-    feeding = feeding_routes(analysis, {1})
+@pytest.mark.parametrize(
+    ("mesh", "zone_count"), [(DUMBBELL, 2), (CHAIN, 3), (TWO_WAYS, 3), (RING, 4)]
+)
+def test_every_fed_zone_is_an_isolated_hot_spot(mesh: SurfaceMesh, zone_count: int) -> None:
+    """The first neck of every route is thinner than the fed hot spot by more than the hot
+    spot threshold, whatever zones carry the risers, so every fed zone gets the Heuvers
+    warning (module docstring)."""
+    analysis = _analyze(mesh)
+    assert len(analysis.hot_spots) == zone_count
+    labels = range(1, zone_count + 1)
+    for size in range(1, zone_count):
+        for risers in itertools.combinations(labels, size):
+            feeding = feeding_routes(analysis, risers)
+            assert len(feeding.routes) == zone_count - size
+            for route in feeding.routes:
+                assert route.fed
+                assert route.necks[0].deficit_m > analysis.min_prominence_m
+                _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
+                assert route.warnings[0].value == route.max_deficit_m
+            assert len(feeding.warnings) == zone_count - size
 
-    assert isinstance(feeding, FeedingAnalysis)
-    assert feeding.tolerance_m == 2 * H
+
+def _with_radius(analysis: HotSpotAnalysis, zone: int, radius_m: float) -> HotSpotAnalysis:
+    """The analysis with the inscribed radius of the hot spot of ``zone`` replaced: a case
+    that :func:`find_hot_spots` cannot produce."""
+    spots = tuple(
+        dataclasses.replace(spot, inscribed_radius_m=radius_m) if spot.zone == zone else spot
+        for spot in analysis.hot_spots
+    )
+    return dataclasses.replace(analysis, hot_spots=spots)
+
+
+def test_a_neck_as_thick_as_the_hot_spot_behind_it_gives_no_warning() -> None:
+    analysis = _analyze(DUMBBELL)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    neck_m = _neck_radius(analysis, big, small)
+    feeding = feeding_routes(_with_radius(analysis, small, neck_m), {big})
+
     (route,) = feeding.routes
-    # A deficit of about 20 mm is far above a tolerance of 5 mm.
-    assert route.necks[0].violated
+    assert route.max_deficit_m == 0.0
+    assert route.monotone
+    assert route.warnings == ()
+    assert not feeding.has_warnings
+
+
+def test_the_inversion_tolerance_is_the_hot_spot_threshold() -> None:
+    analysis = _analyze(DUMBBELL, min_prominence_m=2 * H)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    small_m = _radius(analysis, small)
+
+    feeding = feeding_routes(analysis, {small})
+    assert isinstance(feeding, FeedingAnalysis)
+    assert feeding.inversion_tolerance_m == 2 * H
+    assert feeding.to_provenance()["inversion_tolerance_m"] == 2 * H
+    (route,) = feeding.routes
+    assert route.inversion == (big, small)
+
+    # The big cube thicker than the riser zone by exactly the tolerance: no inversion.
+    within = feeding_routes(_with_radius(analysis, big, small_m + 2 * H), {small})
+    (route,) = within.routes
+    assert route.monotone
+    assert route.inversion_m == 0.0
+    # The zone is still an isolated hot spot.
+    _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
+    assert "thicker" not in route.warnings[0].message
+
+    # Thicker by more than the tolerance: an inversion, named in the warning.
+    beyond = feeding_routes(_with_radius(analysis, big, small_m + 3 * H), {small})
+    (route,) = beyond.routes
+    assert route.inversion == (big, small)
+    assert route.inversion_m == pytest.approx(3 * H)
+    assert "thicker" in route.warnings[0].message
+
+
+def test_a_riser_zone_is_fed_at_its_hot_spot() -> None:
+    """A stepped taper without a neck is one zone: with the riser on it there is nothing to
+    route, wherever on the taper the riser sits (module docstring, "Riser position")."""
+    analysis = _analyze(TAPER)
+    assert len(analysis.hot_spots) == 1
+    feeding = feeding_routes(analysis, [1])
+
+    assert feeding.routes == ()
+    assert not feeding.has_warnings
+    assert feeding.to_provenance()["riser_position"] == FEEDING_RISER_POSITION
+
+
+def test_the_widest_route_may_go_around_a_direct_neck_to_the_riser_zone() -> None:
+    """The documented, not yet validated, choice of the widest path (module docstring,
+    step 2): the block next to the riser zone is routed through the two other blocks,
+    whose necks are all wider than its own direct neck."""
+    analysis = _analyze(RING)
+    near, right = _zone_at_xy(analysis, 0.0, 0.0), _zone_at_xy(analysis, 0.12, 0.0)
+    riser, other = _zone_at_xy(analysis, 0.0, 0.12), _zone_at_xy(analysis, 0.12, 0.12)
+    feeding = feeding_routes(analysis, {riser})
+
+    route = feeding.route(other)
+    assert route is not None
+    assert route.zones == (other, right, near, riser)
+    assert route.bottleneck_radius_m == _neck_radius(analysis, other, right)
+    assert route.bottleneck_radius_m > _neck_radius(analysis, other, riser)

@@ -491,10 +491,11 @@ class FieldPanel(QDockWidget):
             ).format(radius=self.mm(warning.value))
         if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
             return self.tr(
-                "A feeding zone is fed from a riser through a neck whose inscribed radius is "
-                "{deficit} mm smaller than that of a hot spot behind it, so the inscribed "
-                "spheres do not grow toward the riser (Heuvers criterion). Pad the section at "
-                "the neck or give the zone its own riser."
+                "A feeding zone without its own riser is an isolated hot spot: it can only be "
+                "fed through necks thinner than the hot spot behind them, here by up to "
+                "{deficit} mm of inscribed radius, so the inscribed spheres do not grow toward "
+                "the riser (Heuvers criterion). Give the zone its own riser, pad the necks by "
+                "that much, or put a chill on it."
             ).format(deficit=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
