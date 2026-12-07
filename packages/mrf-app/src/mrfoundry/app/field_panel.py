@@ -45,6 +45,7 @@ from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIAT
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -448,6 +449,12 @@ class FieldPanel(QDockWidget):
             ).format(
                 deviation=self.number(f"{100.0 * warning.value:+.1f}"),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
+            )
+        if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The moduli of the feeding zones cannot be checked: the surface mesh is open or "
+                "inverted, so it gives no reference volume for the voxel volume of the zones. "
+                "Repair the model."
             )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
