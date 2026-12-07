@@ -344,7 +344,9 @@ def test_parse_length_uses_the_cli_check() -> None:
     from mrfoundry.app.analysis_resolution import parse_length_mm
 
     assert parse_length_mm("0.5") == 0.5
-    for bad in ("0", "-2", "nan", "x"):
+    assert parse_length_mm("12.5") == parse_length_mm("12,5") == 12.5
+    assert parse_length_mm("1,234") == 1.234  # a separator is always decimal
+    for bad in ("0", "-2", "nan", "x", "abc", "1.234,5", "1,2,3", "1e3"):
         with pytest.raises(ValueError, match=r"positive|number"):
             parse_length_mm(bad)
 

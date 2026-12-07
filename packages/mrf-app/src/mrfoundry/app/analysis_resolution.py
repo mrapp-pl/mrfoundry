@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.cli import positive_length
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import Provenance
 from mrfoundry.workflow import ANALYSIS_STEP_NAME
@@ -81,13 +82,18 @@ AUTOMATIC: Final = AnalysisResolution()
 def parse_length_mm(text: str) -> float:
     """Return the length in mm that ``text`` states, with the CLI's validation.
 
-    A decimal comma is read as a decimal point.
+    Both ``.`` and ``,`` are the decimal separator (see
+    :func:`~mrfoundry.app.numeric_input.parse_decimal`); an exponent, a group separator or
+    two separators (``1.234,5``) are rejected instead of guessed.
 
     Raises:
         ValueError: ``text`` is not a positive, finite number.
     """
+    value = parse_decimal(text)
+    if value is None:
+        raise ValueError(f"not a number: {text.strip()!r}")
     try:
-        return positive_length(text.strip().replace(",", "."))
+        return positive_length(repr(value))
     except argparse.ArgumentTypeError as error:
         raise ValueError(str(error)) from None
 
