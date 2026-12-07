@@ -533,6 +533,14 @@
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them is too large. Give a finer voxel spacing.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich jest za duże. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
         <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.</translation>
     </message>

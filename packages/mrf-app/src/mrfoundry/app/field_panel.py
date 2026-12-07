@@ -50,7 +50,12 @@ from mrfoundry.app.wall_text import (
     wall_not_determined,
 )
 from mrfoundry.core.units import format_significant
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
@@ -442,6 +447,19 @@ class FieldPanel(QDockWidget):
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel inside the solid nearby, so walls thinner than a voxel are "
                 "missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
+                "closed and the distance field next to them is too large. Give a finer voxel "
+                "spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "{share} % of the surface lies on sections with fewer voxels across them than "
+                "required, so the distance field there and the thinnest-wall estimate are "
+                "unreliable. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(

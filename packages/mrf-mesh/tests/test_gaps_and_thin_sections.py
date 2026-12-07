@@ -1,0 +1,447 @@
+"""Narrow gaps and short thin sections on the automatic grid (issue #239, findings 1 and 2).
+
+A slot narrower than about one voxel can fall between two rows of voxel centers and close,
+and a short thin web between two thick sections stays on the grid with one or two voxels
+across it, below the depth at which the ridge test of the thinnest-wall estimate sees it.
+Both used to give a settled grid without a warning. The solids are those of the review of
+issue #239, built as one watertight body with ``t0.boxes_union_mesh``.
+"""
+
+import math
+
+import edt
+import numpy as np
+import pytest
+
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.shells import find_shells, on_material_boundary
+from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, GeneratedVoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.fill_check import (
+    FINER_INPUT_ADVICE,
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_TOLERANCE,
+    check_fill,
+    sections_thinner_than,
+)
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.voxel_grid import VoxelGrid
+
+ARM_M = 0.03
+"""Thickness of each arm of the C section and of each flange of the web solid."""
+SIZE_M = 0.08
+"""Length and width of the arms and flanges."""
+BACK_WALL_M = 0.02
+"""Thickness of the back wall of the C section."""
+SLOT_M = 0.005
+"""Width of the slot between the arms of the C section."""
+SLOT_INSCRIBED_RADIUS_M = ARM_M / 2.0
+"""Radius of the largest sphere inscribed in the C section: half an arm."""
+
+NEW_QUANTITIES = {UNRESOLVED_GAP_QUANTITY, THIN_SECTION_QUANTITY}
+
+
+def _mesh(boxes: list[t0.Box]) -> SurfaceMesh:
+    mesh = t0.boxes_union_mesh(boxes)
+    return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+
+
+def _c_section(slot_m: float = SLOT_M) -> SurfaceMesh:
+    """Two 80 x 80 x 30 mm arms joined by a 20 mm back wall, ``slot_m`` apart in z."""
+    top = ARM_M + slot_m
+    return _mesh(
+        [
+            ((0.0, 0.0, 0.0), (SIZE_M, SIZE_M, ARM_M)),
+            ((0.0, 0.0, top), (SIZE_M, SIZE_M, top + ARM_M)),
+            ((0.0, 0.0, 0.0), (BACK_WALL_M, SIZE_M, top + ARM_M)),
+        ]
+    )
+
+
+def _web(thickness_m: float, height_m: float) -> SurfaceMesh:
+    """Two 80 x 80 x 30 mm flanges joined by a web ``thickness_m`` thick, ``height_m`` tall."""
+    x0 = (SIZE_M - thickness_m) / 2.0
+    return _mesh(
+        [
+            ((0.0, 0.0, 0.0), (SIZE_M, SIZE_M, ARM_M)),
+            ((x0, 0.0, ARM_M), (x0 + thickness_m, SIZE_M, ARM_M + height_m)),
+            ((0.0, 0.0, ARM_M + height_m), (SIZE_M, SIZE_M, 2.0 * ARM_M + height_m)),
+        ]
+    )
+
+
+def _max_distance_m(grid: VoxelGrid) -> float:
+    field = edt.edt(np.array(grid.mask, order="C"), anisotropy=grid.spacing_m, black_border=True)
+    return float(field.max())
+
+
+def _slot_is_open(grid: VoxelGrid, slot_m: float) -> bool:
+    """Whether a row of voxel centers between the arms lies outside the solid."""
+    z = grid.origin_m[2] + (np.arange(grid.shape[2]) + 0.5) * grid.spacing_m[2]
+    x = grid.origin_m[0] + (np.arange(grid.shape[0]) + 0.5) * grid.spacing_m[0]
+    in_slot = (z > ARM_M) & (z < ARM_M + slot_m)
+    free_end = x > BACK_WALL_M
+    if not in_slot.any():
+        return False
+    return not grid.mask[np.ix_(free_end, np.arange(grid.shape[1]), in_slot)].any()
+
+
+def _back_wall_warning_only(generated: GeneratedVoxelGrid) -> None:
+    """The only warning names the back wall where the slot ends: a 20 mm section.
+
+    Next to the slot the back wall joins the arms across a section only 5 mm tall, which
+    has no ridge of its own, so the estimate gives the 30 mm arms (see
+    ``test_a_section_without_a_ridge_is_warned_about``).
+    """
+    (warning,) = generated.warnings
+    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.value == pytest.approx(BACK_WALL_M, rel=1e-6)
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_m == pytest.approx(2.0 * SLOT_INSCRIBED_RADIUS_M, abs=0.002)
+
+
+def test_a_narrow_slot_is_refined_until_it_is_open() -> None:
+    # Finding 1: the default path settled on 11.4 mm voxels with the slot closed, without a
+    # warning, and the maximum of the distance field was 32.5 mm instead of 15 mm.
+    generated = generate_voxel_grid(_c_section())
+    assert generated.estimate_stable is True
+    _back_wall_warning_only(generated)
+    assert generated.fill_check is not None
+    assert generated.fill_check.unresolved_gap_fraction == 0.0
+    assert all(p.fill_check.gaps_resolved for p in generated.estimate_passes if p.selected)
+    grid = generated.grid
+    assert _slot_is_open(grid, SLOT_M)
+    h = grid.max_spacing_m
+    assert abs(_max_distance_m(grid) - SLOT_INSCRIBED_RADIUS_M) <= h
+    # The first pass closes the slot: the gap measure is what refines the grid.
+    first = generated.estimate_passes[0].fill_check
+    assert not first.gaps_resolved
+    assert first.unresolved_gap_fraction > UNRESOLVED_SURFACE_TOLERANCE
+
+
+@pytest.mark.parametrize(("slot_m", "spacing_m"), [(0.004, 0.008), (0.002, 0.004)])
+def test_an_explicit_spacing_that_closes_a_slot_warns(slot_m: float, spacing_m: float) -> None:
+    generated = generate_voxel_grid(_c_section(slot_m), spacing_m)
+    assert not _slot_is_open(generated.grid, slot_m)
+    gap = [w for w in generated.warnings if w.quantity == UNRESOLVED_GAP_QUANTITY]
+    assert len(gap) == 1
+    (warning,) = gap
+    assert warning.value is not None
+    assert warning.value > UNRESOLVED_SURFACE_TOLERANCE
+    assert warning.message.startswith("part of the solid is not resolved")
+    # The grid is a different solid: its thinnest wall is not determined.
+    assert generated.thinnest_wall_m is None
+
+
+def test_an_open_slot_on_an_explicit_grid_does_not_warn() -> None:
+    # 2.5 mm voxels: two rows of centers in the 5 mm slot.
+    generated = generate_voxel_grid(_c_section(), 0.0025)
+    assert _slot_is_open(generated.grid, SLOT_M)
+    _back_wall_warning_only(generated)
+    assert generated.fill_check is not None
+    assert generated.fill_check.unresolved_gap_fraction == 0.0
+
+
+WEBS = [(0.008, 0.012), (0.008, 0.032), (0.005, 0.0125), (0.012, 0.018)]
+"""Thickness and height of the webs of the review that settled silently (finding 2)."""
+
+
+@pytest.mark.parametrize(("thickness_m", "height_m"), WEBS, ids=lambda v: f"{v * 1e3:g}mm")
+def test_a_short_thin_web_is_resolved_and_estimated(thickness_m: float, height_m: float) -> None:
+    # Finding 2: the passes settled with 1.2 to 2 voxels across the web and reported the
+    # 30 mm flange as the thinnest wall, without a warning.
+    generated = generate_voxel_grid(_web(thickness_m, height_m))
+    h = generated.grid.max_spacing_m
+    assert thickness_m / h >= MIN_VOXELS_ACROSS_WALL
+    assert generated.estimate_stable is True
+    assert not generated.warnings
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_uncertainty_m is not None
+    assert abs(generated.thinnest_wall_m - thickness_m) <= generated.thinnest_wall_uncertainty_m
+    assert generated.fill_check is not None
+    assert generated.fill_check.sections_resolved
+
+
+def test_an_explicit_spacing_too_coarse_for_a_web_warns() -> None:
+    # 4 mm voxels: the estimate sees the flanges with 7 voxels across, the 8 mm web gets 2.
+    generated = generate_voxel_grid(_web(0.008, 0.012), 0.004)
+    quantities = [w.quantity for w in generated.warnings]
+    assert VOXELS_ACROSS_WALL_QUANTITY not in quantities
+    # The web is thinner than the flange the estimate gives, and has too few voxels.
+    assert quantities == [HIDDEN_SECTION_QUANTITY, THIN_SECTION_QUANTITY]
+    hidden, warning = generated.warnings
+    assert hidden.value == pytest.approx(0.008, rel=1e-6)
+    assert warning.value is not None
+    assert warning.value > UNRESOLVED_SURFACE_TOLERANCE
+    assert FINER_INPUT_ADVICE in warning.message
+    fill = generated.fill_check
+    assert fill is not None
+    assert fill.thin_section_m == pytest.approx(MIN_VOXELS_ACROSS_WALL * 0.004)
+    assert not fill.sections_resolved
+    # Lost nothing: the web is on the grid, with too few voxels across it.
+    assert fill.resolved
+
+
+def test_a_given_thickness_leaves_thinner_sections_out() -> None:
+    # The given wall is the thinnest relevant one: the web is taken as irrelevant.
+    generated = generate_voxel_grid(_web(0.008, 0.012), thinnest_wall_m=0.03)
+    assert not generated.warnings
+    assert generated.fill_check is not None
+    assert generated.fill_check.thin_section_fraction is None
+
+
+def _inward_normals(mesh: SurfaceMesh) -> np.ndarray:
+    triangles = mesh.triangles_m
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    return -normals / np.linalg.norm(normals, axis=1)[:, None]
+
+
+def _rotated(mesh: SurfaceMesh, angle_rad: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    k = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
+    cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
+    rotation = np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    return SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces, merge_vertices=False)
+
+
+T0_SOLIDS = [
+    (t0.plate(0.02, 0.2, 0.15), 0.02),
+    (t0.l_junction(0.02, 0.1, 0.08), 0.02),
+    (t0.t_junction(0.02, 0.12, 0.08, 0.1), 0.02),
+    (t0.x_junction(0.02, 0.12, 0.1), 0.02),
+    (t0.cube(0.1), 0.1),
+    (t0.sphere(0.05), 0.1),
+    (t0.cylinder(0.05, 0.1), 0.1),
+]
+ROTATIONS = [
+    None,
+    (math.radians(30.0), (0.0, 1.0, 0.0)),
+    (0.6, (1.0, 1.0, 0.3)),
+    (0.9, (0.2, 1.0, 0.7)),
+    (2.1, (-0.4, 0.3, 1.0)),
+]
+"""Axis-aligned and the oblique orientations of test_generate.py."""
+
+
+@pytest.mark.parametrize(
+    "rotation", ROTATIONS, ids=lambda r: "aligned" if r is None else f"{r[0]:.2f}rad"
+)
+@pytest.mark.parametrize(("solid", "thickness_m"), T0_SOLIDS, ids=lambda v: getattr(v, "name", ""))
+def test_parts_without_gaps_or_thin_sections_get_neither_measure(
+    solid: t0.T0Solid,
+    thickness_m: float,
+    rotation: tuple[float, tuple[float, float, float]] | None,
+) -> None:
+    # The measurement behind the zero shares stated in the fill_check module docstring: at
+    # exactly the minimum resolution, where a face-aligned wall is as thick as the
+    # thin-section threshold, and with the concave edges of the junctions.
+    mesh = solid.mesh if rotation is None else _rotated(solid.mesh, *rotation)
+    # The tessellated sphere and cylinder are up to 0.13 % thinner across their flats than
+    # their diameter, so at exactly the minimum resolution they would rightly count.
+    across = MIN_VOXELS_ACROSS_WALL + (0.25 if solid.name in {"sphere", "cylinder"} else 0.0)
+    spacing = thickness_m / across
+    generated = generate_voxel_grid(mesh, spacing)
+    assert not ({w.quantity for w in generated.warnings} & NEW_QUANTITIES)
+    fill = check_fill(
+        generated.grid,
+        mesh.triangles_m,
+        mesh.volume_m3,
+        inward_normals=_inward_normals(mesh),
+        thin_section_m=MIN_VOXELS_ACROSS_WALL * generated.grid.max_spacing_m,
+    )
+    assert fill.unresolved_gap_fraction == 0.0
+    assert fill.thin_section_fraction == 0.0
+
+
+def test_the_thin_section_threshold_follows_the_section() -> None:
+    plate = t0.plate(0.02, 0.2, 0.15).mesh
+    grid = generate_voxel_grid(plate, 0.004).grid
+    inward = _inward_normals(plate)
+
+    def share(threshold_m: float) -> float | None:
+        fill = check_fill(
+            grid,
+            plate.triangles_m,
+            plate.volume_m3,
+            inward_normals=inward,
+            thin_section_m=threshold_m,
+        )
+        return fill.thin_section_fraction
+
+    # The two large faces are 0.02 m apart, the others 0.15 m and 0.2 m.
+    large_faces = 2 * 0.2 * 0.15 / (2 * (0.2 * 0.15 + 0.02 * 0.2 + 0.02 * 0.15))
+    assert share(0.02) == 0.0
+    measured = share(0.024)
+    assert measured is not None
+    assert measured == pytest.approx(large_faces, abs=0.01)
+    # Not measured without the material side.
+    assert (
+        check_fill(
+            grid, plate.triangles_m, plate.volume_m3, thin_section_m=0.03
+        ).thin_section_fraction
+        is None
+    )
+    with pytest.raises(ValueError, match="thin_section_m"):
+        share(0.0)
+
+
+# --- Review of pull request #306 -------------------------------------------------------
+
+
+def test_a_section_without_a_ridge_is_warned_about() -> None:
+    # A web shorter than it is thick: the distance field rises from it into both flanges,
+    # so it has no ridge, and the estimate gives the flange. It used to settle on 2.4 mm
+    # voxels with a thinnest wall of 30.6 mm and no warning; the web has enough voxels, so
+    # only the value is wrong, and the surface shows the thinner section.
+    thickness_m = 0.012
+    generated = generate_voxel_grid(_web(thickness_m, 0.006))
+    assert generated.estimate_stable is True
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_m > thickness_m + 2.0 * generated.grid.max_spacing_m
+    assert thickness_m / generated.grid.max_spacing_m >= MIN_VOXELS_ACROSS_WALL
+    (warning,) = generated.warnings
+    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.value == pytest.approx(thickness_m, rel=1e-6)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == generated.thinnest_wall_m
+
+
+def test_the_thinner_section_share_follows_its_threshold() -> None:
+    web = _web(0.012, 0.006)
+    inward = _inward_normals(web)
+    spacing = (0.002, 0.002, 0.002)
+    below = sections_thinner_than(web.triangles_m, inward, 0.0119, spacing)
+    assert below.fraction == 0.0
+    assert below.within_tolerance
+    assert below.section_m is None
+    above = sections_thinner_than(web.triangles_m, inward, 0.02, spacing)
+    # The two 6 x 80 mm faces of the web, of the whole surface.
+    faces = 2 * 0.006 * SIZE_M
+    total = 4 * SIZE_M**2 + 4 * 2 * ARM_M * SIZE_M + faces + 2 * 0.006 * 0.012
+    total -= 2 * 0.012 * SIZE_M  # the web covers part of the inner flange faces
+    assert above.fraction == pytest.approx(faces / total, abs=0.005)
+    assert not above.within_tolerance
+    assert above.section_m == pytest.approx(0.012, rel=1e-6)
+    with pytest.raises(ValueError, match="thickness_m"):
+        sections_thinner_than(web.triangles_m, inward, 0.0, spacing)
+
+
+def _bodies(*boxes: t0.Box, void: t0.Box | None = None) -> SurfaceMesh:
+    """Separate box bodies in one mesh, with an optional void."""
+    parts = [t0.boxes_union_mesh([box]) for box in boxes]
+    vertices: list[np.ndarray] = [p.vertices for p in parts]
+    faces: list[np.ndarray] = [p.faces for p in parts]
+    if void is not None:
+        hole = t0.boxes_union_mesh([void])
+        vertices.append(hole.vertices)
+        faces.append(hole.faces[:, ::-1])
+    offsets = np.cumsum([0] + [len(v) for v in vertices[:-1]])
+    return SurfaceMesh.from_arrays(
+        np.vstack(vertices),
+        np.vstack([f + o for f, o in zip(faces, offsets, strict=True)]),
+        merge_vertices=False,
+    )
+
+
+class _CountingBoundary:
+    """The material-boundary test of a mesh, counting the points it is asked about."""
+
+    def __init__(self, mesh: SurfaceMesh) -> None:
+        self.mesh = mesh
+        self.structure = find_shells(mesh)
+        self.points = 0
+
+    def __call__(self, points: np.ndarray, index: np.ndarray) -> np.ndarray:
+        self.points += len(points)
+        return on_material_boundary(self.mesh, self.structure, points, index)
+
+
+def test_the_boundary_test_is_taken_only_where_it_can_change_a_measure() -> None:
+    # The boundary test casts rays against every shell. Taken on every surface sample, it
+    # made a hollow sphere 2.5 to 4 times slower than on main (review of #306). A hollow
+    # box with 15 mm walls on 3 mm voxels: no sample lacks an outside voxel nearby and no
+    # section is thinner than 4 voxels, so it is never needed.
+    hollow = _bodies(((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), void=((0.015,) * 3, (0.085,) * 3))
+    grid = generate_voxel_grid(hollow, 0.003).grid
+    boundary = _CountingBoundary(hollow)
+    fill = check_fill(
+        grid,
+        hollow.triangles_m,
+        boundary.structure.material_volume_m3,
+        inward_normals=_inward_normals(hollow),
+        on_boundary=boundary,
+        thin_section_m=MIN_VOXELS_ACROSS_WALL * grid.max_spacing_m,
+    )
+    assert fill.unresolved_gap_fraction == 0.0
+    assert fill.thin_section_fraction == 0.0
+    assert boundary.points == 0
+
+
+def test_faces_inside_another_body_are_neither_gaps_nor_sections() -> None:
+    # Two 100 mm boxes overlapping by 50 mm: the face of each inside the other has
+    # material on both sides. They are the samples the boundary test is taken on.
+    bodies = _bodies(((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.05, 0.0, 0.0), (0.15, 0.1, 0.1)))
+    generated = generate_voxel_grid(bodies, 0.005)
+    assert not ({w.quantity for w in generated.warnings} & NEW_QUANTITIES)
+    assert generated.fill_check is not None
+    assert generated.fill_check.unresolved_gap_fraction == 0.0
+    boundary = _CountingBoundary(bodies)
+    check = check_fill(
+        generated.grid,
+        bodies.triangles_m,
+        boundary.structure.material_volume_m3,
+        inward_normals=_inward_normals(bodies),
+        on_boundary=boundary,
+        thin_section_m=MIN_VOXELS_ACROSS_WALL * generated.grid.max_spacing_m,
+    )
+    assert check.unresolved_gap_fraction == 0.0
+    assert check.thin_section_fraction == 0.0
+    assert boundary.points > 0
+    # Without the test most of the two inner faces, 2 of 12 faces of 100 x 100 mm, close a
+    # gap (all but the strips within a voxel of their edges, which have outside voxels near).
+    unaware = check_fill(generated.grid, bodies.triangles_m, check.mesh_volume_m3)
+    assert UNRESOLVED_SURFACE_TOLERANCE < unaware.unresolved_gap_fraction <= 2.0 / 12.0
+
+
+def _prism(included_angle_rad: float, depth_m: float, length_m: float) -> SurfaceMesh:
+    """A straight prism whose cross-section is an isosceles triangle: a knife edge."""
+    half = depth_m * math.tan(included_angle_rad / 2.0)
+    section = [(0.0, 0.0), (-half, depth_m), (half, depth_m)]
+    vertices = np.array([(x, y, z) for x, z in section for y in (0.0, length_m)])
+    faces = np.array(
+        [[0, 4, 2], [1, 3, 5], [0, 3, 1], [0, 2, 3], [2, 5, 3], [2, 4, 5], [4, 1, 5], [4, 0, 1]]
+    )
+    return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+
+
+@pytest.mark.parametrize(("angle_deg", "thin"), [(40.0, True), (60.0, False)])
+def test_a_knife_edge_counts_as_a_thin_section_below_the_facing_angle(
+    angle_deg: float, thin: bool
+) -> None:
+    # A knife edge along a 100 mm prism, 80 mm deep. Below OPPOSITE_FACE_ANGLE_RAD (45
+    # degrees) its two faces face each other across sections thinner than any voxel count
+    # near the edge: on 6.25 mm voxels a 40 degree edge puts about 10 % of the surface
+    # on sections thinner than 4 voxels, so the grid does not resolve it. A 60 degree edge
+    # is not a section by that measure (review of #306).
+    prism = _prism(math.radians(angle_deg), 0.08, 0.1)
+    assert prism.volume_m3 > 0.0
+    generated = generate_voxel_grid(prism, 0.00625)
+    assert generated.fill_check is not None
+    share = generated.fill_check.thin_section_fraction
+    assert share is not None
+    assert (share > UNRESOLVED_SURFACE_TOLERANCE) is thin
+    quantities = {w.quantity for w in generated.warnings}
+    assert THIN_SECTION_QUANTITY not in quantities
+    if thin:
+        # The estimate itself lands in the edge region with too few voxels, and that
+        # warning covers the thin sections.
+        assert VOXELS_ACROSS_WALL_QUANTITY in quantities
+
+
+def test_the_refinement_toward_a_knife_edge_stops_at_the_cell_limit_with_warnings() -> None:
+    # The automatic spacing refines toward the edge, as the ridge estimate already did on
+    # main for knife edges; under a cell limit it stops and says so.
+    generated = generate_voxel_grid(_prism(math.radians(40.0), 0.08, 0.1), max_cells=50_000)
+    assert generated.estimate_stable is False
+    quantities = {w.quantity for w in generated.warnings}
+    assert {"spacing_m", WALL_ESTIMATE_QUANTITY, THIN_SECTION_QUANTITY} <= quantities
