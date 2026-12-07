@@ -244,6 +244,25 @@ jobs:
           if ($found.Count -gt 0) { throw "Stray OpenSSL files in the bundle: $($found.FullName -join ', ')" }
           Write-Host "OK: none of $($names -join ', ') is in dist\mrfoundry"
 
+      - name: Check that the unused Qt modules and plugins are not in the bundle (backlog D4)
+        run: |
+          # See UNUSED_QT in installer/mrfoundry.spec (measured list of files the app never loads).
+          $names = @(
+            'qt6quick.dll', 'qt6qml.dll', 'qt6qmlmeta.dll', 'qt6qmlmodels.dll', 'qt6qmlworkerscript.dll',
+            'qt6pdf.dll', 'qt6network.dll', 'qtnetwork.pyd', 'qcertonlybackend.dll', 'qschannelbackend.dll',
+            'qnetworklistmanager.dll', 'qtuiotouchplugin.dll', 'qgif.dll', 'qicns.dll', 'qico.dll',
+            'qjpeg.dll', 'qpdf.dll', 'qsvg.dll', 'qtga.dll', 'qtiff.dll', 'qwbmp.dll', 'qwebp.dll',
+            'qsvgicon.dll', 'qdirect2d.dll')
+          $found = @(Get-ChildItem dist\mrfoundry\_internal\PySide6 -Recurse -File | Where-Object { $names -contains $_.Name.ToLower() })
+          if ($found.Count -gt 0) { throw "Unused Qt files in the bundle: $($found.FullName -join ', ')" }
+          # The modules the app loads must still be there (same measurement).
+          $needed = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6OpenGL.dll', 'Qt6OpenGLWidgets.dll',
+            'Qt6DataVisualization.dll', 'Qt6Svg.dll', 'opengl32sw.dll', 'plugins\platforms\qwindows.dll',
+            'plugins\styles\qmodernwindowsstyle.dll')
+          $missing = @($needed | Where-Object { -not (Test-Path "dist\mrfoundry\_internal\PySide6\$_") })
+          if ($missing.Count -gt 0) { throw "Qt files missing from the bundle: $($missing -join ', ')" }
+          Write-Host "OK: none of the $($names.Count) unused Qt files is in the bundle; the $($needed.Count) loaded ones are"
+
       - name: Check that no Universal CRT copies are in the bundle (issue #30)
         run: |
           # See without_ucrt in installer/mrfoundry.spec: Windows 10+ uses the system UCRT.
