@@ -1,4 +1,4 @@
-"""Riser solids from plain numbers: validity, volume, STEP round trip, reproducibility (F12)."""
+"""Cylindrical riser and casting fusion: validity, volume, STEP round trip, repeatability."""
 
 import math
 from pathlib import Path
@@ -10,10 +10,10 @@ from OCP.TopoDS import TopoDS_Solid
 from mrfoundry.cad import (
     StepSchema,
     Vector3,
+    fuse_with_casting,
     is_closed_solid,
     is_valid,
-    make_casting_with_riser,
-    make_riser_solid,
+    make_cylindrical_riser,
     read_step,
     shape_from_step_bytes,
     shape_signature,
@@ -34,27 +34,13 @@ def _cylinder_m3(diameter_m: float, height_m: float) -> float:
 
 
 def _riser(axis: Vector3 = (0.0, 0.0, 1.0)) -> TopoDS_Solid:
-    return make_riser_solid(
-        diameter_m=D_M,
-        height_m=H_M,
-        neck_diameter_m=NECK_D_M,
-        neck_height_m=NECK_H_M,
-        position_m=(0.1, -0.2, 0.3),
-        axis=axis,
-    )
+    return make_cylindrical_riser(D_M, H_M, NECK_D_M, NECK_H_M, (0.1, -0.2, 0.3), axis)
 
 
 def _fused() -> TopoDS_Solid:
     casting = BRepPrimAPI_MakeBox(0.2, 0.15, 0.1).Shape()
-    return make_casting_with_riser(
-        casting,
-        diameter_m=0.06,
-        height_m=0.09,
-        neck_diameter_m=0.04,
-        neck_height_m=0.015,
-        position_m=(0.1, 0.075, 0.1),
-        axis=(0.0, 0.0, 1.0),
-    )
+    riser = make_cylindrical_riser(0.06, 0.09, 0.04, 0.015, (0.1, 0.075, 0.1), (0.0, 0.0, 1.0))
+    return fuse_with_casting(casting, riser)
 
 
 @pytest.mark.parametrize("axis", AXES.values(), ids=AXES)
@@ -68,14 +54,7 @@ def test_riser_is_valid_closed_solid_with_body_plus_neck_volume(axis: Vector3) -
 
 
 def test_riser_without_neck_is_the_cylinder() -> None:
-    riser = make_riser_solid(
-        diameter_m=D_M,
-        height_m=H_M,
-        neck_diameter_m=NECK_D_M,
-        neck_height_m=0.0,
-        position_m=(0.0, 0.0, 0.0),
-        axis=(0.0, 0.0, 1.0),
-    )
+    riser = make_cylindrical_riser(D_M, H_M, NECK_D_M, 0.0, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
 
     assert is_valid(riser)
     assert volume_m3(riser) == pytest.approx(_cylinder_m3(D_M, H_M), rel=VOLUME_RTOL)
@@ -94,16 +73,9 @@ def test_fused_with_casting_is_one_valid_closed_solid() -> None:
 
 def test_riser_away_from_casting_is_rejected() -> None:
     casting = BRepPrimAPI_MakeBox(0.2, 0.15, 0.1).Shape()
+    riser = make_cylindrical_riser(0.06, 0.09, 0.04, 0.015, (0.1, 0.075, 0.5), (0.0, 0.0, 1.0))
     with pytest.raises(ValueError, match="solids"):
-        make_casting_with_riser(
-            casting,
-            diameter_m=0.06,
-            height_m=0.09,
-            neck_diameter_m=0.04,
-            neck_height_m=0.015,
-            position_m=(0.1, 0.075, 0.5),
-            axis=(0.0, 0.0, 1.0),
-        )
+        fuse_with_casting(casting, riser)
 
 
 @pytest.mark.parametrize("schema", ["AP214", "AP242"])
@@ -152,26 +124,21 @@ def test_rebuild_gives_same_signature() -> None:
     assert second.area_m2 == pytest.approx(first.area_m2, rel=1e-9)
 
 
-@pytest.mark.parametrize("field", ["diameter_m", "height_m", "neck_diameter_m"])
+@pytest.mark.parametrize("field", ["d_m", "h_m", "neck_d_m"])
 @pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
 def test_invalid_dimension_is_rejected(field: str, bad: float) -> None:
-    kwargs: dict[str, float] = {
-        "diameter_m": D_M,
-        "height_m": H_M,
-        "neck_diameter_m": NECK_D_M,
-        "neck_height_m": NECK_H_M,
-    }
+    kwargs: dict[str, float] = {"d_m": D_M, "h_m": H_M, "neck_d_m": NECK_D_M, "neck_h_m": NECK_H_M}
     kwargs[field] = bad
-    # The shared validator names the underlying parameter (d_m, h_m, neck_d_m).
     with pytest.raises(ValueError, match="must be a finite positive number"):
-        make_riser_solid(**kwargs, position_m=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0))
+        make_cylindrical_riser(**kwargs, position_m=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0))
+
+
+@pytest.mark.parametrize("bad", [-0.001, float("nan"), float("inf")])
+def test_invalid_neck_height_is_rejected(bad: float) -> None:
+    with pytest.raises(ValueError, match="neck_h_m"):
+        make_cylindrical_riser(D_M, H_M, NECK_D_M, bad, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
 
 
 def test_zero_axis_is_rejected() -> None:
     with pytest.raises(ValueError, match="axis"):
         _riser((0.0, 0.0, 0.0))
-
-
-def test_dimensions_are_required() -> None:
-    with pytest.raises(TypeError):
-        make_riser_solid(diameter_m=D_M, height_m=H_M)  # type: ignore[call-arg]

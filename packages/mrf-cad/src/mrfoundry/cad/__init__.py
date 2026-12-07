@@ -17,7 +17,6 @@ from mrfoundry.cad.project_solids import (
     shape_from_step_bytes,
     shape_to_step_bytes,
 )
-from mrfoundry.cad.riser_solids import make_casting_with_riser, make_riser_solid
 from mrfoundry.cad.solids import (
     ShapeSignature,
     Vector3,
@@ -70,9 +69,7 @@ __all__ = [
     "is_closed_solid",
     "is_valid",
     "make_box_with_cylinder",
-    "make_casting_with_riser",
     "make_cylindrical_riser",
-    "make_riser_solid",
     "make_t0_solid",
     "read_cad_solid",
     "read_step",
