@@ -849,6 +849,7 @@ class MainWindow(QMainWindow):
         once. Returns whether ``then`` was called or will be after the save: ``False`` when
         the user cancels or the save cannot start.
         """
+        self.parting_plane_panel.commit_pending_input()
         if not self._modified or self._project_path is None:
             then()
             return True
@@ -1622,6 +1623,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             self.statusBar().showMessage(self.close_refused_text())
             return
+        self.parting_plane_panel.commit_pending_input()
         if self._modified and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:

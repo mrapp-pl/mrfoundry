@@ -245,6 +245,7 @@ def test_runtime_notices_add_msvc_only_on_windows(tool: ModuleType, tmp_path: Pa
         "xz (liblzma)",
         "bzip2 (libbzip2)",
         *[component[0] for component in tool.CPYTHON_INTERNAL_COMPONENTS],
+        *[n.name for n in tool.vtk_notices()],
     ]
     assert [n.name for n in elsewhere] == ["CPython"]
     msvc = on_windows[1]

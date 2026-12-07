@@ -1441,6 +1441,68 @@ def test_value_typed_into_the_parting_plane_spin_is_saved_with_ctrl_s(
     assert not window.is_modified
 
 
+def _type_pending_offset(window: "MainWindow", tmp_path: Path) -> None:
+    """Leave "20" typed (not committed) in the parting-plane spin of a saved project."""
+    _stl_project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    assert window.save_current_project()
+    _finish_job(window)
+    window.parting_plane_panel.offset_spin.lineEdit().setText("20")
+    assert not window.is_modified
+
+
+def test_typed_parting_plane_value_makes_maybe_save_changes_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _type_pending_offset(window, tmp_path)
+    asked: list[object] = []
+
+    def answer(*args: object) -> "QMessageBox.StandardButton":
+        asked.append(args)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    called: list[bool] = []
+
+    assert not window.maybe_save_changes(lambda: called.append(True))
+    assert len(asked) == 1
+    assert called == []
+    assert window.is_modified
+
+
+def test_typed_parting_plane_value_makes_close_ask(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    _type_pending_offset(window, tmp_path)
+    asked: list[object] = []
+
+    def answer(*args: object) -> "QMessageBox.StandardButton":
+        asked.append(args)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+
+    assert not window.close()
+    assert len(asked) == 1
+
+
+def test_start_analysis_commits_the_typed_parting_plane_value(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    _type_pending_offset(window, tmp_path)
+
+    assert window.start_analysis()  # saves first because the typed value is a change
+    assert window.parting_plane is not None
+    assert window.parting_plane.offset_m == pytest.approx(0.020)
+    assert window.is_modified or window.is_busy
+    _finish_job(window)
+
+
 def test_parting_plane_spin_follows_the_ui_language(window: "MainWindow", tmp_path: Path) -> None:
     from PySide6.QtCore import QLocale
 
