@@ -259,7 +259,8 @@ as they are.
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
   the parting plane, because its offset is measured along the mold top (a note on stderr
-  says so); give `--parting-height` in the same call to place it again.
+  says so); give `--parting-height` in the same call to place it again, and the note is
+  not printed.
 - `--parting-height MM`: the signed offset of the plane in mm from the model origin along
   the mold top, as the panel shows it. It must lie within the range of the model along the
   mold top (the range of the panel's controls); otherwise the command fails and the project

@@ -603,14 +603,11 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise ValueError(f"the project has no casting model: {path}")
     orientation = reference.mold_orientation
     plane = reference.parting_plane
+    removed_by_top = False
     if axis is not None:
         new_orientation = MoldOrientation.from_axis(axis)
         if new_orientation != orientation:
-            if plane is not None:
-                print(
-                    "note: the parting plane was removed: place it again for the new mold top",
-                    file=err,
-                )
+            removed_by_top = plane is not None
             orientation, plane = new_orientation, None
     if args.no_parting_plane:
         plane = None
@@ -620,6 +617,11 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         offset_m = mm_to_m(height_mm)
         _check_parting_range(loaded, orientation, offset_m)
         plane = PartingPlane(offset_m=offset_m)
+    if removed_by_top and plane is None:
+        print(
+            "note: the parting plane was removed: place it again for the new mold top",
+            file=err,
+        )
     updated = CastingModelRef.model_validate(
         {**reference.model_dump(), "mold_orientation": orientation, "parting_plane": plane}
     )

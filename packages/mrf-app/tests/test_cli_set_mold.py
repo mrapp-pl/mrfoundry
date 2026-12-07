@@ -58,6 +58,20 @@ def test_another_top_removes_the_plane_with_a_note(
     assert reference.parting_plane is None
 
 
+def test_another_top_with_a_height_places_the_plane_again_without_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
+    capsys.readouterr()
+    assert cli.main(["set-mold", str(project), "--top", "+y", "--parting-height", "30"]) == 0
+    captured = capsys.readouterr()
+    assert "removed" not in captured.err
+    assert "parting plane: 30 mm along the mold top (flat)" in captured.out
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane == PartingPlane(offset_m=0.03)
+
+
 def test_same_top_keeps_the_plane_and_the_file(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
