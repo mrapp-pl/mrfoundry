@@ -5,7 +5,10 @@ license file, but delvewheel copied 71 DLLs into its ``cadquery_ocp_novtk.libs``
 PyInstaller bundles all of them (issue #30, gap 1). This module lists, for each library in
 that folder, the version and the upstream license files, copied byte for byte from the
 upstream tag of that version. ``tools/third_party_licenses.py`` turns ``COMPONENTS`` into
-notice entries (``ocp_notices``) for the Windows bundle. It states facts only; how the LGPL
+notice entries (``ocp_notices``) for the Windows bundle. ``BINDING_PACKAGES`` gives the
+upstream license file of the bindings themselves (``cadquery-ocp-novtk`` and
+``cadquery-ocp-proxy`` declare Apache-2.0 but ship no license file); ``collect_notice`` in
+that tool uses it only for the exact version checked. It states facts only; how the LGPL
 obligations are met (replaceable DLLs, source offer) is decided with ADR 0002.
 
 Where the facts come from (all checked on 2026-12-07):
@@ -25,7 +28,10 @@ Where the facts come from (all checked on 2026-12-07):
   environment.
 * The exact conda-forge builds: the log of the only successful run at that tag before the
   wheel was uploaded to PyPI (2026-10-05), run 37027154604, job 110905809522 "Build OCP for
-  3.13 on windows-latest (novtk)" (``BUILD_LOG_URL``; GitHub deletes job logs after 90 days).
+  3.13 on windows-latest (novtk)" (``BUILD_LOG_URL``; GitHub deletes job logs after 90 days;
+  a gzip copy of that log is kept in the private repository mrapp-pl/mrfoundry-internal at
+  docs/evidence/third-party/ocp-build-log/). The job ran on 2026-10-02 and restored the
+  OCCT SDK, the OCP sources and the compiled OCP module from caches.
   It lists the micromamba transactions (``name version build`` below) and the delvewheel 1.13.1
   repair of dist/cadquery_ocp_novtk-8.0.1.1.0-cp313-cp313-win_amd64.whl; the installed wheel's
   DELVEWHEEL file names the same delvewheel version, environment and arguments. The link
@@ -37,8 +43,13 @@ Where the facts come from (all checked on 2026-12-07):
 * The licenses: the ``license`` field of each conda-forge package build
   (https://api.anaconda.org/release/conda-forge/<name>/<version>, file
   ``win-64/<name>-<version>-<build>.conda``), and the license files of the upstream tag of that
-  version. Where upstream offers a choice of licenses all of its texts are included; this file
-  does not choose.
+  version. Where the upstream files state a different license than the conda-forge field
+  (LibRaw, FreeType, Zstandard), the license expression is the upstream one and the note keeps
+  the conda-forge field. Where upstream offers a choice of licenses all of its texts are
+  included; this file does not choose.
+* pybind11, which is header-only and compiled into ``OCP.cp313-win_amd64.pyd``, has an entry
+  of its own; its version comes from the pybind11 strings in that module (see its entry).
+  RapidJSON, header-only and compiled into the OCCT DLLs that use it, has one too.
 """
 
 # ruff: noqa: E501
@@ -81,15 +92,83 @@ COVERED_ELSEWHERE = {
 
 # What was not confirmed. Listed here and in the notes of the entries; nothing is guessed.
 UNCONFIRMED = (
-    "TODO(source): jxrlib 1.1 (conda-forge jxrlib-1.1-hcfcfb64_3, BSD-2-Clause) is a run "
-    "dependency of the freeimage build and the recipe links it (find_package(JXR)), but the "
-    "bundle has no jxrlib DLL and FreeImage.dll imports none; whether it is linked statically "
-    "into FreeImage.dll was not checked, so no jxrlib text is included.",
-    "TODO(source): third-party code compiled into the OCCT TK* DLLs (for example the RapidJSON "
-    "headers, USE_RAPIDJSON=ON) was not reviewed.",
-    "TODO(source): the texts of the code that LibRaw's COPYRIGHT says it uses (dcraw, DCB and "
-    "FBDD, X3F, Adobe DNG SDK) are not included; LibRaw 0.22.2 ships no separate files for them "
-    "at the top level.",
+    "jxrlib 1.1 (conda-forge jxrlib-1.1-hcfcfb64_3, BSD-2-Clause) is linked statically into "
+    "FreeImage.dll: the freeimage recipe (conda-forge/freeimage-feedstock at "
+    "4fbcc0c6e8df72dec074425af617f5f18fc43a4d) requires it (find_package(JXR), "
+    "recipe/cmake/FindJXR.cmake looks for the libraries jpegxr and jxrglue), the jxrlib recipe "
+    "(conda-forge/jxrlib-feedstock at commit cf57278126dbb1c93f5e82d5190a87c5d771dbf7, build "
+    "number 3, recipe/bld.bat) builds libjpegxr.lib and libjxrglue.lib with the MSVC "
+    "librarian (static libraries, no DLL); the bundle has no jxrlib DLL, FreeImage.dll "
+    "contains no DLL name with jxr or jpegxr, and it has the JPEG XR plugin strings "
+    "(jxr,wdp,hdp). The jxrlib files are inside FreeImage.dll, so there is no separate file "
+    "to point to. TODO(source): the jxrlib license text is not included. The recipe takes the "
+    "source from the Debian tarball jxrlib_1.1.orig.tar.gz (sha256 "
+    "c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303), which was not "
+    "downloaded or compared. The feedstock's recipe/LICENSE (git blob "
+    "288627e0e34c8809fd340f17d40955dd59b3952e) is the packager's file; the GitHub mirror "
+    "4creators/jxrlib (default branch, 2026-12-07) says its only additions to the Codeplex "
+    "release are LICENSE and README.md, and its LICENSE (git blob "
+    "85a28de44c9586b4d5249661eed967fc36f17f49) differs from the feedstock's; so neither is a "
+    "file of the 1.1 release. The source files carry their own BSD-2-Clause header (for "
+    "example image/sys/strcodec.c of the mirror, 'Copyright (c) Microsoft Corp.'); that is "
+    "not a stand-alone file either.",
+    "Third-party code compiled into the OCCT TK* DLLs, checked on 2026-12-07 against the "
+    "strings of the 47 TK* DLLs of the installed 8.0.1.1.0 wheel and the file list of the OCCT "
+    "tag V8_0_1 (git tree of the tag): RapidJSON is compiled into TKDEGLTF (own entry). "
+    "Draco is not: TKDEGLTF has only OCCT names (readDracoBuffer), the text 'Draco library missing' and the glTF extension "
+    "name KHR_draco_mesh_compression, and the wheel has no Draco DLL. TBB is not: tbb occurs in the TK* DLLs only in binary data and in names like SetBboxCenter, "
+    "and the build sets USE_TBB=OFF. Parsers "
+    "generated by flex 2.6.4 and GNU Bison 3.7.4 are compiled into TKExpress "
+    "(src/ModelingAlgorithms/TKExpress/ExprIntrp/ExprIntrp.tab.c, git blob "
+    "417ef432378ea937741163be101ee3611c3a7c5a, Bison C skeleton; lex.ExprIntrp.c, git blob "
+    "0bd3db536e7fe7bc0c09d1877cc8dc3e3e3319c7; the DLL has the skeleton messages 'syntax "
+    "error' and 'memory exhausted' and the flex message 'fatal flex scanner internal "
+    "error--end of buffer missed') and into TKDESTEP (src/DataExchange/TKDESTEP/StepFile/"
+    "step.tab.cxx, git blob 2959b8589e7c3838309aa71e6c360d5dcd85f024, Bison C++ skeleton; "
+    "lex.step.cxx, git blob eb54c459d8cb5d9843fcf4c40d9430a192f67d2e, which includes "
+    "FlexLexer.h; the DLL has 'fatal flex scanner internal error--no action found' and "
+    "'syntax error, unexpected %s'). The Bison skeleton in both parser files carries a notice "
+    "of the Free Software Foundation (GNU GPL version 3 or later, with a special exception "
+    "for a larger work that contains the skeleton), in the file header, in the C++ file under "
+    "OCCT's own LGPL header. TODO(source): the texts are not included: they are file headers, "
+    "not stand-alone license files of OCCT (OCCT V8_0_1 has no license file of Bison); the "
+    "GNU GPL 3 text and the Bison and flex notices would come from the Bison and flex "
+    "distributions, which were not checked. The same applies to FlexLexer.h (src/"
+    "FoundationClasses/TKernel/FlexLexer/FlexLexer.h, git blob "
+    "b653539979344886a736de9c61c4bbdd2da3867d, a BSD-style notice of The Regents of the "
+    "University of California in its header, 'Copyright (c) 1993'): lex.step.cxx includes it, "
+    "but whether its code reaches TKDESTEP is not established, because TKernel and TKDESTEP "
+    "have no yyFlexLexer string. Not systematically reviewed: the search covered only the "
+    "names rapidjson, draco, tbb, fmt, eigen, freetype, jpeg, boost, nlohmann, tinygltf, "
+    "zlib, zstd, libpng, miniz, stb, xerces, pugixml and the words Copyright, MIT, BSD and "
+    "Apache in the DLL strings, and the OCCT tree for flex, bison and 3rdparty file names; "
+    "code of other projects without such strings or file names, and the parts of the "
+    "Microsoft C++ runtime and standard library that are compiled into the DLLs, are "
+    "TODO(source).",
+    "TODO(source): the texts of the code that LibRaw's COPYRIGHT says it uses are not included "
+    "(this file includes COPYRIGHT itself, LICENSE.LGPL and LICENSE.CDDL). LibRaw 0.22.2 has "
+    "no stand-alone license files for them; the notices are in headers of source files, not "
+    "whole files that can be copied byte for byte: DCB and FBDD (BSD 3-clause) in "
+    "src/demosaic/dcb_demosaic.cpp (git blob 1eadb3592cc3f9fc42dcf75c733f6a1ba84ea29d), X3F "
+    "(BSD-style) in src/x3f/x3f_parse_process.cpp (git blob "
+    "5322e4ddd2ec35f68d0a7c4287b71de781b3d8d4) and internal/x3f_tools.h (git blob "
+    "beda9a964b6b4c6adcdae7b4c30ddfff03573bdc); dcraw only as the statement in COPYRIGHT, "
+    "repeated in the header of src/decoders/decoders_dcraw.cpp (git blob "
+    "d293c23d2096497a349a636e1a8568176312a106), which has no license text of dcraw; the MIT "
+    "text of Adobe DNG SDK 1.4 was not found in LibRaw (a GitHub code search of the "
+    'repository, default branch, for "Adobe Systems" finds COPYRIGHT and README.md only; the '
+    "tag itself was not searched) and would come from Adobe's SDK archive, which was not "
+    "checked.",
+    "Third-party code compiled into OCP.cp313-win_amd64.pyd, checked on 2026-12-07 against the "
+    "strings of the installed module (sha256 "
+    "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d): pybind11 and fmt have "
+    "entries here; the module's type names also show RapidJSON code (rapidjson::GenericValue, "
+    "MemoryPoolAllocator, an output stream wrapper), which has its own entry for the OCCT "
+    "DLL. Its Draco strings are OCCT binding names (RWGltf_DracoParameters), no draco:: "
+    "namespace, and it has no TBB, fast_float, or flex and Bison skeleton strings. "
+    "TODO(source): the search covered only those names; other header-only projects, and the "
+    "Microsoft C++ runtime and standard library headers compiled into the module, were not "
+    "reviewed.",
 )
 
 
@@ -114,7 +193,13 @@ class UpstreamFile:
 
 @dataclass(frozen=True)
 class Component:
-    """One library in ``cadquery_ocp_novtk.libs``: its DLLs, version and license files."""
+    """One library of the wheel: its DLLs, version and license files.
+
+    Most are DLLs in ``cadquery_ocp_novtk.libs``; one with ``compiled_into`` has no DLL of its
+    own and is compiled into that file of the wheel instead. ``license_expression`` is what
+    ``license_source`` states; where it is the upstream license files and the conda-forge
+    package declares something else, ``conda_license`` keeps the conda-forge field.
+    """
 
     name: str
     version: str
@@ -125,6 +210,8 @@ class Component:
     dlls: tuple[str, ...]
     files: tuple[UpstreamFile, ...]
     remark: str | None = None
+    conda_license: str | None = None
+    compiled_into: str | None = None
 
 
 def git_blob_sha(content: bytes) -> str:
@@ -146,6 +233,18 @@ def _conda_license(package: str, version: str, build: str) -> str:
     )
 
 
+def _conda_declares(value: str, package: str, version: str, build: str) -> str:
+    return f'"{value}" (the {_conda_license(package, version, build)})'
+
+
+def where(component: Component) -> str:
+    """Where the component is in the bundle: its DLLs, or the file it is compiled into."""
+    if component.compiled_into:
+        return f"Compiled into {component.compiled_into} (from the {WHEEL} {WHEEL_VERSION} wheel)."
+    dlls = ", ".join(f"{name}-<hash>.dll" for name in component.dlls)
+    return f"Bundled as {dlls} in {LIBS_DIRNAME} (from the {WHEEL} {WHEEL_VERSION} wheel)."
+
+
 def version_label(component: Component, installed: str | None) -> str:
     """The version, with a TODO when the installed wheel is not the one that was checked."""
     if installed == WHEEL_VERSION:
@@ -158,11 +257,14 @@ def version_label(component: Component, installed: str | None) -> str:
 
 def note(component: Component) -> str:
     """The note of the entry: which DLLs it covers and where the facts come from."""
-    dlls = ", ".join(f"{name}-<hash>.dll" for name in component.dlls)
     parts = [
-        f"Bundled as {dlls} in {LIBS_DIRNAME} (from the {WHEEL} {WHEEL_VERSION} wheel).",
+        where(component),
         f"Version: {component.version_source}.",
-        f"Declared license: {component.license_source}.",
+        f"License: {component.license_source}.",
+    ]
+    if component.conda_license:
+        parts.append(f"The conda-forge package declares {component.conda_license} instead.")
+    parts += [
         "License files: copied from "
         + "; ".join(f.url for f in component.files)
         + ". This file does not decide which license applies (issue #30, ADR 0002).",
@@ -4583,6 +4685,575 @@ Public License instead of this License.""",
 )
 
 
+# https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE
+#   1684 bytes, sha256 83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb, git blob e466b0dfda14f3a7c8ece512937eb99c8b7b6d68
+#   (the same git blob is at the tag v2.12.1, the other release the module's strings allow)
+_PYBIND11_LICENSE = UpstreamFile(
+    name="LICENSE",
+    url="https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE",
+    git_blob="e466b0dfda14f3a7c8ece512937eb99c8b7b6d68",
+    sha256="83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb",
+    text="""\
+Copyright (c) 2016 Wenzel Jakob <wenzel.jakob@epfl.ch>, All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Please also refer to the file .github/CONTRIBUTING.md, which clarifies licensing of
+external contributions to this project including patches, pull requests, etc.
+""",
+)
+
+
+# --- The license files of the bindings themselves (see BINDING_PACKAGES) ----------------
+
+# https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE
+#   11346 bytes, sha256 a13caea71627202ad33cc4cafafdd18e667e16716488f8d9c568127121fb89fd, git blob 973d76657112f210a900b1e6986cff0963747753
+_OCP_LICENSE = UpstreamFile(
+    name="LICENSE",
+    url="https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE",
+    git_blob="973d76657112f210a900b1e6986cff0963747753",
+    sha256="a13caea71627202ad33cc4cafafdd18e667e16716488f8d9c568127121fb89fd",
+    text="""\
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright 2020 OCP contributors
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+""",
+)
+
+
+# https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.1.0/LICENSE
+#   11357 bytes, sha256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, git blob 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64
+_OCP_BUILD_SYSTEM_LICENSE = UpstreamFile(
+    name="LICENSE",
+    url="https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.1.0/LICENSE",
+    git_blob="261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+    sha256="c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+    text="""\
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+""",
+)
+
+# https://github.com/fmtlib/fmt/blob/12.2.0/LICENSE
+#   1094 bytes, sha256 a65fcc5a1095fc33cc37e4fff69366e49d7e92f613558a2b95ed1b70e33758b4, git blob 795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17; accessed 2026-12-07 with `gh api repos/fmtlib/fmt/contents/LICENSE?ref=12.2.0` (tag 12.2.0 = commit 1be298e1bd68957e4cd352e1f676f00e07dcfb57)
+_FMT_LICENSE = UpstreamFile(
+    name="LICENSE",
+    url="https://github.com/fmtlib/fmt/blob/12.2.0/LICENSE",
+    git_blob="795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17",
+    sha256="a65fcc5a1095fc33cc37e4fff69366e49d7e92f613558a2b95ed1b70e33758b4",
+    text="""\
+Copyright (c) 2012 - present, Victor Zverovich and {fmt} contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+""",
+)
+
+# https://github.com/Tencent/rapidjson/blob/24b5e7a8b27f42fa16b96fc70aade9106cf7102f/license.txt
+#   5152 bytes, sha256 a140e5d46fe734a1c78f1a3c3ef207871dd75648be71fdda8e309b23ab8b1f32, git blob 7ccc161c84b243687498a0dae5043c1da6173ac4
+_RAPIDJSON_LICENSE_TXT = UpstreamFile(
+    name="license.txt",
+    url="https://github.com/Tencent/rapidjson/blob/24b5e7a8b27f42fa16b96fc70aade9106cf7102f/license.txt",
+    git_blob="7ccc161c84b243687498a0dae5043c1da6173ac4",
+    sha256="a140e5d46fe734a1c78f1a3c3ef207871dd75648be71fdda8e309b23ab8b1f32",
+    text="""\
+Tencent is pleased to support the open source community by making RapidJSON available.\x20
+\x20
+Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip.  All rights reserved.
+
+If you have downloaded a copy of the RapidJSON binary from Tencent, please note that the RapidJSON binary is licensed under the MIT License.
+If you have downloaded a copy of the RapidJSON source code from Tencent, please note that RapidJSON source code is licensed under the MIT License, except for the third-party components listed below which are subject to different license terms.  Your integration of RapidJSON into your own projects may require compliance with the MIT License, as well as the other licenses applicable to the third-party components included within RapidJSON. To avoid the problematic JSON license in your own projects, it's sufficient to exclude the bin/jsonchecker/ directory, as it's the only code under the JSON license.
+A copy of the MIT License is included in this file.
+
+Other dependencies and licenses:
+
+Open Source Software Licensed Under the BSD License:
+--------------------------------------------------------------------
+
+The msinttypes r29\x20
+Copyright (c) 2006-2013 Alexander Chemeris\x20
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\x20
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+* Neither the name of  copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE REGENTS AND CONTRIBUTORS ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE REGENTS AND CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Open Source Software Licensed Under the JSON License:
+--------------------------------------------------------------------
+
+json.org\x20
+Copyright (c) 2002 JSON.org
+All Rights Reserved.
+
+JSON_checker
+Copyright (c) 2002 JSON.org
+All Rights Reserved.
+
+\t
+Terms of the JSON License:
+---------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+The Software shall be used for Good, not Evil.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+Terms of the MIT License:
+--------------------------------------------------------------------
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+""",
+)
+
+
 # --- The libraries -------------------------------------------------------------------------
 
 _NO_RESOURCE = "the DLL has no version resource; "
@@ -4721,9 +5392,14 @@ COMPONENTS: tuple[Component, ...] = (
         name="LibRaw",
         version="0.22.2",
         version_source=_NO_RESOURCE + _conda("libraw", "0.22.2", "h345c428_0"),
-        license_expression="LGPL-2.1-only",
-        license_source=_conda_license("libraw", "0.22.2", "h345c428_0")
-        + "; the upstream COPYRIGHT file offers LGPL 2.1 or CDDL 1.0",
+        license_expression="LGPL-2.1-only OR CDDL-1.0",
+        license_source=(
+            "the upstream COPYRIGHT file of the tag 0.22.2 offers LibRaw under one of two "
+            'licenses "as you choose": the GNU Lesser General Public License version 2.1 '
+            "(LICENSE.LGPL) or the Common Development and Distribution License (CDDL) Version "
+            "1.0 (LICENSE.CDDL)"
+        ),
+        conda_license=_conda_declares("LGPL-2.1-only", "libraw", "0.22.2", "h345c428_0"),
         home_page="https://www.libraw.org/",
         dlls=("raw",),
         files=(_LIBRAW_COPYRIGHT, _LIBRAW_LICENSE_LGPL, _LIBRAW_LICENSE_CDDL),
@@ -4747,10 +5423,13 @@ COMPONENTS: tuple[Component, ...] = (
         version="2.19.1",
         version_source=(
             _conda("lcms2", "2.19.1", "hf2c6c5f_3")
-            + "; the DLL's version resource says 2.19.0.0, which does not contradict this: at "
-            "the tag lcms2.19.1 meson.build declares the project version '2.19' and "
-            "src/lcms2.rc.in builds the resource version from it (micro version 0); which "
-            "build system conda-forge used was not checked"
+            + "; the DLL's version resource says 2.19.0.0, which does not contradict this: "
+            "conda-forge/lcms2-feedstock at commit 885afee98c642b48e0735664bc007a35029b81cc "
+            "(version 2.19.1, build number 3, the build named here) builds it with "
+            "msbuild from Projects\\VC2022\\lcms2.sln, whose lcms2_DLL project compiles "
+            "Projects/VC2022/lcms2.rc; at the tag lcms2.19.1 that file (git blob "
+            "9bdd53dd6b45e4334b8e1ec908ef2538e8713064) has the fixed resource version 2,19,0,0 "
+            "(FileVersion and ProductVersion 2.19.0.0)"
         ),
         license_expression="MIT",
         license_source=_conda_license("lcms2", "2.19.1", "hf2c6c5f_3"),
@@ -4778,10 +5457,14 @@ COMPONENTS: tuple[Component, ...] = (
             "file version 2.12.1 in the DLL's version resource; "
             + _conda("freetype", "2.12.1", "hdaf720e_2")
         ),
-        license_expression="GPL-2.0-only OR FTL",
-        license_source=_conda_license("freetype", "2.12.1", "hdaf720e_2")
-        + "; the upstream LICENSE.TXT offers the FreeType License or the GNU GPL version 2 "
-        "(or any later version)",
+        license_expression="FTL OR GPL-2.0-or-later",
+        license_source=(
+            "the upstream LICENSE.TXT of the tag VER-2-12-1 offers two mutually exclusive "
+            "licenses, one of which must be chosen: the FreeType License (docs/FTL.TXT) or the "
+            'GNU General Public License version 2 (docs/GPLv2.TXT, "any later version can be '
+            'used also")'
+        ),
+        conda_license=_conda_declares("GPL-2.0-only OR FTL", "freetype", "2.12.1", "hdaf720e_2"),
         home_page="https://freetype.org/",
         dlls=("freetype",),
         files=(_FREETYPE_LICENSE_TXT, _FREETYPE_FTL_TXT, _FREETYPE_GPLV2_TXT),
@@ -4819,12 +5502,208 @@ COMPONENTS: tuple[Component, ...] = (
             "file version 1.5.7 in the DLL's version resource; "
             + _conda("zstd", "1.5.7", "h534d264_7")
         ),
-        license_expression="BSD-3-Clause",
-        license_source=_conda_license("zstd", "1.5.7", "h534d264_7")
-        + "; the upstream tag ships LICENSE (BSD) and COPYING (GNU GPL version 2), and its "
-        "README.md says it is dual-licensed under BSD OR GPLv2",
+        license_expression="BSD-3-Clause OR GPL-2.0-only",
+        license_source=(
+            "the upstream tag v1.5.7 ships LICENSE (a 3-clause BSD license) and COPYING (GNU "
+            'GPL version 2), and its README.md says "Zstandard is dual-licensed under BSD OR '
+            'GPLv2" (https://github.com/facebook/zstd/blob/v1.5.7/README.md, git blob '
+            "d91ef5df1b269a71bd784949a6dd72443f2f47ad)"
+        ),
+        conda_license=_conda_declares("BSD-3-Clause", "zstd", "1.5.7", "h534d264_7"),
         home_page="https://facebook.github.io/zstd/",
         dlls=("zstd",),
         files=(_ZSTD_LICENSE, _ZSTD_COPYING),
     ),
+    Component(
+        name="pybind11",
+        version="2.13.6",
+        version_source=(
+            "the strings of OCP/OCP.cp313-win_amd64.pyd (sha256 "
+            "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d, as in the RECORD "
+            f"of the {WHEEL} {WHEEL_VERSION} wheel): it contains the pybind11 internals ID "
+            '"__pybind11_internals_v5_msvc_mscver1951__" and the method name '
+            '"_pybind11_conduit_v1_". In include/pybind11/detail/internals.h of the pybind11 '
+            "release tags v2.10.4 to v3.1.0, internals version 5 with an MSVC _mscver ABI tag "
+            "is in v2.12.0 to v2.13.6 only (v2.10.4 uses version 4, v2.11.x has no _mscver "
+            "tag, v3.0.0 to v3.0.4 use version 11, v3.1.0 uses 12); among those, "
+            "include/pybind11/pybind11.h defines _pybind11_conduit_v1_ only at v2.12.1 and "
+            "v2.13.6 (git blobs of internals.h and pybind11.h: v2.12.1 3025ea067a5d and "
+            "1697fbb3c4c7, v2.13.6 232bc32d8233 and 5219c0ff8562). The build recipe pins "
+            f"pybind11 2.13 ({BUILD_RECIPE_URL}: PYBIND11: 2.13 in .github/workflows/"
+            "build-ocp.yml at every commit with OCP: 8.0.1.1, pybind11=2.13.* in "
+            "environment.yml), which leaves v2.13.6; the job's micromamba transaction installs "
+            "conda-forge pybind11-2.13.6-pyhc790b64_3, but the job restored the compiled module "
+            "from the cache key OCP-8.0.1.1-VTK-novtk-windows-latest-py3.13- instead of "
+            f"compiling it ({BUILD_LOG_URL})"
+        ),
+        license_expression="BSD-3-Clause",
+        license_source=(
+            "the upstream LICENSE of the tag v2.13.6, a 3-clause BSD license (Copyright (c) 2016 "
+            "Wenzel Jakob); the tag v2.12.1 has the same file (git blob e466b0dfda14), so the "
+            "text does not depend on which of the two versions the module was built with"
+        ),
+        home_page="https://github.com/pybind/pybind11",
+        dlls=(),
+        files=(_PYBIND11_LICENSE,),
+        remark=(
+            "pybind11 is a header-only library: it has no DLL, its code is compiled into the "
+            "OCP module. " + UNCONFIRMED[3]
+        ),
+        compiled_into="OCP/OCP.cp313-win_amd64.pyd",
+    ),
+    Component(
+        name="fmt",
+        version="12.2.0",
+        version_source=(
+            "the strings of OCP/OCP.cp313-win_amd64.pyd (sha256 "
+            "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d): it contains the "
+            "type names fmt::v12::format_error and fmt::v12::format_facet<std::locale> "
+            "(.?AVformat_error@v12@fmt@@ and .?AV?$format_facet@Vlocale@std@@@v12@fmt@@), so "
+            "fmt 12.x headers are compiled in; the inline namespace is v12 at the tag 12.2.0 "
+            "(include/fmt/base.h, FMT_VERSION 120200) and v11 at 11.2.0. The build recipe "
+            f"lists fmt in environment.yml ({BUILD_RECIPE_URL}, git blob "
+            "a26cffc7283110803e4592da6ad009d933dd3bf1) and passes /DFMT_HEADER_ONLY in "
+            ".github/actions/build-ocp/action.yml (git blob "
+            "09d24f2c9ea9743eee369f0bed117747683f7a1d); the micromamba transaction of the build "
+            f"log installs conda-forge fmt-12.2.0-h1ced75a_1 ({BUILD_LOG_URL}). That job "
+            "restored the compiled module from a cache instead of compiling it, so the install "
+            "is corroborated, not proven, to be the one the module was compiled with; the module "
+            "itself shows only the major version 12"
+        ),
+        license_expression="MIT",
+        license_source=(
+            "the upstream LICENSE of the tag 12.2.0 (Copyright (c) 2012 - present, Victor "
+            "Zverovich and {fmt} contributors; the MIT license); it agrees with the license "
+            'field "MIT" of conda-forge win-64/fmt-12.2.0-h1ced75a_1.conda '
+            "(https://api.anaconda.org/release/conda-forge/fmt/12.2.0, accessed 2026-12-07)"
+        ),
+        home_page="https://github.com/fmtlib/fmt",
+        dlls=(),
+        files=(_FMT_LICENSE,),
+        remark=(
+            "fmt is used as a header-only library here (/DFMT_HEADER_ONLY): it has no DLL, its "
+            "code is compiled into the OCP module. The tag 12.2.0 has no other license file at "
+            "the top level than LICENSE (its file list was read with the GitHub API)."
+        ),
+        compiled_into="OCP/OCP.cp313-win_amd64.pyd",
+    ),
+    Component(
+        name="RapidJSON",
+        version="1.1.0.post20250205",
+        version_source=(
+            "conda-forge rapidjson-1.1.0.post20250205-h5112557_0, installed by the micromamba "
+            "step of the build log (environment.yml of "
+            f"{BUILD_RECIPE_URL} lists rapidjson; {BUILD_LOG_URL}) and copied by the step "
+            "'(Windows) Copy rapidjson' of .github/actions/build-ocp/action.yml into the OCCT "
+            "SDK folder inc/rapidjson. That job restored the OCCT SDK and the compiled OCP "
+            "module from caches, so the install in the log is corroborated, not proven, to be "
+            "the one the OCCT DLLs were compiled against; the version is the only one the "
+            "build recipe resolves to. The recipe of that build (conda-forge/rapidjson-feedstock "
+            "at commit 477b64a9b23d777b1094a953f9025b9c438dbf28, recipe/recipe.yaml, build "
+            "number 0) builds the Tencent/rapidjson commit "
+            "24b5e7a8b27f42fa16b96fc70aade9106cf7102f (2025-02-05, sha256 of the archive "
+            "2d2601a82d2d3b7e143a3c8d43ef616671391034bc46891a9816b79cf2d3e7a8) with the patch "
+            "2193.patch, which changes CMakeLists.txt and RapidJSONConfig.cmake.in only"
+        ),
+        license_expression="MIT",
+        license_source=(
+            "the license.txt of that commit: the RapidJSON source is MIT licensed (Copyright "
+            "(C) 2015 THL A29 Limited, a Tencent company, and Milo Yip); the file also lists "
+            "the BSD-licensed msinttypes and the JSON-licensed json.org / JSON_checker "
+            "(the latter in bin/jsonchecker/ only, which is not in the headers); it agrees with "
+            'the "license" field "MIT" of the conda-forge recipe'
+        ),
+        home_page="https://github.com/Tencent/rapidjson",
+        dlls=(),
+        files=(_RAPIDJSON_LICENSE_TXT,),
+        remark=(
+            "RapidJSON is a header-only library: it has no DLL, its code is compiled into the "
+            "OCCT libraries that use it. At the tag V8_0_1 the EXTERNLIB.cmake of TKRWMesh, "
+            "TKDEGLTF, TKDEPLY and TKDEOBJ lists CSF_RapidJSON, and the build sets "
+            "USE_RAPIDJSON=ON. The installed TKDEGLTF-<hash>.dll contains the string "
+            "'rapidjson' (46 hits), which confirms it. TKRWMesh-<hash>.dll, the other library "
+            "of the folder in that list, has no such string; whether RapidJSON code is in it "
+            "is TODO(source). TKDEPLY and TKDEOBJ are not in the wheel. The "
+            "license.txt states that the JSON License applies only to bin/jsonchecker/, which "
+            "is not a header."
+        ),
+        compiled_into=f"{LIBS_DIRNAME}/TKDEGLTF-<hash>.dll",
+    ),
 )
+
+
+# --- The bindings themselves ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BindingPackage:
+    """A Python distribution of the OCP bindings that ships no license file of its own.
+
+    ``files`` stand in for the missing license files of exactly ``distribution`` ``version``
+    (``tools/third_party_licenses.py`` uses them only when the installed distribution ships
+    none); ``note`` says where they come from.
+    """
+
+    distribution: str
+    version: str
+    files: tuple[UpstreamFile, ...]
+    note: str
+
+
+BINDING_PACKAGES: tuple[BindingPackage, ...] = (
+    BindingPackage(
+        distribution=WHEEL,
+        version=WHEEL_VERSION,
+        files=(_OCP_LICENSE,),
+        note=(
+            f"The {WHEEL} {WHEEL_VERSION} wheel declares Apache-2.0 (License field and "
+            "classifier) but ships no license file: its RECORD lists none. The build recipe "
+            f"({BUILD_RECIPE_URL}, .github/workflows/build-ocp.yml: OCP=8.0.1.1, "
+            'PYWRAP="false") builds OCP.cp313-win_amd64.pyd from the OCP_src_stubs_Windows.zip '
+            "asset of the CadQuery/OCP release 8.0.1.1 (tag 8.0.1.1, commit "
+            "a6d078cfda3e5e695c68d2bfbfe38e91b0ccb566), and .github/actions/build-ocp/action.yml "
+            "downloads https://raw.githubusercontent.com/CadQuery/OCP/refs/heads/master/LICENSE "
+            "into the folder for the wheel. The LICENSE file included here is the one at the tag "
+            '8.0.1.1 (Apache License 2.0, appendix filled in as "Copyright 2020 OCP '
+            'contributors"); on 2026-12-07 the master branch had the same blob. Neither the tag '
+            "nor ocp-build-system v8.0.1.1.0 has a NOTICE file at the top level. The link "
+            f"between the tag and the PyPI wheel is corroborated, not proven: the job "
+            f"{BUILD_LOG_URL} restored the compiled module from a cache (key "
+            "OCP-8.0.1.1-VTK-novtk-windows-latest-py3.13-). Apart from the delvewheel patch, the "
+            "wheel's OCP/__init__.py has the same import lines as pypi/__init__.py of "
+            "ocp-build-system v8.0.1.1.0, whose LICENSE is in the cadquery-ocp-proxy entry. The "
+            "libraries in cadquery_ocp_novtk.libs have their own entries. " + UNCONFIRMED[3]
+        ),
+    ),
+    BindingPackage(
+        distribution="cadquery-ocp-proxy",
+        version=WHEEL_VERSION,
+        files=(_OCP_BUILD_SYSTEM_LICENSE,),
+        note=(
+            f"The cadquery-ocp-proxy {WHEEL_VERSION} wheel declares Apache-2.0 (License field "
+            "and classifier) but ships no license file: its RECORD lists none. It is built from "
+            f"the cadquery_ocp_proxy folder of {BUILD_RECIPE_URL} (job ocp-proxy of "
+            ".github/workflows/build-ocp.yml), which has no license file of its own; the "
+            "LICENSE file included here is the top-level LICENSE of ocp-build-system at the tag "
+            "v8.0.1.1.0 (Apache License 2.0 with the appendix left as the template, "
+            '"Copyright [yyyy] [name of copyright owner]"). The repository has no NOTICE file at '
+            "the top level."
+        ),
+    ),
+)
+
+
+def binding_package(name: str, version: str) -> BindingPackage | None:
+    """The entry for distribution ``name`` at exactly ``version``, or None.
+
+    ``name`` is compared case-insensitively with ``-``, ``_`` and ``.`` treated alike; another
+    version gets None, because its texts have to be checked against its own tags first.
+    """
+
+    def canonical(value: str) -> str:
+        return value.lower().replace("_", "-").replace(".", "-")
+
+    for package in BINDING_PACKAGES:
+        if canonical(package.distribution) == canonical(name) and package.version == version:
+            return package
+    return None

@@ -23,7 +23,15 @@ from contextvars import ContextVar
 from importlib import metadata
 from pathlib import Path
 
-from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    VECTOR_COMPONENT_ZERO_BELOW,
+    display_zero,
+    format_significant,
+    m2_to_cm2,
+    m3_to_cm3,
+    m_to_mm,
+)
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
@@ -166,7 +174,11 @@ def _import_section(loaded: LoadedProject) -> str:
     out = ["<h2>Model import</h2>", _table(rows)]
     steps = loaded.provenance.steps
     if steps:
-        out.append("<h3>Workflow steps</h3>" + _steps_table_open())
+        out.append(
+            "<h3>Workflow steps</h3>"
+            + _table_open()
+            + "<tr><th>Step</th><th>Time</th><th>Details</th></tr>"
+        )
         for step in steps:
             params = ", ".join(f"{k}={v!r}" for k, v in step.parameters.items())
             outputs = ", ".join(step.outputs)
@@ -280,7 +292,7 @@ def _assumptions_section(loaded: LoadedProject) -> str:
             for who, what, value, field in rows
         )
         out.append(
-            "<table><tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
+            _table_open() + "<tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
             f"<th>Stored field</th></tr>{body}</table>"
         )
     else:
@@ -300,7 +312,10 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
     codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
     fields = "import step: reader, requested_unit, warnings"
     if reader == "stl" and requested is not None:
-        text = f"an STL file has no unit; chosen by the user: {_e(requested)}"
+        origin = "given with --unit or in the app"
+        if requested == "mm":
+            origin += ", or the millimeter default of mrf import"
+        text = f"an STL file has no unit; the import was run with {_e(requested)} ({origin})"
     elif reader == "step":
         if "unit_unknown" in codes:
             text = (
@@ -386,7 +401,7 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     ]
     if rows:
         out.append(
-            "<table><tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
+            _table_open() + "<tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
             "<th>Method and validation</th><th>Validity range</th></tr>"
             + "".join(rows)
             + "</table>"
@@ -466,9 +481,9 @@ def _e(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _steps_table_open() -> str:
+def _table_open() -> str:
     attributes = ' cellpadding="4" cellspacing="0"' if _FOR_PRINT.get() else ""
-    return f"<table{attributes}><tr><th>Step</th><th>Time</th><th>Details</th></tr>"
+    return f"<table{attributes}>"
 
 
 def _units_note() -> str:
@@ -522,18 +537,14 @@ def _mm(length_m: float) -> str:
     return _scaled(length_m, m_to_mm(length_m), "m", "mm")
 
 
-def _without_negative_zero(value: float) -> float:
-    """Return ``value`` with ``-0.0`` replaced by ``0.0``, so that it is not printed as "-0"."""
-    return 0.0 if value == 0 else value
-
-
 def _orientation(reference: CastingModelRef) -> str:
     """The stored mold-top direction (model coordinates), or "not set" in older projects."""
     orientation = reference.mold_orientation
     if orientation is None:
         return "not set"
     vector = ", ".join(
-        format_significant(_without_negative_zero(component), 12) for component in orientation.up
+        format_significant(display_zero(component, VECTOR_COMPONENT_ZERO_BELOW), 12)
+        for component in orientation.up
     )
     axis = orientation.axis
     prefix = "" if axis is None else f"{axis} axis, "
@@ -545,7 +556,7 @@ def _parting_plane(reference: CastingModelRef) -> str:
     plane = reference.parting_plane
     if plane is None:
         return "not set"
-    offset = _mm(_without_negative_zero(plane.offset_m))
+    offset = _mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M))
     return f"flat, {offset} from the model origin along the mold top direction"
 
 

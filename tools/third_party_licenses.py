@@ -40,6 +40,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import os
 import platform
 import re
 import shutil
@@ -48,6 +49,7 @@ from dataclasses import dataclass, field
 from importlib.metadata import Distribution, PackageNotFoundError, distribution
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -57,6 +59,18 @@ NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
 PACKAGES_DIRNAME = "packages"
 OWN_OUTPUTS = frozenset({NOTICES_NAME, PACKAGES_DIRNAME})
 NO_LICENSE_FILE_NOTE = "license file not found in package metadata"
+# Distributions in the runtime closure of mrf-app (PySide6 requires them) that put no file into
+# the Windows bundle: the onedir artifact of Build Windows run 47728632079 has no Qt WebEngine or
+# Qt PDF file (Qt6Pdf is left out by installer/mrfoundry.spec, UNUSED_QT), and the only Python
+# files these wheels have (PySide6/__init__.py, _config.py, _git_pyside_version.py) are the same
+# files that PySide6_Essentials ships (same RECORD hash for __init__.py). License audit
+# 2026-12-07, N3. pyside6-addons likewise: none of the 1260 files in its RECORD is in _internal
+# of the onedirs of Build Windows runs 47730625657 and 47739817206, its own Python package
+# PySide6.QtAsyncio is not in the PYZ of mrfoundry.exe or mrf.exe (pyi-archive_viewer), and its
+# PySide6/__init__.py, _config.py and _git_pyside_version.py have the same RECORD hashes as in
+# PySide6_Essentials (PR #229).
+# Their entries are left out of the notices of mrf-app.
+NOT_IN_BUNDLE = frozenset({"pyside6-addons", "pyside6-pdf", "pyside6-webengine"})
 # Top-level .dist-info files that older build backends use for license texts.
 _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNORECASE)
 # A ``License`` metadata field this long (or multi-line) holds a license text, not a name.
@@ -130,6 +144,9 @@ class PackageNotice:
     license_files: list[LicenseFile] = field(default_factory=list)
     note: str | None = None  # a fixed statement for entries that are not Python distributions
     declared_text: str | None = None  # the "declared license" line of a note-only entry
+    # Folder name label used instead of "<name>-<version>" when the version text is long or
+    # depends on the build interpreter (the TODO labels): keeps the folder name short and stable.
+    directory_label: str | None = None
 
     @property
     def declared(self) -> str:
@@ -174,7 +191,7 @@ class PackageNotice:
 
     @property
     def directory(self) -> str:
-        return safe_directory_name(f"{self.name}-{self.version}")
+        return safe_directory_name(self.directory_label or f"{self.name}-{self.version}")
 
 
 def _is_license_text(value: str) -> bool:
@@ -257,7 +274,7 @@ def _license_files(dist: Distribution) -> list[LicenseFile]:
         if resolved in seen_paths:
             continue
         seen_paths.add(resolved)
-        files.append(LicenseFile(path.relative_to(info).as_posix(), path.read_bytes(), path))
+        files.append(LicenseFile(path.relative_to(info).as_posix(), _fs(path).read_bytes(), path))
     return files
 
 
@@ -1048,6 +1065,13 @@ def collect_notice(dist: Distribution) -> PackageNotice:
                 home_page = url.strip()
                 break
     license_files = _license_files(dist) or _override_license_files(meta["Name"], meta["Version"])
+    note = None
+    if not license_files:
+        # The OCP bindings ship no license file; notices_ocp.py has the upstream one.
+        binding = _sibling_module("notices_ocp").binding_package(meta["Name"], meta["Version"])
+        if binding is not None:
+            license_files = [LicenseFile(f.name, f.content) for f in binding.files]
+            note = binding.note
     return PackageNotice(
         name=meta["Name"],
         version=meta["Version"],
@@ -1056,6 +1080,7 @@ def collect_notice(dist: Distribution) -> PackageNotice:
         classifiers=classifiers,
         home_page=home_page or None,
         license_files=license_files,
+        note=note,
     )
 
 
@@ -1074,6 +1099,14 @@ CPYTHON_LICENSE_NAMES = ("LICENSE.txt", "LICENSE")
 # Directory. The text of those terms is NOT copied here.
 # TODO(source): the license text itself must come from Microsoft (License Directory,
 # "Distributable Code" section of the Visual Studio 2022 terms); a human decides what to ship.
+# Checked on 2026-12-07 (issue #30, F14): the page above (ms.date 2026-04-13, source commit
+# 64d64c38a91851deeb0838da6163005e25a15159 of MicrosoftDocs/cpp-docs-pr) contains no license
+# text. It says the Microsoft Software License Terms can be found through the "License Terms"
+# link in the Visual Studio IDE or downloaded from the License Directory, and it links a
+# "REDIST list" per Visual Studio release. The License Directory itself was not read, so which
+# terms (edition and release) govern the vcruntime140/msvcp140/vcomp140 copies that reach the
+# bundle through the CPython and conda-forge runtime packages is not established here; that is
+# a legal decision (ADR 0002), so no text is copied.
 MSVC_REDISTRIBUTION_DOC = (
     "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files"
 )
@@ -1358,9 +1391,16 @@ LIBFFI_VERSION = "3.4.4"
 # test_epoll (a test), test.support.asyncore/asynchat (test support package) and the W3C C14N
 # test suite (test data). The OpenSSL, expat, libffi, zlib and libmpdec sections of the same
 # file have their own entries above.
-# TODO(source): the file list of the bundle was not compared with this list file by file. An
-# entry for a component that is absent from the bundle is harmless; a component of the bundle
-# that Doc/license.rst does not list would be a gap, and this list cannot show it.
+# The file list of the bundle was compared with this list file by file on 2026-12-07 (backlog
+# H9): CPYTHON_BUNDLE_FILES below assigns every ownerless native file of the bundle (Build
+# Windows run 47891108738, artifact native-binaries-inventory: 23 files with no owning
+# distribution plus the two VCRUNTIME140 files) to its entries, and
+# cpython_bundle_file_problems() reports a file without an assignment (the Build Windows
+# workflow runs it with --native-inventory right after the inventory step, so such a file fails
+# the build). The inventory lists
+# only .dll/.pyd files; the pure Python modules of the standard library are inside the PYZ
+# archive and are not compared (TODO(source): no per-module list of the PYZ was checked; the
+# pure Python sections of Doc/license.rst have entries above regardless).
 CPYTHON_NOTICES_SOURCE_URL = "https://github.com/python/cpython/blob/v3.13.17/Doc/license.rst"
 CPYTHON_NOTICES_FOR_PYTHON = "3.13.17"
 
@@ -1808,6 +1848,84 @@ CPYTHON_INTERNAL_COMPONENTS: tuple[tuple[str, str | None, str | None, str, str, 
     ),
 )
 
+# Native file name inside _internal (lowercase) -> names of the notices that cover it. "CPython"
+# is the PSF license entry; the other names are the entries of runtime_notices(). Basis:
+# PCbuild/<module>.vcxproj of the tag v3.13.17 (which sources are compiled and which libraries
+# are linked) and Doc/license.rst of the same tag.
+_PYTHON_DLL_NOTICES = (
+    "CPython",
+    "zlib",
+    "mimalloc",
+    "SipHash24",
+    "strtod and dtoa (David M. Gay)",
+    "Mersenne Twister",
+    "cfuhash",
+    "Global Unbounded Sequences (GUS)",
+    "Unicode Character Database",
+)
+CPYTHON_BUNDLE_FILES: dict[str, tuple[str, ...]] = {
+    "python313.dll": _PYTHON_DLL_NOTICES,  # pythoncore.vcxproj
+    "python3.dll": ("CPython",),  # PC/python3dll.c, forwards to python313.dll
+    "unicodedata.pyd": ("Unicode Character Database",),
+    "pyexpat.pyd": ("expat",),  # compiles Modules/expat
+    "_elementtree.pyd": ("expat",),  # compiles Modules/expat
+    "_decimal.pyd": ("mpdecimal",),  # compiles libmpdec
+    "_lzma.pyd": ("xz (liblzma)",),  # links liblzma.lib
+    "_bz2.pyd": ("bzip2 (libbzip2)",),  # compiles the bzip2 sources
+    "_ssl.pyd": ("OpenSSL",),
+    "_hashlib.pyd": ("OpenSSL",),
+    "libssl-3.dll": ("OpenSSL",),
+    "libcrypto-3.dll": ("OpenSSL",),
+    "_ctypes.pyd": ("libffi",),  # libffi.props
+    "libffi-8.dll": ("libffi",),
+    # CPython's own sources only (the vcxproj compiles no third-party file):
+    "_asyncio.pyd": ("CPython",),
+    "_multiprocessing.pyd": ("CPython",),
+    "_overlapped.pyd": ("CPython",),
+    "_queue.pyd": ("CPython",),
+    "_socket.pyd": ("CPython",),  # socketmodule.c only; getaddrinfo.c is not compiled
+    "_uuid.pyd": ("CPython",),
+    "_wmi.pyd": ("CPython",),
+    "_zoneinfo.pyd": ("CPython",),  # tzdata is not shipped
+    "select.pyd": ("CPython",),  # the kqueue notice is BSD and macOS only
+    "vcruntime140.dll": ("Microsoft Visual C++ Runtime",),
+    "vcruntime140_1.dll": ("Microsoft Visual C++ Runtime",),
+}
+CPYTHON_BUNDLE_OWNERS = ("(none)", "(ambiguous)")
+
+
+def cpython_bundle_file_problems(inventory: dict[str, Any]) -> list[str]:
+    """Compare the ownerless files of a native binaries inventory with CPYTHON_BUNDLE_FILES.
+
+    ``inventory`` is the parsed ``native-binaries.json``. Returns a problem for every file
+    directly in ``_internal`` without an assignment (shipped without a notice), for every
+    assigned notice name that does not exist, and for every assigned file that the inventory
+    does not contain (a notice for something not shipped).
+    """
+    found: set[str] = set()
+    problems: list[str] = []
+    for group in inventory.get("groups", []):
+        if group.get("owner") not in CPYTHON_BUNDLE_OWNERS:
+            continue
+        for entry in group.get("files", []):
+            parts = str(entry["path"]).split("/")
+            if len(parts) != 2 or parts[0] != "_internal":
+                problems.append(f"{entry['path']}: ownerless file outside _internal")
+                continue
+            name = parts[1].lower()
+            found.add(name)
+            if name not in CPYTHON_BUNDLE_FILES:
+                problems.append(f"{parts[1]}: in the bundle, no notice assigned (TODO(source))")
+    for name in sorted(set(CPYTHON_BUNDLE_FILES) - found):
+        problems.append(f"{name}: assigned a notice but not in the bundle inventory")
+    known = {"CPython", "Microsoft Visual C++ Runtime", "OpenSSL", "libffi", "expat"}
+    known |= {"mpdecimal", "zlib", "xz (liblzma)", "bzip2 (libbzip2)"}
+    known |= {component[0] for component in CPYTHON_INTERNAL_COMPONENTS}
+    for name, entries in sorted(CPYTHON_BUNDLE_FILES.items()):
+        problems.extend(f"{name}: unknown notice {e!r}" for e in entries if e not in known)
+    return problems
+
+
 EXPAT_LICENSE_URL = "https://github.com/libexpat/libexpat/blob/R_2_8_5/expat/COPYING"
 # Text of expat/COPYING of the tag R_2_8_5 of libexpat/libexpat; it is byte-identical to
 # Modules/expat/COPYING of CPython v3.13.17, whose Modules/expat/expat.h defines 2.8.5.
@@ -2046,7 +2164,7 @@ def cpython_notice(base_prefix: str | None = None) -> tuple[PackageNotice | None
                 license_field=None,
                 classifiers=[],
                 home_page="https://www.python.org/",
-                license_files=[LicenseFile(name, path.read_bytes(), path)],
+                license_files=[LicenseFile(name, _fs(path).read_bytes(), path)],
             )
             return notice, []
     return None, [f"no CPython license file ({' or '.join(CPYTHON_LICENSE_NAMES)}) in {prefix}"]
@@ -2174,7 +2292,13 @@ def xz_version(python_version: str | None = None) -> str:
 
 
 def _static_library_notice(
-    name: str, version: str, expression: str, home_page: str, file_name: str, text: str
+    name: str,
+    version: str,
+    expression: str,
+    home_page: str,
+    file_name: str,
+    text: str,
+    directory_label: str | None = None,
 ) -> PackageNotice:
     return PackageNotice(
         name=name,
@@ -2184,6 +2308,7 @@ def _static_library_notice(
         classifiers=[],
         home_page=home_page,
         license_files=[LicenseFile(file_name, text.encode("utf-8"))],
+        directory_label=directory_label,
     )
 
 
@@ -2232,6 +2357,7 @@ def xz_notice(python_version: str | None = None) -> PackageNotice:
         "https://tukaani.org/xz/",
         "COPYING",
         XZ_LICENSE_TEXT,
+        directory_label=f"xz (liblzma)-{XZ_PINNED_VERSION}",
     )
 
 
@@ -2255,6 +2381,7 @@ def bzip2_notice(python_version: str | None = None) -> PackageNotice:
         "https://sourceware.org/bzip2/",
         "LICENSE",
         BZIP2_LICENSE_TEXT,
+        directory_label=f"bzip2 (libbzip2)-{BZIP2_VERSION}",
     )
 
 
@@ -2281,6 +2408,7 @@ def cpython_internal_notices(python_version: str | None = None) -> list[PackageN
             classifiers=[],
             home_page=CPYTHON_NOTICES_SOURCE_URL,
             license_files=[LicenseFile(file_name, text.encode("utf-8"))],
+            directory_label=f"{name}-{CPYTHON_NOTICES_FOR_PYTHON}",
         )
         for name, expression, field, file_name, text, _where in CPYTHON_INTERNAL_COMPONENTS
     ]
@@ -2324,14 +2452,33 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
                 f"TODO(source): the installed vtk is {installed}, not {vtk.VTK_VERSION}; the "
                 f"version and the texts below are those of VTK {vtk.VTK_VERSION}. "
             )
-        note += (
-            f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)} (DLL names "
-            f"without the version suffix). Version: {lib.version_source}."
-        )
+        if lib.dlls:
+            note += f"Bundled in vtk.libs of the vtk wheel as {', '.join(lib.dlls)}"
+        else:
+            note += (
+                f"Header-only, no DLL of its own: compiled into {', '.join(lib.compiled_into)} "
+                f"in vtk.libs of the vtk wheel (the bundled VTK modules that depend on it; "
+                f"evidence: {lib.evidence})"
+            )
+        note += f" (DLL names without the version or hash suffix). Version: {lib.version_source}."
         if lib.text_paths:
             note += (
                 f" The license files are copied verbatim from the VTK source tree at the tag "
-                f"v{vtk.VTK_VERSION}."
+                f"v{vtk.VTK_VERSION}"
+            )
+            note += "." if not lib.upstream_texts else ", except:"
+        for key in lib.upstream_texts:
+            source = vtk.UPSTREAM_SOURCES[key]
+            note += (
+                f" {source.path}, named in a license file but not in the VTK source tree, is "
+                f"copied verbatim from {source.url} (the repository and tag of its update.sh; "
+                f"commit {source.commit}; {source.cross_check})."
+            )
+        for key in lib.openxr_texts:
+            github = vtk.OPENXR_SOURCES[key]
+            note += (
+                f" {github.path} is copied verbatim from {github.url} (commit {github.commit}; "
+                f"{github.cross_check})."
             )
         if lib.todo:
             note += f" TODO(source): {lib.todo}."
@@ -2339,6 +2486,14 @@ def vtk_notices(installed_vtk: str | None = None) -> list[PackageNotice]:
         files = [
             LicenseFile(path.removeprefix(prefix), vtk.TEXTS[path].encode("utf-8"))
             for path in lib.text_paths
+        ]
+        files += [
+            LicenseFile(vtk.UPSTREAM_SOURCES[key].path, vtk.UPSTREAM_TEXTS[key].encode("utf-8"))
+            for key in lib.upstream_texts
+        ]
+        files += [
+            LicenseFile(vtk.OPENXR_SOURCES[key].path, vtk.OPENXR_TEXTS[key].encode("utf-8"))
+            for key in lib.openxr_texts
         ]
         found.append(
             PackageNotice(
@@ -2371,6 +2526,7 @@ def runtime_notices(
         found += cpython_internal_notices()
         found += vtk_notices()
         found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
+        found += _sibling_module("notices_qt").qt_notices(PackageNotice, LicenseFile)
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -2380,9 +2536,11 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     """Notices of the runtime closure of ``root``, sorted by name, and the problems found.
 
     For the real application (``mrf-app``) the bundled CPython and VC++ runtime entries are
-    included as well.
+    included as well, and the distributions in ``NOT_IN_BUNDLE`` are left out.
     """
     dists, problems = runtime_closure(root)
+    if root == ROOT_DISTRIBUTION:
+        dists = [d for d in dists if canonicalize_name(d.metadata["Name"]) not in NOT_IN_BUNDLE]
     notices = [collect_notice(d) for d in dists]
     if root == ROOT_DISTRIBUTION:
         extra, extra_problems = runtime_notices()
@@ -2391,11 +2549,72 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     return sorted(notices, key=lambda n: n.name.lower()), problems
 
 
+# Statements that licenses of bundled libraries require in the documentation of a binary
+# distribution: (statement, who and which clause requires it). Only clauses whose text is
+# embedded in these notices are listed; docs/third-party-credits.md repeats them (a test
+# checks that it does). Listing a statement does not choose a license where a library
+# offers a choice (FreeType: FTL or GPL-2.0-or-later; issue #30, ADR 0002).
+DOCUMENTATION_CREDITS: tuple[tuple[str, str], ...] = (
+    (
+        "This software is based in part on the work of the FreeType Team.",
+        "FreeType, under the FreeType License (FTL.TXT, section 2: a binary "
+        "distribution must state this in the distribution documentation)",
+    ),
+    (
+        "Portions of this software are copyright © 2022 The FreeType Project "
+        "(www.freetype.org). All rights reserved.",
+        "FreeType 2.12.1 in cadquery-ocp-novtk: the credit text that FTL.TXT encourages, "
+        "with the year from the copyright line of include/freetype/freetype.h at the tag "
+        "VER-2-12-1 (1996-2022)",
+    ),
+    (
+        "Portions of this software are copyright © 2026 The FreeType Project "
+        "(www.freetype.org). All rights reserved.",
+        "FreeType 2.14.3 vendored by VTK and FreeType 2.15.0 in Qt: the same credit text, with "
+        "the year from the copyright line of "
+        "ThirdParty/freetype/vtkfreetype/include/freetype/freetype.h in VTK 9.7.2 (1996-2026) "
+        "and of src/3rdparty/freetype/include/freetype/freetype.h in qtbase at the tag v6.12.1 "
+        "(1996-2026; version 2.15.0 as in tools/notices_qt.py)",
+    ),
+    (
+        "This software is based in part on the work of the Independent JPEG Group.",
+        "libjpeg-turbo (in cadquery-ocp-novtk, VTK and Pillow): condition (2) of the IJG "
+        "license in README.ijg, for distributions of executable code only",
+    ),
+    (
+        "This software makes use of facilities provided by the Open CASCADE Technology software.",
+        "Open CASCADE Technology: OCCT_LGPL_EXCEPTION.txt, for object code that incorporates "
+        "material from OCCT header files (the OCP bindings in cadquery-ocp-novtk)",
+    ),
+)
+# TODO(source): the FreeType copies in Pillow and matplotlib have no
+# "Portions of this software are copyright" line here: their FreeType versions are not
+# established in these notices yet. The required statement above covers every copy.
+
+
+def render_credits() -> list[str]:
+    """The acknowledgements section at the top of the notices file."""
+    out = [
+        "ACKNOWLEDGEMENTS",
+        "",
+        "The licenses of some bundled libraries require these statements in the documentation",
+        "of a binary distribution (the clause is named under each one). Where a library offers",
+        "a choice of licenses, listing a statement does not choose one.",
+        "",
+    ]
+    for statement, required_by in DOCUMENTATION_CREDITS:
+        out += [f"  {statement}", f"    Required by: {required_by}.", ""]
+    return out
+
+
 def render_notices(notices: list[PackageNotice]) -> str:
-    """Render the notices file: an index, then every package with its license texts."""
+    """Render the notices file: acknowledgements, an index, then every package's texts."""
     rule = "=" * 78
     out: list[str] = [
         "THIRD-PARTY NOTICES",
+        "",
+        *render_credits(),
+        "ABOUT THIS FILE",
         "",
         "This file lists the third-party Python distributions that the application depends",
         "on at run time, generated from the metadata of the installed packages. For each one",
@@ -2449,34 +2668,61 @@ def render_notices(notices: list[PackageNotice]) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
+_EXTENDED_PREFIX = "\\\\?\\"
+
+
+def _fs(path: Path) -> Path:
+    """``path`` made safe for file system calls whatever its length.
+
+    On Windows a path of 260 characters or more fails (MAX_PATH) unless it has the
+    extended-length prefix, which needs an absolute path with backslashes only. A deep checkout
+    plus the ``packages/<name>/<file>`` part of a notice passes that limit. Other platforms get
+    the path unchanged.
+    """
+    if sys.platform != "win32":
+        return path
+    full = os.path.abspath(path)
+    if full.startswith(_EXTENDED_PREFIX):
+        return Path(full)
+    if full.startswith("\\\\"):  # UNC share
+        return Path(_EXTENDED_PREFIX + "UNC\\" + full[2:])
+    return Path(_EXTENDED_PREFIX + full)
+
+
 def write_output(notices: list[PackageNotice], output_dir: Path) -> None:
-    """Write the notices file and the verbatim license file copies into ``output_dir``."""
-    if output_dir.exists():
-        if not output_dir.is_dir():
+    """Write the notices file and the verbatim license file copies into ``output_dir``.
+
+    Every file system call goes through ``_fs``, so the depth of ``output_dir`` does not matter.
+    A copy that still cannot be written raises ``OSError`` naming the path; none is skipped.
+    """
+    if _fs(output_dir).exists():
+        if not _fs(output_dir).is_dir():
             raise ValueError(f"{output_dir} exists and is not a directory")
-        foreign = sorted(p.name for p in output_dir.iterdir() if p.name not in OWN_OUTPUTS)
+        foreign = sorted(p.name for p in _fs(output_dir).iterdir() if p.name not in OWN_OUTPUTS)
         if foreign:
             raise ValueError(
                 f"refusing to delete {output_dir}: it contains files that are not output of "
                 f"this tool ({', '.join(foreign[:5])}); pass an empty or new directory"
             )
-        shutil.rmtree(output_dir)
-    output_dir.mkdir(parents=True)
-    (output_dir / NOTICES_NAME).write_text(render_notices(notices), encoding="utf-8", newline="\n")
+        shutil.rmtree(_fs(output_dir))
+    _fs(output_dir).mkdir(parents=True)
+    _fs(output_dir / NOTICES_NAME).write_text(
+        render_notices(notices), encoding="utf-8", newline="\n"
+    )
     for n in notices:
         for lf in n.license_files:
             target = output_dir / PACKAGES_DIRNAME / n.directory / lf.relative_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(lf.content)
+            _fs(target.parent).mkdir(parents=True, exist_ok=True)
+            _fs(target).write_bytes(lf.content)
 
 
 def check_output(notices: list[PackageNotice], output_dir: Path) -> list[str]:
     """Verify a written output directory against ``notices``; return the problems."""
     problems: list[str] = []
     notices_file = output_dir / NOTICES_NAME
-    if not notices_file.is_file() or notices_file.stat().st_size == 0:
+    if not _fs(notices_file).is_file() or _fs(notices_file).stat().st_size == 0:
         return [f"{notices_file}: missing or empty"]
-    text = notices_file.read_bytes().decode("utf-8")  # no newline translation
+    text = _fs(notices_file).read_bytes().decode("utf-8")  # no newline translation
     if text != render_notices(notices):
         problems.append(f"{notices_file}: differs from the notices rendered from the metadata")
     if not notices:
@@ -2487,8 +2733,8 @@ def check_output(notices: list[PackageNotice], output_dir: Path) -> list[str]:
         for lf in n.license_files:
             copy = output_dir / PACKAGES_DIRNAME / n.directory / lf.relative_path
             # Compare with the package's file on disk, not with the bytes read earlier.
-            reference = lf.source.read_bytes() if lf.source is not None else lf.content
-            if not copy.is_file() or hashlib.sha256(copy.read_bytes()).digest() != (
+            reference = _fs(lf.source).read_bytes() if lf.source is not None else lf.content
+            if not _fs(copy).is_file() or hashlib.sha256(_fs(copy).read_bytes()).digest() != (
                 hashlib.sha256(reference).digest()
             ):
                 problems.append(f"{copy}: missing or differs from the package's file")
@@ -2499,15 +2745,31 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--check", action="store_true", help="verify the written output")
+    parser.add_argument(
+        "--native-inventory",
+        type=Path,
+        help="native-binaries.json: also compare the CPython files of the bundle with the notices",
+    )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     notices, problems = collect_notices()
     try:
         write_output(notices, args.output_dir)
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    running = platform.python_version()
+    if running != CPYTHON_NOTICES_FOR_PYTHON:
+        print(
+            f"warning: running CPython {running}, but the CPython, xz, bzip2 and CPython-internal "
+            f"notices were written for {CPYTHON_NOTICES_FOR_PYTHON}; their entries carry a "
+            "TODO(source) label (no entry is dropped)",
+            file=sys.stderr,
+        )
     if args.check:
         problems += check_output(notices, args.output_dir)
+    if args.native_inventory is not None:
+        inventory = json.loads(args.native_inventory.read_text(encoding="utf-8"))
+        problems += cpython_bundle_file_problems(inventory)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     without = [n for n in notices if not n.license_files and not n.note]

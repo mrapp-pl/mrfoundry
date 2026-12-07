@@ -178,9 +178,12 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
 
 
 def export_report(project: Path, output: Path, report_stage: StageReporter) -> Path:
-    """Write the HTML report of the project file ``project`` to ``output`` (replacing it)."""
+    """Write the HTML report of the project file ``project`` to ``output`` (replacing it).
+
+    Always HTML, whatever the suffix: a PDF must not be rendered in this background thread.
+    """
     report_stage(STAGE_PROJECT_FILE)
-    write_project_report(project, output, overwrite=True)
+    write_project_report(project, output, overwrite=True, fmt="html")
     return output
 
 

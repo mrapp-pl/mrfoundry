@@ -201,11 +201,13 @@ def test_model_panel_shows_area_and_volume_of_the_import(
 ) -> None:
     _open_through_the_dialog(window, monkeypatch, _stl_file(tmp_path / "block.stl"))
     text = window.model_panel.info_text()
+    from mrfoundry.app.model_panel import format_quantity
+
     box_x, box_y, box_z = BOX_M
     volume_cm3 = box_x * box_y * box_z * 1e6
     area_cm2 = 2 * (box_x * box_y + box_x * box_z + box_y * box_z) * 1e4
-    assert f"Volume: {volume_cm3:.4g} cm³" in text
-    assert f"Surface area: {area_cm2:.4g} cm²" in text
+    assert f"Volume: {format_quantity(volume_cm3)} cm³" in text
+    assert f"Surface area: {format_quantity(area_cm2)} cm²" in text
     assert "Triangles: 12" in text
     assert "Watertight: yes" in text
     assert "Mass" not in text  # no density source yet

@@ -7,8 +7,8 @@ application with its own STEP translation code.
 
 Steps (``run``), all in one work directory:
 
-1. Build test solids with mrf-cad (a box with a cylinder and three T0 solids), write each as
-   a STEP file and import it with ``mrf import``.
+1. Build test solids with mrf-cad (a box with a cylinder, three T0 solids and a casting fused
+   with a cylindrical riser), write each as a STEP file and import it with ``mrf import``.
 2. ``mrf export-step`` each project as AP214 and AP242 (the "ours" files).
 3. ``freecadcmd`` opens every "ours" file (``tools/step_interop_freecad_probe.py``): valid
    shape, number of solids and faces, volume; it writes each shape back as a STEP file.
@@ -119,14 +119,27 @@ def _signature(path: Path) -> dict[str, Any]:
 
 
 def _models() -> dict[str, Any]:
-    from mrfoundry.cad import make_box_with_cylinder, make_t0_solid
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    from mrfoundry.cad import (
+        fuse_with_casting,
+        make_box_with_cylinder,
+        make_cylindrical_riser,
+        make_t0_solid,
+    )
     from mrfoundry.geometry import t0
+
+    # Test dimensions without a source (same as packages/mrf-cad/tests/test_cylindrical_riser.py):
+    # a 0.2 x 0.15 x 0.1 m box with a cylindrical riser and neck fused on its top face.
+    casting = BRepPrimAPI_MakeBox(0.2, 0.15, 0.1).Shape()
+    riser = make_cylindrical_riser(0.06, 0.09, 0.04, 0.015, (0.1, 0.075, 0.1), (0.0, 0.0, 1.0))
 
     return {
         "box_with_cylinder": make_box_with_cylinder(),
         "t0_l_junction": make_t0_solid(t0.l_junction(0.02, 0.1, 0.05)),
         "t0_cylinder": make_t0_solid(t0.cylinder(0.03, 0.08)),
         "t0_sphere": make_t0_solid(t0.sphere(0.04)),
+        "casting_with_riser": fuse_with_casting(casting, riser),
     }
 
 

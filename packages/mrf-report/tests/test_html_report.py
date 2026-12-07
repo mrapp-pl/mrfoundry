@@ -190,6 +190,34 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
     assert html_module.escape(name) in report
 
 
+def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) -> None:
+    # Structural on purpose, not a hash of the whole report: the report grows with every
+    # feature and the project schema version changes, but the default must stay the screen
+    # variant (data-si attributes, <details>) and equal for_print=False.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    loaded = load_project(path)
+    report = render_html(loaded, project_sha256="0" * 64)
+    assert report == render_html(loaded, project_sha256="0" * 64, for_print=False)
+    assert report != render_html(loaded, project_sha256="0" * 64, for_print=True)
+    assert report.startswith("<!DOCTYPE html>")
+    assert "data-si" in report
+    assert "<details" in report
+    assert "printed in parentheses" not in report
+
+
+def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "data-si" not in report
+    assert "<details" not in report
+    assert "<summary" not in report
+    assert "<h4>Grid provenance (stored, SI)</h4>" in report
+    assert "4 mm (0.004 m)" in report
+    assert "40 mm (0.04 m)" in report
+    assert "printed in parentheses" in report
+    assert 'cellpadding="4"' in report
+
+
 def _row(report: str, label: str) -> str:
     match = re.search(rf"<tr><th>{label}</th><td>(.*?)</td></tr>", report)
     assert match is not None, label
@@ -275,19 +303,6 @@ def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path
     assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
 
 
-def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
-    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
-    report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
-    assert "data-si" not in report
-    assert "<details" not in report
-    assert "<summary" not in report
-    assert "<h4>Grid provenance (stored, SI)</h4>" in report
-    assert "4 mm (0.004 m)" in report
-    assert "40 mm (0.04 m)" in report
-    assert "printed in parentheses" in report
-    assert 'cellpadding="4"' in report
-
-
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
     cad = b"ISO-10303-21; fake solid"
     reference = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=0.001)
@@ -306,3 +321,12 @@ def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
     report = render_project_file(path)
     assert "CAD solid" not in report
     assert "cad/" not in report
+
+
+def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path, [], orientation=MoldOrientation(up=(6.123233995736766e-17, -0.0, 1.0))
+    )
+    row = _row(render_project_file(path), "Mold top direction")
+    assert "unit vector (0, 0, 1)" in row
+    assert "e-" not in row
