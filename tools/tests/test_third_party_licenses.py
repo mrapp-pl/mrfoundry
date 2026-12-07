@@ -506,6 +506,7 @@ def test_main_lists_entries_without_license_files(
     _make_dist(site, "bare-root", ["Requires-Dist: bare-dep"], {})
     _make_dist(site, "bare-dep", [], {})
     monkeypatch.syspath_prepend(str(site))
+    monkeypatch.setattr(tool.platform, "python_version", lambda: tool.CPYTHON_NOTICES_FOR_PYTHON)
     monkeypatch.setattr(tool, "ROOT_DISTRIBUTION", "bare-root")
     real = tool.collect_notices
     monkeypatch.setattr(tool, "collect_notices", lambda: real("bare-root"))
@@ -1108,3 +1109,64 @@ def test_windows_build_pin_matches_the_cpython_notices(tool: ModuleType) -> None
         match = re.search(rf'^\s+{name}: "([^"]+)"', text, re.MULTILINE)
         assert match is not None, f"{name} is not set in build-windows.yml"
         assert match.group(1) == tool.CPYTHON_NOTICES_FOR_PYTHON, name
+
+
+def test_output_is_written_and_checked_in_a_directory_deeper_than_max_path(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    # Windows refuses paths of 260 characters or more unless they carry the extended-length
+    # prefix; a deep checkout plus packages/<name>/<file> passes that limit (3.13.18 run).
+    deep = tmp_path.joinpath(*["d" * 40] * 6)
+    out = deep / "licenses"
+    found = [*tool.cpython_internal_notices("3.13.99"), tool.xz_notice("3.13.99")]
+    longest = max(
+        len(str(out / tool.PACKAGES_DIRNAME / n.directory / lf.relative_path))
+        for n in found
+        for lf in n.license_files
+    )
+    assert longest > 260
+    tool.write_output(found, out)
+    assert tool.check_output(found, out) == []
+    for n in found:
+        for lf in n.license_files:
+            copy = out / tool.PACKAGES_DIRNAME / n.directory / lf.relative_path
+            assert tool._fs(copy).read_bytes() == lf.content
+
+
+def test_directories_of_interpreter_labelled_entries_do_not_depend_on_the_interpreter(
+    tool: ModuleType,
+) -> None:
+    pinned = tool.cpython_internal_notices(tool.CPYTHON_NOTICES_FOR_PYTHON)
+    other = tool.cpython_internal_notices("3.13.99")
+    assert [n.directory for n in pinned] == [n.directory for n in other]
+    assert all(len(n.directory) <= 60 for n in other)
+    assert tool.xz_notice("3.13.99").directory == tool.xz_notice().directory
+    assert tool.bzip2_notice("3.13.99").directory == tool.bzip2_notice().directory
+    assert len({n.directory for n in other}) == len(other)
+
+
+def test_main_reports_an_unwritable_output_as_an_error_not_a_traceback(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("cannot write")
+
+    monkeypatch.setattr(tool, "write_output", refuse)
+    assert tool.main([str(tmp_path / "out")]) == 1
+    assert "error: cannot write" in capsys.readouterr().err
+
+
+def test_main_warns_when_the_interpreter_is_not_the_one_the_notices_were_written_for(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(tool.platform, "python_version", lambda: "3.13.99")
+    tool.main([str(tmp_path / "out")])
+    err = capsys.readouterr().err
+    assert "warning: running CPython 3.13.99" in err
+    assert tool.CPYTHON_NOTICES_FOR_PYTHON in err
