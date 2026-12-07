@@ -10,10 +10,10 @@ from mrfoundry.app.analysis_worker import AnalysisWorker
 from mrfoundry.workflow import StageReporter
 
 
-def _run_worker(job: object) -> tuple[list[str], list[object]]:
+def _run_worker(job: object) -> tuple[list[BaseException], list[object]]:
     """Run the worker's ``run`` in this thread (no event loop, no window) and collect signals."""
     worker = AnalysisWorker(job)  # type: ignore[arg-type]
-    failed: list[str] = []
+    failed: list[BaseException] = []
     succeeded: list[object] = []
     worker.failed.connect(failed.append)
     worker.succeeded.connect(succeeded.append)
@@ -27,19 +27,23 @@ def test_worker_emits_failed_for_an_unexpected_exception(
     def job(report_stage: StageReporter) -> object:
         raise TypeError("bad operand")
 
-    with caplog.at_level(logging.ERROR, logger="mrfoundry.app.analysis_worker"):
+    with caplog.at_level(logging.ERROR, logger="mrfoundry.app.background_jobs"):
         failed, succeeded = _run_worker(job)
-    assert failed == ["TypeError: bad operand"]
+    assert len(failed) == 1
+    assert isinstance(failed[0], TypeError)
+    assert str(failed[0]) == "bad operand"
     assert succeeded == []
     assert any(r.exc_info for r in caplog.records)
 
 
-def test_worker_keeps_the_message_of_known_exceptions() -> None:
+def test_worker_passes_known_exceptions_on() -> None:
+    error = ValueError("no model")
+
     def job(report_stage: StageReporter) -> object:
-        raise ValueError("no model")
+        raise error
 
     failed, succeeded = _run_worker(job)
-    assert failed == ["no model"]
+    assert failed == [error]
     assert succeeded == []
 
 

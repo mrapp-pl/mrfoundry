@@ -9,6 +9,7 @@ from mrfoundry.project.archive import (
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
+    NewerSchemaVersionError,
     ProjectFileError,
     UnsafeArchiveError,
     UnsupportedSchemaVersionError,
@@ -58,6 +59,7 @@ __all__ = [
     "ModulusRecord",
     "MoldOrientation",
     "MoldUpAxis",
+    "NewerSchemaVersionError",
     "PartingPlane",
     "Project",
     "ProjectFileError",

@@ -25,6 +25,15 @@ on:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
   workflow_call:
+    # Optional code-signing inputs (backlog E16). No secret exists today; without them the build
+    # is unsigned, exactly as before. See "Signing" in installer/README.md.
+    secrets:
+      WINDOWS_SIGN_PFX_BASE64:
+        required: false
+        description: Base64 of the code-signing certificate in PFX format (see installer/README.md, Signing)
+      WINDOWS_SIGN_PFX_PASSWORD:
+        required: false
+        description: Password of that PFX file
     outputs:
       onedir-artifact:
         description: Name of the artifact with the onedir bundle (contents of dist/mrfoundry/)
@@ -81,6 +90,29 @@ jobs:
         with:
           persist-credentials: false
 
+      # Code signing is off until a certificate is configured (backlog E16, installer/README.md
+      # "Signing"). The secrets are read only by this step and by the signing steps below; the
+      # other steps neither see them nor depend on them, so with no secret set the job builds the
+      # same unsigned bundle and setup as before and every signing step is skipped.
+      - name: Detect the code-signing configuration
+        id: sign-config
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+          TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
+        run: |
+          if (-not $env:PFX_BASE64) {
+            "enabled=false" >> $env:GITHUB_OUTPUT
+            Write-Host "No WINDOWS_SIGN_PFX_BASE64 secret: this build is not code-signed."
+            exit 0
+          }
+          # A certificate without a password or a timestamp server is a misconfiguration, not a
+          # reason to ship unsigned files silently.
+          if (-not $env:PFX_PASSWORD) { throw "WINDOWS_SIGN_PFX_BASE64 is set but WINDOWS_SIGN_PFX_PASSWORD is not" }
+          if (-not $env:TIMESTAMP_URL) { throw "WINDOWS_SIGN_PFX_BASE64 is set but the variable WINDOWS_SIGN_TIMESTAMP_URL is not" }
+          "enabled=true" >> $env:GITHUB_OUTPUT
+          Write-Host "Code signing is configured: executables and the setup will be signed."
+
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -103,6 +135,38 @@ jobs:
           uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+
+      - name: Prepare the signing certificate (only when configured)
+        if: steps.sign-config.outputs.enabled == 'true'
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+        run: |
+          # signtool.exe comes with the Windows SDK (it is not on PATH): take the newest x64 one.
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $tool) { throw "signtool.exe not found in the Windows SDK on this runner" }
+          Write-Host "signtool: $($tool.FullName)"
+          $dir = "$env:RUNNER_TEMP\sign"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          [IO.File]::WriteAllBytes("$dir\cert.pfx", [Convert]::FromBase64String($env:PFX_BASE64))
+          "SIGNTOOL=$($tool.FullName)" >> $env:GITHUB_ENV
+          "SIGN_PFX=$dir\cert.pfx" >> $env:GITHUB_ENV
+
+      - name: Sign the executables of the bundle (only when configured)
+        if: steps.sign-config.outputs.enabled == 'true'
+        env:
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+          TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
+        run: |
+          # Order (installer/README.md, Signing): our files are signed after PyInstaller has written
+          # them and before anything is copied into the setup; Inno Setup signs the setup and the
+          # uninstaller last. Third-party DLLs are left as the vendors shipped them. /fd and /td
+          # are required by current signtool builds
+          # (https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+          foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
+            & $env:SIGNTOOL sign /fd SHA256 /tr $env:TIMESTAMP_URL /td SHA256 /f $env:SIGN_PFX /p $env:PFX_PASSWORD "dist\mrfoundry\$name"
+            if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $name (exit $LASTEXITCODE)" }
+          }
 
       - name: Check that the bundled interpreter is the pinned one
         run: |
@@ -361,10 +425,26 @@ jobs:
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the setup .exe (Inno Setup)
+        env:
+          SIGN_ENABLED: ${{ steps.sign-config.outputs.enabled }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+          TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
         run: |
           $version = uv run --no-sync python -c "from importlib.metadata import version; print(version('mrf-app'))"
           $sw = [Diagnostics.Stopwatch]::StartNew()
-          & $env:ISCC /Q "/DAppVersion=$version" installer\mrfoundry.iss
+          $isccArgs = @('/Q', "/DAppVersion=$version")
+          if ($env:SIGN_ENABLED -eq 'true') {
+            # SignTool=mrfsign in installer\mrfoundry.iss (under #ifdef SignToolName) needs the tool
+            # defined on the command line as -s<name>=<command>. In the command, $q is a quote, $f
+            # the file to sign and $$ a dollar sign (Inno Setup's own sequences,
+            # https://jrsoftware.org/ishelp/topic_setup_signtool.htm).
+            $q = '$q'
+            $file = '$f'
+            function ConvertTo-InnoText([string]$text) { $text.Replace('$', '$$') }
+            $command = "$q$(ConvertTo-InnoText $env:SIGNTOOL)$q sign /fd SHA256 /tr $(ConvertTo-InnoText $env:TIMESTAMP_URL) /td SHA256 /f $q$(ConvertTo-InnoText $env:SIGN_PFX)$q /p $q$(ConvertTo-InnoText $env:PFX_PASSWORD)$q $file"
+            $isccArgs += @('/DSignToolName=mrfsign', "/Smrfsign=$command")
+          }
+          & $env:ISCC @isccArgs installer\mrfoundry.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $setup = Get-ChildItem dist\installer\*-setup.exe | Select-Object -First 1
           "ISCC_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
@@ -385,6 +465,82 @@ jobs:
           }
           & "$env:RUNNER_TEMP\smoke.ps1" -Exe "$dir\mrfoundry.exe" `
             -Log "$env:RUNNER_TEMP\smoke-installed.log" -Name INSTALLED
+
+      - name: Check that the installed files are exactly the bundle files
+        run: |
+          # The setup must install the onedir bundle and nothing else (plus Inno Setup's own
+          # uninstaller files, unins*). Signing must not change this list: a build without a
+          # signing tool defined produces the same setup content as before backlog E16.
+          $dir = "$env:RUNNER_TEMP\installed"
+          function Get-Relative($root) {
+            $base = (Resolve-Path $root).Path.TrimEnd('\') + '\'
+            Get-ChildItem $root -Recurse -File | ForEach-Object { $_.FullName.Substring($base.Length) } | Sort-Object
+          }
+          $bundle = @(Get-Relative dist\mrfoundry)
+          $installed = @(Get-Relative $dir | Where-Object { $_ -notmatch '^unins\d+\.(exe|dat|msg)$' })
+          $diff = @(Compare-Object $bundle $installed)
+          Write-Host "bundle files: $($bundle.Count), installed files (without unins*): $($installed.Count)"
+          if ($diff.Count -gt 0) { $diff | Select-Object -First 20 | Format-Table | Out-String | Write-Host; throw "installed files differ from the bundle files" }
+          Write-Host "OK: the installed file list equals the bundle file list"
+
+      - name: Inventory of Authenticode signatures (backlog E16)
+        env:
+          SIGN_ENABLED: ${{ steps.sign-config.outputs.enabled }}
+        run: |
+          # Facts only: Get-AuthenticodeSignature of every PE file (.exe, .dll, .pyd) of the bundle,
+          # the setup and the installed uninstaller. "ours" are the files this project builds:
+          # mrfoundry.exe, mrf.exe, the setup and unins*.exe. Everything else is third party.
+          $installed = "$env:RUNNER_TEMP\installed"
+          $files = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { '.exe', '.dll', '.pyd' -contains $_.Extension.ToLower() })
+          $files += Get-Item $env:SETUP_EXE
+          $files += @(Get-ChildItem "$installed\unins*.exe")
+          $ourNames = @('mrfoundry.exe', 'mrf.exe', $env:SETUP_NAME)
+          $rows = foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $f.FullName
+            $subject = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+            $cn = if ($subject -match 'CN=("[^"]+"|[^,]+)') { $Matches[1].Trim('"') } else { '' }
+            $ours = ($ourNames -contains $f.Name) -or ($f.Name -like 'unins*.exe')
+            [pscustomobject]@{
+              Owner = $(if ($ours) { 'ours' } else { 'third party' })
+              Status = $sig.Status.ToString()
+              Signer = $cn
+              File = $f.FullName
+            }
+          }
+          $out = "$env:RUNNER_TEMP\signatures"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $rows | Export-Csv "$out\signatures.csv" -NoTypeInformation
+          $summary = @("## Authenticode signatures", "", "Code signing configured for this run: $env:SIGN_ENABLED", "",
+            "| Owner | Status | Signer (CN) | Files |", "| --- | --- | --- | --- |")
+          $rows | Group-Object Owner, Status, Signer | Sort-Object Name | ForEach-Object {
+            $r = $_.Group[0]
+            $summary += "| $($r.Owner) | $($r.Status) | $(if ($r.Signer) { $r.Signer } else { '-' }) | $($_.Count) |"
+          }
+          $summary += @("", "Files that are ours:", "", "| File | Status | Signer (CN) |", "| --- | --- | --- |")
+          $rows | Where-Object { $_.Owner -eq 'ours' } | ForEach-Object {
+            $summary += "| $(Split-Path $_.File -Leaf) | $($_.Status) | $(if ($_.Signer) { $_.Signer } else { '-' }) |"
+          }
+          $summary | Add-Content $env:GITHUB_STEP_SUMMARY
+          $summary | ForEach-Object { Write-Host $_ }
+          if ($env:SIGN_ENABLED -eq 'true') {
+            # With a configured certificate every file of ours must carry a signature. The status
+            # is "Valid" only when the certificate chains to a root the runner trusts, so any
+            # signature counts here.
+            $bad = @($rows | Where-Object { $_.Owner -eq 'ours' -and $_.Status -eq 'NotSigned' })
+            if ($bad.Count -gt 0) { throw "unsigned files of ours: $(($bad.File) -join ', ')" }
+          }
+
+      - name: Upload the signature inventory
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signature-inventory
+          path: ${{ runner.temp }}/signatures/
+          retention-days: 30
+
+      - name: Remove the signing certificate
+        if: always() && steps.sign-config.outputs.enabled == 'true'
+        run: |
+          if (Test-Path "$env:RUNNER_TEMP\sign") { Remove-Item "$env:RUNNER_TEMP\sign" -Recurse -Force }
 
       # ---- Installer upgrade, .mrcast association and mrf.exe checks --------------------
       # (kept together in this block on purpose: it is the only part of this file that
