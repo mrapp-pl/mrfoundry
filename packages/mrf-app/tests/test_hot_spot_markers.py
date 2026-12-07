@@ -8,6 +8,7 @@ import pytest
 from mrfoundry.app.hot_spot_markers import (
     ZONE_COLORS_RGB,
     hot_spot_markers,
+    markers_from_zones,
     zone_color_rgb,
 )
 from mrfoundry.geometry import t0
@@ -79,3 +80,39 @@ def test_colors_are_distinct_per_zone_and_repeat_after_the_palette() -> None:
     assert zone_color_rgb(len(ZONE_COLORS_RGB) + 1) == first[0]
     with pytest.raises(ValueError, match="start at 1"):
         zone_color_rgb(0)
+
+
+def test_markers_from_zones_match_the_analysis_markers(dumbbell: FeedingZoneAnalysis) -> None:
+    cores = {spot.zone: spot.core_centroid_m for spot in dumbbell.hot_spots.hot_spots}
+
+    plain = markers_from_zones(iter(dumbbell.zones))
+    with_cores = markers_from_zones(dumbbell.zones, cores)
+
+    for built, expected in (
+        (plain, hot_spot_markers(dumbbell)),
+        (with_cores, hot_spot_markers(dumbbell, include_cores=True)),
+    ):
+        assert len(built) == len(expected)
+        for got, want in zip(built.markers, expected.markers, strict=True):
+            assert (got.zone, got.center_m, got.radius_m, got.label) == (
+                want.zone,
+                want.center_m,
+                want.radius_m,
+                want.label,
+            )
+            assert got.color_rgb == want.color_rgb
+            assert got.core_centroid_m == want.core_centroid_m
+            assert got.sphere.n_points == want.sphere.n_points
+
+
+def test_markers_from_zones_partial_cores_and_unknown_label(
+    dumbbell: FeedingZoneAnalysis,
+) -> None:
+    first = dumbbell.zones[0]
+    markers = markers_from_zones(dumbbell.zones, {first.zone: (1.0, 2.0, 3.0)})
+    assert markers.markers[0].core_centroid_m == (1.0, 2.0, 3.0)
+    assert all(m.core_centroid_m is None for m in markers.markers[1:])
+    assert markers_from_zones([]).label_points_m.shape == (0, 3)
+
+    with pytest.raises(ValueError, match="not zones"):
+        markers_from_zones(dumbbell.zones, {999: (0.0, 0.0, 0.0)})
