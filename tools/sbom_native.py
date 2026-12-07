@@ -190,11 +190,14 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
             ("source", "tools/notices_ocp.py"),
             (
                 "bundled-in",
-                f"{notices_ocp.LIBS_DIRNAME} of {notices_ocp.WHEEL} {notices_ocp.WHEEL_VERSION}",
+                f"{comp.compiled_into or notices_ocp.LIBS_DIRNAME} of {notices_ocp.WHEEL} "
+                f"{notices_ocp.WHEEL_VERSION}",
             ),
             ("version-source", comp.version_source),
             ("license-source", comp.license_source),
         ]
+        if comp.conda_license:
+            props.append(("conda-forge-license", comp.conda_license))
         if comp.remark:
             props.append(("remark", comp.remark))
         if not checked:
