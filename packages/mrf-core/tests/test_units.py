@@ -283,3 +283,12 @@ def test_format_significant_keeps_the_text_short_at_absurd_magnitudes(
 def test_format_significant_rounds_large_values_to_its_digits() -> None:
     # format_length_mm in mrf-app keeps all integer digits instead; each is pinned.
     assert units.format_significant(12345.6, 4) == "12350"
+
+
+def test_display_zero_drops_negative_zero_and_residues() -> None:
+    from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero
+
+    assert str(display_zero(-0.0)) == "0.0"
+    assert display_zero(5e-17) == 5e-17  # no tolerance given: only negative zero is replaced
+    assert str(display_zero(-6.1e-17, VECTOR_COMPONENT_ZERO_BELOW)) == "0.0"
+    assert display_zero(1e-6, VECTOR_COMPONENT_ZERO_BELOW) == 1e-6
