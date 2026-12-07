@@ -104,7 +104,8 @@ def without_gpl_only_qt(toc):
 # the qopensslbackend TLS plugin is bundled. The app uses no Qt networking or TLS, so the
 # plugin and the x64 pair go. CPython's own OpenSSL (the non-x64 pair from the Python DLLs
 # folder, used by _ssl/_hashlib) is a different pair and stays. The Windows-native TLS
-# plugins (qschannelbackend, qcertonlybackend) use no OpenSSL and stay (issue #30).
+# plugins (qschannelbackend, qcertonlybackend) use no OpenSSL; they go with the rest of
+# Qt Network in UNUSED_QT below.
 STRAY_OPENSSL = ("libssl-3-x64.dll", "libcrypto-3-x64.dll", "qopensslbackend.dll")
 
 
@@ -113,6 +114,64 @@ def without_stray_openssl(toc):
     return [
         e for e in toc if e[0].lower().replace("\\", "/").rsplit("/", 1)[-1] not in STRAY_OPENSSL
     ]
+
+# Qt files under PySide6/ that the app never loads (backlog D4, ADR 0008 bundle size).
+# Measured on Windows only, so the names are the Windows ones; the Linux build is unchanged.
+# Facts: the modules of the running bundle of CI run 47721324409 (PR #186) were listed during
+# the smoke test, the GUI opening an analyzed STL and an analyzed STEP project, and mrf.exe
+# import (STL, STEP), run, analyze, info, report and export-step; plus the dev app driven
+# through import, analysis, field view, mold top, parting plane, save, report export,
+# language switch, message boxes and file dialogs. None of these files was loaded in any
+# run, nothing that stays in the bundle links against them (PE import and delay-import
+# tables), and our code imports none of them:
+# - Qt Quick and QML (Qt6Quick, Qt6Qml*): no module imports them; PyInstaller's PySide6
+#   hooks add them as Qt dependencies.
+# - Qt PDF (Qt6Pdf) and its image format plugin.
+# - Qt Network (Qt6Network, QtNetwork.pyd) and the plugins that link it: TLS backends,
+#   network information, TUIO touch input.
+# - All image format plugins: the app's images are PNG, which QtGui reads without a plugin.
+# - The SVG icon engine and image format plugins. Qt6Svg and QtSvg.pyd stay: matplotlib's
+#   Qt backend imports QtSvg without a fallback.
+# - The Direct2D platform plugin (the app runs on qwindows; qoffscreen and qminimal stay
+#   because the smoke test supports those platforms).
+# Kept although loaded only by an unused import: Qt6DataVisualization (qtpy, imported by
+# pyvistaqt, imports it at start-up inside contextlib.suppress(ImportError)).
+UNUSED_QT = (
+    "qt6quick.dll",
+    "qt6qml.dll",
+    "qt6qmlmeta.dll",
+    "qt6qmlmodels.dll",
+    "qt6qmlworkerscript.dll",
+    "qt6pdf.dll",
+    "qt6network.dll",
+    "qtnetwork.pyd",
+    "qcertonlybackend.dll",
+    "qschannelbackend.dll",
+    "qnetworklistmanager.dll",
+    "qtuiotouchplugin.dll",
+    "qgif.dll",
+    "qicns.dll",
+    "qico.dll",
+    "qjpeg.dll",
+    "qpdf.dll",
+    "qsvg.dll",
+    "qtga.dll",
+    "qtiff.dll",
+    "qwbmp.dll",
+    "qwebp.dll",
+    "qsvgicon.dll",
+    "qdirect2d.dll",
+)
+
+
+def without_unused_qt(toc):
+    """``toc`` without the UNUSED_QT files under PySide6/."""
+
+    def unused(name):
+        path = name.lower().replace("\\", "/")
+        return path.startswith("pyside6/") and path.rsplit("/", 1)[-1] in UNUSED_QT
+
+    return [e for e in toc if not unused(e[0])]
 
 # Universal C Runtime files that the bundle must not carry (issue #30, backlog C7).
 # PyInstaller copies ucrtbase.dll and the api-ms-win-*.dll forwarders from the build
@@ -150,6 +209,8 @@ a.binaries = without_gpl_only_qt(a.binaries)
 a.datas = without_gpl_only_qt(a.datas)
 a.binaries = without_stray_openssl(a.binaries)
 a.datas = without_stray_openssl(a.datas)
+a.binaries = without_unused_qt(a.binaries)
+a.datas = without_unused_qt(a.datas)
 a.binaries = without_ucrt(a.binaries)
 a.datas = without_ucrt(a.datas)
 pyz = PYZ(a.pure)
@@ -190,6 +251,8 @@ cli_a.binaries = without_gpl_only_qt(cli_a.binaries)
 cli_a.datas = without_gpl_only_qt(cli_a.datas)
 cli_a.binaries = without_stray_openssl(cli_a.binaries)
 cli_a.datas = without_stray_openssl(cli_a.datas)
+cli_a.binaries = without_unused_qt(cli_a.binaries)
+cli_a.datas = without_unused_qt(cli_a.datas)
 cli_a.binaries = without_ucrt(cli_a.binaries)
 cli_a.datas = without_ucrt(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
