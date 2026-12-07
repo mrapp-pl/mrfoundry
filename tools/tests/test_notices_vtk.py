@@ -1,0 +1,144 @@
+"""Tests for ``tools/notices_vtk.py`` and its use in ``tools/third_party_licenses.py``."""
+
+import hashlib
+import importlib.util
+import re
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "third_party_licenses.py"
+_FORBIDDEN_IN_DIRECTORY = re.compile(r'[\\/:*?"<>|]')
+
+
+def _load_tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("third_party_licenses", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def tool() -> ModuleType:
+    return _load_tool()
+
+
+@pytest.fixture(scope="module")
+def vtk(tool: ModuleType) -> ModuleType:
+    module: ModuleType = tool._sibling_module("notices_vtk")
+    return module
+
+
+def _blob_sha1(data: bytes) -> str:
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def test_texts_are_the_files_of_the_vtk_tag(vtk: ModuleType) -> None:
+    used = [path for lib in vtk.LIBRARIES for path in lib.text_paths]
+    assert len(used) == len(set(used))
+    assert set(used) == set(vtk.TEXTS) == set(vtk.TEXT_BLOB_SHA1)
+    for path, text in vtk.TEXTS.items():
+        assert _blob_sha1(text.encode("utf-8")) == vtk.TEXT_BLOB_SHA1[path], path
+        assert text.strip(), path
+
+
+def test_every_library_has_texts_or_says_what_is_missing(vtk: ModuleType) -> None:
+    names = [lib.name for lib in vtk.LIBRARIES]
+    assert len(names) == len(set(names))
+    for lib in vtk.LIBRARIES:
+        assert lib.dlls, lib.name
+        assert lib.version_source, lib.name
+        assert lib.text_paths or lib.todo, lib.name
+        if "TODO(source)" in lib.version:
+            assert lib.todo, lib.name
+        for path in lib.text_paths:
+            assert path.startswith(f"{lib.folder}/"), path
+        if lib.folder:
+            assert lib.home_page == f"{vtk.VTK_TREE_URL}/{lib.folder}"
+        else:
+            assert "TODO(source)" in lib.home_page
+            assert "TODO(source)" in lib.license_name
+
+
+def test_versions_quote_the_update_sh_tag(vtk: ModuleType) -> None:
+    by_name = {lib.name: lib for lib in vtk.LIBRARIES}
+    hdf5 = by_name["HDF5 (vendored by VTK)"]
+    assert (hdf5.version, hdf5.dlls) == ("1.14.6", ("vtkhdf5", "vtkhdf5_hl"))
+    assert "for/vtk-20260130-1.14.6" in hdf5.version_source
+    assert "ThirdParty/hdf5/update.sh" in hdf5.version_source
+    for lib in vtk.LIBRARIES:
+        tag = re.search(r"tag (\S+) in ThirdParty/", lib.version_source)
+        if tag:
+            assert tag.group(1).startswith(("for/vtk-", "exodus/for/vtk-", "ioss/for/vtk-"))
+            assert lib.version.split(" ")[0] in tag.group(1), lib.name
+
+
+def _vtk_libs() -> Path | None:
+    try:
+        folder = Path(str(distribution("vtk").locate_file("vtk.libs")))
+    except PackageNotFoundError:
+        return None
+    return folder if folder.is_dir() else None
+
+
+@pytest.mark.skipif(_vtk_libs() is None, reason="the installed vtk wheel has no vtk.libs")
+def test_every_third_party_dll_in_vtk_libs_has_an_entry(vtk: ModuleType) -> None:
+    folder = _vtk_libs()
+    assert folder is not None
+    stems = {p.name.split("-")[0].removesuffix(".dll") for p in folder.glob("*.dll")}
+    covered = {dll for lib in vtk.LIBRARIES for dll in lib.dlls}
+    assert covered <= stems  # no entry for a DLL the wheel does not have
+    # VTK's own modules (vtkCommonCore, ...) are covered by the wheel's Kitware license.
+    own_modules = {s for s in stems if re.match(r"vtk[A-Z]", s)} - covered
+    elsewhere = {s for s in stems if s.startswith(tuple(vtk.NOT_COVERED_HERE))}
+    assert stems - covered - own_modules - elsewhere == set()
+
+
+def test_vtk_notices_render_with_their_texts(tool: ModuleType, vtk: ModuleType) -> None:
+    found = tool.vtk_notices(vtk.VTK_VERSION)
+    assert [n.name for n in found] == [lib.name for lib in vtk.LIBRARIES]
+    directories = [n.directory for n in found]
+    assert len(directories) == len(set(directories))
+    assert not [d for d in directories if _FORBIDDEN_IN_DIRECTORY.search(d)]
+    text = tool.render_notices(found)
+    for notice, lib in zip(found, vtk.LIBRARIES, strict=True):
+        assert notice.version == lib.version
+        assert f"{notice.name} {notice.version}" in text
+        assert ", ".join(lib.dlls) in (notice.license_note or "")
+        assert len(notice.license_files) == len(lib.text_paths)
+    assert "GNU LIBRARY GENERAL PUBLIC LICENSE" in text  # gl2ps COPYING.LGPL
+    assert "Copyright Notice and License Terms for" in text  # hdf5 COPYING
+    assert "May you do good and not evil." in text  # sqlite
+    assert f"License files: {tool.NO_LICENSE_FILE_NOTE}" not in text
+    openxr = found[-1]
+    assert openxr.license_files == []
+    assert "TODO(source)" in openxr.declared
+    assert "TODO(source)" in (openxr.license_note or "")
+
+
+def test_vtk_notices_flag_an_installed_vtk_of_another_version(tool: ModuleType) -> None:
+    found = tool.vtk_notices("9.9.9")
+    assert all("TODO(source)" in n.version and "9.9.9" in n.version for n in found)
+
+
+def test_vtk_notices_names_do_not_collide_with_the_cpython_libraries(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "LICENSE.txt").write_text("psf text\n")
+    on_windows, _ = tool.runtime_notices(str(tmp_path), windows=True)
+    directories = [n.directory for n in on_windows]
+    assert len(directories) == len(set(directories))
+    assert "zlib (vendored by VTK)" in [n.name for n in on_windows]
+    elsewhere, _ = tool.runtime_notices(str(tmp_path), windows=False)
+    assert [n.name for n in elsewhere] == ["CPython"]
+    out = tmp_path / "licenses"
+    tool.write_output(on_windows, out)
+    assert tool.check_output(on_windows, out) == []
+    copy = out / tool.PACKAGES_DIRNAME
+    assert list(copy.glob("HDF5 (vendored by VTK)-*/vtkhdf5/COPYING_LBNL_HDF5"))
