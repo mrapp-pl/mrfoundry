@@ -11,7 +11,7 @@ import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from PySide6.QtCore import QLibraryInfo
@@ -136,6 +136,48 @@ def test_hot_spot_check_logs_the_zones_and_routes() -> None:
     assert match is not None
     assert int(match.group(1)) >= 1
     assert "e+" not in stream.getvalue()
+    assert re.search(
+        r"hot spot convergence: 1 hot spot\(s\) at h, 1 hot spot\(s\) at h/2, \d+ match\(es\)",
+        stream.getvalue(),
+    )
+
+
+def test_a_convergence_study_without_hot_spots_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The counts are hot spots, not the grid's first axis (the label array's length)."""
+    import mrfoundry.analysis.hot_spot_convergence as convergence
+
+    real = convergence.hot_spot_convergence
+
+    def without_hot_spots(*args: Any, **kwargs: Any) -> Any:
+        study = real(*args, **kwargs)
+        monkeypatch.setattr(type(study.comparison), "fine_count", property(lambda _s: 0))
+        return study
+
+    log = _Log(io.StringIO())
+    demo = smoke_test._check_analysis(log)
+    monkeypatch.setattr(convergence, "hot_spot_convergence", without_hot_spots)
+    with pytest.raises(RuntimeError, match="no hot spot"):
+        smoke_test._check_hot_spots(demo, log)
+
+
+def test_a_failing_convergence_step_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An error of the convergence study, such as ``scipy.optimize`` missing from the bundle."""
+    import mrfoundry.analysis.hot_spot_convergence as convergence
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("No module named 'scipy.optimize'")
+
+    _Watchdog(monkeypatch)
+    monkeypatch.setattr(smoke_test, "_check_app", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_step", lambda *_a: None)
+    monkeypatch.setattr(convergence, "hot_spot_convergence", broken)
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert "FAILED: ImportError" in log_path.read_text(encoding="utf-8")
 
 
 def test_a_failing_hot_spot_step_fails_the_smoke_test(
