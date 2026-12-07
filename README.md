@@ -41,7 +41,7 @@ Workflows in [`.github/workflows/`](.github/workflows/):
 
 | Workflow | What it runs |
 | --- | --- |
-| `CI` | On pushes to `main` and `integration/**` and on pull requests, on Ubuntu and Windows: the commands above plus `tools/check_constants.py` and, on Linux only, `tools/check_translations.py` (the committed `.qm` files match the `.ts` sources). |
+| `CI` | On pushes to `main` and `integration/**` and on pull requests, on Ubuntu and Windows: the commands above plus `tools/check_constants.py` and, on Linux only, `tools/check_translations.py` (the `.ts` translation sources are complete; the `.qm` files are compiled, not committed). |
 | `Geometry` | The `mrf-cad` tests (OCP/OpenCASCADE): on changes to that package (pushes to `main`, pull requests) and nightly. |
 | `Nightly` | Daily and on demand: `pytest -m slow`, the M0 acceptance report, the mesh convergence study and the EDT benchmark with repetitions; a median time more than 20 % above the previous nightly is reported as a warning, never a failure. |
 | `Build Windows` | On pull requests, on pushes to `main` that change the bundle inputs (installer, package sources, dependencies, build tools) and on demand: PyInstaller onedir bundle, license notice check, smoke tests, an inventory of the native binaries in the bundle, the Inno Setup installer and install, upgrade and uninstall tests. |
