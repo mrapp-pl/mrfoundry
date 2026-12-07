@@ -13,7 +13,7 @@ starting point for the technologist to move, not a proposal of the program.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QLocale, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
@@ -94,6 +94,18 @@ class PartingPlanePanel(QDockWidget):
         self.mid_height_button.clicked.connect(self._on_mid_height)
         self._sync_widgets()
         self.retranslate_ui()
+
+    def set_ui_language(self, language: str) -> None:
+        """Show and read the spin box number with the decimal separator of the UI language."""
+        self.offset_spin.setLocale(QLocale(language))
+
+    def commit_pending_input(self) -> None:
+        """Commit a value typed into the spin box but not yet confirmed (no Enter, no focus-out).
+
+        The spin box does not track the keyboard, so without this a value typed just before
+        a job starts (for example Ctrl+S) would be lost when the panel is disabled.
+        """
+        self.offset_spin.interpretText()
 
     # -- state -------------------------------------------------------------------------
 
