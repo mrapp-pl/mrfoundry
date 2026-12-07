@@ -1,0 +1,83 @@
+"""Background jobs on demand: grid convergence of the hot spots and feeding routes.
+
+Two plain functions for :class:`~mrfoundry.app.background_jobs.JobWorker`, built like the
+other jobs of the window: no Qt, no translated text, inputs bound with
+:func:`functools.partial` plus a stage reporter. Nothing is stored (the ``.mrcast`` schema
+has no place for these results yet); the result stays in memory.
+
+* :func:`run_hot_spot_convergence` runs ``mrfoundry.analysis.hot_spot_convergence`` (ADR 0011,
+  "To verify"): the hot spots at spacing h and at h/2 and their comparison. The grid at h/2
+  has about eight times as many voxels, so the job runs only when the user asks for it.
+* :func:`run_feeding_routes` runs ``mrfoundry.analysis.feeding_routes`` (the Heuvers check)
+  for the riser zones the caller chose. There is no default: the caller names the zones, and
+  a label that is not a zone of the analysis raises ``ValueError`` before any heavy work.
+
+All quantities are SI. This module is independent of ``feeding_zone_job``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from mrfoundry.analysis.feeding import FeedingAnalysis, feeding_routes
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
+from mrfoundry.analysis.hot_spots import HotSpotAnalysis
+from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.workflow import StageReporter
+
+__all__ = [
+    "STAGE_FEEDING_ROUTES",
+    "STAGE_HOT_SPOT_CONVERGENCE",
+    "run_feeding_routes",
+    "run_hot_spot_convergence",
+]
+
+STAGE_HOT_SPOT_CONVERGENCE = "hot_spot_convergence"
+"""Stage of :func:`run_hot_spot_convergence`: both grids, both hot-spot sets, comparison."""
+
+STAGE_FEEDING_ROUTES = "feeding_routes"
+"""Stage of :func:`run_feeding_routes`."""
+
+
+def run_hot_spot_convergence(
+    shown: ShownAnalysis,
+    mesh: SurfaceMesh,
+    min_prominence_m: float | None,
+    report_stage: StageReporter,
+) -> HotSpotConvergence:
+    """Compare the hot spots of the shown analysis (spacing h) with those at h/2.
+
+    ``mesh`` is the surface mesh the shown field was computed from; h is the voxel spacing
+    of ``shown`` and the default grid alignment is used. ``min_prominence_m`` is the
+    prominence threshold for both grids, or ``None`` for the default of each grid.
+
+    Raises:
+        ValueError: Invalid spacing or threshold, or an error of the grid generator.
+    """
+    report_stage(STAGE_HOT_SPOT_CONVERGENCE)
+    return hot_spot_convergence(mesh, shown.spacing_m, min_prominence_m=min_prominence_m)
+
+
+def run_feeding_routes(
+    analysis: HotSpotAnalysis,
+    riser_zones: Iterable[int],
+    report_stage: StageReporter,
+) -> FeedingAnalysis:
+    """Feeding routes and the Heuvers check for the riser zones ``riser_zones``.
+
+    ``riser_zones`` has no default; an empty collection leaves every zone unfed.
+
+    Raises:
+        ValueError: A riser zone is not a zone label of ``analysis`` (checked first).
+        TypeError: A riser zone is not an integer.
+    """
+    zones = tuple(riser_zones)
+    count = len(analysis.hot_spots)
+    for zone in zones:
+        if isinstance(zone, int) and not isinstance(zone, bool) and not 1 <= zone <= count:
+            raise ValueError(
+                f"riser zone {zone} is not a zone label of the analysis (1 to {count})"
+            )
+    report_stage(STAGE_FEEDING_ROUTES)
+    return feeding_routes(analysis, zones)
