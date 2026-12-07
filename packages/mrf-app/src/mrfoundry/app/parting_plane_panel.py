@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
-from mrfoundry.core.units import m_to_mm, mm_to_m
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
 
 __all__ = ["PartingPlanePanel", "mid_height_m"]
 
@@ -161,7 +161,9 @@ class PartingPlanePanel(QDockWidget):
             if controls is not None:
                 self.offset_spin.setRange(*controls)
             if on and self._offset_m is not None:
-                self.offset_spin.setValue(m_to_mm(self._offset_m))
+                self.offset_spin.setValue(
+                    m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
+                )
                 self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
         finally:
             for widget in widgets:
