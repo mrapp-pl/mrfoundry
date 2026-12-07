@@ -169,15 +169,21 @@ It gives two warnings:
 
 ## Time and memory
 
-These numbers come from the decision record ADR 0011 and from the code's docstring. **Not
-measured by us**: nobody has timed the step on app-sized models yet.
+Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
+natively on Windows (AMD Ryzen 5 4600H, 16 GB RAM), on a machine shared with other test runs, so
+the times are indicative. Full table, conditions and command lines:
+[measurements/hot-spots.md](../measurements/hot-spots.md) (added in #262).
 
-- Memory: about 30 bytes per voxel inside the casting plus 8 bytes per grid cell, on top of
-  the distance field; up to about 70 bytes per inside voxel when the field has many spurious
-  maxima.
-- Time (ADR 0011, estimates): 1.56e7 inside voxels take 3 to 5 s and 0.8 GB; 6.4e7 inside
-  voxels take 18 to 20 s and about 2.9 GB; a completely solid grid at the 1e8 cell limit is
-  estimated at over 30 s and about 4 GB.
+- Block, 1.0e7 inside voxels: 5.7 s, about 0.7 GiB added by the step (73 bytes per inside voxel).
+- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 12.5 s, about 0.75 GiB added
+  (157 bytes per voxel). Tilted cylinder, 5.0e6: 9.7 s, about 0.8 GiB (172 bytes per voxel).
+- The time grows faster than the voxel count when the field has many spurious maxima.
+- Larger sizes were not measured: the grid generation before the step already passed the
+  2 GB cap of the measurement at 1.0e7 inside voxels for the tilted shapes and at 3e7 for the block.
+
+The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell
+(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement agrees
+roughly with the memory for a plain block and does not agree for tilted shapes or for the time.
 
 ## Not yet
 
