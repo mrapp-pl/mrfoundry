@@ -1,0 +1,119 @@
+"""Tests for ``tools/check_bundle_packages.py``.
+
+The name matching runs everywhere. The PYZ reading needs PyInstaller (build environment,
+``installer`` group): those tests write a real CArchive with a PYZ using PyInstaller's own
+writers and are skipped without it.
+"""
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "check_bundle_packages.py"
+
+
+@pytest.fixture(scope="module")
+def tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_bundle_packages", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_forbidden_modules_match_the_top_level_name_only(tool: ModuleType) -> None:
+    modules = [
+        "setuptools",
+        "setuptools._distutils.core",
+        "_distutils_hack.override",
+        "PyInstaller.loader",
+        "mrfoundry.app.main",
+        "numpy",
+        "setuptools_scm_like",  # another package whose name only starts with "setuptools"
+        "mypy_extensions",  # a runtime dependency of some packages, not mypy itself
+        "pytesting",
+    ]
+    assert tool.forbidden_modules(modules) == [
+        "PyInstaller.loader",
+        "_distutils_hack.override",
+        "setuptools",
+        "setuptools._distutils.core",
+    ]
+
+
+def test_forbidden_internal_entries_folders_and_dist_info(tool: ModuleType) -> None:
+    names = [
+        "setuptools",
+        "jsonschema_specifications-2025.9.1.dist-info",
+        "rpds_py-0.30.0.dist-info",
+        "rpds",
+        "PySide6",
+        "numpy-2.4.0.dist-info",
+        "base_library.zip",
+    ]
+    assert tool.forbidden_internal_entries(names) == [
+        "jsonschema_specifications-2025.9.1.dist-info",
+        "rpds",
+        "rpds_py-0.30.0.dist-info",
+        "setuptools",
+    ]
+
+
+def _write_exe(path: Path, modules: list[str], tmp_path: Path) -> None:
+    """Write a CArchive with one PYZ holding ``modules``.
+
+    The modules are written as namespace-package entries (source path None), which the writer
+    stores without a code object; the reader lists them like any other module.
+    """
+    writers = pytest.importorskip("PyInstaller.archive.writers")
+    entries = [(name, None, "PYMODULE") for name in modules]
+    pyz = tmp_path / f"{path.stem}.pyz"
+    writers.ZlibArchiveWriter(str(pyz), entries)
+    writers.CArchiveWriter(str(path), [("PYZ.pyz", str(pyz), False, "z")], "python313.dll")
+
+
+def _bundle(tmp_path: Path, modules: list[str]) -> Path:
+    bundle = tmp_path / "mrfoundry"
+    (bundle / "_internal" / "PySide6").mkdir(parents=True)
+    for exe in ("mrfoundry.exe", "mrf.exe"):
+        _write_exe(bundle / exe, modules, tmp_path)
+    return bundle
+
+
+def test_clean_bundle_passes(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = _bundle(tmp_path, ["mrfoundry", "mrfoundry.app", "numpy"])
+    assert tool.main([str(bundle)]) == 0
+    out = capsys.readouterr().out
+    assert "mrfoundry.exe PYZ.pyz: 3 modules checked, forbidden: 0" in out
+    assert "mrf.exe PYZ.pyz: 3 modules checked, forbidden: 0" in out
+
+
+def test_setuptools_in_the_pyz_fails(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = _bundle(tmp_path, ["mrfoundry", "setuptools", "_distutils_hack"])
+    assert tool.main([str(bundle)]) == 1
+    err = capsys.readouterr().err
+    assert "mrfoundry.exe PYZ.pyz: dev or build-only modules in the PYZ" in err
+    assert "_distutils_hack, setuptools" in err
+
+
+def test_a_pyz_without_the_app_fails(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path, ["numpy"])
+    problems = tool.check_bundle(bundle)
+    assert any("no mrfoundry module in the PYZ" in p for p in problems)
+
+
+def test_missing_executable_fails(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "mrfoundry"
+    (bundle / "_internal").mkdir(parents=True)
+    problems = tool.check_bundle(bundle)
+    assert any("mrfoundry.exe does not exist" in p for p in problems)
+    assert any("mrf.exe does not exist" in p for p in problems)

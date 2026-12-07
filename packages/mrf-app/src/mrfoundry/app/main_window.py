@@ -35,6 +35,7 @@ from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
+from zipfile import BadZipFile
 
 import numpy as np
 import pyvista as pv
@@ -122,6 +123,8 @@ from mrfoundry.workflow import (
     load_distance_field,
 )
 
+_log = logging.getLogger(__name__)
+
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
 
@@ -161,7 +164,6 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
-_log = logging.getLogger(__name__)
 
 _FIELD_COLORMAP: Final = "viridis"
 _PROGRESS_BAR_WIDTH_PX = 160
@@ -407,7 +409,13 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
-        self._switcher.set_language(language)
+        try:
+            self._switcher.set_language(language)
+        except FileNotFoundError as error:
+            # A missing compiled translation: keep the current language and its menu mark.
+            _log.warning("cannot switch to the language %r: %s", language, error)
+            self.language_actions[self._switcher.language].setChecked(True)
+            return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
         # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
@@ -1469,7 +1477,7 @@ class MainWindow(QMainWindow):
             return False
         try:
             field = load_distance_field(loaded, record)
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
             log_error(_log, "reading the stored distance field", error)
             show_error_dialog(
                 self,

@@ -167,7 +167,7 @@ other two `RECORD` files were not diffed). TODO(source): why only `mrf_app`, `mr
 
 ## Not measured
 
-Other runner images or dates, other Python patch versions, the Inno Setup installer, a second run
+Other runner images or dates, other Python patch versions, a second run
 of either variant, and the effect of `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` separately (they
 were set together).
 
@@ -192,3 +192,31 @@ Comparison: 1787 files in both bundles, **1787 identical, 0 different**, none mi
 The bundles are byte-identical. The file count differs from the earlier runs (1883) because
 `main` changed in between; the cause was not investigated. One run only: it shows that this
 build was reproducible, not how often it is.
+
+## Inno Setup installer
+
+Change: each build job of `build-reproducibility.yml` also builds the setup `.exe` from its own
+bundle (same `ISCC /Q /DAppVersion=...` call as `build-windows.yml`, without the signing
+options; Inno Setup pinned with `INNOSETUP_VERSION` 6.7.1, same install step), and the compare job
+compares the two setups with `tools/compare_bundles.py` (artifact `setup-comparison`). Both
+runs below are `workflow_dispatch` with `seeded=true`, branch `ci/installer-reproducibility`.
+
+Run 1: [47887035343](https://github.com/mrapp-pl/mrfoundry/actions/runs/47887035343), installer
+script unchanged. The bundles were identical (1759 of 1759 files). The setups **differ**:
+158,913,213 bytes (A) against 158,913,524 bytes (B), so no byte-wise comparison was possible
+(SHA-256 `a1407856...` and `6b2f38e3...`). Cause: not isolated; the sizes differ by 311 bytes.
+The Inno Setup documentation for the `[Files]` section flag `notimestamp` says it "prevents the
+file from being stored with a timestamp" and is meant "to help make builds reproducible"
+([[Files] section](https://jrsoftware.org/ishelp/topic_filessection.htm); added in 6.6.1 per the
+[release notes](https://jrsoftware.org/files/is6-whatsnew.htm)), which is consistent with stored
+file timestamps, but run 1 does not prove it.
+
+Run 2: [47888746700](https://github.com/mrapp-pl/mrfoundry/actions/runs/47888746700), commit
+`f692fa3`, with `notimestamp` added to the `Flags` of the one `[Files]` entry in
+`installer/mrfoundry.iss`. Result: **the two setups are identical** (1 of 1 files identical).
+The only difference between the runs is this flag (and the later commit), so the flag removes the
+difference. Effect of the flag, from the same documentation page: files are stored without a
+timestamp. The documentation does not say which timestamp the installed files get; the installed
+result was not inspected here (TODO(source)). The `SOURCE_DATE_EPOCH` variable is not documented for Inno Setup on the pages
+read (TODO(source): whether ISCC reads it). One pair of runs only; the unseeded variant was not
+run for the installer.
