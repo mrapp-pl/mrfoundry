@@ -137,7 +137,9 @@ def _patch_dialogs(
         return "millimeters (mm)", True
 
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(model), ""))
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(project), ""))
+    # The new-project save dialog is a QFileDialog instance (see ask_project_target).
+    monkeypatch.setattr(QFileDialog, "exec", lambda _self: 1)
+    monkeypatch.setattr(QFileDialog, "selectedFiles", lambda _self: [str(project)])
     monkeypatch.setattr(QInputDialog, "getItem", get_item)
 
 
