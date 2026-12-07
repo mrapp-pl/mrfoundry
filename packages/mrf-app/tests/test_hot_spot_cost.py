@@ -141,7 +141,7 @@ CONVERGENCE_ROWS = [
 
 def test_convergence_defaults_are_the_measurement_page_values() -> None:
     assert CONVERGENCE_TIME_RANGE_S == (4.41, 20.37)
-    assert CONVERGENCE_MEASURED_VOXELS_RANGE == (101_913, 1_009_714)
+    assert CONVERGENCE_MEASURED_VOXELS_RANGE == (105_105, 1_009_714)
     assert CONVERGENCE_BLOCK_ONLY_MAX_VOXELS == 3_000_000
     assert CONVERGENCE_WARNING_VOXELS == 625_000  # 5e6 at h/2 divided by 2**3
 

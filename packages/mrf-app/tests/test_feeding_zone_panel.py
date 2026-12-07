@@ -246,7 +246,7 @@ def test_the_cost_text_names_the_basis_of_the_figures(
 @pytest.mark.parametrize(
     ("voxels", "block_only", "extrapolation"),
     [
-        (50_000, False, True),  # below 101 913 at h: outside every measurement
+        (50_000, False, True),  # below 105 105 at h: outside every measurement
         (800_000, False, False),  # inside the range every shape was measured in
         (2_000_000, True, False),  # above 1 009 714: only the block was measured
         (4_000_000, False, True),  # above 3 000 000: outside every measurement

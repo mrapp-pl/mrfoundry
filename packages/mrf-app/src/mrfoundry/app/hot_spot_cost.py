@@ -90,9 +90,10 @@ CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (4.41, 20.37)
 # 1 021 650: 487; block 3 000 000: 1442 MiB = 504. At 1e5 to 3e5 the figure per voxel is higher
 # (up to 1903) but the totals are small (42 to 431 MiB); it falls with size.
 CONVERGENCE_MEMORY_BYTES_PER_VOXEL: int = 1105
-# Inside voxels at h: smallest row (tilted_cylinder 101 913) to the smallest of the three
-# shapes' largest rows (tilted_plate 1 009 714; tilted_cylinder 1 010 137; block 3 000 000).
-CONVERGENCE_MEASURED_VOXELS_RANGE: tuple[int, int] = (101_913, 1_009_714)
+# Inside voxels at h covered by all three shapes: from the largest of their smallest rows
+# (block 105 105; tilted_plate 102 383; tilted_cylinder 101 913) to the smallest of their
+# largest rows (tilted_plate 1 009 714; tilted_cylinder 1 010 137; block 3 000 000).
+CONVERGENCE_MEASURED_VOXELS_RANGE: tuple[int, int] = (105_105, 1_009_714)
 # Largest inside voxel count at h of the table (block 3 000 000); above the range above only
 # the block was measured.
 CONVERGENCE_BLOCK_ONLY_MAX_VOXELS: int = 3_000_000

@@ -219,8 +219,11 @@ jobs:
         run: |
           # The latest successful nightly on the default branch that has the artifact (the
           # first nightly after this step lands has none: the report then says so).
-          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml             --branch "$DEFAULT_BRANCH" --status success --limit 10 --json databaseId             --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | .[].databaseId"); do
-            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY"               --name hot-spots-benchmark --dir "$RUNNER_TEMP/hot-spots-baseline"; then
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow nightly.yml \
+            --branch "$DEFAULT_BRANCH" --status success --limit 10 --json databaseId \
+            --jq "[.[] | select(.databaseId != $GITHUB_RUN_ID)] | .[].databaseId"); do
+            if gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+              --name hot-spots-benchmark --dir "$RUNNER_TEMP/hot-spots-baseline"; then
               echo "Baseline: run $run_id."
               exit 0
             fi
@@ -233,7 +236,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/hot-spots-bench"
           runs=()
           for i in $(seq 1 "$HOT_SPOTS_BENCH_RUNS"); do
-            uv run python tools/bench_hot_spots.py --shape block tilted_plate tilted_cylinder               --voxels 1e6 3e6 --repeat "$HOT_SPOTS_BENCH_REPEAT"               --out "$RUNNER_TEMP/hot-spots-bench/run-$i.json" > /dev/null
+            uv run python tools/bench_hot_spots.py --shape block tilted_plate tilted_cylinder \
+              --voxels 1e6 3e6 --repeat "$HOT_SPOTS_BENCH_REPEAT" \
+              --out "$RUNNER_TEMP/hot-spots-bench/run-$i.json"
             runs+=("$RUNNER_TEMP/hot-spots-bench/run-$i.json")
           done
           baseline_args=()
@@ -246,7 +251,9 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_hot_spots.py\` (step zones), ${HOT_SPOTS_BENCH_RUNS} runs of ${HOT_SPOTS_BENCH_REPEAT} repetitions."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" --kind hot-spots             --out "$RUNNER_TEMP/hot-spots-bench/summary.json"             --markdown "$RUNNER_TEMP/hot-spots-bench/report.md"
+          uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" --kind hot-spots \
+            --out "$RUNNER_TEMP/hot-spots-bench/summary.json" \
+            --markdown "$RUNNER_TEMP/hot-spots-bench/report.md"
           cat "$RUNNER_TEMP/hot-spots-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the hot-spot benchmark
