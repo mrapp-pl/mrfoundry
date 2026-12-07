@@ -9,9 +9,11 @@ Implemented:
 - :class:`CoolingCurve`: equal-length arrays ``time_s`` and ``temperature_k``, finite, time
   strictly increasing, with :class:`CurveMetadata` about the sample, cup and instrument.
 - :func:`read_cooling_curve_csv` / :func:`parse_cooling_curve_csv`: a CSV with a header row. The
-  separator and the temperature unit are explicit arguments and are never guessed; a decimal
-  comma is accepted only with the ``;`` separator. A unit written in the header that contradicts
-  the argument is an error.
+  separator and the time and temperature units are explicit arguments and are never guessed; a
+  decimal comma is accepted only with the ``;`` separator. A unit written in the time or
+  temperature header that contradicts the argument is an error, as are a missing header row and
+  a data row whose cell count differs from the header's. An optional plausible temperature
+  range is the caller's choice; there is no default bound until one has a source.
 - :meth:`CoolingCurve.cooling_rate`: dT/dt by central differences on the (possibly non-uniform)
   time grid, one-sided at the ends, optionally after a centered moving average with an explicit
   odd window. The default is no smoothing, and the window used is recorded in the result,
@@ -31,6 +33,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Final, Literal
 
@@ -59,10 +62,46 @@ _TIME_FACTORS_S: Final[dict[str, float]] = {"s": 1.0, "ms": 1e-3}
 _MIN_POINTS: Final = 2
 """Fewest points a curve may have: a derivative needs two. Not a physical constant."""
 
-_HEADER_UNIT_HINTS: Final[tuple[tuple[TemperatureUnit, re.Pattern[str]], ...]] = (
+_TEMPERATURE_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("degC", re.compile(r"°\s*C|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b", re.IGNORECASE)),
-    ("K", re.compile(r"\[\s*K\s*\]|\(\s*K\s*\)|\bkelvins?\b|(?<![\w°])K\b")),
+    # Only a bracketed, slashed or spelled-out K counts: a bare K is too often the
+    # thermocouple type ("TC type K", "K-type") in a header that is in degC.
+    ("K", re.compile(r"\[\s*K\s*\]|\(\s*K\s*\)|/\s*K\b|°\s*K\b|\bkelvins?\b")),
 )
+"""Unit hints recognized in the temperature header (``°C``, ``[K]``, ``T/K``, ``kelvin``, ...)."""
+
+_TIME_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    (
+        "ms",
+        re.compile(
+            r"\[\s*ms\s*\]|\(\s*ms\s*\)|/\s*ms\b|\bmsecs?\b|\bmilliseconds?\b", re.IGNORECASE
+        ),
+    ),
+    (
+        "s",
+        re.compile(r"\[\s*s\s*\]|\(\s*s\s*\)|/\s*s\b|\bsecs?\b|\bseconds?\b", re.IGNORECASE),
+    ),
+    (
+        "min",
+        re.compile(r"\[\s*min\s*\]|\(\s*min\s*\)|/\s*min\b|\bminutes?\b", re.IGNORECASE),
+    ),
+    ("h", re.compile(r"\[\s*h\s*\]|\(\s*h\s*\)|/\s*h\b|\bhours?\b", re.IGNORECASE)),
+)
+"""Unit hints recognized in the time header. ``min`` and ``h`` are recognized so that a header
+in those units is an error rather than being read as seconds; they are not accepted units."""
+
+_NUMBER: Final = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+"""A decimal number in ASCII digits with an optional exponent. Stricter than ``float()``,
+which also accepts digit-group underscores (``1_0``), non-ASCII digits and nan and inf."""
+
+_NON_FINITE: Final = re.compile(r"[+-]?(?:nan|inf(?:inity)?)", re.IGNORECASE)
+
+_ISO_8601: Final = re.compile(
+    r"\d{4}-\d{2}-\d{2}"
+    r"(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?",
+    re.ASCII,
+)
+"""ISO 8601 calendar date in the extended format, optionally with a time and a UTC offset."""
 
 
 class CsvFormatError(ValueError):
@@ -71,9 +110,15 @@ class CsvFormatError(ValueError):
 
 @dataclass(frozen=True)
 class CurveMetadata:
-    """What is known about a recorded cooling curve. Every field is optional free text.
+    """What is known about a recorded cooling curve. Every field is optional.
 
-    ``source_file`` and ``source_sha256`` are filled by :func:`read_cooling_curve_csv`.
+    Every field is free text except ``recorded_at``, which is an ISO 8601 calendar date in the
+    extended format (``2026-03-14``), optionally with a time and a UTC offset
+    (``2026-03-14T09:30:00+01:00``). ``source_file`` and ``source_sha256`` are filled by
+    :func:`read_cooling_curve_csv`.
+
+    Raises:
+        ValueError: on construction, if ``recorded_at`` is not such a date or date and time.
     """
 
     sample_id: str | None = None
@@ -88,6 +133,20 @@ class CurveMetadata:
     source_file: str | None = None
     source_sha256: str | None = None
     notes: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.recorded_at is not None:
+            _check_iso_8601(self.recorded_at)
+
+
+def _check_iso_8601(text: str) -> None:
+    message = f"recorded_at {text!r} is not an ISO 8601 date such as '2026-03-14'"
+    if _ISO_8601.fullmatch(text) is None:
+        raise ValueError(message)
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(message) from None
 
 
 def _read_only(values: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -228,8 +287,8 @@ def _column_index(header: Sequence[str], column: str | int, role: str) -> int:
     return names.index(column)
 
 
-def _header_unit(name: str) -> TemperatureUnit | None:
-    found = {unit for unit, pattern in _HEADER_UNIT_HINTS if pattern.search(name)}
+def _header_unit(name: str, hints: tuple[tuple[str, re.Pattern[str]], ...]) -> str | None:
+    found = {unit for unit, pattern in hints if pattern.search(name)}
     return found.pop() if len(found) == 1 else None
 
 
@@ -239,13 +298,54 @@ def _parse_number(text: str, *, decimal_comma: bool, line: int, column: str) -> 
         if "." in cell and "," in cell:
             raise CsvFormatError(f"line {line}: {column} {cell!r} mixes '.' and ','")
         cell = cell.replace(",", ".")
-    try:
-        value = float(cell)
-    except ValueError:
-        raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a number") from None
+    if _NON_FINITE.fullmatch(cell):
+        raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a finite number")
+    if _NUMBER.fullmatch(cell) is None:
+        raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a number")
+    value = float(cell)
     if not math.isfinite(value):
         raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a finite number")
     return value
+
+
+def _check_header(
+    header: Sequence[str],
+    *,
+    line: int,
+    time_index: int,
+    temperature_index: int,
+    time_unit: TimeUnit,
+    temperature_unit: TemperatureUnit,
+) -> None:
+    for index in (time_index, temperature_index):
+        cell = header[index].strip().replace(",", ".")
+        if _NUMBER.fullmatch(cell):
+            raise CsvFormatError(
+                f"line {line}: the header cell {header[index].strip()!r} is a number; the CSV "
+                "must start with a header row (a first data row would otherwise be lost)"
+            )
+    checks = (
+        ("time", header[time_index], _TIME_HEADER_HINTS, time_unit),
+        ("temperature", header[temperature_index], _TEMPERATURE_HEADER_HINTS, temperature_unit),
+    )
+    for role, name, hints, unit in checks:
+        hinted = _header_unit(name, hints)
+        if hinted is not None and hinted != unit:
+            raise CsvFormatError(
+                f"line {line}: the {role} header {name.strip()!r} says {hinted}, "
+                f"but {role}_unit is {unit!r}"
+            )
+
+
+def _check_plausible_range(plausible_temperature_k: tuple[float, float] | None) -> None:
+    if plausible_temperature_k is None:
+        return
+    low_k, high_k = plausible_temperature_k
+    if math.isnan(low_k) or math.isnan(high_k) or not low_k < high_k:
+        raise CsvFormatError(
+            f"plausible_temperature_k must be (low, high) with low < high, "
+            f"not {plausible_temperature_k!r}"
+        )
 
 
 def parse_cooling_curve_csv(
@@ -257,11 +357,13 @@ def parse_cooling_curve_csv(
     temperature_column: str | int,
     time_unit: TimeUnit = "s",
     metadata: CurveMetadata | None = None,
+    plausible_temperature_k: tuple[float, float] | None = None,
 ) -> CoolingCurve:
     """Parse cooling-curve CSV text with a header row into a :class:`CoolingCurve` in SI.
 
     Args:
-        text: the CSV content.
+        text: the CSV content. The first non-blank row is the header; every data row must
+            have exactly as many cells as the header.
         separator: ``";"`` or ``","``. With ``";"`` a decimal comma is accepted; with ``","``
             decimals must use a point.
         temperature_unit: unit of the temperature column, ``"degC"`` or ``"K"``. Converted to K.
@@ -269,12 +371,18 @@ def parse_cooling_curve_csv(
         temperature_column: header name or zero-based index of the temperature column.
         time_unit: unit of the time column, ``"s"`` or ``"ms"``. Converted to s.
         metadata: what is known about the sample and instrument.
+        plausible_temperature_k: optional closed interval ``(low, high)`` in K that every
+            temperature must lie in, e.g. the range of the thermocouple and the alloy. It is
+            chosen by the caller: there is no default bound, because none has a source yet.
 
     Raises:
-        CsvFormatError: if the text has no header or data, a column is missing, a row has too
-            few cells, a cell is not a finite number, the header states a temperature unit
-            that contradicts ``temperature_unit``, a temperature is below absolute zero, or
-            the time is not strictly increasing (a repeated time is an error, not dropped).
+        CsvFormatError: if the text has no header or data, a selected header cell is a number
+            (a file without a header row), a column is missing, a data row has a different
+            number of cells than the header, a cell is not a finite number, the time or
+            temperature header states a unit that contradicts ``time_unit`` or
+            ``temperature_unit``, a temperature is below absolute zero or outside
+            ``plausible_temperature_k``, or the time is not strictly increasing (a repeated
+            time is an error, not dropped).
     """
     if separator not in (";", ","):
         raise CsvFormatError(f"separator must be ';' or ',', not {separator!r}")
@@ -282,6 +390,8 @@ def parse_cooling_curve_csv(
         raise CsvFormatError(f"temperature_unit must be 'degC' or 'K', not {temperature_unit!r}")
     if time_unit not in _TIME_FACTORS_S:
         raise CsvFormatError(f"time_unit must be one of {sorted(_TIME_FACTORS_S)}")
+    _check_plausible_range(plausible_temperature_k)
+    decimal_comma = separator == ";"
     rows = csv.reader(io.StringIO(text), delimiter=separator)
     header: list[str] | None = None
     header_line = 0
@@ -300,17 +410,25 @@ def parse_cooling_curve_csv(
             temperature_index = _column_index(header, temperature_column, "temperature")
             if time_index == temperature_index:
                 raise CsvFormatError("the time and temperature columns are the same column")
-            hinted = _header_unit(header[temperature_index])
-            if hinted is not None and hinted != temperature_unit:
-                raise CsvFormatError(
-                    f"line {header_line}: the header {header[temperature_index].strip()!r} "
-                    f"says {hinted}, but temperature_unit is {temperature_unit!r}"
-                )
+            _check_header(
+                header,
+                line=header_line,
+                time_index=time_index,
+                temperature_index=temperature_index,
+                time_unit=time_unit,
+                temperature_unit=temperature_unit,
+            )
             continue
-        needed = max(time_index, temperature_index) + 1
-        if len(row) < needed:
-            raise CsvFormatError(f"line {line}: {len(row)} cell(s), at least {needed} needed")
-        decimal_comma = separator == ";"
+        if len(row) != len(header):
+            hint = (
+                "; a decimal comma needs separator=';'"
+                if separator == "," and len(row) > len(header)
+                else ""
+            )
+            raise CsvFormatError(
+                f"line {line}: {len(row)} cell(s), but the header on line {header_line} "
+                f"has {len(header)}{hint}"
+            )
         times.append(
             _parse_number(row[time_index], decimal_comma=decimal_comma, line=line, column="time")
         )
@@ -350,6 +468,16 @@ def parse_cooling_curve_csv(
                 )
     except ValueError as error:
         raise CsvFormatError(str(error)) from None
+    if plausible_temperature_k is not None:
+        low_k, high_k = plausible_temperature_k
+        outside = np.flatnonzero((temperature_k < low_k) | (temperature_k > high_k))
+        if outside.size:
+            first = int(outside[0])
+            raise CsvFormatError(
+                f"line {line_of_point[first]}: temperature {temperatures[first]} "
+                f"{temperature_unit} ({temperature_k[first]:.2f} K) is outside the plausible "
+                f"range {low_k} K to {high_k} K"
+            )
     return CoolingCurve(time_s, temperature_k, metadata or CurveMetadata())
 
 
@@ -362,6 +490,7 @@ def read_cooling_curve_csv(
     temperature_column: str | int,
     time_unit: TimeUnit = "s",
     metadata: CurveMetadata | None = None,
+    plausible_temperature_k: tuple[float, float] | None = None,
     encoding: str = "utf-8-sig",
 ) -> CoolingCurve:
     """Read a cooling-curve CSV file; see :func:`parse_cooling_curve_csv` for the arguments.
@@ -399,6 +528,7 @@ def read_cooling_curve_csv(
             temperature_column=temperature_column,
             time_unit=time_unit,
             metadata=recorded,
+            plausible_temperature_k=plausible_temperature_k,
         )
     except CsvFormatError as error:
         raise CsvFormatError(f"{path}: {error}") from None

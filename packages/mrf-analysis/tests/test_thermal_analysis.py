@@ -260,3 +260,162 @@ def test_file_errors_name_the_file(tmp_path: Path) -> None:
             time_column=0,
             temperature_column=1,
         )
+
+
+def parse_k(text: str, separator: str = ";", **kwargs: object) -> CoolingCurve:
+    arguments: dict[str, object] = {
+        "separator": separator,
+        "temperature_unit": "K",
+        "time_column": 0,
+        "temperature_column": 1,
+        **kwargs,
+    }
+    return parse_cooling_curve_csv(text, **arguments)  # type: ignore[arg-type]
+
+
+def test_a_row_wider_than_the_header_is_rejected() -> None:
+    # A decimal-comma file read with separator=",": each row splits into four cells, and
+    # the time and temperature columns would read 0 and 0 (review of PR #106, finding 1).
+    text = "time,temp\n0,0,1250,5\n1,0,1249,5\n"
+    with pytest.raises(CsvFormatError, match=r"line 2: 4 cell\(s\), but the header.*has 2.*';'"):
+        parse_k(text, separator=",")
+
+
+def test_a_trailing_separator_only_on_data_rows_is_rejected() -> None:
+    with pytest.raises(CsvFormatError, match=r"line 2: 3 cell\(s\)"):
+        parse_k("time;temp\n0;1000;\n1;999;\n")
+
+
+def test_a_trailing_separator_on_every_row_is_accepted() -> None:
+    assert parse_k("time;temp;\n0;1000;\n1;999;\n").point_count == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "separator"),
+    [
+        ("0,1250\n1,1249\n2,1248\n", ","),
+        ("0;1250\n1;1249\n2;1248\n", ";"),
+        ("0,5;1250,5\n1,0;1249,5\n1,5;1248,5\n", ";"),
+        ("time;1250\n1;1249\n2;1248\n", ";"),
+    ],
+)
+def test_a_file_without_a_header_row_is_rejected(text: str, separator: str) -> None:
+    # Review of PR #106, finding 2: the first data row was taken as the header and lost.
+    with pytest.raises(CsvFormatError, match=r"line 1: the header cell .* is a number"):
+        parse_k(text, separator=separator)
+
+
+@pytest.mark.parametrize(
+    ("header", "time_unit", "message"),
+    [
+        ("t [ms]", "s", "says ms, but time_unit is 's'"),
+        ("t (ms)", "s", "says ms"),
+        ("t/ms", "s", "says ms"),
+        ("Time (msec)", "s", "says ms"),
+        ("time in milliseconds", "s", "says ms"),
+        ("t [s]", "ms", "says s, but time_unit is 'ms'"),
+        ("Time (sec)", "ms", "says s"),
+        ("time in seconds", "ms", "says s"),
+        ("t [min]", "s", "says min"),
+        ("t [h]", "s", "says h"),
+    ],
+)
+def test_a_time_header_unit_that_contradicts_time_unit_is_rejected(
+    header: str, time_unit: str, message: str
+) -> None:
+    text = f"{header};T\n0;1000\n250;999\n"
+    with pytest.raises(CsvFormatError, match=rf"line 1: the time header .*{message}"):
+        parse_k(text, time_unit=time_unit)
+
+
+@pytest.mark.parametrize(
+    ("header", "time_unit"),
+    [("t [ms]", "ms"), ("t/ms", "ms"), ("t [s]", "s"), ("Time (sec)", "s"), ("time", "ms")],
+)
+def test_a_time_header_unit_that_agrees_is_accepted(header: str, time_unit: str) -> None:
+    assert parse_k(f"{header};T\n0;1000\n250;999\n", time_unit=time_unit).point_count == 2
+
+
+@pytest.mark.parametrize(
+    "header", ["Temp (TC type K) [°C]", "T TC type K", "K-type thermocouple", "T TC K °C"]
+)
+def test_the_thermocouple_type_k_is_not_read_as_kelvin(header: str) -> None:
+    curve = parse_k(f"t;{header}\n0;1000\n1;999\n", temperature_unit="degC")
+    assert curve.temperature_k[0] == pytest.approx(degc_to_k(1000.0))
+
+
+@pytest.mark.parametrize("header", ["T [K]", "T (K)", "T/K", "T in kelvin", "T °K"])
+def test_a_kelvin_header_read_as_degc_is_rejected(header: str) -> None:
+    with pytest.raises(CsvFormatError, match="says K, but temperature_unit is 'degC'"):
+        parse_k(f"t;{header}\n0;1000\n1;999\n", temperature_unit="degC")
+
+
+@pytest.mark.parametrize(
+    ("cell", "message"),
+    [
+        ("1_000", "is not a number"),
+        ("0x10", "is not a number"),
+        ("1 000", "is not a number"),
+        ("Infinity", "is not a finite number"),
+        ("-inf", "is not a finite number"),
+        ("1e999", "is not a finite number"),
+    ],
+)
+def test_cells_that_float_would_accept_are_rejected(cell: str, message: str) -> None:
+    with pytest.raises(CsvFormatError, match=f"line 3: temperature '.*' {message}"):
+        parse_k(f"time;temp\n0;1000\n1;{cell}\n")
+
+
+@pytest.mark.parametrize("cell", ["999", "+999", "999.", ".5", "9.99e2", "9,99E+2"])
+def test_plain_decimal_numbers_are_accepted(cell: str) -> None:
+    assert parse_k(f"time;temp\n0;1000\n1;{cell}\n").point_count == 2
+
+
+def test_a_temperature_outside_the_plausible_range_is_rejected() -> None:
+    text = "time;temp\n0;1450\n1;1449\n2;14480\n"
+    with pytest.raises(CsvFormatError, match=r"line 4: temperature 14480.0 degC .* plausible"):
+        parse_k(text, temperature_unit="degC", plausible_temperature_k=(273.15, 2000.0))
+    curve = parse_k(text, temperature_unit="degC")
+    assert curve.point_count == 3
+
+
+def test_the_plausible_range_is_inclusive() -> None:
+    curve = parse_k("time;temp\n0;1000\n1;900\n", plausible_temperature_k=(900.0, 1000.0))
+    assert curve.point_count == 2
+
+
+@pytest.mark.parametrize("bounds", [(1000.0, 900.0), (900.0, 900.0), (float("nan"), 1000.0)])
+def test_an_invalid_plausible_range_is_rejected(bounds: tuple[float, float]) -> None:
+    with pytest.raises(CsvFormatError, match="plausible_temperature_k must be"):
+        parse_k("time;temp\n0;1000\n1;999\n", plausible_temperature_k=bounds)
+
+
+def test_the_plausible_range_applies_to_files(tmp_path: Path) -> None:
+    path = tmp_path / "synthetic_curve.csv"
+    path.write_text("time;temp\n0;1000\n1;999\n", encoding="utf-8")
+    with pytest.raises(CsvFormatError, match=r"synthetic_curve\.csv: line 2: .* plausible"):
+        read_cooling_curve_csv(
+            path,
+            separator=";",
+            temperature_unit="K",
+            time_column=0,
+            temperature_column=1,
+            plausible_temperature_k=(0.0, 500.0),
+        )
+
+
+@pytest.mark.parametrize(
+    "recorded_at",
+    ["2026-03-14", "2026-03-14T09:30", "2026-03-14T09:30:00Z", "2026-03-14T09:30:00.5+01:00"],
+)
+def test_recorded_at_accepts_iso_8601(recorded_at: str) -> None:
+    assert CurveMetadata(recorded_at=recorded_at).recorded_at == recorded_at
+
+
+@pytest.mark.parametrize(
+    "recorded_at",
+    ["14.03.2026", "2026-3-14", "20260314", "2026-02-30", "2026-03-14 09:30", "yesterday", ""],
+)
+def test_recorded_at_rejects_anything_else(recorded_at: str) -> None:
+    with pytest.raises(ValueError, match="is not an ISO 8601 date"):
+        CurveMetadata(recorded_at=recorded_at)
