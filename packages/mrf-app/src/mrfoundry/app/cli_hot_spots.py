@@ -10,8 +10,11 @@ runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). 
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
 
-Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does
-(conversions only here, rule 1). The shape factor ``k`` is a number for comparison only, not
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
+The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
+table (four significant digits, no exponent), so both show the same text; a missing value is
+printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
+pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
 a classification. Exit codes as for the other commands: 0 success (warnings allowed), 1 error,
 2 invalid command line. This module does not import Qt.
 """
@@ -23,19 +26,17 @@ import math
 from pathlib import Path
 from typing import Final, TextIO
 
-from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.units import (
-    LENGTH_ZERO_BELOW_M,
-    display_zero,
-    format_significant,
-    m2_to_cm2,
-    m3_to_cm3,
-    m_to_mm,
-    mm_to_m,
+from mrfoundry.app.feeding_zone_rows import (
+    MISSING_ASCII,
+    ZoneRow,
+    length_mm_text,
+    neck_rows,
+    zone_rows,
 )
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.core.units import mm_to_m
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.workflow import (
-    FeedingZone,
     analyze_hot_spots,
     import_casting_model_from_project,
     load_distance_field,
@@ -43,8 +44,8 @@ from mrfoundry.workflow import (
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 
-_DIGITS: Final = 6
-_NONE: Final = "-"
+_POSITION_SEPARATOR: Final = ", "
+"""Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
 
 
 def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -111,14 +112,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
     print(f"zones: {len(result.zones)}", file=out)
-    for zone in result.zones:
-        _print_zone(zone, out)
+    for row in zone_rows(result.zones, missing=MISSING_ASCII):
+        print(_zone_line(row), file=out)
     print(f"necks: {len(result.necks)}", file=out)
-    for neck in result.necks:
-        print(
-            f"neck: zones {neck.zone_a}-{neck.zone_b}, radius {_mm(neck.neck_radius_m)} mm",
-            file=out,
-        )
+    for neck in neck_rows(result.necks, missing=MISSING_ASCII):
+        print(f"neck: zones {neck.zone_a}-{neck.zone_b}, radius {neck.neck_radius_mm} mm", file=out)
     print("k = r / M is a number for comparison only, not a classification", file=out)
     print(f"total time: {result.total_time_s:.3f} s", file=out)
     for warning in result.warnings:
@@ -149,28 +147,21 @@ def _select_analysis(
     return requested, record
 
 
-def _print_zone(zone: FeedingZone, out: TextIO) -> None:
-    position = ", ".join(_mm(v) for v in zone.position_m)
-    prominence = _NONE if zone.prominence_m is None else f"{_mm(zone.prominence_m)} mm"
-    modulus = _NONE if zone.modulus_m is None else f"{_mm(zone.modulus_m)} mm"
-    shape = _NONE if zone.shape_factor is None else format_significant(zone.shape_factor, 4)
-    print(
-        f"zone {zone.zone}: position ({position}) mm, r = {_mm(zone.inscribed_radius_m)} mm, "
-        f"prominence {prominence}, V = {_cm3(zone.volume_m3)} cm3, M = {modulus}, "
-        f"A cooling = {_cm2(zone.cooling_area_m2)} cm2, "
-        f"A contact = {_cm2(zone.contact_area_m2)} cm2, k = {shape}, "
-        f"warnings: {len(zone.warnings)}",
-        file=out,
+def _zone_line(row: ZoneRow) -> str:
+    position = _POSITION_SEPARATOR.join(row.position_mm)
+    return (
+        f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
+        f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, "
+        f"A cooling = {row.cooling_area_cm2} cm2, "
+        f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
+        f"warnings: {row.warning_count}"
     )
 
 
+def _with_unit(text: str, unit: str) -> str:
+    return text if text == MISSING_ASCII else f"{text} {unit}"
+
+
 def _mm(length_m: float) -> str:
-    return format_significant(m_to_mm(display_zero(length_m, LENGTH_ZERO_BELOW_M)), _DIGITS)
-
-
-def _cm3(volume_m3: float) -> str:
-    return format_significant(m3_to_cm3(volume_m3), _DIGITS)
-
-
-def _cm2(area_m2: float) -> str:
-    return format_significant(m2_to_cm2(area_m2), _DIGITS)
+    return length_mm_text(length_m, missing=MISSING_ASCII)

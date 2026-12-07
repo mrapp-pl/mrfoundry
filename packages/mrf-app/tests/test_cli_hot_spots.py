@@ -1,11 +1,22 @@
 """``mrf hot-spots`` on small T0 projects (two cubes joined by a bar, a single cube)."""
 
+import argparse
+import io
 from pathlib import Path
 
 import pytest
 
 from mrfoundry.app import cli
+from mrfoundry.app.cli_hot_spots import run_hot_spots
+from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, zone_rows
+from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.project import load_project
+from mrfoundry.workflow import (
+    analyze_hot_spots,
+    import_casting_model_from_project,
+    load_distance_field,
+)
 
 # Two 40 mm cubes joined by a 10 mm bar, in meters.
 DUMBBELL = [
@@ -45,7 +56,28 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
     assert "cm3" in out
     assert "necks: 1" in out
     assert "comparison only" in out
+    assert out.isascii()  # safe for the Windows console code pages
     assert dumbbell.read_bytes() == before  # nothing is stored
+
+
+def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:
+    """The CLI prints the text of ``feeding_zone_rows`` (four significant digits)."""
+    out = io.StringIO()
+    args = argparse.Namespace(project=str(dumbbell), analysis=None, min_prominence_mm=None)
+    assert run_hot_spots(args, out, io.StringIO()) == 0
+    loaded = load_project(dumbbell)
+    field = load_distance_field(loaded, loaded.project.analyses[-1])
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    rows = zone_rows(analyze_hot_spots(field, mesh).zones, missing=MISSING_ASCII)
+    lines = [line for line in out.getvalue().splitlines() if line.startswith("zone ")]
+    assert len(lines) == len(rows) == 2
+    for line, row in zip(lines, rows, strict=True):
+        assert f"({', '.join(row.position_mm)}) mm" in line
+        assert f"V = {row.volume_cm3} cm3," in line
+        assert f"M = {row.modulus_mm} mm," in line
+        assert f"A cooling = {row.cooling_area_cm2} cm2," in line
+        assert f"A contact = {row.contact_area_cm2} cm2," in line
+        assert f"k = {row.shape_factor}," in line
 
 
 def test_single_cube_has_one_zone(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
