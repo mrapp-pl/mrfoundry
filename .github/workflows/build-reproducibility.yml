@@ -200,11 +200,11 @@ jobs:
       - name: Compare the setups
         run: |
           uv run --no-project python tools/compare_bundles.py `
-            "$env:RUNNER_TEMPundlesepro-setup-a" "$env:RUNNER_TEMPundlesepro-setup-b" `
-            "$env:RUNNER_TEMPeport-setup"
+            "$env:RUNNER_TEMP\bundles\repro-setup-a" "$env:RUNNER_TEMP\bundles\repro-setup-b" `
+            "$env:RUNNER_TEMP\report-setup"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "### Setup .exe comparison`n" >> $env:GITHUB_STEP_SUMMARY
-          Get-Content "$env:RUNNER_TEMPeport-setupundle-comparison.md" -TotalCount 60 | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+          Get-Content "$env:RUNNER_TEMP\report-setup\bundle-comparison.md" -TotalCount 60 | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
 
       - name: Upload the setup report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
