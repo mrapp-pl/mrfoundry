@@ -53,6 +53,15 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   `m` or `in`) and the factor to meters, for example `0.001 m per original unit`. An STL file
   has no unit; the importer assumes millimeters unless `--unit` was given, so check this row when
   a model looks 1000 times too big or too small.
+- **Mold top direction**: the stored direction of the mold top, as a unit vector in the model's
+  coordinates, for example `+z axis, unit vector (0, 0, 1) in model coordinates`. The axis name
+  is shown only when the vector is an axis-aligned direction (`axis` is set); any other vector
+  shows the vector alone. `not set` when the project has no mold orientation.
+- **Parting plane**: the stored flat parting plane, as its signed offset along the mold top
+  direction from the model origin, for example `flat, 12.5 mm from the model origin along the
+  mold top direction`. The offset is in millimeters, and the meters are in the `data-si`
+  attribute. `not set` when the project has no parting plane. A parting plane is only stored
+  together with a mold orientation.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.
@@ -237,10 +246,9 @@ HTML report; the look is plainer. Known limitations:
 
 ## Not yet
 
-- **Mold orientation and parting plane** in the report: not yet (draft pull request #114).
 - **A finished PDF**: `mrf report -o report.pdf` writes a draft, see [PDF (draft)](#pdf-draft).
   The desktop app (File > Export report...) still writes HTML only.
-- **Real source keys and validity ranges**: the sources table exists but every key is still
-  `TODO(source)`; keys come with the entries of `refs.bib`. A recorded **constants hash**: not
+- **Real source keys and validity ranges**: the sources table exists but `SOURCE_KEYS` is empty, so every
+  literature source is still `TODO(source)` (the thinnest-wall rows are our own method and say so); keys come with the entries of `refs.bib`. A recorded **constants hash**: not
   yet; it comes with the constants registry.
 - **Modulus of other regions than the whole casting**: not yet.

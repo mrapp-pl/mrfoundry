@@ -12,6 +12,8 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    MoldOrientation,
+    PartingPlane,
     Project,
     Provenance,
     ProvenanceStep,
@@ -55,11 +57,22 @@ def _record(
 
 
 def _save(
-    tmp_path: Path, analyses: list[AnalysisRecord], *, name: str = "Bracket"
+    tmp_path: Path,
+    analyses: list[AnalysisRecord],
+    *,
+    name: str = "Bracket",
+    orientation: MoldOrientation | None = None,
+    plane: PartingPlane | None = None,
 ) -> tuple[Path, str]:
     project = Project(
         name=name,
-        casting_model=CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001),
+        casting_model=CastingModelRef(
+            path="input/part.stl",
+            original_units="mm",
+            scale_to_m=0.001,
+            mold_orientation=orientation,
+            parting_plane=plane,
+        ),
         created_at=NOW,
         modified_at=NOW,
         analyses=analyses,
@@ -177,11 +190,76 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
     assert html_module.escape(name) in report
 
 
+def _row(report: str, label: str) -> str:
+    match = re.search(rf"<tr><th>{label}</th><td>(.*?)</td></tr>", report)
+    assert match is not None, label
+    return match.group(1)
+
+
+def test_casting_setup_is_shown(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation.from_axis("+z"),
+        plane=PartingPlane(offset_m=0.0125),
+    )
+    report = render_project_file(path)
+    assert "+z axis, unit vector (0, 0, 1) in model coordinates" in _row(
+        report, "Mold top direction"
+    )
+    plane = _row(report, "Parting plane")
+    assert "12.5 mm" in plane
+    assert 'data-si="0.0125 m"' in plane
+    assert report == render_project_file(path)
+    assert "http://" not in report
+    assert "https://" not in report
+
+
+def test_casting_setup_not_set(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path)
+    assert _row(report, "Mold top direction") == "not set"
+    assert _row(report, "Parting plane") == "not set"
+
+
+def test_only_orientation_set(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [], orientation=MoldOrientation.from_axis("-x"))
+    report = render_project_file(path)
+    assert "-x axis, unit vector (-1, 0, 0)" in _row(report, "Mold top direction")
+    assert _row(report, "Parting plane") == "not set"
+
+
+def test_casting_setup_does_not_print_negative_zero(tmp_path: Path) -> None:
+    path, _ = _save(
+        tmp_path,
+        [],
+        orientation=MoldOrientation(up=(-0.0, 0.0, 1.0)),
+        plane=PartingPlane(offset_m=-0.0),
+    )
+    report = render_project_file(path)
+    orientation = _row(report, "Mold top direction")
+    assert "unit vector (0, 0, 1)" in orientation
+    assert "-0" not in orientation
+    plane = _row(report, "Parting plane")
+    assert "-0" not in plane
+    assert 'data-si="0.0 m"' in plane
+
+
+def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [], orientation=MoldOrientation(up=(1e-12, 0.0, 1.0)))
+    report = render_project_file(path)
+    orientation = _row(report, "Mold top direction")
+    assert "unit vector (0.000000000001, 0, 1)" in orientation
+    assert "e-" not in orientation
+
+
 # SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
 # version of mrf-report and the project file hash are masked; everything else is pinned.
 # Re-taken after merging main's sources table (#134) and Assumptions section (#184): main's
 # own html.py renders the same fixture to this hash, so for_print still changes nothing here.
-_DEFAULT_REPORT_SHA256 = "aa305261c61ad10b1ec7ad97f3309958c75b2483d5cf8ba2288d47901ffed9cd"
+# Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
+# main's html.py at 4b4d8f1 renders the fixture to this hash too.
+_DEFAULT_REPORT_SHA256 = "afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
