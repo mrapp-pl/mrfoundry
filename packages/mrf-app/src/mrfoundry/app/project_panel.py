@@ -36,15 +36,46 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.project import AnalysisRecord, Project
+from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
+from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
-__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "ProjectPanel"]
+__all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
 
 DATE_FORMAT = "%Y-%m-%d %H:%M"
 """Date and time of an analysis in the list (local time; not translated)."""
 
 DATE_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 """Date and time of an analysis with seconds, in tool tips and the status bar."""
+
+MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
+    "+x": "+X",
+    "-x": "\N{MINUS SIGN}X",
+    "+y": "+Y",
+    "-y": "\N{MINUS SIGN}Y",
+    "+z": "+Z",
+    "-z": "\N{MINUS SIGN}Z",
+}
+"""Display names of the axis-aligned mold-top directions (axis names; not translated)."""
+
+
+def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
+    """Return the display name of a mold-top direction: its axis, or its vector.
+
+    The components of a vector use ``decimal_point`` (the UI language's). A rounding residue
+    (``6.1e-17``) and negative zero are shown as ``0``, as in ``mrf info`` and the report.
+    """
+    axis = orientation.axis
+    if axis is not None:
+        return MOLD_TOP_LABELS[axis]
+    separator = ", " if decimal_point == C_DECIMAL_POINT else "; "  # a comma would be ambiguous
+    parts = (
+        localize_number(
+            format_significant(display_zero(value, VECTOR_COMPONENT_ZERO_BELOW), 3), decimal_point
+        )
+        for value in orientation.up
+    )
+    return f"({separator.join(parts)})"
+
 
 _PANEL_MIN_WIDTH_PX = 370
 _COLUMN_COUNT = 5
@@ -213,6 +244,26 @@ class ProjectPanel(QDockWidget):
         lines = [self.tr("Project: {name}").format(name=self._project.name)]
         if self._path is not None:
             lines.append(self.tr("File: {name}").format(name=self._path.name))
+        model = self._project.casting_model
+        if model is not None:
+            orientation = model.mold_orientation
+            if orientation is None:
+                lines.append(self.tr("Mold top: not set"))
+            else:
+                lines.append(
+                    self.tr("Mold top: {direction}").format(
+                        direction=mold_top_label(orientation, self.decimal_point())
+                    )
+                )
+            plane = model.parting_plane
+            if plane is None:
+                lines.append(self.tr("Parting plane: not set"))
+            else:
+                lines.append(
+                    self.tr("Parting plane: {offset} mm along the mold top").format(
+                        offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
+                    )
+                )
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)

@@ -1,0 +1,92 @@
+name: STEP interop
+
+# Opens the STEP files written by `mrf export-step` (AP214 and AP242) in FreeCAD (headless) and
+# checks validity, number of solids and faces, and volume; then imports a STEP written by FreeCAD
+# with `mrf import`. Support for the M1 criterion "STEP opens in >= 2 CAD programs", NOT the
+# independent second-program check: FreeCAD uses the same OpenCASCADE kernel as mrf-cad.
+# What is checked and the numbers of a run: docs/measurements/step-interop.md.
+
+on:
+  pull_request:
+    paths:
+      - "packages/mrf-cad/**"
+      - "packages/mrf-core/**"
+      - "packages/mrf-mesh/**"
+      - "packages/mrf-app/src/mrfoundry/app/cli.py"
+      - "packages/mrf-app/src/mrfoundry/app/step_export.py"
+      - "packages/mrf-app/src/mrfoundry/app/model_readers.py"
+      - "packages/mrf-workflow/**"
+      - "packages/mrf-project/**"
+      - "packages/mrf-geometry/**"
+      - "uv.lock"
+      - "tools/step_interop_freecad*.py"
+      - ".github/workflows/step-interop.yml"
+  schedule:
+    - cron: "47 3 * * 1"  # weekly, Monday 03:47 UTC, an off-peak minute
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: step-interop-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  freecad:
+    name: STEP <-> FreeCAD (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+      # Official FreeCAD release AppImage (Linux x86_64), pinned by version and SHA-256. The
+      # SHA-256 is the digest GitHub shows for the asset of release 26.3:
+      #   https://github.com/FreeCAD/FreeCAD/releases/tag/26.3
+      # FreeCAD documents the AppImage as its Linux download for any distribution:
+      #   https://wiki.freecad.org/Download
+      FREECAD_VERSION: "26.3"
+      FREECAD_SHA256: "e2028091b1e4168ce75f62f49e9a6694932f7865911a712efed1368ee96c39b2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Not apt: `apt-get install freecad` found no installation candidate on ubuntu-latest
+      # (26.04) nor on ubuntu-24.04 in the runs of 2026-12-07. The AppImage is unpacked
+      # (`--appimage-extract`) because runners have no FUSE.
+      - name: Install FreeCAD (official AppImage, checksum-verified)
+        run: |
+          set -euo pipefail
+          f="FreeCAD_${FREECAD_VERSION}-Linux-x86_64.AppImage"
+          curl -sSfL -o "$RUNNER_TEMP/$f" \
+            "https://github.com/FreeCAD/FreeCAD/releases/download/${FREECAD_VERSION}/$f"
+          echo "${FREECAD_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/$f"
+          mkdir -p "$RUNNER_TEMP/freecad"
+          (cd "$RUNNER_TEMP/freecad" && "$RUNNER_TEMP/$f" --appimage-extract >/dev/null)
+          find "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" -maxdepth 1 -printf '%f\n' | sort | head -30
+          echo "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" >> "$GITHUB_PATH"
+
+      - name: FreeCAD version
+        run: freecadcmd --version
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install the workspace
+        run: uv sync --all-packages --locked
+
+      - name: Check STEP files with FreeCAD
+        run: uv run python tools/step_interop_freecad.py run "$RUNNER_TEMP/step-interop"
+
+      - name: Keep the files and the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: step-interop
+          path: ${{ runner.temp }}/step-interop
+          retention-days: 14
+          if-no-files-found: ignore

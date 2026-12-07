@@ -15,10 +15,16 @@ Method
 1. **Steepest ascent.** Every voxel inside the solid points to the neighbor (26-connected)
    with the steepest ascent ``(d_neighbor - d_voxel) / distance``, among the neighbors with
    a strictly larger distance. A voxel with no such neighbor lies on a plateau of equal
-   values. A plateau that has a voxel next to an equal-valued voxel outside the plateau
-   drains through that voxel (a shelf); a plateau without one is a **regional maximum**.
-   Following the pointers from every voxel (pointer doubling) ends at a regional maximum:
-   the voxels that end at the same maximum form its **basin**.
+   values. A plateau that has a voxel next to an **exit**, an equal-valued voxel outside the
+   plateau (it has a higher neighbor), drains (a shelf): every plateau voxel points to a
+   plateau neighbor one step closer to the nearest exit (breadth-first, 26-connected
+   steps), and the voxels next to an exit point to it. A plateau that joins two thicker
+   sections (the mid-plane of a bar or a plate between them) is therefore split between
+   them by proximity, whatever the orientation of the casting in the grid; only voxels at
+   equal distance from two exits are assigned by the fixed neighbor order. A plateau
+   without an exit is a **regional maximum**. Following the pointers from every voxel
+   (pointer doubling) ends at a regional maximum: the voxels that end at the same maximum
+   form its **basin**.
 2. **Prominence.** On a voxel grid, the distance field has spurious maxima: along the axis
    of a cylinder or the mid-plane of a plate the values wobble with the position of the
    voxel centers. The **prominence** of a maximum is how far the field must descend from
@@ -46,29 +52,41 @@ Threshold
 
 A voxel is inside when its center is inside the solid, so the segment from an inside voxel
 center to an outside one crosses the surface: the distance field never underestimates the
-true distance to the surface. It overestimates it by up to about half a voxel diagonal, the
-distance from the surface to the nearest outside voxel center. A maximum that does not
-exist in the solid (true prominence 0) can therefore show a prominence up to about half a
-diagonal on the grid. The default threshold is one voxel diagonal
-(:data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` = 1), twice that bound. Measured on 120 solids
-with random orientation and position against the grid (40 each of cylinders, spheres and
-plates with radii or half thicknesses of 2 to 20 voxels, cubic voxels; the slow test in
-``tests/test_hot_spots.py``): the largest spurious prominence was 0.78 voxel edges, against
-a threshold of ``sqrt(3) = 1.73`` voxel edges. It is a numerical
-tolerance derived from the grid, not a physical constant; a caller can pass another
-``min_prominence_m``, and it is recorded in the provenance. A real hot spot whose
-prominence is below the threshold is not resolved by the grid: a finer grid (the
-convergence study h vs h/2) shows it.
+true distance to the surface. It overestimates it by at most one voxel diagonal
+``|spacing|`` where a ball of half a diagonal fits outside the solid at the surface point
+nearest to the voxel (a face, a convex edge or a convex corner): every ball of half a
+diagonal holds a voxel center, and that outside center is at most one diagonal from the
+surface point. Along one axis alone the overestimate already reaches almost a full voxel
+edge, when the surface lies just beyond an inside center. At a re-entrant edge, or in a gap
+narrower than a diagonal, the overestimate can be larger.
+
+These bounds on the field do not bound the prominence of a spurious maximum (true
+prominence 0): it depends on how much the overestimate varies between neighboring voxels,
+and on how far the voxel centers along a ridge lie from it. The default threshold of one
+voxel diagonal (:data:`DEFAULT_MIN_PROMINENCE_DIAGONALS` = 1, the bound of the
+overestimate) is therefore checked by measurement, not derived. Measured on 120 solids with
+random orientation and position against the grid (40 each of cylinders, spheres and plates
+with radii or half thicknesses of 2 to 20 voxels, cubic voxels; the slow test in
+``tests/test_hot_spots.py``): the largest spurious prominence was 0.78 voxel edges (0.45
+diagonals), against a threshold of ``sqrt(3) = 1.73`` voxel edges. It is a numerical
+tolerance, not a physical constant; a caller can pass another ``min_prominence_m``, and it
+is recorded in the provenance. A real hot spot whose prominence is not larger than the
+threshold is not resolved by the grid: a finer grid (the convergence study h vs h/2) shows
+it, and a warning points to it when its prominence is larger than half the threshold (see
+"Warnings").
 
 Core and position
 -----------------
 
 The field around a hot spot can be flat (the mid-plane of a plate, the axis of a
-cylinder), so its single highest voxel says little. The **core** of a hot spot is the
-connected set of voxels of its zone, containing the peak, whose distance is within
+cylinder), so its single highest voxel says little. The **core** of a hot spot is the set
+of voxels of its zone, connected to the peak within the zone, whose distance is within
 ``min_prominence_m`` of the peak: the voxels that cannot be told from the peak on this
-grid. The reported position is the core voxel nearest to the core centroid; the peak voxel
-and the core centroid are reported too.
+grid. When the zone holds an unresolved maximum (see "Warnings") whose saddle lies in that
+range, the core keeps only the voxels above the saddle, so it does not reach across the
+neck to that maximum and the position stays at the higher one, not in the neck. The
+reported position is the core voxel nearest to the core centroid; the peak voxel and the
+core centroid are reported too.
 
 Warnings (rule 11)
 ------------------
@@ -77,6 +95,24 @@ A hot spot whose inscribed diameter ``2 d_peak`` is less than
 :data:`mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels of the largest edge (beyond
 the rounding error of the field) is not resolved by the grid: its position and its
 existence depend on the grid.
+
+A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
+of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
+default threshold it is above the largest spurious prominence measured (0.45 of the
+threshold), so it may be a real hot spot that the grid does not resolve, for example a
+thick section joined to an equally thick one by a neck only slightly thinner. The hot spot
+whose zone holds it carries a warning (:data:`HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`, the
+largest such prominence in meters): its zone, and the zone modulus, may cover two hot
+spots.
+
+Memory and time
+---------------
+
+The two loops over all neighbor pairs (steepest ascent, passes between basins) run in
+blocks of the grid; the rest works on the inside voxels with int32 indices. Peak memory is
+about 30 bytes per inside voxel plus 8 bytes per grid cell on top of the field, more when
+the field has many spurious maxima (about 70 bytes per inside voxel on a tilted plate with
+one maximum per thousand voxels).
 
 Feeding-zone moduli
 -------------------
@@ -92,6 +128,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -101,14 +138,16 @@ from scipy import ndimage
 
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.modulus import RegionModulus, attribute_surface, region_modulus
-from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, voxels_across_wall_range
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
     "HOT_SPOT_METHOD",
     "HOT_SPOT_METHOD_VERSION",
+    "HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY",
     "HOT_SPOT_VOXELS_ACROSS_QUANTITY",
+    "UNRESOLVED_PROMINENCE_FRACTION",
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
@@ -119,17 +158,30 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "1"
+HOT_SPOT_METHOD_VERSION: Final = "2"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
 DEFAULT_MIN_PROMINENCE_DIAGONALS: Final = 1.0
 """Default prominence threshold of a hot spot, in voxel diagonals ``|spacing|``. A numerical
-tolerance derived from the accuracy of the distance field (twice its half-diagonal bound),
-not a physical constant (module docstring, "Threshold")."""
+tolerance: the bound of the overestimate of the distance field, and more than twice the
+largest spurious prominence measured; not a physical constant (module docstring,
+"Threshold")."""
+
+UNRESOLVED_PROMINENCE_FRACTION: Final = 0.5
+"""A maximum whose prominence is larger than this fraction of ``min_prominence_m``, but not
+larger than ``min_prominence_m``, is not a hot spot but may be a real one that the grid does
+not resolve: the hot spot whose zone holds it carries a warning (module docstring,
+"Warnings"). A numerical tolerance: with the default threshold it is half a voxel diagonal,
+above the largest spurious prominence measured; not a physical constant."""
 
 HOT_SPOT_VOXELS_ACROSS_QUANTITY: Final = "hot_spot_voxels_across"
 """Quantity name of the warning about a hot spot that the grid does not resolve."""
+
+HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY: Final = "hot_spot_unresolved_prominence"
+"""Quantity name of the warning about a zone that holds a maximum just below the threshold
+(:data:`UNRESOLVED_PROMINENCE_FRACTION`); its value is the largest such prominence, in
+meters."""
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
 _OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
@@ -138,6 +190,11 @@ _OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(
 """The 26 neighbor offsets in a fixed order; ties are broken by this order."""
 _HALF_OFFSETS: Final[tuple[tuple[int, int, int], ...]] = tuple(o for o in _OFFSETS if o > (0, 0, 0))
 """13 offsets, one of each pair ``o`` and ``-o``, to visit every neighbor pair once."""
+_FLAT: Final = 255
+"""Steepest-ascent code of a voxel without a strictly higher neighbor (``uint8``)."""
+_BLOCK_CELLS: Final = 1 << 18
+"""Cells of one block of the blockwise neighbor loops: a cache size for speed, not a physical
+constant. It does not change the result."""
 
 
 @dataclass(frozen=True)
@@ -265,6 +322,94 @@ class _UnionFind:
         return i
 
 
+def _blocks(shape: tuple[int, ...]) -> Iterator[tuple[int, int]]:
+    """Ranges ``[i0, i1)`` of the first axis that split the grid into blocks of about
+    :data:`_BLOCK_CELLS` cells."""
+    rows = max(1, _BLOCK_CELLS // (shape[1] * shape[2]))
+    for i0 in range(0, shape[0], rows):
+        yield i0, min(shape[0], i0 + rows)
+
+
+def _padded_block[T: np.generic](
+    array: NDArray[T], i0: int, i1: int, fill: float | bool
+) -> NDArray[T]:
+    """``array[i0 - 1 : i1 + 1]`` with one cell of ``fill`` around it, also beyond the grid."""
+    nx, ny, nz = array.shape
+    block = np.full((i1 - i0 + 2, ny + 2, nz + 2), fill, dtype=array.dtype)
+    lo, hi = max(0, i0 - 1), min(nx, i1 + 1)
+    block[lo - i0 + 1 : hi - i0 + 1, 1:-1, 1:-1] = array[lo:hi]
+    return block
+
+
+def _shifted[T: np.generic](block: NDArray[T], offset: tuple[int, int, int]) -> NDArray[T]:
+    """View of the neighbor at ``offset`` of every interior cell of a padded block."""
+    i, j, k = (1 + o for o in offset)
+    m, ny, nz = (size - 2 for size in block.shape)
+    return block[i : i + m, j : j + ny, k : k + nz]
+
+
+def _steepest_ascent_codes(field: DistanceField) -> NDArray[np.uint8]:
+    """Per grid cell, the index in :data:`_OFFSETS` of the steepest ascending neighbor
+    (module docstring, step 1), or :data:`_FLAT`. Cells outside the solid get a code too;
+    the caller ignores it."""
+    grid = field.grid
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    lengths = [float(np.linalg.norm(np.asarray(offset) * spacing)) for offset in _OFFSETS]
+    codes = np.full(grid.shape, _FLAT, dtype=np.uint8)
+    mask = np.asarray(grid.mask, dtype=bool)
+    for i0, i1 in _blocks(grid.shape):
+        block = _padded_block(field.values_m, i0, i1, 0.0)
+        # Outside cells count as 0, lower than every inside voxel.
+        np.copyto(block, 0.0, where=~_padded_block(mask, i0, i1, False))
+        center = _shifted(block, (0, 0, 0))
+        best = np.zeros(center.shape, dtype=np.float64)
+        slope = np.empty(center.shape, dtype=np.float64)
+        better = np.empty(center.shape, dtype=bool)
+        code = codes[i0:i1]
+        for k, (offset, length) in enumerate(zip(_OFFSETS, lengths, strict=True)):
+            np.subtract(_shifted(block, offset), center, out=slope)
+            slope /= length
+            # Positive only toward a strictly higher neighbor; ties keep the first offset.
+            np.greater(slope, best, out=better)
+            np.copyto(best, slope, where=better)
+            np.copyto(code, np.uint8(k), where=better)
+    return codes
+
+
+def _basin_passes(
+    basin_grid: NDArray[np.int32], values_m: NDArray[np.float64], basin_count: int
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
+    """Highest pass ``max min(d_u, d_v)`` over neighboring voxels ``u``, ``v`` of every pair
+    of touching basins (-1 in ``basin_grid`` is outside)."""
+    pair_a: list[NDArray[np.int64]] = []
+    pair_b: list[NDArray[np.int64]] = []
+    pair_v: list[NDArray[np.float64]] = []
+    for i0, i1 in _blocks(basin_grid.shape):
+        basins = _padded_block(basin_grid, i0, i1, -1)
+        values = _padded_block(values_m, i0, i1, 0.0)
+        here = _shifted(basins, (0, 0, 0))
+        inside = here >= 0
+        for offset in _HALF_OFFSETS:
+            there = _shifted(basins, offset)
+            cross = inside & (there >= 0) & (there != here)
+            if not cross.any():
+                continue
+            pair_a.append(here[cross].astype(np.int64))
+            pair_b.append(there[cross].astype(np.int64))
+            pair_v.append(
+                np.minimum(_shifted(values, (0, 0, 0))[cross], _shifted(values, offset)[cross])
+            )
+        if pair_a:
+            a, b, v = _pair_maxima(
+                np.concatenate(pair_a), np.concatenate(pair_b), np.concatenate(pair_v), basin_count
+            )
+            pair_a, pair_b, pair_v = [a], [b], [v]
+    if not pair_a:
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty, np.empty(0, dtype=np.float64)
+    return _pair_maxima(pair_a[0], pair_b[0], pair_v[0], basin_count)
+
+
 def _pair_maxima(
     a: NDArray[np.int64], b: NDArray[np.int64], value: NDArray[np.float64], n: int
 ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
@@ -275,13 +420,58 @@ def _pair_maxima(
     if key.size == 0:
         empty = np.empty(0, dtype=np.int64)
         return empty, empty, np.empty(0, dtype=np.float64)
-    order = np.argsort(key, kind="stable")
-    key = key[order]
-    value = value[order]
-    starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
-    best = np.maximum.reduceat(value, starts)
-    unique = key[starts]
-    return unique // n, unique % n, best
+
+    def runs(
+        key: NDArray[np.int64], value: NDArray[np.float64]
+    ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+        starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]])
+        return key[starts], np.maximum.reduceat(value, starts)
+
+    # Runs of equal keys first (neighboring voxels often share the pair): fewer to sort.
+    key, value = runs(key, value)
+    order = np.argsort(key)
+    key, value = runs(key[order], value[order])
+    return key // n, key % n, value
+
+
+type _Neighbors = Callable[
+    [NDArray[np.integer[Any]] | None, tuple[int, int, int]], NDArray[np.integer[Any]]
+]
+"""Compact index of the neighbor at an offset of some voxels (all if None), -1 outside."""
+
+
+def _triple(index: NDArray[np.int64]) -> tuple[int, int, int]:
+    return (int(index[0]), int(index[1]), int(index[2]))
+
+
+def _spread(
+    frontier: NDArray[np.integer[Any]],
+    open_: NDArray[np.bool_],
+    neighbors: _Neighbors,
+    *,
+    parent: NDArray[np.integer[Any]] | None = None,
+    group: NDArray[np.integer[Any]] | None = None,
+) -> None:
+    """Breadth-first search over 26-neighbors from ``frontier`` through the open voxels.
+
+    Every voxel reached is closed (``open_`` set to False). With ``parent``, it points to the
+    voxel it was reached from: one step closer to the start. With ``group``, the search
+    does not cross between voxels of different groups. Among voxels of one round, the first
+    offset of :data:`_OFFSETS` wins, so the result is deterministic.
+    """
+    while frontier.size:
+        reached: list[NDArray[np.integer[Any]]] = []
+        for offset in _OFFSETS:
+            other = neighbors(frontier, offset)
+            ok = (other >= 0) & open_[other]  # other = -1 reads a voxel that ok masks out
+            if group is not None:
+                ok &= group[other] == group[frontier]
+            target = other[ok]
+            open_[target] = False
+            if parent is not None:
+                parent[target] = frontier[ok]
+            reached.append(target)
+        frontier = np.concatenate(reached)
 
 
 def find_hot_spots(
@@ -314,91 +504,96 @@ def find_hot_spots(
         raise ValueError("the grid has no voxel inside the solid")
 
     # Compact indexing: inside voxels in C order of the grid, with a padded lookup table so
-    # that neighbors of border voxels are outside.
-    mask = np.pad(np.asarray(grid.mask, dtype=bool), 1)
-    padded_shape = mask.shape
-    strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
-    inside = np.flatnonzero(mask)
+    # that neighbors of border voxels are outside. Voxel indices are int32 whenever the
+    # padded grid allows it (MAX_CELLS does): 4 bytes per cell and per inside voxel.
+    padded_shape = tuple(size + 2 for size in grid.shape)
+    cells = math.prod(padded_shape)
+    index_dtype = np.int32 if cells < np.iinfo(np.int32).max else np.int64
+    inside: NDArray[np.integer[Any]] = np.flatnonzero(
+        np.pad(np.asarray(grid.mask, dtype=bool), 1)
+    ).astype(index_dtype)
     n = inside.size
-    # int32 keeps the table at 4 bytes per cell (MAX_CELLS cells fit easily).
-    lookup = np.full(mask.size, -1, dtype=np.int32)
-    lookup[inside] = np.arange(n, dtype=np.int32)
+    lookup: NDArray[np.integer[Any]] = np.full(cells, -1, dtype=index_dtype)
+    lookup[inside] = np.arange(n, dtype=index_dtype)
+    strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
     values = np.asarray(field.values_m[grid.mask], dtype=np.float64)
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
 
-    def neighbors(offset: tuple[int, int, int]) -> NDArray[np.int64]:
+    def neighbors(
+        ids: NDArray[np.integer[Any]] | None, offset: tuple[int, int, int]
+    ) -> NDArray[np.integer[Any]]:
+        """Compact index of the neighbor at ``offset`` of the voxels ``ids`` (all if None),
+        -1 outside the solid."""
         delta = offset[0] * strides[0] + offset[1] * strides[1] + offset[2] * strides[2]
-        found: NDArray[np.int64] = lookup[inside + delta].astype(np.int64)
+        cell = inside if ids is None else inside[ids]
+        found: NDArray[np.integer[Any]] = lookup[cell + delta]
         return found
 
-    # 1. Steepest ascent pointers and plateaus.
-    best = np.full(n, -1, dtype=np.int64)
-    best_slope = np.zeros(n, dtype=np.float64)
+    # 1. Steepest ascent pointers, computed blockwise on the grid.
+    code = _steepest_ascent_codes(field)[grid.mask]
+    step: NDArray[np.integer[Any]] = np.zeros(_FLAT + 1, dtype=index_dtype)
+    step[: len(_OFFSETS)] = [
+        o[0] * strides[0] + o[1] * strides[1] + o[2] * strides[2] for o in _OFFSETS
+    ]
+    pointer: NDArray[np.integer[Any]] = lookup[inside + step[code]]
+    pointer[code == _FLAT] = -1
+    del code
+    flat = pointer < 0
+
+    # Plateaus that drain: every plateau voxel points one step closer (breadth-first) to the
+    # nearest exit, an equal-valued voxel outside the plateau (it has a higher neighbor).
+    # Neighboring flat voxels have equal values, so the search stays on one plateau.
+    open_ = flat.copy()
+    flat_ids = np.flatnonzero(flat).astype(index_dtype)
+    seeds: list[NDArray[np.integer[Any]]] = []
     for offset in _OFFSETS:
-        other = neighbors(offset)
-        valid = other >= 0
-        neighbor_values = np.where(valid, values[np.maximum(other, 0)], -np.inf)
-        slope = (neighbor_values - values) / float(np.linalg.norm(np.asarray(offset) * spacing))
-        better = valid & (neighbor_values > values) & (slope > best_slope)
-        best[better] = other[better]
-        best_slope[better] = slope[better]
-    flat = best < 0
+        ids = flat_ids[open_[flat_ids]]
+        other = neighbors(ids, offset)
+        exit_ = (other >= 0) & ~flat[other] & (values[other] == values[ids])
+        target = ids[exit_]
+        pointer[target] = other[exit_]
+        open_[target] = False
+        seeds.append(target)
+    del flat_ids
+    _spread(np.concatenate(seeds), open_, neighbors, parent=pointer)
 
-    flat_padded = np.zeros(mask.size, dtype=bool)
-    flat_padded[inside[flat]] = True
-    plateau_padded, plateau_count = ndimage.label(
-        flat_padded.reshape(padded_shape), structure=_STRUCTURE_26
-    )
-    plateau = np.asarray(plateau_padded, dtype=np.int64).ravel()[inside]  # 0 = not flat
-    del plateau_padded, flat_padded
+    # Plateaus that do not drain are the regional maxima: all their voxels point to the
+    # lowest voxel index of the plateau, its root.
+    stuck = np.flatnonzero(open_).astype(index_dtype)
+    del open_, flat
+    coords = np.unravel_index(inside[stuck], padded_shape)
+    low = [int(c.min()) for c in coords]
+    local = tuple(c - lo for c, lo in zip(coords, low, strict=True))
+    box = np.zeros([int(c.max()) + 1 for c in local], dtype=bool)
+    box[local] = True
+    labels, plateau_count = ndimage.label(box, structure=_STRUCTURE_26, output=np.int32)
+    plateau = labels[local]
+    del box, labels, coords, local
+    root_of = np.full(plateau_count + 1, n, dtype=index_dtype)
+    np.minimum.at(root_of, plateau, stuck)
+    pointer[stuck] = root_of[plateau]
+    roots = np.sort(root_of[1:]).astype(np.int64)
+    del stuck, plateau, root_of
 
-    # A plateau drains through an equal-valued voxel that has a higher neighbor.
-    exit_of = np.full(plateau_count + 1, n, dtype=np.int64)
-    flat_ids = np.flatnonzero(flat)
-    for offset in _OFFSETS:
-        other = neighbors(offset)[flat_ids]
-        valid = other >= 0
-        safe = np.maximum(other, 0)
-        is_exit = valid & ~flat[safe] & (values[safe] == values[flat_ids])
-        np.minimum.at(exit_of, plateau[flat_ids[is_exit]], other[is_exit])
-    representative = np.full(plateau_count + 1, n, dtype=np.int64)
-    np.minimum.at(representative, plateau[flat_ids], flat_ids)
-    drains = exit_of < n
-    pointer = best.copy()
-    target = np.where(drains, exit_of, representative)
-    pointer[flat_ids] = target[plateau[flat_ids]]
-
+    # Pointer doubling, in two buffers (fresh allocations of this size are slow).
+    following = np.empty_like(pointer)
     while True:
-        following = pointer[pointer]
+        np.take(pointer, pointer, out=following)
         if np.array_equal(following, pointer):
             break
-        pointer = following
-    roots, basin = np.unique(pointer, return_inverse=True)
-    basin = basin.astype(np.int64)
+        pointer, following = following, pointer
+    del following
     basin_count = roots.size
+    basin_of_root = np.zeros(n, dtype=np.int32)
+    basin_of_root[roots] = np.arange(basin_count, dtype=np.int32)
+    basin = basin_of_root[pointer]
+    del basin_of_root, pointer
     peaks = values[roots]
 
-    # Highest pass between every pair of touching basins.
-    pair_a: list[NDArray[np.int64]] = []
-    pair_b: list[NDArray[np.int64]] = []
-    pair_v: list[NDArray[np.float64]] = []
-    for offset in _HALF_OFFSETS:
-        other = neighbors(offset)
-        valid = other >= 0
-        here = np.flatnonzero(valid)
-        there = other[valid]
-        cross = basin[here] != basin[there]
-        here = here[cross]
-        there = there[cross]
-        a, b, v = _pair_maxima(
-            basin[here], basin[there], np.minimum(values[here], values[there]), basin_count
-        )
-        pair_a.append(a)
-        pair_b.append(b)
-        pair_v.append(v)
-    edge_a, edge_b, edge_v = _pair_maxima(
-        np.concatenate(pair_a), np.concatenate(pair_b), np.concatenate(pair_v), basin_count
-    )
+    # Highest pass between every pair of touching basins, blockwise on the grid.
+    basin_grid = np.full(grid.shape, -1, dtype=np.int32)
+    basin_grid[grid.mask] = basin
+    edge_a, edge_b, edge_v = _basin_passes(basin_grid, field.values_m, basin_count)
     edge_order = np.lexsort((edge_b, edge_a, -edge_v))
 
     # Rank of the peaks: higher value first, ties by voxel order.
@@ -409,6 +604,7 @@ def find_hot_spots(
     union = _UnionFind(basin_count)
     top = list(range(basin_count))
     prominence: list[float | None] = [None] * basin_count
+    saddle = np.full(basin_count, -np.inf)
     for e in edge_order.tolist():
         ra = union.find(int(edge_a[e]))
         rb = union.find(int(edge_b[e]))
@@ -417,10 +613,18 @@ def find_hot_spots(
         ta, tb = top[ra], top[rb]
         elder, younger = (ta, tb) if peak_rank[ta] < peak_rank[tb] else (tb, ta)
         prominence[younger] = float(peaks[younger] - edge_v[e])
+        saddle[younger] = edge_v[e]
         union.parent[rb] = ra
         top[ra] = elder
 
+    # 3. Hot spots, and the maxima below the threshold that may still be real.
     hot = [p is None or p > min_prominence_m for p in prominence]
+    unresolved_above = UNRESOLVED_PROMINENCE_FRACTION * min_prominence_m
+    absorbed = [
+        (b, p)
+        for b, p in enumerate(prominence)
+        if p is not None and unresolved_above < p <= min_prominence_m
+    ]
 
     # 4. Feeding zones: flood the basins from the hot spots (watershed from markers).
     union = _UnionFind(basin_count)
@@ -440,7 +644,8 @@ def find_hot_spots(
     zone_of_basin_marker = np.full(basin_count, -1, dtype=np.int64)
     zone_of_basin_marker[hot_basins] = np.arange(hot_basins.size)
     basin_zone = zone_of_basin_marker[zone_marker]
-    zone = basin_zone[basin]  # 0-based zone per inside voxel
+    zone = basin_zone.astype(np.int32)[basin]  # 0-based zone per inside voxel
+    del basin
     zone_count = hot_basins.size
 
     # 5. Necks between zones.
@@ -451,37 +656,57 @@ def find_hot_spots(
         a_zone[between], b_zone[between], edge_v[between], zone_count
     )
 
-    # Cores: voxels of the zone, connected to the peak, within the threshold of the peak.
+    # Cores: voxels of the zone, connected to the peak within the zone, within the
+    # threshold of the peak and above the saddle of every unresolved maximum of the zone.
     zone_peak = peaks[hot_basins]
-    core = values >= zone_peak[zone] - min_prominence_m
-    core_padded = np.zeros(mask.size, dtype=bool)
-    core_padded[inside[core]] = True
-    component_padded, _ = ndimage.label(core_padded.reshape(padded_shape), structure=_STRUCTURE_26)
-    component = np.asarray(component_padded, dtype=np.int64).ravel()[inside]
-    del component_padded, core_padded
+    floor = zone_peak - min_prominence_m
+    cut = np.full(zone_count, -np.inf)
+    for b, _ in absorbed:
+        z = int(basin_zone[b])
+        cut[z] = max(cut[z], float(saddle[b]))
+    candidates = np.flatnonzero(values >= floor.min())
+    candidate_zone = zone[candidates]
+    candidate_values = values[candidates]
+    candidates = candidates[
+        (candidate_values >= floor[candidate_zone]) & (candidate_values > cut[candidate_zone])
+    ]
+    del candidate_zone, candidate_values
     peak_voxel = roots[hot_basins]
-    in_core = core & (component == component[peak_voxel][zone])
+    open_ = np.zeros(n, dtype=bool)
+    open_[candidates] = True
+    open_[peak_voxel] = False
+    _spread(peak_voxel, open_, neighbors, group=zone)
+    core_ids = candidates[~open_[candidates]]
+    del open_, candidates
 
-    unpadded = np.stack(np.unravel_index(inside, padded_shape), axis=1) - 1
     origin = np.asarray(grid.origin_m, dtype=np.float64)
-    centers = origin + (unpadded + 0.5) * spacing
-    core_ids = np.flatnonzero(in_core)
+
+    def index_of(ids: NDArray[np.integer[Any]]) -> NDArray[np.int64]:
+        """Grid index (unpadded), shape ``(len(ids), 3)``."""
+        padded = np.stack(np.unravel_index(inside[ids], padded_shape), axis=1)
+        return np.asarray(padded, dtype=np.int64) - 1
+
+    core_index = index_of(core_ids)
+    centers = origin + (core_index + 0.5) * spacing
     core_zone = zone[core_ids]
     core_count = np.bincount(core_zone, minlength=zone_count)
     centroid = (
         np.stack(
             [
-                np.bincount(core_zone, weights=centers[core_ids, axis], minlength=zone_count)
+                np.bincount(core_zone, weights=centers[:, axis], minlength=zone_count)
                 for axis in range(3)
             ],
             axis=1,
         )
         / core_count[:, None]
     )
-    distance = np.linalg.norm(centers[core_ids] - centroid[core_zone], axis=1)
+    distance = np.linalg.norm(centers - centroid[core_zone], axis=1)
     order = np.lexsort((core_ids, distance, core_zone))
-    first = np.flatnonzero(np.r_[True, core_zone[order][1:] != core_zone[order][:-1]])
-    position_voxel = core_ids[order[first]]
+    first = order[np.flatnonzero(np.r_[True, core_zone[order][1:] != core_zone[order][:-1]])]
+    position_index = core_index[first]
+    position = centers[first]
+    peak_index = index_of(peak_voxel)
+    absorbed_index = index_of(roots[[b for b, _ in absorbed]])
 
     zone_count_voxels = np.bincount(zone, minlength=zone_count)
     voxel_volume = grid.voxel_volume_m3
@@ -491,12 +716,12 @@ def find_hot_spots(
     for z in range(zone_count):
         hot_basin = int(hot_basins[z])
         radius = float(zone_peak[z])
-        warnings: tuple[RuleWarning, ...] = ()
+        warnings: list[RuleWarning] = []
         across = 2.0 * radius / largest_edge
         # A diameter of exactly MIN_VOXELS_ACROSS_WALL voxels is resolved, also when the
         # single-precision field puts it a rounding error below.
         if across * (1.0 + field.rounding_rtol(radius)) < MIN_VOXELS_ACROSS_WALL:
-            warnings = (
+            warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
                     quantity=HOT_SPOT_VOXELS_ACROSS_QUANTITY,
@@ -507,18 +732,37 @@ def find_hot_spots(
                         f"voxels (fewer than {MIN_VOXELS_ACROSS_WALL:g}); its position and "
                         "its existence depend on the grid"
                     ),
-                ),
+                )
             )
-            all_warnings.extend(warnings)
-        p = int(position_voxel[z])
-        k = int(peak_voxel[z])
+        mine = [i for i, (b, _) in enumerate(absorbed) if basin_zone[b] == z]
+        if mine:
+            worst = max(mine, key=lambda i: (absorbed[i][1], -i))
+            worst_prominence = absorbed[worst][1]
+            where = _triple(absorbed_index[worst])
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+                    value=worst_prominence,
+                    valid_range=ValidityRange(min=0.0, max=unresolved_above, unit="m"),
+                    message=(
+                        f"the zone of hot spot {z + 1} holds {len(mine)} maxima with a "
+                        f"prominence between {unresolved_above * 1e3:.2f} mm and the "
+                        f"threshold {min_prominence_m * 1e3:.2f} mm (the largest, "
+                        f"{worst_prominence * 1e3:.2f} mm, at voxel {where}); they may be "
+                        "separate hot spots that the grid does not resolve: repeat with a "
+                        "finer grid"
+                    ),
+                )
+            )
+        all_warnings.extend(warnings)
         hot_spots.append(
             HotSpot(
                 zone=z + 1,
-                index=(int(unpadded[p, 0]), int(unpadded[p, 1]), int(unpadded[p, 2])),
-                position_m=(float(centers[p, 0]), float(centers[p, 1]), float(centers[p, 2])),
+                index=_triple(position_index[z]),
+                position_m=(float(position[z, 0]), float(position[z, 1]), float(position[z, 2])),
                 inscribed_radius_m=radius,
-                peak_index=(int(unpadded[k, 0]), int(unpadded[k, 1]), int(unpadded[k, 2])),
+                peak_index=_triple(peak_index[z]),
                 prominence_m=prominence[hot_basin],
                 core_voxel_count=int(core_count[z]),
                 core_centroid_m=(
@@ -528,12 +772,13 @@ def find_hot_spots(
                 ),
                 zone_voxel_count=int(zone_count_voxels[z]),
                 zone_volume_m3=float(zone_count_voxels[z]) * voxel_volume,
-                warnings=warnings,
+                warnings=tuple(warnings),
             )
         )
 
-    zones = np.zeros(grid.shape, dtype=np.int32)
-    zones[grid.mask] = (zone + 1).astype(np.int32)
+    # Zone labels on the grid: basin -1 (outside) reads the trailing 0.
+    zones = np.append(basin_zone + 1, 0).astype(np.int32)[basin_grid]
+    del basin_grid
     zones.flags.writeable = False
     connections = tuple(
         ZoneConnection(zone_a=int(a) + 1, zone_b=int(b) + 1, neck_radius_m=float(v))

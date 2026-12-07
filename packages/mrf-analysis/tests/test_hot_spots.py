@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -14,7 +15,9 @@ from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+    UNRESOLVED_PROMINENCE_FRACTION,
     HotSpotAnalysis,
     find_hot_spots,
     zone_moduli,
@@ -212,6 +215,144 @@ def test_a_plateau_that_drains_is_not_a_hot_spot() -> None:
     _assert_partition(analysis)
 
 
+def _bar_between_cubes(first: int, second: int, bar: int = 40, width: int = 8) -> VoxelGrid:
+    """Two cubes of ``first`` and ``second`` voxels joined along x by a square bar."""
+    size = max(first, second)
+    mask = np.zeros((first + bar + second, size, size), dtype=bool)
+    middle = size // 2
+    for start, length, side in (
+        (0, first, first),
+        (first, bar, width),
+        (first + bar, second, second),
+    ):
+        low = middle - side // 2
+        mask[start : start + length, low : low + side, low : low + side] = True
+    return VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
+
+
+def _mirrored(grid: VoxelGrid) -> VoxelGrid:
+    return VoxelGrid(
+        mask=np.ascontiguousarray(grid.mask[::-1]), origin_m=grid.origin_m, spacing_m=grid.spacing_m
+    )
+
+
+def test_plateau_between_two_sections_splits_by_proximity() -> None:
+    # The ridge of the bar is a plateau with an exit at each cube: it drains to the nearer
+    # one, not as a whole through one exit.
+    grid = _bar_between_cubes(24, 24)
+    analysis = find_hot_spots(distance_field_m(grid))
+    first, second = analysis.hot_spots
+    assert first.zone_voxel_count == second.zone_voxel_count
+    zones = analysis.zones
+    np.testing.assert_array_equal(zones[:44][grid.mask[:44]], 1)
+    np.testing.assert_array_equal(zones[44:][grid.mask[44:]], 2)
+    _assert_partition(analysis)
+
+
+@pytest.mark.parametrize(("first", "second"), [(24, 24), (40, 24), (24, 40)])
+def test_zones_do_not_depend_on_mirroring(first: int, second: int) -> None:
+    grid = _bar_between_cubes(first, second)
+    analysis = find_hot_spots(distance_field_m(grid))
+    mirror = find_hot_spots(distance_field_m(_mirrored(grid)))
+
+    assert [s.zone_voxel_count for s in analysis.hot_spots] == [
+        s.zone_voxel_count for s in mirror.hot_spots
+    ]
+    # The same partition, mirrored; with equal cubes the labels swap (ties go to the lower
+    # voxel index).
+    relabel = {1: 2, 2: 1} if first == second else {1: 1, 2: 2}
+    mirrored_zones = mirror.zones[::-1]
+    for label, other in relabel.items():
+        np.testing.assert_array_equal(analysis.zones == label, mirrored_zones == other)
+
+
+def test_dumbbell_zone_moduli_do_not_depend_on_mirroring() -> None:
+    mirror_mesh = _boxes(
+        ((0.16, 0.0, 0.0), (0.26, 0.1, 0.1)),
+        ((0.06, 0.04, 0.04), (0.16, 0.06, 0.06)),
+        ((0.0, 0.02, 0.02), (0.06, 0.08, 0.08)),
+    )
+    analysis = _analyze(DUMBBELL)
+    mirror = _analyze(mirror_mesh)
+    moduli = zone_moduli(analysis, DUMBBELL.triangles_m)
+    mirror_moduli = zone_moduli(mirror, mirror_mesh.triangles_m)
+
+    for spot, other in zip(analysis.hot_spots, mirror.hot_spots, strict=True):
+        assert spot.zone_voxel_count == other.zone_voxel_count
+    for modulus, other_modulus in zip(moduli, mirror_moduli, strict=True):
+        assert modulus.modulus_m is not None
+        assert other_modulus.modulus_m == pytest.approx(modulus.modulus_m, rel=1e-9)
+
+
+# Two 30 mm cubes joined by a 25 mm x 25 mm bar, 60 mm long. The second cube is a real hot
+# spot with a prominence of 2.5 mm: one voxel edge at H, below the default threshold of one
+# diagonal (4.33 mm), but resolved at H / 2.
+TWIN_CUBES = _boxes(
+    ((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),
+    ((0.03, 0.0025, 0.0025), (0.09, 0.0275, 0.0275)),
+    ((0.09, 0.0, 0.0), (0.12, 0.03, 0.03)),
+)
+
+
+def test_unresolved_maximum_warns() -> None:
+    coarse = _analyze(TWIN_CUBES)
+    fine = _analyze(TWIN_CUBES, H / 2)
+
+    (spot,) = coarse.hot_spots
+    assert coarse.regional_maxima == 2
+    (warning,) = coarse.warnings
+    assert spot.warnings == (warning,)
+    assert warning.code == WarningCode.OUT_OF_RANGE
+    assert warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+    assert warning.value == pytest.approx(0.0025, abs=1e-8)
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == pytest.approx(
+        UNRESOLVED_PROMINENCE_FRACTION * coarse.min_prominence_m
+    )
+    assert "(40, 6, 6)" in warning.message
+    _assert_partition(coarse)
+
+    # The finer grid resolves both cubes, without the warning.
+    assert len(fine.hot_spots) == 2
+    assert not fine.has_warnings
+
+
+def test_unresolved_maximum_does_not_pull_the_position_into_the_neck() -> None:
+    (spot,) = _analyze(TWIN_CUBES).hot_spots
+    # The core stops at the saddle of the second cube, so the position stays in the first
+    # cube (center at 15 mm) instead of the middle of the bar (60 mm).
+    center = np.array([0.015, 0.015, 0.015])
+    assert np.linalg.norm(np.asarray(spot.position_m) - center) <= 0.01
+    assert np.linalg.norm(np.asarray(spot.core_centroid_m) - center) <= 0.01
+    assert spot.position_m[0] < 0.03
+
+
+def test_no_warning_below_half_the_threshold() -> None:
+    field = distance_field_m(generate_voxel_grid(TWIN_CUBES, H).grid)
+    # Prominence 2.5 mm: at or below half of a 5 mm threshold, so no warning.
+    assert not find_hot_spots(field, min_prominence_m=0.005).has_warnings
+    assert find_hot_spots(field, min_prominence_m=0.0049).has_warnings
+
+
+def test_peak_memory_per_inside_voxel() -> None:
+    # Regression test for the memory of the method (module docstring "Memory and time"):
+    # well below the 180 bytes per inside voxel of the first version.
+    cells = 80
+    centers = np.arange(cells) - cells / 2 + 0.5
+    x, y, z = np.meshgrid(centers, centers, centers, indexing="ij", sparse=True)
+    mask = x**2 + y**2 + z**2 < (0.45 * cells) ** 2
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
+    field = distance_field_m(grid)
+
+    tracemalloc.start()
+    try:
+        find_hot_spots(field)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak <= 64 * grid.inside_count + 16 * mask.size
+
+
 def _tilted_cylinder(spacing_m: float = 0.002, cells: int = 80) -> DistanceField:
     """Distance field of a cylinder whose axis is not aligned with the grid."""
     centers = (np.arange(cells) + 0.5) * spacing_m - cells * spacing_m / 2
@@ -236,10 +377,12 @@ def test_spurious_maxima_of_a_tilted_cylinder_merge() -> None:
     assert len(every.hot_spots) == every.regional_maxima
     h = field.grid.max_spacing_m
     for spot in every.hot_spots[1:]:
-        # Below the half-diagonal bound of the distance error (module docstring).
+        # Below half the default threshold, where the unresolved-maximum warning starts
+        # (measured, module docstring "Threshold").
         assert spot.prominence_m is not None
         assert 0.0 < spot.prominence_m <= math.sqrt(3) / 2 * h
     _assert_partition(every)
+    assert not every.has_warnings
 
     assert default.min_prominence_m == pytest.approx(
         DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3) * h
@@ -247,6 +390,7 @@ def test_spurious_maxima_of_a_tilted_cylinder_merge() -> None:
     assert len(default.hot_spots) == 1
     assert default.regional_maxima == every.regional_maxima
     _assert_partition(default)
+    assert not default.has_warnings
 
 
 def test_necks_are_the_highest_passes_between_zones() -> None:
@@ -382,6 +526,8 @@ def test_spurious_prominence_stays_below_the_default_threshold() -> None:
             for spot in every.hot_spots:
                 if spot.prominence_m is not None:
                     worst = max(worst, spot.prominence_m / h)
-            assert len(find_hot_spots(field).hot_spots) == 1
-    assert worst < DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
+            default = find_hot_spots(field)
+            assert len(default.hot_spots) == 1
+            assert not default.has_warnings
+    assert worst < UNRESOLVED_PROMINENCE_FRACTION * DEFAULT_MIN_PROMINENCE_DIAGONALS * math.sqrt(3)
     assert worst == pytest.approx(0.78, abs=0.01)

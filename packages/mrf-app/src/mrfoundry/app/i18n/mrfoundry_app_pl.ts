@@ -2,6 +2,29 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AnalysisResolutionDialog</name>
+    <message>
+        <source>Invalid length: enter a positive number, for example 2.5.</source>
+        <translation>Nieprawidłowa długość: wpisz liczbę dodatnią, na przykład 2,5.</translation>
+    </message>
+    <message>
+        <source>Analysis resolution</source>
+        <translation>Rozdzielczość analizy</translation>
+    </message>
+    <message>
+        <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, rozmiar woksela jest podanym, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+    </message>
+    <message>
+        <source>Given &amp;thinnest wall thickness (mm):</source>
+        <translation>Podana grubość &amp;najcieńszej ścianki (mm):</translation>
+    </message>
+    <message>
+        <source>Explicit &amp;voxel spacing (mm):</source>
+        <translation>Podany rozmiar &amp;woksela (mm):</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
@@ -138,6 +161,22 @@
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
         <translation>Moduł krzepnięcia jest nieokreślony: obszar nie styka się z powierzchnią odlewu.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is undefined: the region contains no voxel.</source>
+        <translation>Moduł krzepnięcia jest nieokreślony: obszar nie zawiera ani jednego woksela.</translation>
+    </message>
+    <message>
+        <source>A hot spot has an inscribed diameter of only {count} voxels (at least {minimum} are needed); its position and its existence depend on the grid. Give a finer voxel spacing.</source>
+        <translation>Gorący węzeł ma średnicę kuli wpisanej równą tylko {count} wokseli (potrzeba co najmniej {minimum}); jego położenie i samo istnienie zależą od siatki. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>A feeding zone holds a local maximum {prominence} mm high that is below the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat the analysis with a finer voxel spacing.</source>
+        <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
+    </message>
+    <message>
+        <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
+        <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
 </context>
 <context>
@@ -277,6 +316,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
     </message>
     <message>
+        <source>&amp;Orientation</source>
+        <translation>&amp;Orientacja</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>The mold top is in the {direction} direction of the model</source>
+        <translation>Góra formy jest w kierunku {direction} modelu</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -397,6 +448,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisano projekt: {file}</translation>
     </message>
     <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes. Save them?</source>
+        <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The parting plane was removed: place it again for the new mold top.</source>
+        <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
+    </message>
+    <message>
         <source>HTML reports (*.html)</source>
         <translation>Raporty HTML (*.html)</translation>
     </message>
@@ -470,6 +533,20 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Nie udało się obliczyć pola odległości:
 {reason}</translation>
     </message>
+    <message>
+        <source>Analysis could not be stored</source>
+        <translation>Nie udało się zapisać analizy</translation>
+    </message>
+    <message>
+        <source>The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost.
+Run the analysis again with a coarser analysis resolution (a larger voxel spacing).</source>
+        <translation>Analiza zakończyła się, ale jej wynik jest zbyt duży, by zapisać go w pliku projektu: projekt zajmowałby {size} MB, a limit wynosi {limit} MB. Plik projektu nie został zmieniony, a wynik przepadł.
+Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmiarem woksela).</translation>
+    </message>
+    <message>
+        <source>Open a project to choose the mold top.</source>
+        <translation>Otwórz projekt, aby wybrać górę formy.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -510,6 +587,22 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Siatka szczelna: nie</translation>
     </message>
     <message>
+        <source>Surface area: {area} cm²</source>
+        <translation>Pole powierzchni: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Volume: {volume} cm³</source>
+        <translation>Objętość: {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Volume: not available (the surface is not watertight)</source>
+        <translation>Objętość: niedostępna (siatka nie jest szczelna)</translation>
+    </message>
+    <message>
+        <source>Volume: not available (see the import warnings)</source>
+        <translation>Objętość: niedostępna (zobacz ostrzeżenia importu)</translation>
+    </message>
+    <message>
         <source>No import warnings.</source>
         <translation>Brak ostrzeżeń importu.</translation>
     </message>
@@ -544,6 +637,49 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The file declares no length unit or inconsistent units; an assumption was made.</source>
         <translation>Plik nie deklaruje jednostki długości lub deklaruje niespójne jednostki; przyjęto założenie.</translation>
+    </message>
+</context>
+<context>
+    <name>PartingPlanePanel</name>
+    <message>
+        <source>Parting plane</source>
+        <translation>Płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>Flat parting plane</source>
+        <translation>Płaska płaszczyzna podziału</translation>
+    </message>
+    <message>
+        <source>A flat parting plane perpendicular to the mold-top direction</source>
+        <translation>Płaska płaszczyzna podziału prostopadła do kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Height along the mold top:</source>
+        <translation>&amp;Wysokość w kierunku góry formy:</translation>
+    </message>
+    <message>
+        <source> mm</source>
+        <translation> mm</translation>
+    </message>
+    <message>
+        <source>Distance from the model origin to the plane, along the mold-top direction</source>
+        <translation>Odległość płaszczyzny od początku układu współrzędnych modelu, w kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>&amp;Mid-height</source>
+        <translation>W &amp;połowie wysokości</translation>
+    </message>
+    <message>
+        <source>Move the plane halfway between the lowest and highest point of the model</source>
+        <translation>Przesuń płaszczyznę w połowę odległości między najniższym a najwyższym punktem modelu</translation>
+    </message>
+    <message>
+        <source>Choose the mold top first (Orientation menu).</source>
+        <translation>Najpierw wybierz górę formy (menu Orientacja).</translation>
+    </message>
+    <message>
+        <source>Undercuts are not checked yet.</source>
+        <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
     </message>
 </context>
 <context>
@@ -601,6 +737,22 @@ wall [mm]</source>
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>Mold top: not set</source>
+        <translation>Góra formy: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Mold top: {direction}</source>
+        <translation>Góra formy: {direction}</translation>
+    </message>
+    <message>
+        <source>Parting plane: not set</source>
+        <translation>Płaszczyzna podziału: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Parting plane: {offset} mm along the mold top</source>
+        <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>

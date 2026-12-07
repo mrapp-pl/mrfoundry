@@ -4,6 +4,23 @@ name: Build Windows
 # bundle, Inno Setup installer, install test. See installer/README.md.
 
 on:
+  # Pushes to main build only when something that goes into the bundle changed, so main has a
+  # run (and the native-binaries-inventory artifact) to compare pull requests against.
+  push:
+    branches: [main]
+    paths:
+      - "installer/**"
+      - "packages/*/src/**"
+      - "packages/*/pyproject.toml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "tools/build_app_icon.py"
+      - "tools/check_qt_gpl_only.py"
+      - "tools/exe_version_info.py"
+      - "tools/native_binaries_inventory.py"
+      - "tools/notices_*.py"
+      - "tools/third_party_licenses.py"
+      - ".github/workflows/build-windows.yml"
   pull_request:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
@@ -23,9 +40,10 @@ concurrency:
   # github.workflow is the caller's name in a workflow_call run, so a called run does not
   # cancel the standalone run of the same ref (and the other way round).
   group: build-windows-${{ github.workflow }}-${{ github.ref }}
-  # Only PR runs are superseded. In a workflow_call run github.event_name is the caller's
-  # event (e.g. a release), so a release build is never cancelled.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PR runs and runs for pushes to main are superseded by newer ones. In a workflow_call run
+  # github.event_name and github.ref are the caller's (a release is a push of a tag, not of
+  # main), so a release build is never cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   build:
@@ -39,7 +57,16 @@ jobs:
       run:
         shell: pwsh
     env:
-      UV_PYTHON_DOWNLOADS: automatic
+      # Interpreter of the bundle, pinned to the patch version (backlog E15). Every uv command
+      # of this job uses it (UV_PYTHON). Downloads are off on purpose: the third-party notices
+      # (tools/third_party_licenses.py, CPYTHON_NOTICES_FOR_PYTHON) describe the python.org
+      # Windows build of CPython that the runner image provides, not the python-build-standalone
+      # build that uv would download. If the runner image no longer has this version, the build
+      # fails at "Install the workspace" instead of bundling another interpreter.
+      # To bump it: see "Bumping the build interpreter" in installer/README.md.
+      PYTHON_BUILD_VERSION: "3.13.17"
+      UV_PYTHON: "3.13.17"
+      UV_PYTHON_DOWNLOADS: never
       SMOKE_TIMEOUT_MS: "300000"
       # Pinned third-party build inputs (issue #32). To update Mesa: pick a release tag of
       # pal1000/mesa-dist-win, run `gh release download <tag> -R pal1000/mesa-dist-win
@@ -51,6 +78,8 @@ jobs:
       INNOSETUP_VERSION: "6.7.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -67,6 +96,33 @@ jobs:
           uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+
+      - name: Check that the bundled interpreter is the pinned one
+        run: |
+          # python313.dll must have the FileVersion of PYTHON_BUILD_VERSION, and the pin must be
+          # the version the CPython notices were written for (tools/third_party_licenses.py).
+          $pin = $env:PYTHON_BUILD_VERSION
+          $dll = @(Get-ChildItem dist\mrfoundry -Recurse -Filter 'python3*.dll' | Where-Object { $_.Name -match '^python3\d+\.dll$' })
+          if ($dll.Count -ne 1) { throw "expected exactly one python3NN.dll in the bundle, found $($dll.Count)" }
+          $info = $dll[0].VersionInfo
+          Write-Host "$($dll[0].Name): FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion) FileVersionRaw=$($info.FileVersionRaw) (pin $pin)"
+          if ($info.FileVersion -ne $pin) { throw "$($dll[0].Name) FileVersion '$($info.FileVersion)' != pin '$pin'" }
+          $notices = uv run --no-sync python -c "import sys; sys.path.insert(0, 'tools'); import third_party_licenses as t; print(t.CPYTHON_NOTICES_FOR_PYTHON)"
+          Write-Host "CPython notices were written for $notices"
+          if ($notices -ne $pin) { throw "CPYTHON_NOTICES_FOR_PYTHON '$notices' != pin '$pin'" }
+
+      - name: Check the version resource of the executables
+        run: |
+          # The spec embeds the mrf-app version (tools/exe_version_info.py); the installer and
+          # the About dialog use the same number.
+          $expected = uv run --no-sync python -c "from importlib.metadata import version; print(version('mrf-app'))"
+          foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
+            $info = (Get-Item "dist\mrfoundry\$name").VersionInfo
+            Write-Host "$name FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion) ProductName=$($info.ProductName) CompanyName=$($info.CompanyName) (expected $expected)"
+            if ($info.FileVersion -ne $expected) { throw "$name FileVersion '$($info.FileVersion)' != '$expected'" }
+            if ($info.ProductVersion -ne $expected) { throw "$name ProductVersion '$($info.ProductVersion)' != '$expected'" }
+            if ($info.ProductName -ne 'mrFOUNDRY Cast Design') { throw "$name ProductName '$($info.ProductName)'" }
+          }
 
       - name: Check the third-party license notices in the bundle
         run: |
@@ -218,8 +274,48 @@ jobs:
 
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
+          # The guard also flags Qt Data Visualization (GPL-only, not on Qt's licensing page).
           uv run --no-sync python tools/check_qt_gpl_only.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that no stray OpenSSL or Qt OpenSSL TLS plugin is in the bundle (issue #30)
+        run: |
+          # See the comment on STRAY_OPENSSL in installer/mrfoundry.spec (draft PR #164 facts).
+          $names = @('libssl-3-x64.dll', 'libcrypto-3-x64.dll', 'qopensslbackend.dll')
+          $found = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { $names -contains $_.Name.ToLower() })
+          if ($found.Count -gt 0) { throw "Stray OpenSSL files in the bundle: $($found.FullName -join ', ')" }
+          Write-Host "OK: none of $($names -join ', ') is in dist\mrfoundry"
+
+      - name: Check that the unused Qt modules and plugins are not in the bundle (backlog D4)
+        run: |
+          # See UNUSED_QT in installer/mrfoundry.spec (measured list of files the app never loads).
+          $names = @(
+            'qt6quick.dll', 'qt6qml.dll', 'qt6qmlmeta.dll', 'qt6qmlmodels.dll', 'qt6qmlworkerscript.dll',
+            'qt6pdf.dll', 'qt6network.dll', 'qtnetwork.pyd', 'qcertonlybackend.dll', 'qschannelbackend.dll',
+            'qnetworklistmanager.dll', 'qtuiotouchplugin.dll', 'qgif.dll', 'qicns.dll', 'qico.dll',
+            'qjpeg.dll', 'qpdf.dll', 'qsvg.dll', 'qtga.dll', 'qtiff.dll', 'qwbmp.dll', 'qwebp.dll',
+            'qsvgicon.dll', 'qdirect2d.dll')
+          $found = @(Get-ChildItem dist\mrfoundry\_internal\PySide6 -Recurse -File | Where-Object { $names -contains $_.Name.ToLower() })
+          if ($found.Count -gt 0) { throw "Unused Qt files in the bundle: $($found.FullName -join ', ')" }
+          # Qt Data Visualization: GPL-only, removed by without_gpl_only_qt in the spec. qtpy imports
+          # it at start-up inside contextlib.suppress(ImportError, ...); the smoke tests run without it.
+          $gplOnly = @('qt6datavisualization.dll', 'qtdatavisualization.pyd')
+          $found = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { $gplOnly -contains $_.Name.ToLower() })
+          if ($found.Count -gt 0) { throw "Qt Data Visualization files in the bundle: $($found.FullName -join ', ')" }
+          # The modules the app loads must still be there (same measurement).
+          $needed = @('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6OpenGL.dll', 'Qt6OpenGLWidgets.dll',
+            'Qt6Svg.dll', 'opengl32sw.dll', 'plugins\platforms\qwindows.dll',
+            'plugins\styles\qmodernwindowsstyle.dll')
+          $missing = @($needed | Where-Object { -not (Test-Path "dist\mrfoundry\_internal\PySide6\$_") })
+          if ($missing.Count -gt 0) { throw "Qt files missing from the bundle: $($missing -join ', ')" }
+          Write-Host "OK: none of the $($names.Count) unused Qt files is in the bundle; the $($needed.Count) loaded ones are"
+
+      - name: Check that no Universal CRT copies are in the bundle (issue #30)
+        run: |
+          # See without_ucrt in installer/mrfoundry.spec: Windows 10+ uses the system UCRT.
+          $found = @(Get-ChildItem dist\mrfoundry -Recurse -File | Where-Object { $_.Name -ieq 'ucrtbase.dll' -or $_.Name -ilike 'api-ms-win-*.dll' })
+          if ($found.Count -gt 0) { throw "UCRT files in the bundle: $($found.FullName -join ', ')" }
+          Write-Host "OK: no ucrtbase.dll or api-ms-win-*.dll in dist\mrfoundry"
 
       - name: Upload the native binaries inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -370,9 +466,17 @@ jobs:
           if (Test-Path 'HKLM:\Software\Classes\.mrcast') { throw "unexpected machine-wide association" }
           Write-Host "association check passed (HKCU only, no administrator rights used)"
 
-      - name: "[installer checks] uninstall removes the association"
+      - name: "[installer checks] uninstall removes the association, files, shortcut and Uninstall key"
         run: |
           $dir = "$env:RUNNER_TEMP\installed"
+          $lnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\mrFOUNDRY Cast Design.lnk"
+          $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9EDE1AB1-7F25-46F4-99B4-D0934C815D3D}_is1'
+          $appKey = 'HKCU:\Software\Classes\Applications\mrfoundry.exe'
+          # Before: everything the uninstaller is expected to remove is really there.
+          Write-Host "before uninstall: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal=$(Test-Path "$dir\_internal") shortcut=$(Test-Path $lnk) Uninstall key=$(Test-Path $uninstallKey) Applications key=$(Test-Path $appKey)"
+          if (-not (Test-Path $lnk)) { throw "no Start-menu shortcut before the uninstall: $lnk" }
+          if (-not (Test-Path $uninstallKey)) { throw "no Uninstall key before the uninstall: $uninstallKey" }
+          if (-not (Test-Path $appKey)) { throw "no Applications\mrfoundry.exe key before the uninstall" }
           $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
           $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
@@ -382,7 +486,61 @@ jobs:
           if ($prog) { throw "uninstall left the ProgID key" }
           $ext = Get-ItemProperty 'HKCU:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
           if ($ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project') { throw "uninstall left the .mrcast default value" }
+          # Before the fix in mrfoundry.iss this key survived (run 47733530535); now it must not.
+          Write-Host "HKCU\Software\Classes\Applications\mrfoundry.exe present after uninstall: $(Test-Path $appKey)"
+          if (Test-Path $appKey) {
+            Get-ChildItem $appKey -Recurse | ForEach-Object { Write-Host "leftover subkey $($_.Name)"; $_.GetValueNames() | ForEach-Object { Write-Host "  value '$_'" } }
+            throw "uninstall left the Applications\mrfoundry.exe key"
+          }
+          $exe = Test-Path "$dir\mrfoundry.exe"; $int = Test-Path "$dir\_internal"
+          $lnkLeft = Test-Path $lnk; $uninLeft = Test-Path $uninstallKey; $userLeft = Test-Path "$dir\user-file.txt"
+          Write-Host "after uninstall: mrfoundry.exe=$exe _internal=$int shortcut=$lnkLeft Uninstall key=$uninLeft user file=$userLeft"
+          if ($exe) { throw "uninstall left mrfoundry.exe" }
+          if ($int) { throw "uninstall left _internal" }
+          if ($lnkLeft) { throw "uninstall left the Start-menu shortcut" }
+          if ($uninLeft) { throw "uninstall left the Uninstall key" }
+          if (-not $userLeft) { throw "uninstall removed the user file in the install folder" }
           Write-Host "uninstall check passed"
+
+      - name: "[installer checks] /ALLUSERS install and uninstall (HKLM)"
+        run: |
+          # The runner is an administrator. A fresh folder: the per-user one above still holds a user file.
+          $dir = "$env:RUNNER_TEMP\installed-allusers"
+          $log = "$env:RUNNER_TEMP\setup-allusers.log"
+          $lnk = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\mrFOUNDRY Cast Design.lnk"
+          $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{9EDE1AB1-7F25-46F4-99B4-D0934C815D3D}_is1'
+          $appKey = 'HKLM:\Software\Classes\Applications\mrfoundry.exe'
+          $progKey = 'HKLM:\Software\Classes\mrFOUNDRY.Project'
+          $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS', "/DIR=$dir", "/LOG=$log")
+          if ($p.ExitCode -ne 0) { throw "/ALLUSERS setup exited with $($p.ExitCode)" }
+          Get-Content $log | Select-String -Pattern 'install mode|privileges|Administrative|HKLM|HKCU' | Select-Object -First 15 | ForEach-Object { Write-Host "setup log: $($_.Line)" }
+          Write-Host "after /ALLUSERS install: exe=$(Test-Path "$dir\mrfoundry.exe") HKLM ProgID=$(Test-Path $progKey) HKLM Applications key=$(Test-Path $appKey) HKLM Uninstall key=$(Test-Path $uninstallKey) HKCU ProgID=$(Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project') common shortcut=$(Test-Path $lnk)"
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "/ALLUSERS install did not write mrfoundry.exe" }
+          if (-not (Test-Path $progKey)) { throw "/ALLUSERS install: no ProgID in HKLM (Inno ignored /ALLUSERS?)" }
+          $cmd = (Get-ItemProperty "$progKey\shell\open\command").'(default)'
+          if ($cmd -ne "`"$dir\mrfoundry.exe`" `"%1`"") { throw "HKLM open command differs: $cmd" }
+          if (-not (Test-Path $appKey)) { throw "/ALLUSERS install: no Applications key in HKLM" }
+          if ((Get-ItemProperty 'HKLM:\Software\Classes\.mrcast').'(default)' -ne 'mrFOUNDRY.Project') { throw "HKLM .mrcast is not associated" }
+          if (-not (Test-Path $uninstallKey)) { throw "/ALLUSERS install: no Uninstall key in HKLM" }
+          if (-not (Test-Path $lnk)) { throw "/ALLUSERS install: no common Start-menu shortcut" }
+          if (Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project') { throw "/ALLUSERS install wrote the ProgID to HKCU too" }
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "/ALLUSERS uninstaller exited with $($p.ExitCode)" }
+          $prog = Test-Path $progKey; $app = Test-Path $appKey; $unin = Test-Path $uninstallKey
+          $lnkLeft = Test-Path $lnk; $exe = Test-Path "$dir\mrfoundry.exe"
+          $ext = Get-ItemProperty 'HKLM:\Software\Classes\.mrcast' -ErrorAction SilentlyContinue
+          $extLeft = $ext -and $ext.'(default)' -eq 'mrFOUNDRY.Project'
+          Write-Host "after /ALLUSERS uninstall: exe=$exe HKLM ProgID=$prog Applications key=$app Uninstall key=$unin .mrcast default=$extLeft shortcut=$lnkLeft"
+          if ($exe) { throw "/ALLUSERS uninstall left mrfoundry.exe" }
+          if ($prog) { throw "/ALLUSERS uninstall left the HKLM ProgID" }
+          if ($app) { throw "/ALLUSERS uninstall left the HKLM Applications key" }
+          if ($extLeft) { throw "/ALLUSERS uninstall left the HKLM .mrcast default value" }
+          if ($unin) { throw "/ALLUSERS uninstall left the HKLM Uninstall key" }
+          if ($lnkLeft) { throw "/ALLUSERS uninstall left the common Start-menu shortcut" }
+          Write-Host "/ALLUSERS check passed"
 
       # ---- end of the installer checks ----------------------------------------------
 

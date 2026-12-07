@@ -1,0 +1,170 @@
+"""The smoke test's own logic, run in the pytest process (the subprocess run does not count).
+
+``_check_app`` needs its own ``QApplication`` and is covered by the subprocess test in
+``test_smoke_test.py``; here the log, the exit codes, the watchdog calls and the Qt-free
+checks (the analysis of the demo solid and the STEP round trip) are tested.
+"""
+
+import faulthandler
+import io
+import re
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+from PySide6.QtCore import QLibraryInfo
+
+from mrfoundry.app import smoke_test
+from mrfoundry.app.languages import LanguageSwitcher
+from mrfoundry.app.smoke_test import _Log, _opengl_details, run_smoke_test
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+
+class _Watchdog:
+    """Records the faulthandler calls instead of arming a real watchdog in pytest."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.calls: list[str] = []
+        fh = faulthandler
+        monkeypatch.setattr(fh, "enable", lambda **_kw: self.calls.append("enable"))
+        monkeypatch.setattr(
+            fh,
+            "dump_traceback_later",
+            lambda timeout, **kw: self.calls.append(f"later {timeout} exit={kw['exit']}"),
+        )
+        monkeypatch.setattr(fh, "cancel_dump_traceback_later", lambda: self.calls.append("cancel"))
+        monkeypatch.setattr(fh, "disable", lambda: self.calls.append("disable"))
+
+
+def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None) -> list[str]:
+    ran: list[str] = []
+
+    def make(name: str):  # type: ignore[no-untyped-def]
+        def check(*_args: object) -> None:
+            ran.append(name)
+            if name == fail_in:
+                raise RuntimeError(f"{name} broke")
+
+        return check
+
+    for name in ("_check_app", "_check_analysis", "_check_step"):
+        monkeypatch.setattr(smoke_test, name, make(name))
+    return ran
+
+
+def test_log_lines_are_timestamped_and_flushed() -> None:
+    stream = io.StringIO()
+    _Log(stream)("hello")
+    assert re.fullmatch(r"\[smoke-test +\d+\.\d{3} s\] hello\n", stream.getvalue())
+
+
+def test_success_exits_zero_and_writes_the_log_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    watchdog = _Watchdog(monkeypatch)
+    ran = _stub_checks(monkeypatch)
+    log_path = tmp_path / "nested" / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 0
+    assert ran == ["_check_app", "_check_analysis", "_check_step"]
+    text = log_path.read_text(encoding="utf-8")
+    assert "frozen bundle: False" in text
+    assert text.rstrip().endswith("PASSED")
+    assert watchdog.calls == [
+        "enable",
+        f"later {smoke_test.SMOKE_TEST_TIMEOUT_S} exit=True",
+        "cancel",
+        "disable",
+    ]
+
+
+def test_a_failing_check_exits_one_names_the_error_and_stops(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    watchdog = _Watchdog(monkeypatch)
+    ran = _stub_checks(monkeypatch, fail_in="_check_analysis")
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert ran == ["_check_app", "_check_analysis"]
+    text = log_path.read_text(encoding="utf-8")
+    assert "FAILED: RuntimeError: _check_analysis broke" in text
+    assert "PASSED" not in text
+    assert watchdog.calls[-2:] == ["cancel", "disable"]  # the watchdog is always disarmed
+
+
+def test_without_console_and_log_file_the_result_is_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    assert run_smoke_test(["mrf-app"]) == 1
+
+
+def test_without_log_file_the_log_goes_to_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _Watchdog(monkeypatch)
+    _stub_checks(monkeypatch)
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    assert run_smoke_test(["mrf-app"]) == 0
+    assert isinstance(sys.stderr, io.StringIO)
+    assert sys.stderr.getvalue().rstrip().endswith("PASSED")
+
+
+def test_opengl_details_of_an_empty_report_are_empty() -> None:
+    assert _opengl_details("") == []
+    assert _opengl_details("OpenGL extensions:\n  GL_ARB_foo\n") == []
+
+
+def test_demo_solid_analysis_check_logs_a_populated_grid() -> None:
+    stream = io.StringIO()
+    smoke_test._check_analysis(_Log(stream))
+    text = stream.getvalue()
+    assert re.search(r"analysis: grid \d+ x \d+ x \d+ cells \(\d+ inside\)", text)
+    assert "e+" not in text
+
+
+def test_step_round_trip_check_logs_the_import() -> None:
+    stream = io.StringIO()
+    smoke_test._check_step(_Log(stream))
+    text = stream.getvalue()
+    assert "STEP round trip:" in text
+    assert re.search(r"\d+ triangles", text)
+
+
+@pytest.fixture
+def polish_switcher(qapp: "QApplication") -> Iterator[LanguageSwitcher]:
+    instance = LanguageSwitcher(qapp)
+    yield instance
+    instance.set_language("en")
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_logs_the_translated_standard_button(
+    polish_switcher: LanguageSwitcher,
+) -> None:
+    polish_switcher.set_language("pl")
+    stream = io.StringIO()
+    smoke_test._check_qt_catalog(_Log(stream))
+    assert re.search(r"Qt catalog for 'pl' loaded: 'Cancel' -> 'Anuluj'", stream.getvalue())
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_fails_when_the_qt_catalog_is_missing(
+    polish_switcher: LanguageSwitcher, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The app's own catalog loads, Qt's does not (no ``qtbase_pl.qm`` in the directory)."""
+    monkeypatch.setattr(QLibraryInfo, "path", lambda _which: str(tmp_path))
+    polish_switcher.set_language("pl")
+    stream = io.StringIO()
+    with pytest.raises(RuntimeError, match=r"Qt's own catalog for 'pl' did not load.*'Cancel'"):
+        smoke_test._check_qt_catalog(_Log(stream))
+    assert stream.getvalue() == ""
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> None:
+    with pytest.raises(RuntimeError, match="did not load"):
+        smoke_test._check_qt_catalog(_Log(io.StringIO()))
