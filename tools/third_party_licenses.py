@@ -1395,7 +1395,9 @@ LIBFFI_VERSION = "3.4.4"
 # H9): CPYTHON_BUNDLE_FILES below assigns every ownerless native file of the bundle (Build
 # Windows run 47891108738, artifact native-binaries-inventory: 23 files with no owning
 # distribution plus the two VCRUNTIME140 files) to its entries, and
-# cpython_bundle_file_problems() fails on a file without an assignment. The inventory lists
+# cpython_bundle_file_problems() reports a file without an assignment (the Build Windows
+# workflow runs it with --native-inventory right after the inventory step, so such a file fails
+# the build). The inventory lists
 # only .dll/.pyd files; the pure Python modules of the standard library are inside the PYZ
 # archive and are not compared (TODO(source): no per-module list of the PYZ was checked; the
 # pure Python sections of Doc/license.rst have entries above regardless).

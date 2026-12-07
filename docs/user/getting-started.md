@@ -4,9 +4,9 @@ This page walks through one session from the installer to a report and a STEP fi
 points you to the reference pages for details, so read those when a step raises a question:
 [desktop-app.md](../desktop-app.md) (the window and its menus), [cli.md](../cli.md) (the `mrf`
 command) and [report.md](../report.md) (what each part of the report means). If something goes
-wrong, see [troubleshooting.md](troubleshooting.md). The hot spot and feeding zone analysis is
-not part of this session yet; what it computes and how to read it is in
-[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md).
+wrong, see [troubleshooting.md](troubleshooting.md). The hot spot and feeding zone analysis
+(**Analysis > Find hot spots**, after **Analyze**) is not part of this session; what it computes
+and how to read its panel is in [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md).
 
 The names of menus, buttons and dialogs below are the English texts of the app, checked against
 the `tr()` calls in `packages/mrf-app/src/mrfoundry/app/`. The app starts in Polish on a Polish
