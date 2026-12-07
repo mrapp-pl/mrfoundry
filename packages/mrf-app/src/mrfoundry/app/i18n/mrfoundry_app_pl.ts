@@ -4,8 +4,8 @@
 <context>
     <name>AnalysisResolutionDialog</name>
     <message>
-        <source>Invalid length: {reason}</source>
-        <translation>Nieprawidłowa długość: {reason}</translation>
+        <source>Invalid length: enter a positive number, for example 2.5.</source>
+        <translation>Nieprawidłowa długość: wpisz liczbę dodatnią, na przykład 2,5.</translation>
     </message>
     <message>
         <source>Analysis resolution</source>

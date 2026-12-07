@@ -669,7 +669,7 @@ def test_license_text_is_copied_byte_for_byte_and_decoded_leniently(
     monkeypatch.syspath_prepend(str(site))
     found, _ = tool.collect_notices("enc")
     assert found[0].license_files[0].content == raw
-    assert "\ufffd" in found[0].license_files[0].text  # invalid bytes never raise
+    assert found[0].license_files[0].encoding == "cp1252"  # not valid UTF-8
     out = tmp_path / "out"
     tool.write_output(found, out)
     copy = out / tool.PACKAGES_DIRNAME / "enc-1.0" / "licenses" / "LICENSE"
@@ -677,9 +677,12 @@ def test_license_text_is_copied_byte_for_byte_and_decoded_leniently(
     assert tool.check_output(found, out) == []
     data = (out / tool.NOTICES_NAME).read_bytes()
     data.decode("utf-8")  # the notices file is valid UTF-8
-    assert "Copyright \u00a9 Zo\u00eb".encode() in data
-    assert "two �� bad".encode() in data  # invalid bytes become U+FFFD
-    assert b"\r\n" in data  # interior line endings of a license text are kept as they are
+    # The raw text is not valid UTF-8, so it is shown decoded as Windows-1252 (and says so).
+    assert "Copyright \u00c2\u00a9 Zo\u00c3\u00ab".encode() in data
+    assert "two \u00ff\u00fe bad".encode() in data
+    assert b"\xef\xbf\xbd" not in data  # no U+FFFD
+    assert b"\r" not in data  # CRLF is normalized to LF in the notices file only
+    assert b"cp1252-encoded" in data
 
 
 def test_notices_file_is_utf8_with_lf_newlines_and_ends_with_one_newline(
@@ -959,3 +962,59 @@ def test_openssl_notice_names_the_cpython_dlls_not_the_x64_pair(tool: ModuleType
     assert "libssl-3.dll" in doc
     assert "-x64" not in doc
     assert "libcrypto-3*" not in (tool.__doc__ or "")
+
+
+def test_directory_name_is_sanitized_whatever_the_version_label_says(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    label = 'TODO(source): as in 3.13.17, Doc/license.rst, section "x" ' + "y" * 300
+    lf = tool.LicenseFile("LICENSE", b"text")
+    notice = _notice(tool, "demo", label, license_files=[lf])
+    assert not any(c in notice.directory for c in '*/\\:"<>|?')
+    assert len(notice.directory) <= 80
+    assert _notice(tool, "demo", label + "z").directory != notice.directory
+    assert _notice(tool, "demo", "1.2.3").directory == "demo-1.2.3"  # plain names unchanged
+    out = tmp_path / "out"
+    tool.write_output([notice], out)
+    assert tool.check_output([notice], out) == []
+
+
+def test_slash_in_label_does_not_crash_write_and_check(tool: ModuleType, tmp_path: Path) -> None:
+    lf = tool.LicenseFile("LICENSE", b"a")
+    version = "TODO(source): CPython 3.13.18 differs, see Doc/license.rst"
+    notice = _notice(tool, "mimalloc", version, license_files=[lf])
+    assert "/" not in notice.directory
+    out = tmp_path / "out"
+    tool.write_output([notice], out)
+    assert tool.check_output([notice], out) == []
+    assert "Doc/license.rst" in tool.render_notices([notice])  # label text is kept as is
+
+
+def test_rendered_notices_use_lf_and_decode_cp1252_but_copies_stay_byte_exact(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    crlf = b"line one\r\nline two\r\n"
+    cp1252 = "Copyright © Café \u20acquoted\u20ac\r\n".encode("cp1252")
+    utf8 = "Café — ok\n".encode()
+    files = [
+        tool.LicenseFile("crlf.txt", crlf),
+        tool.LicenseFile("win.txt", cp1252),
+        tool.LicenseFile("utf8.txt", utf8),
+    ]
+    assert [f.encoding for f in files] == ["utf-8", "cp1252", "utf-8"]
+    notice = _notice(tool, "demo", license_files=files)
+    rendered = tool.render_notices([notice])
+    assert "\r" not in rendered
+    assert "�" not in rendered
+    assert "line one\nline two" in rendered
+    assert "Copyright © Café \u20acquoted\u20ac" in rendered
+    assert "Café — ok" in rendered
+    assert "--- win.txt --- (file is cp1252-encoded" in rendered
+    assert "--- utf8.txt ---\n" in rendered
+    out = tmp_path / "out"
+    tool.write_output([notice], out)
+    base = out / tool.PACKAGES_DIRNAME / notice.directory
+    assert (base / "crlf.txt").read_bytes() == crlf
+    assert (base / "win.txt").read_bytes() == cp1252
+    assert tool.check_output([notice], out) == []
+    assert b"\r" not in (out / tool.NOTICES_NAME).read_bytes()
