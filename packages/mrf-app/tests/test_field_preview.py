@@ -100,7 +100,7 @@ def wait_until(qapp: "QApplication") -> WaitUntil:
 def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis":
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
-    window.analyze_action.trigger()
+    assert window.start_analysis()
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
     assert finished == [True]
     result = window.shown_analysis

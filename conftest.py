@@ -8,8 +8,9 @@ for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY``
 import importlib.util
 import os
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
@@ -80,6 +81,59 @@ def _qt_application_first(request: pytest.FixtureRequest) -> None:
     """
     if any(_in_app_package(item.path, request.config.rootpath) for item in request.session.items):
         _qt_application()
+
+
+@pytest.fixture(autouse=True)
+def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Fail, instead of hang, when a test opens a modal dialog nobody answers.
+
+    The ``QMessageBox`` static methods, the ``QFileDialog`` getters (``getOpenFileName``,
+    ``getOpenFileNames``, ``getSaveFileName``, ``getExistingDirectory`` and their ``*Url``
+    variants), the ``QInputDialog`` getters (``getText``, ``getMultiLineText``, ``getInt``,
+    ``getDouble``, ``getItem``), ``QMessageBox.exec`` and ``QDialog.exec`` raise an
+    ``AssertionError`` naming the call. Other modal APIs (``QColorDialog``/``QFontDialog``
+    getters, ``QDialog.open``) are not guarded. A test that expects a dialog patches the
+    method itself (``monkeypatch.setattr``): its patch is applied after this autouse
+    fixture and replaces the guard, and it is undone before the guard is.
+    """
+    if "gui" not in request.keywords and not _in_app_package(request.path, request.config.rootpath):
+        yield
+        return
+    from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+    def refuse_static(owner: type, kind: str) -> Callable[..., NoReturn]:
+        def refuse(*args: object, **kwargs: object) -> NoReturn:
+            shown = [arg for arg in (*args, *kwargs.values()) if isinstance(arg, str)]
+            raise AssertionError(f"unexpected modal dialog: {owner.__name__}.{kind} {shown}")
+
+        return refuse
+
+    def refuse_exec(self: QDialog, *_args: object) -> NoReturn:
+        raise AssertionError(
+            f"unexpected modal dialog: {type(self).__name__} {self.windowTitle()!r}"
+        )
+
+    guarded: dict[type, tuple[str, ...]] = {
+        QMessageBox: ("warning", "critical", "information", "question", "about", "aboutQt"),
+        QFileDialog: (
+            "getOpenFileName",
+            "getOpenFileNames",
+            "getSaveFileName",
+            "getExistingDirectory",
+            "getOpenFileUrl",
+            "getOpenFileUrls",
+            "getSaveFileUrl",
+            "getExistingDirectoryUrl",
+        ),
+        QInputDialog: ("getText", "getMultiLineText", "getInt", "getDouble", "getItem"),
+    }
+    with pytest.MonkeyPatch.context() as guard:
+        for owner, kinds in guarded.items():
+            for kind in kinds:
+                guard.setattr(owner, kind, staticmethod(refuse_static(owner, kind)))
+        guard.setattr(QDialog, "exec", refuse_exec)
+        guard.setattr(QMessageBox, "exec", refuse_exec)
+        yield
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

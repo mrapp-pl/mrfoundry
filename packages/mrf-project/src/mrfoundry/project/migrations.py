@@ -6,8 +6,9 @@ version they start from, and :meth:`MigrationRegistry.migrate` chains them until
 the documents reach the target version.
 
 Version 1 is the first released schema. Version 2 adds the ``analyses`` list to
-``project.json`` (:func:`migrate_v1_to_v2`). Add a migration here whenever
-``CURRENT_SCHEMA_VERSION`` is raised.
+``project.json`` (:func:`migrate_v1_to_v2`). Version 3 adds the ``mold_orientation`` of
+the casting model and its ``parting_plane`` (:func:`migrate_v2_to_v3`). Add a migration
+here whenever ``CURRENT_SCHEMA_VERSION`` is raised.
 """
 
 from collections.abc import Callable
@@ -96,4 +97,20 @@ def migrate_v1_to_v2(documents: RawDocuments) -> RawDocuments:
     """
     project = dict(documents.project)
     project.setdefault("analyses", [])
+    return RawDocuments(project=project, provenance=documents.provenance)
+
+
+@DEFAULT_MIGRATIONS.register(2)
+def migrate_v2_to_v3(documents: RawDocuments) -> RawDocuments:
+    """Schema 2 -> 3: add ``mold_orientation`` and ``parting_plane`` (both ``null``) to the model.
+
+    Version 2 recorded neither, so both are "not set". A value that is already there is kept.
+    """
+    project = dict(documents.project)
+    model = project.get("casting_model")
+    if isinstance(model, dict):
+        model = dict(model)
+        model.setdefault("mold_orientation", None)
+        model.setdefault("parting_plane", None)
+        project["casting_model"] = model
     return RawDocuments(project=project, provenance=documents.provenance)

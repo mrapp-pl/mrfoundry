@@ -12,6 +12,7 @@ import pytest
 import trimesh
 
 from mrfoundry.app import analysis_worker
+from mrfoundry.app.analysis_resolution import AUTOMATIC
 from mrfoundry.app.background_jobs import (
     STAGE_PROJECT_FILE,
     Job,
@@ -141,11 +142,11 @@ def test_analysis_jobs_store_and_return_an_analysis(
     opened = create_project(
         _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
     )
-    stored = analysis_worker.analyze_project(opened.path, registry_source, _Stages())
+    stored = analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
     assert len(stored.loaded.project.analyses) == 1
     assert stored.run.record.name == stored.loaded.project.analyses[0].name
 
-    in_memory = analysis_worker.analyze_model(opened.result.mesh, _Stages())
+    in_memory = analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
     assert in_memory.analysis.max_distance_m == pytest.approx(stored.run.record.max_distance_m)
 
 
