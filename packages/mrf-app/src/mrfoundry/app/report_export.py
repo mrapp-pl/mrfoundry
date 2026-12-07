@@ -18,6 +18,7 @@ from mrfoundry.report import render_html, render_project_file
 __all__ = [
     "REPORT_FORMATS",
     "OutputIsProjectFileError",
+    "PdfFontsMissingError",
     "ProjectReplacedError",
     "check_report_arguments",
     "read_project_once",
@@ -33,6 +34,10 @@ REPORT_FORMATS = ("html", "pdf")
 
 class OutputIsProjectFileError(ValueError):
     """The output file chosen for the report is the project file itself."""
+
+
+class PdfFontsMissingError(RuntimeError):
+    """The PDF report cannot be rendered: the Qt platform has no fonts installed."""
 
 
 class ProjectReplacedError(RuntimeError):

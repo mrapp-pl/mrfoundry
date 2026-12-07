@@ -8,6 +8,9 @@ its computation stack works there, and how long that takes.
 * Analysis: the voxel grid of the demo solid is generated (``mrfoundry.mesh``) and its
   distance field computed (``mrfoundry.analysis``), as the window's analysis does, but
   without rendering. The log gives the grid shape, the largest distance and the time.
+* Hot spots: the feeding zone step (``mrfoundry.workflow.analyze_hot_spots``) and the
+  feeding routes with one riser zone run on that analysis, so that a SciPy module the step
+  needs but the bundle lacks fails the build. The log line starts with ``hot spots:``.
 * STEP: a small solid is written to a STEP file in a temporary directory with
   ``mrfoundry.cad`` (OCP) and read back twice: once directly, and once through the app's
   one model import path (ADR 0008), ``mrfoundry.workflow.import_casting_model`` with the
@@ -37,7 +40,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import TextIO
+from typing import TYPE_CHECKING, NamedTuple, TextIO
+
+if TYPE_CHECKING:
+    from mrfoundry.geometry import SurfaceMesh
+    from mrfoundry.workflow import CastingModelAnalysis
 
 SMOKE_TEST_TIMEOUT_S = 120.0
 """Watchdog limit for the whole smoke test (software limit, not a physical value)."""
@@ -51,6 +58,9 @@ That is after Python, Qt and VTK are loaded; the CI job times the whole process 
 _SMOKE_TEST_LANGUAGE = "pl"
 """A translated language: switching to it checks that the bundle holds the ``.qm`` files."""
 
+_QT_BUTTON_SOURCE = "Cancel"
+"""Source text of a Qt standard button, translated by Qt's own catalog, not by ours."""
+
 _WINDOWLESS_QT_PLATFORMS = ("offscreen", "minimal")
 """Qt platforms without native windows: VTK cannot render into the 3D view there."""
 
@@ -59,6 +69,13 @@ _RENDER_WAIT_MS = 50
 
 _STEP_VOLUME_REL_TOL = 1e-6
 """Accepted relative volume change of the STEP round trip (numerical tolerance)."""
+
+
+class _DemoAnalysis(NamedTuple):
+    """The analysis of the demo solid and the surface mesh it was computed from."""
+
+    result: "CastingModelAnalysis"
+    mesh: "SurfaceMesh"
 
 
 class _Log:
@@ -91,8 +108,10 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         log(f"start: Python {platform.python_version()}, {platform.platform()}")
         log(f"frozen bundle: {bool(getattr(sys, 'frozen', False))}")
         _check_app(qt_argv, log)
-        _check_analysis(log)
+        demo = _check_analysis(log)
+        _check_hot_spots(demo, log)
         _check_step(log)
+        _check_refs_bib(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
         return 1
@@ -164,8 +183,32 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
         if translated == source:
             raise RuntimeError(f"no translation loaded for language {_SMOKE_TEST_LANGUAGE!r}")
         log(f"language {_SMOKE_TEST_LANGUAGE!r} loaded: {source!r} -> {translated!r}")
+        _check_qt_catalog(log)
         window.close()
     log("main window closed")
+
+
+def _check_qt_catalog(log: _Log) -> None:
+    """Check that Qt's own catalog (``qtbase_<language>.qm``) loaded; raise when it did not.
+
+    ``LanguageSwitcher`` treats that catalog as optional and a missing file is silent, so a
+    bundle without it would show English standard buttons in the Polish interface. Call this
+    after switching to :data:`_SMOKE_TEST_LANGUAGE`.
+    """
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    standard_button = QDialogButtonBox.StandardButton.Cancel
+    box = QDialogButtonBox(standard_button)  # keeps the button alive
+    button = box.button(standard_button)
+    translated = button.text() if button is not None else ""
+    box.deleteLater()
+    if not translated or translated == _QT_BUTTON_SOURCE:
+        raise RuntimeError(
+            f"Qt's own catalog for {_SMOKE_TEST_LANGUAGE!r} did not load: the standard button "
+            f"{_QT_BUTTON_SOURCE!r} reads {translated!r} (is qtbase_{_SMOKE_TEST_LANGUAGE}.qm "
+            "missing from the bundle?)"
+        )
+    log(f"Qt catalog for {_SMOKE_TEST_LANGUAGE!r} loaded: {_QT_BUTTON_SOURCE!r} -> {translated!r}")
 
 
 def _opengl_details(capabilities: str) -> list[str]:
@@ -174,14 +217,18 @@ def _opengl_details(capabilities: str) -> list[str]:
     return [line.strip() for line in capabilities.splitlines() if line.strip().startswith(keys)]
 
 
-def _check_analysis(log: _Log) -> None:
-    """Generate the voxel grid of the demo solid and its distance field; raise on failure."""
+def _check_analysis(log: _Log) -> "_DemoAnalysis":
+    """Generate the voxel grid of the demo solid and its distance field; raise on failure.
+
+    Returns the analysis and the mesh it was computed from, for :func:`_check_hot_spots`.
+    """
     from mrfoundry.app.field_analysis import surface_mesh_from_polydata
     from mrfoundry.app.main_window import demo_solid
     from mrfoundry.core.units import m_to_mm
     from mrfoundry.workflow import analyze_casting_model
 
-    result = analyze_casting_model(surface_mesh_from_polydata(demo_solid()))
+    mesh = surface_mesh_from_polydata(demo_solid())
+    result = analyze_casting_model(mesh)
     grid = result.analysis.grid
     max_distance_m = result.analysis.max_distance_m
     if grid.inside_count == 0 or not max_distance_m > 0.0:
@@ -193,6 +240,56 @@ def _check_analysis(log: _Log) -> None:
         f"max distance {m_to_mm(max_distance_m):.3f} mm, {result.total_time_s:.3f} s, "
         f"{len(result.warnings)} warning(s)"
     )
+    return _DemoAnalysis(result, mesh)
+
+
+def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
+    """Run the hot spot step, the feeding routes and the hot spot convergence study.
+
+    All run on the demo solid. The convergence study analyses the hot spots at h and h/2 and
+    matches them with ``scipy.optimize.linear_sum_assignment``. ``scipy.optimize`` is already
+    imported by ``_check_app`` (through the main window); this step actually calls it and runs
+    the h/2 analysis, so a failure there is caught here, not by the user. Raise on failure.
+    """
+    from mrfoundry.analysis.feeding import feeding_routes
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+    from mrfoundry.workflow import analyze_hot_spots
+
+    zones = analyze_hot_spots(demo.result, demo.mesh)
+    if not zones.zones:
+        raise RuntimeError("the hot spot analysis of the demo solid found no zone")
+    routes = feeding_routes(zones.hot_spots, riser_zones=[zones.zones[0].zone])
+    log(
+        f"hot spots: {len(zones.zones)} zone(s), {len(zones.necks)} neck(s), "
+        f"{zones.total_time_s:.3f} s, {len(zones.warnings)} warning(s); "
+        f"feeding routes: {len(routes.routes)} route(s) to {len(routes.riser_zones)} riser "
+        f"zone(s), {len(routes.warnings)} warning(s)"
+    )
+    start_s = time.perf_counter()
+    study = hot_spot_convergence(demo.mesh, demo.result.analysis.grid.spacing_m)
+    elapsed_s = time.perf_counter() - start_s
+    coarse_count, fine_count = study.comparison.coarse_count, study.comparison.fine_count
+    if coarse_count == 0 or fine_count == 0:
+        raise RuntimeError("the hot spot convergence study of the demo solid found no hot spot")
+    log(
+        f"hot spot convergence: {coarse_count} hot spot(s) at h, {fine_count} hot spot(s) at h/2, "
+        f"{len(study.comparison.matches)} match(es), {elapsed_s:.3f} s, "
+        f"{len(study.warnings)} warning(s)"
+    )
+
+
+def _check_refs_bib(log: _Log) -> None:
+    """Check that ``refs.bib`` is in the bundle and parses; raise on failure.
+
+    The file may have no entries yet: 0 keys is a valid result, a missing file is not.
+    """
+    from mrfoundry.app.source_keys import load_known_keys, refs_bib_path
+
+    path = refs_bib_path()
+    if not path.is_file():
+        raise RuntimeError(f"refs.bib missing from the bundle: {path}")
+    keys = load_known_keys(path)
+    log(f"refs.bib: {len(keys)} keys")
 
 
 def _check_step(log: _Log) -> None:

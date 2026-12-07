@@ -9,12 +9,19 @@ import faulthandler
 import io
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from PySide6.QtCore import QLibraryInfo
 
 from mrfoundry.app import smoke_test
+from mrfoundry.app.languages import LanguageSwitcher
 from mrfoundry.app.smoke_test import _Log, _opengl_details, run_smoke_test
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
 
 
 class _Watchdog:
@@ -44,7 +51,7 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
 
         return check
 
-    for name in ("_check_app", "_check_analysis", "_check_step"):
+    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
         monkeypatch.setattr(smoke_test, name, make(name))
     return ran
 
@@ -62,7 +69,7 @@ def test_success_exits_zero_and_writes_the_log_file(
     ran = _stub_checks(monkeypatch)
     log_path = tmp_path / "nested" / "smoke.log"
     assert run_smoke_test(["mrf-app"], log_path) == 0
-    assert ran == ["_check_app", "_check_analysis", "_check_step"]
+    assert ran == ["_check_app", "_check_analysis", "_check_hot_spots", "_check_step"]
     text = log_path.read_text(encoding="utf-8")
     assert "frozen bundle: False" in text
     assert text.rstrip().endswith("PASSED")
@@ -119,9 +126,117 @@ def test_demo_solid_analysis_check_logs_a_populated_grid() -> None:
     assert "e+" not in text
 
 
+def test_hot_spot_check_logs_the_zones_and_routes() -> None:
+    stream = io.StringIO()
+    log = _Log(stream)
+    smoke_test._check_hot_spots(smoke_test._check_analysis(log), log)
+    match = re.search(
+        r"hot spots: (\d+) zone\(s\), .*feeding routes: \d+ route\(s\)", stream.getvalue()
+    )
+    assert match is not None
+    assert int(match.group(1)) >= 1
+    assert "e+" not in stream.getvalue()
+    assert re.search(
+        r"hot spot convergence: 1 hot spot\(s\) at h, 1 hot spot\(s\) at h/2, \d+ match\(es\)",
+        stream.getvalue(),
+    )
+
+
+def test_a_convergence_study_without_hot_spots_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The counts are hot spots, not the grid's first axis (the label array's length)."""
+    import mrfoundry.analysis.hot_spot_convergence as convergence
+
+    real = convergence.hot_spot_convergence
+
+    def without_hot_spots(*args: Any, **kwargs: Any) -> Any:
+        study = real(*args, **kwargs)
+        monkeypatch.setattr(type(study.comparison), "fine_count", property(lambda _s: 0))
+        return study
+
+    log = _Log(io.StringIO())
+    demo = smoke_test._check_analysis(log)
+    monkeypatch.setattr(convergence, "hot_spot_convergence", without_hot_spots)
+    with pytest.raises(RuntimeError, match="no hot spot"):
+        smoke_test._check_hot_spots(demo, log)
+
+
+def test_a_failing_convergence_step_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An error of the convergence study, such as ``scipy.optimize`` missing from the bundle."""
+    import mrfoundry.analysis.hot_spot_convergence as convergence
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("No module named 'scipy.optimize'")
+
+    _Watchdog(monkeypatch)
+    monkeypatch.setattr(smoke_test, "_check_app", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_step", lambda *_a: None)
+    monkeypatch.setattr(convergence, "hot_spot_convergence", broken)
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert "FAILED: ImportError" in log_path.read_text(encoding="utf-8")
+
+
+def test_a_failing_hot_spot_step_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An error of the real step, such as a SciPy module missing from the bundle."""
+    import mrfoundry.workflow
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("No module named 'scipy.optimize'")
+
+    _Watchdog(monkeypatch)
+    monkeypatch.setattr(smoke_test, "_check_app", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_step", lambda *_a: None)
+    monkeypatch.setattr(mrfoundry.workflow, "analyze_hot_spots", broken)
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert "FAILED: ImportError" in log_path.read_text(encoding="utf-8")
+
+
 def test_step_round_trip_check_logs_the_import() -> None:
     stream = io.StringIO()
     smoke_test._check_step(_Log(stream))
     text = stream.getvalue()
     assert "STEP round trip:" in text
     assert re.search(r"\d+ triangles", text)
+
+
+@pytest.fixture
+def polish_switcher(qapp: "QApplication") -> Iterator[LanguageSwitcher]:
+    instance = LanguageSwitcher(qapp)
+    yield instance
+    instance.set_language("en")
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_logs_the_translated_standard_button(
+    polish_switcher: LanguageSwitcher,
+) -> None:
+    polish_switcher.set_language("pl")
+    stream = io.StringIO()
+    smoke_test._check_qt_catalog(_Log(stream))
+    assert re.search(r"Qt catalog for 'pl' loaded: 'Cancel' -> 'Anuluj'", stream.getvalue())
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_fails_when_the_qt_catalog_is_missing(
+    polish_switcher: LanguageSwitcher, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The app's own catalog loads, Qt's does not (no ``qtbase_pl.qm`` in the directory)."""
+    monkeypatch.setattr(QLibraryInfo, "path", lambda _which: str(tmp_path))
+    polish_switcher.set_language("pl")
+    stream = io.StringIO()
+    with pytest.raises(RuntimeError, match=r"Qt's own catalog for 'pl' did not load.*'Cancel'"):
+        smoke_test._check_qt_catalog(_Log(stream))
+    assert stream.getvalue() == ""
+
+
+@pytest.mark.gui
+def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> None:
+    with pytest.raises(RuntimeError, match="did not load"):
+        smoke_test._check_qt_catalog(_Log(io.StringIO()))

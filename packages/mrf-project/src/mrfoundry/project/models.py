@@ -36,6 +36,7 @@ from pydantic import (
     model_validator,
 )
 
+from mrfoundry.core.units import format_significant
 from mrfoundry.project.errors import UnsafeArchiveError
 from mrfoundry.project.paths import INPUT_DIR, RESULTS_DIR, validate_member_name
 
@@ -111,7 +112,8 @@ class MoldOrientation(_FiniteFrozenModel):
             msg = "the mold-top direction must not be the zero vector"
             raise ValueError(msg)
         if abs(length - 1.0) > UNIT_LENGTH_TOLERANCE:
-            msg = f"the mold-top direction must be a unit vector, got length {length:.12g}"
+            shown = format_significant(length, 12)
+            msg = f"the mold-top direction must be a unit vector, got length {shown}"
             raise ValueError(msg)
         return value
 

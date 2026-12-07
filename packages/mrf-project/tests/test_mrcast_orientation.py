@@ -175,3 +175,8 @@ def test_load_migrates_a_v2_project(tmp_path: Path) -> None:
     assert loaded.project.schema_version == CURRENT_SCHEMA_VERSION
     assert loaded.project.casting_model is not None
     assert loaded.project.casting_model.mold_orientation is None
+
+
+def test_the_length_in_the_unit_vector_error_has_no_exponent() -> None:
+    with pytest.raises(ValueError, match=r"got length 0\.00001\b"):
+        MoldOrientation(up=(0.0, 0.0, 1e-5))

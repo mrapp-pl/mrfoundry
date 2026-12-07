@@ -104,6 +104,25 @@ def test_oblique_mold_top_shows_its_vector_with_three_digits() -> None:
     assert "e" not in label
 
 
+_RESIDUE = 6.123233995736766e-17  # cos(90 degrees)
+
+
+def test_vector_residue_and_negative_zero_are_shown_as_zero() -> None:
+    label = mold_top_label(MoldOrientation(up=(_RESIDUE, -0.0, 1.0)))
+    assert label == "(0, 0, 1)"
+
+
+def test_vector_residue_and_negative_zero_in_polish() -> None:
+    label = mold_top_label(MoldOrientation(up=(_RESIDUE, -0.0, 1.0)), ",")
+    assert label == "(0; 0; 1)"
+
+
+def test_oblique_vector_keeps_its_components_next_to_a_residue() -> None:
+    up = (_RESIDUE, 0.6, -0.8)
+    assert mold_top_label(MoldOrientation(up=up)) == "(0, 0.6, -0.8)"
+    assert mold_top_label(MoldOrientation(up=up), ",") == "(0; 0,6; -0,8)"
+
+
 # -- list API --------------------------------------------------------------------------
 
 
