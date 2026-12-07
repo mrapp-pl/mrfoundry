@@ -30,7 +30,7 @@ positional arguments:
                  project
     hot-spots    list the hot spots and feeding zones of a stored analysis
                  (nothing is stored)
-    report       write a self-contained HTML report of a .mrcast project
+    report       write a report of a .mrcast project (HTML or PDF)
     export-step  write a solid stored in a .mrcast project to a STEP file
 
 options:
@@ -381,25 +381,36 @@ Writes a self-contained HTML report of the project and its stored analyses. It o
 values stored in the project; nothing is recomputed. Every section of the report is explained in
 [report.md](report.md).
 
+The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
+[report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
+or `--format pdf` overrides the suffix. An existing output file is kept unless `--force` is given,
+for both formats.
+
 ```text
 $ mrf report --help
-usage: mrf report [-h] -o OUTPUT [--force] project
+usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--force] project
 
 Write an HTML report of the project and its stored analyses. The report only
-shows values stored in the project; nothing is recomputed.
+shows values stored in the project; nothing is recomputed. The format follows
+the suffix of the output file (.pdf writes a draft PDF, anything else HTML)
+unless --format is given.
 
 positional arguments:
   project              the .mrcast project file
 
 options:
   -h, --help           show this help message and exit
-  -o, --output OUTPUT  the HTML file to create
-  --force              overwrite the HTML file if it exists
+  -o, --output OUTPUT  the report file to create
+  --format {html,pdf}  html (the default) or pdf (draft); by default taken
+                       from the suffix of the output
+  --force              overwrite the report file if it exists
 ```
 
 ```text
 $ mrf report block.mrcast -o block.html
 wrote block.html
+$ mrf report block.mrcast -o block.pdf
+wrote block.pdf
 ```
 
 ### `mrf export-step`
