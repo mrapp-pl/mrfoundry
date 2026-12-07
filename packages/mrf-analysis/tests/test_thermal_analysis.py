@@ -133,6 +133,7 @@ def test_semicolon_with_decimal_comma_in_degc() -> None:
     curve = parse_cooling_curve_csv(
         SEMICOLON_DEGC,
         separator=";",
+        decimal_mark=",",
         temperature_unit="degC",
         time_column="Time [s]",
         temperature_column="Temperature [°C]",
@@ -146,7 +147,12 @@ def test_semicolon_with_decimal_comma_in_degc() -> None:
 
 def test_comma_with_decimal_point_in_kelvin_by_index() -> None:
     curve = parse_cooling_curve_csv(
-        COMMA_K, separator=",", temperature_unit="K", time_column=0, temperature_column=1
+        COMMA_K,
+        separator=",",
+        decimal_mark=".",
+        temperature_unit="K",
+        time_column=0,
+        temperature_column=1,
     )
     np.testing.assert_allclose(curve.temperature_k, [1723.65, 1722.15, 1720.65])
 
@@ -156,6 +162,7 @@ def test_time_in_milliseconds_is_converted() -> None:
     curve = parse_cooling_curve_csv(
         text,
         separator=";",
+        decimal_mark=".",
         temperature_unit="K",
         time_column="t",
         temperature_column="T",
@@ -167,7 +174,12 @@ def test_time_in_milliseconds_is_converted() -> None:
 def test_blank_lines_and_extra_columns_are_allowed() -> None:
     text = "time;temp;note\n\n0;1000;a\n1;999;b\n\n2;998;c\n"
     curve = parse_cooling_curve_csv(
-        text, separator=";", temperature_unit="K", time_column="time", temperature_column="temp"
+        text,
+        separator=";",
+        decimal_mark=".",
+        temperature_unit="K",
+        time_column="time",
+        temperature_column="temp",
     )
     assert curve.point_count == 3
 
@@ -183,7 +195,8 @@ def test_blank_lines_and_extra_columns_are_allowed() -> None:
         ("time;temp\n0;1000\n1;nan\n", {}, "line 3: temperature 'nan' is not a finite"),
         ("time;temp\n0;1000\n0;999\n", {}, "line 3: time 0.0 repeats"),
         ("time;temp\n0;1000\n2;999\n1;998\n", {}, "line 4: time 1.0 goes back"),
-        ("time;temp\n0;1,5.0\n1;999\n", {}, "mixes"),
+        ("time;temp\n0;1,5.0\n1;999\n", {"decimal_mark": ","}, "contains '.'"),
+        ("time;temp\n0;1,5\n1;999\n", {}, "contains ',', but decimal_mark is '.'"),
         ("time;temp\n0;-1\n1;-2\n", {}, "below absolute zero"),
         ("time;temp\n0;-300\n1;-301\n", {"temperature_unit": "degC"}, "below absolute zero"),
         ("time;Temp [°C]\n0;1000\n1;999\n", {"temperature_column": "Temp [°C]"}, "says degC"),
@@ -201,6 +214,7 @@ def test_blank_lines_and_extra_columns_are_allowed() -> None:
 def test_malformed_csv_is_rejected(text: str, kwargs: dict[str, object], message: str) -> None:
     arguments: dict[str, object] = {
         "separator": ";",
+        "decimal_mark": ".",
         "temperature_unit": "K",
         "time_column": "time",
         "temperature_column": "temp",
@@ -212,9 +226,23 @@ def test_malformed_csv_is_rejected(text: str, kwargs: dict[str, object], message
 
 def test_decimal_comma_is_not_accepted_with_the_comma_separator() -> None:
     text = 'time,temp\n0,"1000,5"\n1,"999,5"\n'
-    with pytest.raises(CsvFormatError, match="is not a number"):
+    with pytest.raises(CsvFormatError, match="contains ','"):
         parse_cooling_curve_csv(
-            text, separator=",", temperature_unit="K", time_column="time", temperature_column="temp"
+            text,
+            separator=",",
+            decimal_mark=".",
+            temperature_unit="K",
+            time_column="time",
+            temperature_column="temp",
+        )
+    with pytest.raises(CsvFormatError, match="a decimal comma needs separator=';'"):
+        parse_cooling_curve_csv(
+            text,
+            separator=",",
+            decimal_mark=",",
+            temperature_unit="K",
+            time_column="time",
+            temperature_column="temp",
         )
 
 
@@ -225,6 +253,7 @@ def test_file_metadata_round_trip(tmp_path: Path) -> None:
     curve = read_cooling_curve_csv(
         path,
         separator=";",
+        decimal_mark=",",
         temperature_unit="degC",
         time_column=0,
         temperature_column=1,
@@ -241,11 +270,17 @@ def test_file_errors_name_the_file(tmp_path: Path) -> None:
     path.write_bytes("time;Temp [°C]\n0;1000\n1;999\n".encode("cp1250"))
     with pytest.raises(CsvFormatError, match=r"bad\.csv: not valid utf-8-sig"):
         read_cooling_curve_csv(
-            path, separator=";", temperature_unit="degC", time_column=0, temperature_column=1
+            path,
+            separator=";",
+            decimal_mark=".",
+            temperature_unit="degC",
+            time_column=0,
+            temperature_column=1,
         )
     curve = read_cooling_curve_csv(
         path,
         separator=";",
+        decimal_mark=".",
         temperature_unit="degC",
         time_column=0,
         temperature_column=1,
@@ -256,15 +291,19 @@ def test_file_errors_name_the_file(tmp_path: Path) -> None:
         read_cooling_curve_csv(
             tmp_path / "missing.csv",
             separator=";",
+            decimal_mark=".",
             temperature_unit="K",
             time_column=0,
             temperature_column=1,
         )
 
 
-def parse_k(text: str, separator: str = ";", **kwargs: object) -> CoolingCurve:
+def parse_k(
+    text: str, separator: str = ";", decimal_mark: str = ".", **kwargs: object
+) -> CoolingCurve:
     arguments: dict[str, object] = {
         "separator": separator,
+        "decimal_mark": decimal_mark,
         "temperature_unit": "K",
         "time_column": 0,
         "temperature_column": 1,
@@ -366,9 +405,12 @@ def test_cells_that_float_would_accept_are_rejected(cell: str, message: str) -> 
         parse_k(f"time;temp\n0;1000\n1;{cell}\n")
 
 
-@pytest.mark.parametrize("cell", ["999", "+999", "999.", ".5", "9.99e2", "9,99E+2"])
-def test_plain_decimal_numbers_are_accepted(cell: str) -> None:
-    assert parse_k(f"time;temp\n0;1000\n1;{cell}\n").point_count == 2
+@pytest.mark.parametrize(
+    ("cell", "decimal_mark"),
+    [("999", "."), ("+999", "."), ("999.", "."), (".5", "."), ("9.99e2", "."), ("9,99E+2", ",")],
+)
+def test_plain_decimal_numbers_are_accepted(cell: str, decimal_mark: str) -> None:
+    assert parse_k(f"time;temp\n0;1000\n1;{cell}\n", decimal_mark=decimal_mark).point_count == 2
 
 
 def test_a_temperature_outside_the_plausible_range_is_rejected() -> None:
@@ -397,6 +439,7 @@ def test_the_plausible_range_applies_to_files(tmp_path: Path) -> None:
         read_cooling_curve_csv(
             path,
             separator=";",
+            decimal_mark=".",
             temperature_unit="K",
             time_column=0,
             temperature_column=1,
@@ -419,3 +462,110 @@ def test_recorded_at_accepts_iso_8601(recorded_at: str) -> None:
 def test_recorded_at_rejects_anything_else(recorded_at: str) -> None:
     with pytest.raises(ValueError, match="is not an ISO 8601 date"):
         CurveMetadata(recorded_at=recorded_at)
+
+
+@pytest.mark.parametrize(
+    ("header", "time_unit", "message"),
+    [
+        ("t_ms", "s", "says ms"),
+        ("Time_ms", "s", "says ms"),
+        ("time ms", "s", "says ms"),
+        ("time_min", "s", "says min"),
+        ("time_h", "s", "says h"),
+        ("t_us", "s", "says µs"),
+        ("time_s", "ms", "says s"),
+        ("t_sec", "ms", "says s"),
+    ],
+)
+def test_a_time_unit_as_the_last_header_word_is_recognized(
+    header: str, time_unit: str, message: str
+) -> None:
+    # Verification of PR #106: the underscore and space suffix style (the repo's own time_s)
+    # was not recognized, so 't_ms' read with time_unit='s' gave a time 1000 times too large.
+    with pytest.raises(CsvFormatError, match=rf"line 1: the time header .*{message}"):
+        parse_k(f"{header},T\n0,1250\n1000,1249\n", separator=",", time_unit=time_unit)
+
+
+@pytest.mark.parametrize(
+    ("header", "temperature_unit", "message"),
+    [
+        ("temperature_k", "degC", "says K"),
+        ("T_K", "degC", "says K"),
+        ("Temp K", "degC", "says K"),
+        ("T [k]", "degC", "says K"),
+        ("T/k", "degC", "says K"),
+        ("T_C", "K", "says degC"),
+        ("temp C", "K", "says degC"),
+        ("T_degC", "K", "says degC"),
+        ("T [°F]", "degC", "says degF"),
+        ("T_F", "K", "says degF"),
+        ("T in Fahrenheit", "degC", "says degF"),
+    ],
+)
+def test_a_temperature_unit_as_the_last_header_word_is_recognized(
+    header: str, temperature_unit: str, message: str
+) -> None:
+    with pytest.raises(CsvFormatError, match=rf"line 1: the temperature header .*{message}"):
+        parse_k(f"t,{header}\n0,1250\n1,1249\n", separator=",", temperature_unit=temperature_unit)
+
+
+@pytest.mark.parametrize(
+    ("header", "time_unit", "temperature_unit"),
+    [
+        ("time_s,temperature_k", "s", "K"),
+        ("t_ms,T_degC", "ms", "degC"),
+        ("time,T_TC_K", "s", "degC"),
+        ("time,TC type C", "s", "K"),
+        ("time,temperature", "ms", "K"),
+        ("C,K", "s", "degC"),
+    ],
+)
+def test_last_header_words_that_agree_or_are_not_units_are_accepted(
+    header: str, time_unit: str, temperature_unit: str
+) -> None:
+    curve = parse_k(
+        f"{header}\n0,1250\n1,1249\n",
+        separator=",",
+        time_unit=time_unit,
+        temperature_unit=temperature_unit,
+    )
+    assert curve.point_count == 2
+
+
+@pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+def test_every_line_ending_is_read(tmp_path: Path, line_end: str) -> None:
+    path = tmp_path / "line_ends.csv"
+    path.write_bytes(line_end.join(["t,T", "0,1250", "1,1249", ""]).encode("utf-8"))
+    curve = read_cooling_curve_csv(
+        path,
+        separator=",",
+        decimal_mark=".",
+        temperature_unit="K",
+        time_column=0,
+        temperature_column=1,
+    )
+    np.testing.assert_allclose(curve.temperature_k, [1250.0, 1249.0])
+
+
+def test_a_csv_module_error_is_a_csv_format_error_with_the_file_name(tmp_path: Path) -> None:
+    # Verification of PR #106: csv.Error escaped the documented CsvFormatError contract.
+    path = tmp_path / "huge_cell.csv"
+    path.write_text("t,T\n0,1250\n1," + "1" * 200_000 + "\n", encoding="utf-8")
+    with pytest.raises(CsvFormatError, match=r"huge_cell\.csv: line 3: field larger than"):
+        read_cooling_curve_csv(
+            path,
+            separator=",",
+            decimal_mark=".",
+            temperature_unit="K",
+            time_column=0,
+            temperature_column=1,
+        )
+
+
+def test_a_point_in_a_decimal_comma_file_is_not_read_as_a_decimal_point() -> None:
+    # Verification of PR #106: '1.250' meant 1250 in a decimal-comma file with a digit-group
+    # point, and was read as 1.25 degC. With decimal_mark=',' a point is an error.
+    with pytest.raises(CsvFormatError, match=r"line 2: temperature '1\.250' contains '\.'"):
+        parse_k("t;T\n0;1.250\n1;1.249\n", decimal_mark=",", temperature_unit="degC")
+    with pytest.raises(CsvFormatError, match=r"decimal_mark must be"):
+        parse_k("t;T\n0;1250\n1;1249\n", decimal_mark="")

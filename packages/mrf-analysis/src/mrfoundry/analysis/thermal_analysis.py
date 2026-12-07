@@ -9,10 +9,11 @@ Implemented:
 - :class:`CoolingCurve`: equal-length arrays ``time_s`` and ``temperature_k``, finite, time
   strictly increasing, with :class:`CurveMetadata` about the sample, cup and instrument.
 - :func:`read_cooling_curve_csv` / :func:`parse_cooling_curve_csv`: a CSV with a header row. The
-  separator and the time and temperature units are explicit arguments and are never guessed; a
-  decimal comma is accepted only with the ``;`` separator. A unit written in the time or
-  temperature header that contradicts the argument is an error, as are a missing header row and
-  a data row whose cell count differs from the header's. An optional plausible temperature
+  separator, the decimal mark and the time and temperature units are explicit arguments and are
+  never guessed; a decimal comma is accepted only with the ``;`` separator. A unit written in
+  the time or temperature header (``[ms]``, ``t/ms``, ``time_ms``, ``T_K``, ``temp C``, ...)
+  that contradicts the argument is an error, as are a missing header row and a data row whose
+  cell count differs from the header's. An optional plausible temperature
   range is the caller's choice; there is no default bound until one has a source.
 - :meth:`CoolingCurve.cooling_rate`: dT/dt by central differences on the (possibly non-uniform)
   time grid, one-sided at the ends, optionally after a centered moving average with an explicit
@@ -55,6 +56,7 @@ __all__ = [
 TemperatureUnit = Literal["degC", "K"]
 TimeUnit = Literal["s", "ms"]
 Separator = Literal[";", ","]
+DecimalMark = Literal[".", ","]
 
 _TIME_FACTORS_S: Final[dict[str, float]] = {"s": 1.0, "ms": 1e-3}
 """Unit conversion factors to seconds (definitions of the units, not physical constants)."""
@@ -64,11 +66,24 @@ _MIN_POINTS: Final = 2
 
 _TEMPERATURE_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ("degC", re.compile(r"°\s*C|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b", re.IGNORECASE)),
-    # Only a bracketed, slashed or spelled-out K counts: a bare K is too often the
-    # thermocouple type ("TC type K", "K-type") in a header that is in degC.
-    ("K", re.compile(r"\[\s*K\s*\]|\(\s*K\s*\)|/\s*K\b|°\s*K\b|\bkelvins?\b")),
+    # Only a bracketed, slashed or spelled-out K counts here: a bare K is too often the
+    # thermocouple type ("TC type K", "K-type") in a header that is in degC. A K written as
+    # the last word of the header ("T_K", "temp K") is handled by the suffix table below.
+    (
+        "K",
+        re.compile(r"\[\s*K\s*\]|\(\s*K\s*\)|/\s*K\b|°\s*K\b|\bkelvins?\b", re.IGNORECASE),
+    ),
+    (
+        "degF",
+        re.compile(
+            r"°\s*F\b|deg\s*F\b|\[\s*°?\s*F\s*\]|\(\s*°?\s*F\s*\)|/\s*°?\s*F\b|\bfahrenheit\b",
+            re.IGNORECASE,
+        ),
+    ),
 )
-"""Unit hints recognized in the temperature header (``°C``, ``[K]``, ``T/K``, ``kelvin``, ...)."""
+"""Unit hints recognized anywhere in the temperature header (``°C``, ``[K]``, ``T/K``,
+``kelvin``, ...). ``degF`` is recognized so that a header in degF is an error rather than being
+read as degC or K; it is not an accepted unit."""
 
 _TIME_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     (
@@ -87,8 +102,34 @@ _TIME_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
     ),
     ("h", re.compile(r"\[\s*h\s*\]|\(\s*h\s*\)|/\s*h\b|\bhours?\b", re.IGNORECASE)),
 )
-"""Unit hints recognized in the time header. ``min`` and ``h`` are recognized so that a header
-in those units is an error rather than being read as seconds; they are not accepted units."""
+"""Unit hints recognized anywhere in the time header. ``min`` and ``h`` are recognized so that a
+header in those units is an error rather than being read as seconds; they are not accepted
+units."""
+
+_HEADER_WORD: Final = re.compile(r"°?[^\W_]+")
+"""A word of a header: letters and digits, split at spaces, underscores and punctuation."""
+
+_TEMPERATURE_HEADER_SUFFIXES: Final[dict[str, str]] = {
+    **dict.fromkeys(("c", "degc", "°c", "celsius"), "degC"),
+    **dict.fromkeys(("k", "degk", "°k", "kelvin", "kelvins"), "K"),
+    **dict.fromkeys(("f", "degf", "°f", "fahrenheit"), "degF"),
+}
+"""Units recognized as the last word of a temperature header of two or more words, in any
+letter case: ``T_K``, ``temperature_k``, ``temp C``, ``T_degC``."""
+
+_TIME_HEADER_SUFFIXES: Final[dict[str, str]] = {
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), "s"),
+    **dict.fromkeys(("ms", "msec", "msecs", "millisecond", "milliseconds"), "ms"),
+    **dict.fromkeys(("us", "µs", "μs", "usec", "microsecond", "microseconds"), "µs"),
+    **dict.fromkeys(("min", "mins", "minute", "minutes"), "min"),
+    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), "h"),
+}
+"""Units recognized as the last word of a time header of two or more words, in any letter
+case: ``time_s``, ``t_ms``, ``Time ms``, ``time_min``."""
+
+_THERMOCOUPLE_WORDS: Final = frozenset({"type", "tc", "thermocouple"})
+"""A last header word after one of these is the thermocouple type ("TC type K", "T_TC_K"),
+not a unit."""
 
 _NUMBER: Final = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
 """A decimal number in ASCII digits with an optional exponent. Stricter than ``float()``,
@@ -287,17 +328,25 @@ def _column_index(header: Sequence[str], column: str | int, role: str) -> int:
     return names.index(column)
 
 
-def _header_unit(name: str, hints: tuple[tuple[str, re.Pattern[str]], ...]) -> str | None:
+def _header_unit(
+    name: str, hints: tuple[tuple[str, re.Pattern[str]], ...], suffixes: dict[str, str]
+) -> str | None:
     found = {unit for unit, pattern in hints if pattern.search(name)}
+    words = [word.casefold() for word in _HEADER_WORD.findall(name)]
+    if len(words) >= 2 and words[-1] in suffixes and words[-2] not in _THERMOCOUPLE_WORDS:
+        found.add(suffixes[words[-1]])
     return found.pop() if len(found) == 1 else None
 
 
-def _parse_number(text: str, *, decimal_comma: bool, line: int, column: str) -> float:
+def _parse_number(text: str, *, decimal_mark: DecimalMark, line: int, column: str) -> float:
     cell = text.strip()
-    if decimal_comma:
-        if "." in cell and "," in cell:
-            raise CsvFormatError(f"line {line}: {column} {cell!r} mixes '.' and ','")
-        cell = cell.replace(",", ".")
+    other = "." if decimal_mark == "," else ","
+    if other in cell:
+        raise CsvFormatError(
+            f"line {line}: {column} {cell!r} contains {other!r}, but decimal_mark is "
+            f"{decimal_mark!r} (digit-group separators are not accepted)"
+        )
+    cell = cell.replace(",", ".")
     if _NON_FINITE.fullmatch(cell):
         raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a finite number")
     if _NUMBER.fullmatch(cell) is None:
@@ -325,11 +374,17 @@ def _check_header(
                 "must start with a header row (a first data row would otherwise be lost)"
             )
     checks = (
-        ("time", header[time_index], _TIME_HEADER_HINTS, time_unit),
-        ("temperature", header[temperature_index], _TEMPERATURE_HEADER_HINTS, temperature_unit),
+        ("time", header[time_index], _TIME_HEADER_HINTS, _TIME_HEADER_SUFFIXES, time_unit),
+        (
+            "temperature",
+            header[temperature_index],
+            _TEMPERATURE_HEADER_HINTS,
+            _TEMPERATURE_HEADER_SUFFIXES,
+            temperature_unit,
+        ),
     )
-    for role, name, hints, unit in checks:
-        hinted = _header_unit(name, hints)
+    for role, name, hints, suffixes, unit in checks:
+        hinted = _header_unit(name, hints, suffixes)
         if hinted is not None and hinted != unit:
             raise CsvFormatError(
                 f"line {line}: the {role} header {name.strip()!r} says {hinted}, "
@@ -352,6 +407,7 @@ def parse_cooling_curve_csv(
     text: str,
     *,
     separator: Separator,
+    decimal_mark: DecimalMark,
     temperature_unit: TemperatureUnit,
     time_column: str | int,
     temperature_column: str | int,
@@ -363,9 +419,12 @@ def parse_cooling_curve_csv(
 
     Args:
         text: the CSV content. The first non-blank row is the header; every data row must
-            have exactly as many cells as the header.
-        separator: ``";"`` or ``","``. With ``";"`` a decimal comma is accepted; with ``","``
-            decimals must use a point.
+            have exactly as many cells as the header. Line endings may be LF, CRLF or CR.
+        separator: ``";"`` or ``","``.
+        decimal_mark: ``"."`` or ``","``, the decimal mark of every number in the file. A
+            decimal comma needs ``separator=";"``. A cell that contains the other mark is an
+            error, so a digit-group separator (``1.250`` meaning 1250 in a decimal-comma file)
+            is never read as a decimal point.
         temperature_unit: unit of the temperature column, ``"degC"`` or ``"K"``. Converted to K.
         time_column: header name or zero-based index of the time column.
         temperature_column: header name or zero-based index of the temperature column.
@@ -381,25 +440,41 @@ def parse_cooling_curve_csv(
             number of cells than the header, a cell is not a finite number, the time or
             temperature header states a unit that contradicts ``time_unit`` or
             ``temperature_unit``, a temperature is below absolute zero or outside
-            ``plausible_temperature_k``, or the time is not strictly increasing (a repeated
-            time is an error, not dropped).
+            ``plausible_temperature_k``, the time is not strictly increasing (a repeated
+            time is an error, not dropped), or the CSV itself is malformed (e.g. a field
+            longer than the ``csv`` module's field size limit).
+
+    Not detected: a file that is well formed but means something else. For example, a
+    decimal-comma file with two columns read with ``separator=","`` under a header of four
+    cells splits into four valid columns. Only ``plausible_temperature_k`` guards against
+    such a misread; there is no default bound until one has a source.
     """
     if separator not in (";", ","):
         raise CsvFormatError(f"separator must be ';' or ',', not {separator!r}")
+    if decimal_mark not in (".", ","):
+        raise CsvFormatError(f"decimal_mark must be '.' or ',', not {decimal_mark!r}")
+    if decimal_mark == separator:
+        raise CsvFormatError("a decimal comma needs separator=';'")
     if temperature_unit not in ("degC", "K"):
         raise CsvFormatError(f"temperature_unit must be 'degC' or 'K', not {temperature_unit!r}")
     if time_unit not in _TIME_FACTORS_S:
         raise CsvFormatError(f"time_unit must be one of {sorted(_TIME_FACTORS_S)}")
     _check_plausible_range(plausible_temperature_k)
-    decimal_comma = separator == ";"
-    rows = csv.reader(io.StringIO(text), delimiter=separator)
+    # newline="" lets the csv module split LF, CRLF and bare CR line endings itself.
+    rows = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
     header: list[str] | None = None
     header_line = 0
     times: list[float] = []
     temperatures: list[float] = []
     line_of_point: list[int] = []
     time_index = temperature_index = 0
-    for row in rows:
+    while True:
+        try:
+            row = next(rows)
+        except StopIteration:
+            break
+        except csv.Error as error:
+            raise CsvFormatError(f"line {rows.line_num}: {error}") from None
         line = rows.line_num
         if not any(cell.strip() for cell in row):
             continue
@@ -421,7 +496,7 @@ def parse_cooling_curve_csv(
             continue
         if len(row) != len(header):
             hint = (
-                "; a decimal comma needs separator=';'"
+                "; a decimal comma needs separator=';' and decimal_mark=','"
                 if separator == "," and len(row) > len(header)
                 else ""
             )
@@ -430,12 +505,12 @@ def parse_cooling_curve_csv(
                 f"has {len(header)}{hint}"
             )
         times.append(
-            _parse_number(row[time_index], decimal_comma=decimal_comma, line=line, column="time")
+            _parse_number(row[time_index], decimal_mark=decimal_mark, line=line, column="time")
         )
         temperatures.append(
             _parse_number(
                 row[temperature_index],
-                decimal_comma=decimal_comma,
+                decimal_mark=decimal_mark,
                 line=line,
                 column="temperature",
             )
@@ -485,6 +560,7 @@ def read_cooling_curve_csv(
     path: Path,
     *,
     separator: Separator,
+    decimal_mark: DecimalMark,
     temperature_unit: TemperatureUnit,
     time_column: str | int,
     temperature_column: str | int,
@@ -523,6 +599,7 @@ def read_cooling_curve_csv(
         return parse_cooling_curve_csv(
             text,
             separator=separator,
+            decimal_mark=decimal_mark,
             temperature_unit=temperature_unit,
             time_column=time_column,
             temperature_column=temperature_column,
