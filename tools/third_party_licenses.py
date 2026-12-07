@@ -63,6 +63,29 @@ _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNOREC
 _LICENSE_TEXT_MIN_CHARS = 200
 
 
+def _normalize_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+_SAFE_DIRNAME = re.compile(r"[A-Za-z0-9._+() -]+")
+_MAX_DIRNAME = 80
+
+
+def safe_directory_name(label: str) -> str:
+    """A folder name for ``label`` that is valid on every platform, whatever the label says.
+
+    Labels that are already plain and short are returned unchanged. Anything else (path
+    separators, ``:``, ``*``, control characters, very long text) is reduced to safe characters
+    and bounded in length, with a short hash of the full label so different labels stay apart.
+    """
+    plain = _SAFE_DIRNAME.fullmatch(label) and not label.endswith((".", " "))
+    if plain and len(label) <= _MAX_DIRNAME:
+        return label
+    digest = hashlib.sha256(label.encode("utf-8")).hexdigest()[:8]
+    cleaned = re.sub(r"[^A-Za-z0-9._+-]+", "_", label).strip("._")
+    return f"{cleaned[: _MAX_DIRNAME - 9].rstrip('._')}-{digest}"
+
+
 @dataclass
 class LicenseFile:
     """One license file of a distribution: its path inside the ``.dist-info`` and its text."""
@@ -72,8 +95,26 @@ class LicenseFile:
     source: Path | None = None  # the file inside the .dist-info this was read from
 
     @property
+    def encoding(self) -> str:
+        """The encoding the bytes are read as: UTF-8 when they are valid UTF-8, else cp1252."""
+        try:
+            self.content.decode("utf-8")
+        except UnicodeDecodeError:
+            return "cp1252"
+        return "utf-8"
+
+    @property
     def text(self) -> str:
-        return self.content.decode("utf-8", errors="replace")
+        """The text for the rendered notices file: decoded, with LF line endings.
+
+        Only files that are not valid UTF-8 are read as Windows-1252 (the license texts of some
+        Windows libraries); the verbatim copies in ``packages/`` are written from ``content``.
+        """
+        if self.encoding == "utf-8":
+            text = self.content.decode("utf-8")
+        else:
+            text = self.content.decode("cp1252", errors="replace")
+        return _normalize_newlines(text.removeprefix("\ufeff"))
 
 
 @dataclass
@@ -133,7 +174,7 @@ class PackageNotice:
 
     @property
     def directory(self) -> str:
-        return f"{self.name}-{self.version}"
+        return safe_directory_name(f"{self.name}-{self.version}")
 
 
 def _is_license_text(value: str) -> bool:
@@ -2329,6 +2370,7 @@ def runtime_notices(
         found.append(bzip2_notice())
         found += cpython_internal_notices()
         found += vtk_notices()
+        found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -2392,13 +2434,16 @@ def render_notices(notices: list[PackageNotice]) -> str:
         else:
             out.append(f"License files: {NO_LICENSE_FILE_NOTE}")
         for lf in n.license_files:
-            out += ["", f"--- {lf.relative_path} ---", "", lf.text.rstrip(), ""]
+            heading = f"--- {lf.relative_path} ---"
+            if lf.encoding != "utf-8":
+                heading += f" (file is {lf.encoding}-encoded, shown here as UTF-8)"
+            out += ["", heading, "", lf.text.rstrip(), ""]
         if n.license_field and _is_license_text(n.license_field):
             out += [
                 "",
                 "--- text of the License field of the package metadata ---",
                 "",
-                n.license_field,
+                _normalize_newlines(n.license_field),
                 "",
             ]
     return "\n".join(out).rstrip() + "\n"

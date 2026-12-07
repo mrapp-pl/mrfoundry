@@ -4,8 +4,8 @@
 <context>
     <name>AnalysisResolutionDialog</name>
     <message>
-        <source>Invalid length: enter a positive number of millimeters, e.g. 2.5.</source>
-        <translation>Nieprawidłowa długość: podaj dodatnią liczbę milimetrów, np. 2,5.</translation>
+        <source>Invalid length: enter a positive number, for example 2.5.</source>
+        <translation>Nieprawidłowa długość: wpisz liczbę dodatnią, na przykład 2,5.</translation>
     </message>
     <message>
         <source>Analysis resolution</source>
