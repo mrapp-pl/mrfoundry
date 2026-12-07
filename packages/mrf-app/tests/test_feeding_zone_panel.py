@@ -274,3 +274,242 @@ def test_mnemonics_of_the_analysis_menu_are_unique(window: MainWindow, language:
             letters.append(text[text.index("&") + 1].lower())
     assert len(letters) >= 2
     assert len(set(letters)) == len(letters)
+
+
+# -- convergence at h/2 and feeding routes (on demand) ---------------------------------
+
+
+def _wait_for_job(window: MainWindow, started: bool) -> None:
+    assert started
+    _wait_idle(window)
+
+
+def test_extra_stage_texts_exist(window: MainWindow) -> None:
+    from mrfoundry.app.feeding_zone_extras_job import (
+        STAGE_FEEDING_ROUTES,
+        STAGE_HOT_SPOT_CONVERGENCE,
+    )
+
+    generic = window.stage_text("no such stage")
+    assert window.stage_text(STAGE_HOT_SPOT_CONVERGENCE) != generic
+    assert window.stage_text(STAGE_FEEDING_ROUTES) != generic
+
+
+def test_buttons_follow_the_zones_the_selection_and_the_job(analyzed: MainWindow) -> None:
+    panel = _panel(analyzed)
+    assert not panel.convergence_button.isEnabled()
+    assert not panel.routes_button.isEnabled()
+    assert not analyzed.check_hot_spot_convergence()  # no zones yet
+    _find(analyzed)
+    assert panel.convergence_button.isEnabled()
+    assert panel.selected_zones == ()
+    assert not panel.routes_button.isEnabled()  # no riser zone chosen, no default
+    assert not analyzed.find_feeding_routes()
+    panel.select_zone(1)
+    assert panel.routes_button.isEnabled()
+    assert analyzed.check_hot_spot_convergence()
+    assert not panel.convergence_button.isEnabled()  # a job runs
+    assert not panel.routes_button.isEnabled()
+    assert not analyzed.find_feeding_routes()  # one job at a time
+    _wait_idle(analyzed)
+    assert panel.convergence_button.isEnabled()
+    assert panel.routes_button.isEnabled()
+
+
+def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
+    analyzed: MainWindow,
+) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    comparison = result.comparison
+    assert (comparison.coarse_count, comparison.fine_count) == (2, 2)
+    assert comparison.agrees
+    text = panel.convergence_label.text()
+    assert panel.convergence_label.isVisibleTo(panel)
+    assert "Voxel spacing h: 5 mm, h/2: 2.5 mm" in text
+    assert "Hot spots at h: 2, at h/2: 2. Matched pairs: 2." in text
+    assert "Result: every hot spot has a counterpart" in text
+    assert "Not stored in the project" in text
+    assert "No warnings." in text
+
+
+def test_routes_for_riser_zone_1_fill_the_route_table(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    panel.select_zone(1)
+    assert panel.selected_zones == (1,)
+    _wait_for_job(analyzed, analyzed.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    assert result.riser_zones == (1,)
+    assert len(result.routes) == 1
+    assert panel.route_table.rowCount() == len(result.routes)
+    route = result.routes[0]
+    assert route.zone == 2
+    assert route.riser_zone == 1
+    cells = [panel.route_table.item(0, column) for column in range(3)]
+    assert [cell.text() for cell in cells if cell is not None] == ["2", "1", "2 → 1"]
+    assert "riser zones 1 " in panel.routes_label.text()
+    assert "Not stored in the project" in panel.routes_label.text()
+    # every fed zone without its own riser is an isolated hot spot (feeding.py docstring)
+    assert "isolated hot spot" in panel.routes_warnings_label.text()
+
+
+def test_several_riser_zones_can_be_chosen(analyzed: MainWindow) -> None:
+    from PySide6.QtCore import QItemSelectionModel
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    model = panel.zone_table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
+    for row in range(panel.zone_table.rowCount()):
+        model.select(panel.zone_table.model().index(row, 0), flags)
+    assert panel.selected_zones == (1, 2)
+    _wait_for_job(analyzed, analyzed.find_feeding_routes())
+    result = panel.routes
+    assert result is not None
+    assert result.routes == ()
+    assert "Every zone carries a riser" in panel.routes_label.text()
+    assert panel.route_table.isHidden()
+
+
+def test_new_zones_or_a_new_analysis_drop_the_extra_results(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    panel.select_zone(1)
+    _wait_for_job(analyzed, analyzed.find_feeding_routes())
+    assert panel.routes is not None
+    _find(analyzed)  # the zones are found again: the routes belong to the old ones
+    assert panel.routes is None
+    assert panel.route_table.rowCount() == 0
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    assert panel.convergence is not None
+    assert analyzed.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _wait_idle(analyzed)
+    assert panel.convergence is None
+    assert panel.routes is None
+
+
+def test_a_result_for_other_zones_is_dropped(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    zones = panel.analysis
+    assert zones is not None
+    panel.select_zone(1)
+    assert analyzed.find_feeding_routes()
+    panel.set_analysis(None)  # the zones change while the job runs
+    _wait_idle(analyzed)
+    assert panel.routes is None
+    panel.set_analysis(zones)
+    panel.select_zone(1)
+    assert analyzed.find_feeding_routes()
+    _wait_idle(analyzed)
+    assert panel.routes is not None  # the same zones: kept
+
+
+def test_a_large_convergence_check_asks_first_with_the_h2_estimate(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+    from mrfoundry.app.hot_spot_cost import HotSpotCost, hot_spot_step_cost
+
+    _find(analyzed)
+    shown = analyzed.shown_analysis
+    assert shown is not None
+    counts: list[int] = []
+
+    def large_cost(count: int) -> HotSpotCost:
+        counts.append(count)
+        return hot_spot_step_cost(6_000_000)
+
+    monkeypatch.setattr("mrfoundry.app.main_window.hot_spot_step_cost", large_cost)
+    asked: list[tuple[str, str]] = []
+
+    def decline(_parent: object, title: str, text: str, *_rest: object) -> object:
+        asked.append((title, text))
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", decline)
+    assert not analyzed.check_hot_spot_convergence()
+    assert not analyzed.is_busy
+    # the count at h/2 is the count at h times the cube of the factor in the code
+    assert counts == [round(shown.inside_count * REFINEMENT_FACTOR**3)]
+    assert len(asked) == 1
+    title, text = asked[0]
+    assert title == "Check convergence (h/2)"
+    assert "At h/2 the solid has about 6,000,000 voxels" in text
+    assert "times 8, the cube of the refinement factor" in text
+    assert "about 5.7 to 12.5 s on the measurement computer" in text
+    assert "do not include that" in text
+    assert "3.3 GiB" in text
+    assert "one computer only" in text
+    assert _panel(analyzed).convergence is None
+
+
+def test_closing_the_window_during_the_convergence_check_is_refused(
+    analyzed: MainWindow,
+) -> None:
+    _find(analyzed)
+    assert analyzed.check_hot_spot_convergence()
+    assert not analyzed.close()
+    assert analyzed.statusBar().currentMessage() == analyzed.close_refused_text()
+    _wait_idle(analyzed)
+    assert _panel(analyzed).convergence is not None
+
+
+def test_a_failed_routes_job_shows_the_error_dialog(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    def fail(*_args: object) -> None:
+        raise ValueError("riser zone 9 is not a zone label")
+
+    monkeypatch.setattr("mrfoundry.app.main_window.run_feeding_routes", fail)
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
+    _find(analyzed)
+    _panel(analyzed).select_zone(1)
+    _wait_for_job(analyzed, analyzed.find_feeding_routes())
+    assert shown == ["Feeding routes failed"]
+    assert _panel(analyzed).routes is None
+
+
+def test_extra_texts_follow_the_language(analyzed: MainWindow) -> None:
+    _find(analyzed)
+    panel = _panel(analyzed)
+    panel.select_zone(1)
+    _wait_for_job(analyzed, analyzed.find_feeding_routes())
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    analyzed.set_language("pl")
+    assert panel.selected_zones == (1,)  # the choice survives the retranslation
+    assert panel.convergence_button.text() == "Sprawdź z&bieżność (h/2)"
+    assert panel.routes_button.text() == "&Drogi zasilania"
+    assert "h/2: 2,5 mm" in panel.convergence_label.text()
+    assert "Zbieżność" in panel.convergence_label.text()
+    assert "nadlew" in panel.routes_label.text()
+    header = panel.route_table.horizontalHeaderItem(1)
+    assert header is not None
+    assert header.text() == "Strefa z nadlewem"
+    assert "izolowanym gorącym węzłem" in panel.routes_warnings_label.text()
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_mnemonics_of_the_feeding_zone_panel_are_unique(
+    analyzed: MainWindow, language: str
+) -> None:
+    _find(analyzed)
+    analyzed.set_language(language)
+    panel = _panel(analyzed)
+    texts = [
+        panel.markers_check.text(),
+        panel.convergence_button.text(),
+        panel.routes_button.text(),
+    ]
+    letters = [text[text.index("&") + 1].lower() for text in texts]
+    assert len(set(letters)) == len(letters)
