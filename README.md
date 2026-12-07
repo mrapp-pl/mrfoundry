@@ -17,7 +17,7 @@ An AI assistant guides the conversation with the casting engineer, but all calcu
 >
 > The rules engine and the assistant are not implemented yet: the `mrf-rules` and `mrf-assistant` packages are empty, so there are no risers, gating or numbers from rules yet.
 
-Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The command-line tool is described in [docs/cli.md](docs/cli.md), the desktop app in [docs/desktop-app.md](docs/desktop-app.md).
+Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The command-line tool is described in [docs/cli.md](docs/cli.md), the desktop app in [docs/desktop-app.md](docs/desktop-app.md). The `.mrcast` project file format is described in [docs/mrcast-format.md](docs/mrcast-format.md).
 
 ## Development
 
