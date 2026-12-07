@@ -25,29 +25,41 @@ concurrency:
 
 jobs:
   freecad:
-    name: STEP <-> FreeCAD (ubuntu-24.04)
-    runs-on: ubuntu-24.04
+    name: STEP <-> FreeCAD (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       UV_PYTHON_DOWNLOADS: automatic
+      # Official FreeCAD release AppImage (Linux x86_64), pinned by version and SHA-256. The
+      # SHA-256 is the digest GitHub shows for the asset of release 26.3:
+      #   https://github.com/FreeCAD/FreeCAD/releases/tag/26.3
+      # FreeCAD documents the AppImage as its Linux download for any distribution:
+      #   https://wiki.freecad.org/Download
+      FREECAD_VERSION: "26.3"
+      FREECAD_SHA256: "e2028091b1e4168ce75f62f49e9a6694932f7865911a712efed1368ee96c39b2"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The runner is pinned to Ubuntu 24.04 (noble) because ubuntu-latest is 26.04 now, whose
-      # archive has no `freecad` package (seen in the first run, 2026-12-07).
-      # FreeCAD comes from the Ubuntu archive (package `freecad`, binary `freecadcmd`), so no
-      # binary is downloaded from outside the distribution. Package page, with the version for
-      # each Ubuntu release: https://packages.ubuntu.com/noble/freecad
-      # The version actually installed is printed here and in the report.
-      - name: Install FreeCAD (Ubuntu archive)
+      # Not apt: `apt-get install freecad` found no installation candidate on ubuntu-latest
+      # (26.04) nor on ubuntu-24.04 in the runs of 2026-12-07. The AppImage is unpacked
+      # (`--appimage-extract`) because runners have no FUSE.
+      - name: Install FreeCAD (official AppImage, checksum-verified)
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends freecad
-          command -v freecadcmd
-          dpkg-query -W -f='freecad package version: ${Version}\n' freecad
+          f="FreeCAD_${FREECAD_VERSION}-Linux-x86_64.AppImage"
+          curl -sSfL -o "$RUNNER_TEMP/$f" \
+            "https://github.com/FreeCAD/FreeCAD/releases/download/${FREECAD_VERSION}/$f"
+          echo "${FREECAD_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/$f"
+          mkdir -p "$RUNNER_TEMP/freecad"
+          (cd "$RUNNER_TEMP/freecad" && "$RUNNER_TEMP/$f" --appimage-extract >/dev/null)
+          ls "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" | head -30
+          echo "$RUNNER_TEMP/freecad/squashfs-root/usr/bin" >> "$GITHUB_PATH"
+
+      - name: FreeCAD version
+        run: freecadcmd --version
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
