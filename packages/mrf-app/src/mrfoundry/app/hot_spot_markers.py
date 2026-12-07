@@ -1,6 +1,7 @@
 """3D marker geometry of the hot spots (no widget, no display needed).
 
-:func:`hot_spot_markers` turns a :class:`~mrfoundry.workflow.FeedingZoneAnalysis` into
+:func:`hot_spot_markers` turns a :class:`~mrfoundry.workflow.FeedingZoneAnalysis` (or,
+with :func:`markers_from_zones`, plain feeding zones) into
 PyVista data that the viewer can add as actors: per feeding zone a sphere at the reported
 hot spot position with the inscribed radius, a label point with the zone number, and
 optionally the core centroid of the hot spot.
@@ -14,14 +15,13 @@ The marker colors only tell the zones apart. They carry no physical meaning.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 import numpy as np
 import pyvista as pv
 
-from mrfoundry.analysis.hot_spots import HotSpot
 from mrfoundry.workflow import FeedingZone, FeedingZoneAnalysis
 
 __all__ = [
@@ -31,6 +31,7 @@ __all__ = [
     "HotSpotMarker",
     "HotSpotMarkers",
     "hot_spot_markers",
+    "markers_from_zones",
     "zone_color_rgb",
 ]
 
@@ -144,15 +145,39 @@ def hot_spot_markers(
         ValueError: With ``include_cores``, the zones and the hot spots of the analysis do
             not match by label.
     """
-    spots: dict[int, HotSpot] = {spot.zone: spot for spot in analysis.hot_spots.hot_spots}
-    if include_cores and {zone.zone for zone in analysis.zones} != set(spots):
+    if not include_cores:
+        return markers_from_zones(analysis.zones)
+    cores = {spot.zone: spot.core_centroid_m for spot in analysis.hot_spots.hot_spots}
+    if {zone.zone for zone in analysis.zones} != set(cores):
         raise ValueError("the zones and the hot spots of the analysis have different labels")
-    return HotSpotMarkers(
-        markers=tuple(
-            _marker(zone, spots[zone.zone].core_centroid_m if include_cores else None)
-            for zone in analysis.zones
-        )
-    )
+    return markers_from_zones(analysis.zones, cores)
+
+
+def markers_from_zones(
+    zones: Iterable[FeedingZone],
+    core_centroids_m: Mapping[int, tuple[float, float, float]] | None = None,
+) -> HotSpotMarkers:
+    """Build the markers of feeding zones that have no :class:`FeedingZoneAnalysis`.
+
+    For example zones read back from a stored project.
+
+    Args:
+        zones: The feeding zones.
+        core_centroids_m: Core centroid of the hot spot by zone label, in meters. A zone
+            without an entry gets no core centroid. ``None`` means no cores at all.
+
+    Returns:
+        One marker per zone, in the order of ``zones``.
+
+    Raises:
+        ValueError: ``core_centroids_m`` has a label that is not the label of a zone.
+    """
+    zone_list = tuple(zones)
+    cores = core_centroids_m or {}
+    unknown = set(cores) - {zone.zone for zone in zone_list}
+    if unknown:
+        raise ValueError(f"core centroids for labels that are not zones: {sorted(unknown)}")
+    return HotSpotMarkers(markers=tuple(_marker(zone, cores.get(zone.zone)) for zone in zone_list))
 
 
 def _marker(zone: FeedingZone, core_centroid_m: tuple[float, float, float] | None) -> HotSpotMarker:
