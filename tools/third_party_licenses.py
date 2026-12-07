@@ -62,8 +62,13 @@ NO_LICENSE_FILE_NOTE = "license file not found in package metadata"
 # Qt PDF file (Qt6Pdf is left out by installer/mrfoundry.spec, UNUSED_QT), and the only Python
 # files these wheels have (PySide6/__init__.py, _config.py, _git_pyside_version.py) are the same
 # files that PySide6_Essentials ships (same RECORD hash for __init__.py). License audit
-# 2026-12-07, N3. Their entries are left out of the notices of mrf-app.
-NOT_IN_BUNDLE = frozenset({"pyside6-pdf", "pyside6-webengine"})
+# 2026-12-07, N3. pyside6-addons likewise: none of the 1260 files in its RECORD is in _internal
+# of the onedirs of Build Windows runs 47730625657 and 47739817206, its own Python package
+# PySide6.QtAsyncio is not in the PYZ of mrfoundry.exe or mrf.exe (pyi-archive_viewer), and its
+# PySide6/__init__.py, _config.py and _git_pyside_version.py have the same RECORD hashes as in
+# PySide6_Essentials (PR #229).
+# Their entries are left out of the notices of mrf-app.
+NOT_IN_BUNDLE = frozenset({"pyside6-addons", "pyside6-pdf", "pyside6-webengine"})
 # Top-level .dist-info files that older build backends use for license texts.
 _LICENSE_LIKE = re.compile(r"^(licen[sc]e|copying|notice|copyright)", re.IGNORECASE)
 # A ``License`` metadata field this long (or multi-line) holds a license text, not a name.
