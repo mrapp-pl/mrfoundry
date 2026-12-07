@@ -10,6 +10,8 @@ on:
   pull_request:
     paths:
       - "packages/mrf-cad/**"
+      - "packages/mrf-core/**"
+      - "packages/mrf-mesh/**"
       - "packages/mrf-app/src/mrfoundry/app/cli.py"
       - "packages/mrf-app/src/mrfoundry/app/step_export.py"
       - "packages/mrf-app/src/mrfoundry/app/model_readers.py"

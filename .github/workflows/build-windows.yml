@@ -57,7 +57,16 @@ jobs:
       run:
         shell: pwsh
     env:
-      UV_PYTHON_DOWNLOADS: automatic
+      # Interpreter of the bundle, pinned to the patch version (backlog E15). Every uv command
+      # of this job uses it (UV_PYTHON). Downloads are off on purpose: the third-party notices
+      # (tools/third_party_licenses.py, CPYTHON_NOTICES_FOR_PYTHON) describe the python.org
+      # Windows build of CPython that the runner image provides, not the python-build-standalone
+      # build that uv would download. If the runner image no longer has this version, the build
+      # fails at "Install the workspace" instead of bundling another interpreter.
+      # To bump it: see "Bumping the build interpreter" in installer/README.md.
+      PYTHON_BUILD_VERSION: "3.13.17"
+      UV_PYTHON: "3.13.17"
+      UV_PYTHON_DOWNLOADS: never
       SMOKE_TIMEOUT_MS: "300000"
       # Pinned third-party build inputs (issue #32). To update Mesa: pick a release tag of
       # pal1000/mesa-dist-win, run `gh release download <tag> -R pal1000/mesa-dist-win
@@ -87,6 +96,20 @@ jobs:
           uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
+
+      - name: Check that the bundled interpreter is the pinned one
+        run: |
+          # python313.dll must have the FileVersion of PYTHON_BUILD_VERSION, and the pin must be
+          # the version the CPython notices were written for (tools/third_party_licenses.py).
+          $pin = $env:PYTHON_BUILD_VERSION
+          $dll = @(Get-ChildItem dist\mrfoundry -Recurse -Filter 'python3*.dll' | Where-Object { $_.Name -match '^python3\d+\.dll$' })
+          if ($dll.Count -ne 1) { throw "expected exactly one python3NN.dll in the bundle, found $($dll.Count)" }
+          $info = $dll[0].VersionInfo
+          Write-Host "$($dll[0].Name): FileVersion=$($info.FileVersion) ProductVersion=$($info.ProductVersion) FileVersionRaw=$($info.FileVersionRaw) (pin $pin)"
+          if ($info.FileVersion -ne $pin) { throw "$($dll[0].Name) FileVersion '$($info.FileVersion)' != pin '$pin'" }
+          $notices = uv run --no-sync python -c "import sys; sys.path.insert(0, 'tools'); import third_party_licenses as t; print(t.CPYTHON_NOTICES_FOR_PYTHON)"
+          Write-Host "CPython notices were written for $notices"
+          if ($notices -ne $pin) { throw "CPYTHON_NOTICES_FOR_PYTHON '$notices' != pin '$pin'" }
 
       - name: Check the version resource of the executables
         run: |

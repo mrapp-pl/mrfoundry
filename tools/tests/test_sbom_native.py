@@ -183,3 +183,33 @@ def test_cli_writes_the_file_and_warns(
     assert json.loads(out.read_text(encoding="utf-8"))["specVersion"] == sbom.SPEC_VERSION
     assert "not in the inventory" in capsys.readouterr().err
     assert sbom.main([str(tmp_path / "missing.json"), str(out)]) == 1
+
+
+@pytest.mark.parametrize(
+    "file_name",
+    [
+        "openxr_loader-{vtk}.dll",  # <stem>-<vtk version>
+        "openxr_loader-47d29b2f0e7df7fb367af5ce36fd428d.dll",  # delvewheel content hash
+    ],
+)
+def test_vtk_dll_matches_version_and_delvewheel_hash_names(
+    sbom: ModuleType, file_name: str
+) -> None:
+    vtk = sbom.notices_vtk
+    path = "_internal/vtk.libs/" + file_name.format(vtk=vtk.VTK_VERSION)
+    bom, missing = sbom.build_bom([_entry(path, f"vtk {vtk.VTK_VERSION}")])
+    xr = next(c for c in bom["components"] if c["name"] == "OpenXR Loader (in vtk.libs)")
+    assert [f["name"] for f in xr["components"]] == [path]
+    assert not any("OpenXR" in m for m in missing)
+
+
+def test_vtk_dll_outside_vtk_libs_or_with_other_suffix_does_not_match(sbom: ModuleType) -> None:
+    owner = f"vtk {sbom.notices_vtk.VTK_VERSION}"
+    inv = [
+        _entry("_internal/other/openxr_loader-47d29b2f0e7df7fb367af5ce36fd428d.dll", owner),
+        _entry("_internal/vtk.libs/openxr_loader-1.2.3.dll", owner),
+    ]
+    bom, missing = sbom.build_bom(inv)
+    xr = next(c for c in bom["components"] if c["name"] == "OpenXR Loader (in vtk.libs)")
+    assert "components" not in xr
+    assert any("OpenXR" in m for m in missing)
