@@ -59,8 +59,26 @@ _ROUND_UP_FROM: Final = 950
 
 
 def format_length_mm(length_m: float) -> str:
-    """Format a length given in meters as millimeters (without the unit), 4 digits."""
-    return f"{m_to_mm(length_m):.{_SIGNIFICANT_DIGITS}g}"
+    """Format a length given in meters as millimeters (without the unit), 4 digits.
+
+    Never in exponent notation: ``format(..., "g")`` switches to it at 10000 mm and above,
+    so such a length is written as a whole number instead (``12345``, ``1000000``), and a
+    very small one in plain decimals (``0.00001234``).
+
+    This deliberately differs from :func:`mrfoundry.core.units.format_significant` (used by
+    the report) above 10000 mm: here every digit before the decimal point is kept
+    (12.3456 m is ``12346``, not the ``12350`` that ``format_significant(..., 4)`` gives),
+    so the figure of the command line and the app is the measured length to the millimeter.
+    Below 10000 mm both give the same text.
+    """
+    value_mm = m_to_mm(length_m)
+    text = f"{value_mm:.{_SIGNIFICANT_DIGITS}g}"
+    if "e" not in text:
+        return text
+    exponent = math.floor(math.log10(abs(value_mm)))
+    decimals = max(0, _SIGNIFICANT_DIGITS - 1 - exponent)
+    plain = f"{value_mm:.{decimals}f}"
+    return plain.rstrip("0").rstrip(".") if "." in plain else plain
 
 
 def _decimals(uncertainty_mm: float) -> int:

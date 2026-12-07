@@ -1,0 +1,300 @@
+"""The ``mrf`` command line called in-process through ``cli.main``.
+
+``test_cli.py`` runs the CLI in a subprocess, which is the end-to-end check but is not seen
+by a coverage run. These tests call :func:`mrfoundry.app.cli.main` directly on a small STL
+block generated in ``tmp_path`` and check the printed text, the exit codes and the helpers
+that format a stored analysis.
+"""
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.app import cli
+from mrfoundry.project import AnalysisRecord, load_project
+
+BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+
+def _block_stl(path: Path) -> Path:
+    block = trimesh.creation.box(extents=BLOCK_M)
+    vertices = np.asarray(block.vertices) + BLOCK_M / 2
+    trimesh.Trimesh(vertices, block.faces, process=False).export(path, file_type="stl")
+    return path
+
+
+@pytest.fixture(scope="module")
+def analyzed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project with one analysis (with a distance field), shared by the read-only tests."""
+    folder = tmp_path_factory.mktemp("cli")
+    stl = _block_stl(folder / "block.stl")
+    project = folder / "block.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--thinnest-wall-mm", "40"]) == cli.EXIT_OK
+    return project
+
+
+def test_import_prints_the_model_in_si_units(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "out.mrcast"
+    code = cli.main(["import", str(stl), "--unit", "m", "--name", "My block", "-o", str(project)])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert f"created {project}" in captured.out
+    assert "project: My block" in captured.out
+    assert "watertight: yes" in captured.out
+    assert f"volume: {np.prod(BLOCK_M):.6g} m3" in captured.out
+    assert captured.err == ""
+
+
+def test_import_without_a_unit_assumes_mm_and_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stl = _block_stl(tmp_path / "block.stl")
+    code = cli.main(["import", str(stl), "-o", str(tmp_path / "out.mrcast")])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    assert "assuming 'mm'" in captured.err
+    assert "source unit: mm" in captured.out
+
+
+def test_import_refuses_to_overwrite_without_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "out.mrcast"
+    args = ["import", str(stl), "--unit", "m", "-o", str(project)]
+    assert cli.main(args) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(args) == cli.EXIT_ERROR
+    assert "use --force" in capsys.readouterr().err
+    assert cli.main([*args, "--force"]) == cli.EXIT_OK
+
+
+def test_import_of_a_missing_file_is_one_error_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["import", str(tmp_path / "gone.stl"), "-o", str(tmp_path / "o.mrcast")])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err.startswith("error: casting model file not found")
+    assert len(err.strip().splitlines()) == 1
+
+
+def test_import_of_an_unsupported_suffix_is_an_error_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = tmp_path / "part.obj"
+    model.write_text("o x\n", encoding="utf-8")
+    code = cli.main(["import", str(model), "-o", str(tmp_path / "o.mrcast")])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err.startswith("error: ")
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "abc", ""])
+def test_a_non_positive_or_non_finite_length_is_a_usage_error(
+    value: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["analyze", str(tmp_path / "p.mrcast"), "--spacing-mm", value])
+    assert exit_info.value.code == cli.EXIT_USAGE
+    assert "--spacing-mm" in capsys.readouterr().err
+
+
+def test_a_missing_command_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main([])
+    assert exit_info.value.code == cli.EXIT_USAGE
+    capsys.readouterr()
+
+
+def test_analyze_of_a_missing_project_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["analyze", str(tmp_path / "gone.mrcast")])
+    assert code == cli.EXIT_ERROR
+    assert "project file not found" in capsys.readouterr().err
+
+
+def test_analyze_prints_the_analysis_in_mm_and_stores_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "block.mrcast"
+    cli.main(["import", str(stl), "--unit", "m", "-o", str(project)])
+    capsys.readouterr()
+    code = cli.main(["analyze", str(project), "--thinnest-wall-mm", "40", "--no-field"])
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_OK
+    assert f"analyzed {project}" in out
+    assert "thinnest wall: 40 mm (given" in out
+    assert "modulus: " in out
+    assert "results file: none" in out  # --no-field stores no distance field
+    assert "total time: " in out
+    loaded = load_project(project)
+    assert len(loaded.project.analyses) == 1
+    assert loaded.project.analyses[0].thinnest_wall_m == pytest.approx(0.040)
+
+
+@pytest.mark.parametrize("command", ["analyze", "run"])
+def test_analysis_over_the_size_limit_is_one_error_line_and_exit_1(
+    command: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from functools import partial
+
+    from mrfoundry.project import save_project
+    from mrfoundry.workflow import distance_analysis
+
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "block.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    before = project.read_bytes()
+    capsys.readouterr()
+    monkeypatch.setattr(
+        distance_analysis, "save_project", partial(save_project, max_uncompressed_bytes=1_000)
+    )
+
+    code = cli.main([command, str(project), "--thinnest-wall-mm", "40"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_ERROR
+    lines = captured.err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("error: the analysis finished, but its result is too large")
+    assert "--spacing-mm" in lines[0]
+    assert "e+" not in lines[0]
+    assert project.read_bytes() == before
+
+
+def test_info_prints_the_project_and_each_analysis(
+    analyzed_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert cli.main(["info", str(analyzed_project)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "analyses: 1" in out
+    assert "analysis 1:" in out
+    assert "  analysis: " in out  # nested records are indented
+    assert "scale to m: 1" in out
+    assert "shape-factor comparison" in out
+
+
+def test_info_of_a_project_without_a_model_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mrfoundry.project import Project, save_project
+
+    path = tmp_path / "empty.mrcast"
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    save_project(Project(name="Empty", created_at=now, modified_at=now), path, {})
+    assert cli.main(["info", str(path)]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "casting model: none" in out
+    assert "analyses: 0" in out
+
+
+def test_report_writes_html_and_refuses_to_overwrite(
+    analyzed_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "report.html"
+    assert cli.main(["report", str(analyzed_project), "-o", str(output)]) == cli.EXIT_OK
+    assert f"wrote {output}" in capsys.readouterr().out
+    assert "<html" in output.read_text(encoding="utf-8").lower()
+    assert cli.main(["report", str(analyzed_project), "-o", str(output)]) == cli.EXIT_ERROR
+    assert "use --force" in capsys.readouterr().err
+    assert cli.main(["report", str(analyzed_project), "-o", str(output), "--force"]) == cli.EXIT_OK
+
+
+def test_an_unexpected_error_is_one_line_and_the_traceback_is_logged(
+    analyzed_project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def explode(*args: object, **kwargs: object) -> object:
+        raise ZeroDivisionError("kaboom")
+
+    monkeypatch.setattr(cli, "load_project", explode)
+    assert cli.main(["info", str(analyzed_project)]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "error: unexpected ZeroDivisionError: kaboom" in err
+    assert "Traceback" not in err
+
+
+def _record(project: Path) -> AnalysisRecord:
+    return load_project(project).project.analyses[0]
+
+
+def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: Path) -> None:
+    given = _record(analyzed_project)
+    assert cli._wall_text(given) == "40 mm"
+    estimated = given.model_copy(
+        update={
+            "thinnest_wall_m": 0.038,
+            "thinnest_wall_source": "estimated",
+            "thinnest_wall_uncertainty_m": 0.006,
+        }
+    )
+    assert cli._wall_text(estimated) == "38 mm ± 6 mm"
+    no_uncertainty = estimated.model_copy(update={"thinnest_wall_uncertainty_m": None})
+    assert cli._wall_text(no_uncertainty) == "38 mm"
+
+
+def test_modulus_text_when_the_analysis_predates_the_modulus(analyzed_project: Path) -> None:
+    record = _record(analyzed_project).model_copy(update={"modulus": None})
+    assert (
+        cli._modulus_text(record) == "not computed (analysis stored before the modulus was added)"
+    )
+    assert cli._deviation_text(record) is None
+
+
+def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
+    analyzed_project: Path,
+) -> None:
+    record = _record(analyzed_project)
+
+    def with_grid(grid: dict[str, Any]) -> AnalysisRecord:
+        return record.model_copy(update={"grid": grid})
+
+    assert cli._grid_shape(with_grid({"shape": [3, 4, 5]})) == "3 x 4 x 5"
+    assert cli._grid_shape(with_grid({"shape": "3x4x5"})) == "unknown"
+    assert cli._grid_shape(with_grid({"shape": [3, 4.5, 5]})) == "unknown"
+    assert cli._grid_shape(with_grid({})) == "unknown"
+
+    assert cli._settled_text(with_grid({})) == ""
+    assert cli._settled_text(with_grid({"generation": {}})) == ""
+    settled = {"generation": {"estimate_stable": True, "estimate_passes": [1, 2, 3]}}
+    assert cli._settled_text(with_grid(settled)) == ", settled after 3 grid passes"
+    unsettled = {"generation": {"estimate_stable": False, "estimate_passes": [1, 2]}}
+    assert cli._settled_text(with_grid(unsettled)) == ", NOT settled after 2 grid passes"
+    assert (
+        cli._settled_text(with_grid({"generation": {"estimate_stable": False}}))
+        == ", NOT settled after 0 grid passes"
+    )
+
+
+def test_import_prints_a_small_volume_without_an_exponent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A 40 cm3 part (4e-05 m3) is printed as a plain decimal, not as ``4e-05``."""
+    extents_m = np.array([0.04, 0.04, 0.025])
+    block = trimesh.creation.box(extents=extents_m)
+    stl = tmp_path / "small.stl"
+    trimesh.Trimesh(np.asarray(block.vertices) + extents_m / 2, block.faces, process=False).export(
+        stl, file_type="stl"
+    )
+    code = cli.main(["import", str(stl), "--unit", "m", "-o", str(tmp_path / "out.mrcast")])
+    out = capsys.readouterr().out
+    assert code == cli.EXIT_OK
+    assert "volume: 0.00004 m3\n" in out
+    assert "size: 0.04 x 0.04 x 0.025 m\n" in out
+    assert "e-0" not in out

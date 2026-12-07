@@ -1,0 +1,240 @@
+"""Side panel of the parting plane (workflow step 3, MVP: a flat plane).
+
+The plane is perpendicular to the mold-top direction chosen in step 2. The technologist
+switches it on and moves it along the mold-top direction with a slider or a spin box. Its
+position is the signed offset from the model origin along the mold-top direction, as
+:class:`mrfoundry.project.PartingPlane` stores it; the panel shows it in millimeters and
+converts to and from meters here, for display only (rule 1).
+
+When the plane is switched on it starts at mid-height of the model along the mold-top
+direction: halfway between the lowest and the highest point of the model. That is a plain
+starting point for the technologist to move, not a proposal of the program.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QLocale, Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDockWidget,
+    QLabel,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.numeric_input import DecimalSpinBox
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
+
+__all__ = ["PartingPlanePanel", "mid_height_m"]
+
+_PANEL_MIN_WIDTH_PX = 260
+_SLIDER_STEPS = 1000
+"""Positions of the slider between the ends of the range (display resolution only)."""
+_SPIN_DECIMALS = 2
+_SPIN_STEP_MM = 1.0
+
+
+def mid_height_m(range_m: tuple[float, float]) -> float:
+    """Return the middle of ``range_m``, the lowest and highest offset of the model."""
+    low_m, high_m = range_m
+    return 0.5 * (low_m + high_m)
+
+
+class PartingPlanePanel(QDockWidget):
+    """Dock widget that switches the flat parting plane on and moves it.
+
+    The window tells the panel the state with :meth:`set_state`; the panel reports what the
+    user chooses with :attr:`offset_chosen`. Every user-visible string is set in
+    :meth:`retranslate_ui`.
+    """
+
+    offset_chosen = Signal(object)
+    """The user chose a parting plane: its offset in meters (``float``), or ``None`` for none."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("partingPlanePanel")
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self._range_m: tuple[float, float] | None = None
+        self._offset_m: float | None = None
+        self._has_orientation = False
+
+        body = QWidget(self)
+        body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
+        layout = QVBoxLayout(body)
+        self.enabled_check = QCheckBox(body)
+        layout.addWidget(self.enabled_check)
+        self.offset_label = QLabel(body)
+        layout.addWidget(self.offset_label)
+        self.offset_slider = QSlider(Qt.Orientation.Horizontal, body)
+        self.offset_slider.setRange(0, _SLIDER_STEPS)
+        layout.addWidget(self.offset_slider)
+        self.offset_spin = DecimalSpinBox(body)
+        self.offset_spin.setDecimals(_SPIN_DECIMALS)
+        self.offset_spin.setSingleStep(_SPIN_STEP_MM)
+        self.offset_spin.setKeyboardTracking(False)
+        self.offset_label.setBuddy(self.offset_spin)
+        layout.addWidget(self.offset_spin)
+        self.mid_height_button = QPushButton(body)
+        layout.addWidget(self.mid_height_button)
+        self.hint_label = QLabel(body)
+        self.hint_label.setWordWrap(True)
+        layout.addWidget(self.hint_label)
+        layout.addStretch(1)
+        self.scroll_area = set_scrollable_body(self, body)
+
+        self.enabled_check.toggled.connect(self._on_enabled_toggled)
+        self.offset_slider.valueChanged.connect(self._on_slider_moved)
+        self.offset_spin.valueChanged.connect(self._on_spin_changed)
+        self.mid_height_button.clicked.connect(self._on_mid_height)
+        self._sync_widgets()
+        self.retranslate_ui()
+
+    def set_ui_language(self, language: str) -> None:
+        """Show the spin box number with the decimal separator of the UI language.
+
+        Typing accepts both ``.`` and ``,`` (see :class:`DecimalSpinBox`).
+        """
+        self.offset_spin.setLocale(QLocale(language))
+
+    def commit_pending_input(self) -> None:
+        """Commit a value typed into the spin box but not yet confirmed (no Enter, no focus-out).
+
+        The spin box does not track the keyboard, so without this a value typed just before
+        a job starts (for example Ctrl+S) would be lost when the panel is disabled.
+        """
+        self.offset_spin.interpretText()
+
+    # -- state -------------------------------------------------------------------------
+
+    def set_state(
+        self,
+        range_m: tuple[float, float] | None,
+        offset_m: float | None,
+        *,
+        has_orientation: bool,
+        editable: bool,
+    ) -> None:
+        """Show the parting plane at ``offset_m`` (or none) without emitting any signal.
+
+        ``range_m`` is the lowest and highest offset of the model along the mold-top
+        direction, or ``None`` when no model or mold top is known. ``editable`` is
+        ``False`` while the window does not accept changes (for example during an
+        analysis). A stored offset outside the range is shown as it is: the range of the
+        controls grows to include it rather than moving the plane.
+        """
+        self._range_m = range_m
+        self._offset_m = offset_m
+        self._has_orientation = has_orientation
+        self.setEnabled(editable)
+        self._sync_widgets()
+        self.retranslate_ui()
+
+    @property
+    def offset_m(self) -> float | None:
+        """The offset of the shown parting plane in meters, or ``None`` when there is none."""
+        return self._offset_m
+
+    def _controls_range_mm(self) -> tuple[float, float] | None:
+        if self._range_m is None:
+            return None
+        low_m, high_m = self._range_m
+        if self._offset_m is not None:
+            low_m, high_m = min(low_m, self._offset_m), max(high_m, self._offset_m)
+        return m_to_mm(low_m), m_to_mm(high_m)
+
+    def _sync_widgets(self) -> None:
+        """Put the state into the widgets with their signals blocked."""
+        widgets = (self.enabled_check, self.offset_slider, self.offset_spin)
+        for widget in widgets:
+            widget.blockSignals(True)
+        try:
+            available = self._has_orientation and self._range_m is not None
+            on = available and self._offset_m is not None
+            self.enabled_check.setEnabled(available)
+            self.enabled_check.setChecked(on)
+            for control in (self.offset_slider, self.offset_spin, self.mid_height_button):
+                control.setEnabled(on)
+            controls = self._controls_range_mm()
+            if controls is not None:
+                self.offset_spin.setRange(*controls)
+            if on and self._offset_m is not None:
+                self.offset_spin.setValue(
+                    m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
+                )
+                self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
+        finally:
+            for widget in widgets:
+                widget.blockSignals(False)
+
+    def _slider_position(self, value_mm: float) -> int:
+        low, high = self.offset_spin.minimum(), self.offset_spin.maximum()
+        if high <= low:
+            return 0
+        return round((value_mm - low) / (high - low) * _SLIDER_STEPS)
+
+    # -- user input --------------------------------------------------------------------
+
+    def _choose(self, offset_m: float | None) -> None:
+        if offset_m == self._offset_m:
+            return
+        self._offset_m = offset_m
+        self._sync_widgets()
+        self.offset_chosen.emit(offset_m)
+
+    def _on_enabled_toggled(self, checked: bool) -> None:
+        if checked and self._range_m is not None:
+            self._choose(mid_height_m(self._range_m))
+        else:
+            self._choose(None)
+
+    def _on_slider_moved(self, position: int) -> None:
+        low, high = self.offset_spin.minimum(), self.offset_spin.maximum()
+        self.offset_spin.setValue(low + (high - low) * position / _SLIDER_STEPS)
+
+    def _on_spin_changed(self, value_mm: float) -> None:
+        self._choose(mm_to_m(value_mm))
+
+    def _on_mid_height(self) -> None:
+        if self._range_m is not None:
+            self._choose(mid_height_m(self._range_m))
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Parting plane"))
+        self.enabled_check.setText(self.tr("Flat parting plane"))
+        self.enabled_check.setToolTip(
+            self.tr("A flat parting plane perpendicular to the mold-top direction")
+        )
+        self.offset_label.setText(self.tr("&Height along the mold top:"))
+        self.offset_spin.setSuffix(self.tr(" mm"))
+        self.offset_spin.setToolTip(
+            self.tr("Distance from the model origin to the plane, along the mold-top direction")
+        )
+        self.offset_slider.setToolTip(self.offset_spin.toolTip())
+        self.mid_height_button.setText(self.tr("&Mid-height"))
+        self.mid_height_button.setToolTip(
+            self.tr("Move the plane halfway between the lowest and highest point of the model")
+        )
+        self.hint_label.setText(self.hint_text())
+        fit_width_to_body(self.scroll_area)
+
+    def hint_text(self) -> str:
+        """Return what the user has to do next, or what the plane is not checked for."""
+        if not self._has_orientation:
+            return self.tr("Choose the mold top first (Orientation menu).")
+        # TODO(undercut-check, A): workflow step 3 has the program check the parting plane
+        # for undercuts. That geometry analysis belongs to partner A; show its result here.
+        return self.tr("Undercuts are not checked yet.")

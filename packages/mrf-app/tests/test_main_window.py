@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from mrfoundry.app.logging_setup import ROOT_LOGGER_NAME, configure_file_logging
+from mrfoundry.core.units import LENGTH_UNITS
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -43,6 +44,23 @@ _VIEW_UNAVAILABLE = (
     "The 3D view is not available: this computer does not support OpenGL {version}. "
     "Install or update the graphics card driver."
 )
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+
+
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job (here the model import) has ended."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
 _ABOUT_TITLE = "About {app}"
 _ABOUT_TEXT = (
     "{app}, version {version}.\n\n"
@@ -62,15 +80,6 @@ def _assert_visible_texts(window: "MainWindow", translate: Callable[[str], str])
     for attribute, source in _ACTION_TEXTS:
         assert getattr(window, attribute).text() == translate(source), source
     assert window.statusBar().currentMessage() == translate(_READY_STATUS)
-
-
-@pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
 
 
 @pytest.fixture
@@ -135,6 +144,13 @@ def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -
     assert window.centralWidget() is window.plotter
     assert _plotter(window).renderer.actors
     assert window.view_unavailable_label is None
+
+
+def test_window_has_the_application_icon(qapp: "QApplication", window: "MainWindow") -> None:
+    from mrfoundry.app.app_icon import ICON_SIZES
+
+    assert sorted(size.width() for size in qapp.windowIcon().availableSizes()) == sorted(ICON_SIZES)
+    assert not window.windowIcon().isNull()
 
 
 def test_switching_to_polish_and_back_changes_visible_texts(
@@ -223,6 +239,7 @@ def test_loading_an_stl_file_goes_through_the_workflow_import(
     edge_mm = 50.0
     path = _write_cube_stl(tmp_path / "part.stl", edge_mm)
     assert window.load_model(path, "mm")
+    _finish_job(window)
     assert window.statusBar().currentMessage() == f"Casting model: part.stl. {_NOT_SAVED}"
     result = window.import_result
     assert result is not None
@@ -247,6 +264,7 @@ def test_import_warnings_reach_the_side_panel_and_the_status_bar(
     # A 50 mm cube read as meters: 50 m, an implausible size for a casting.
     path = _write_cube_stl(tmp_path / "huge.stl", 50.0)
     assert window.load_model(path, "m")
+    _finish_job(window)
     model = "Casting model: {name}."
     warnings = "Import warnings: {count}, see the Casting model panel."
     expected = [model.format(name="huge.stl"), warnings.format(count=1), _NOT_SAVED]
@@ -285,7 +303,7 @@ def test_open_dialog_offers_stl_and_step(
     assert {".stl", ".step", ".stp"} <= window.reader_registry.suffixes
 
 
-@pytest.mark.parametrize("choice", [0, 1, 2])
+@pytest.mark.parametrize("choice", range(len(LENGTH_UNITS)))
 def test_open_dialog_asks_for_the_stl_unit(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path, choice: int
 ) -> None:
@@ -315,6 +333,18 @@ def test_open_dialog_asks_for_the_stl_unit(
     assert asked == [("Length unit of the coordinates in part.stl:", 0)]
     assert STL_UNITS[0] == "mm"
     assert loaded == [(path, STL_UNITS[choice])]
+
+
+def test_gui_stl_units_match_the_cli_and_all_have_a_label(window: "MainWindow") -> None:
+    from mrfoundry.app.main_window import STL_UNITS
+
+    assert STL_UNITS == LENGTH_UNITS
+    labels = window.stl_unit_labels()
+    assert set(labels) == set(LENGTH_UNITS)
+    names = window.stl_unit_names()
+    assert len(names) == len(LENGTH_UNITS)
+    assert len(set(names)) == len(names)
+    assert names[-1] == "inches (in)"
 
 
 def test_open_dialog_does_not_ask_the_unit_of_a_step_file(
@@ -374,7 +404,8 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
     unsupported.write_text("IGES\n", encoding="ascii")
 
     for path, unit in ((corrupt, "mm"), (missing, "mm"), (broken_step, None), (unsupported, None)):
-        assert not window.load_model(path, unit)
+        assert window.load_model(path, unit)
+        _finish_job(window)
         title, text = warnings[-1]
         assert title == "Cannot open model"
         assert text.startswith(f"The file {path.name} could not be opened as a casting model:\n")
@@ -429,6 +460,7 @@ def test_window_without_3d_view_shows_why_in_both_languages(
         # Opening a model still works; only the view is missing.
         path = _write_cube_stl(tmp_path / "part.stl", 0.05)
         assert window.load_model(path, "m")
+        _finish_job(window)
         assert window.statusBar().currentMessage() == " ".join(
             [
                 translated("pl", "Casting model: {name}.").format(name="part.stl"),

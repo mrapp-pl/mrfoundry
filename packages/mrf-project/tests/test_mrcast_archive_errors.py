@@ -1,0 +1,181 @@
+"""Error-path tests for ``.mrcast`` archives: damaged entries and failed saves."""
+
+import json
+import os
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.project import (
+    ArchiveTooLargeError,
+    CastingModelRef,
+    CorruptedProjectError,
+    Project,
+    UnsafeArchiveError,
+    load_project,
+    save_project,
+)
+from mrfoundry.project.archive import _read_entry
+from mrfoundry.project.paths import validate_member_name
+
+CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
+PAYLOAD_NAME = "cad/a.step"
+
+
+def _project_json() -> bytes:
+    data = {
+        "schema_version": 1,
+        "name": "Raw project",
+        "units": "SI",
+        "casting_model": None,
+        "alloy_id": None,
+        "created_at": CREATED_AT.isoformat(),
+        "modified_at": CREATED_AT.isoformat(),
+    }
+    return json.dumps(data).encode("utf-8")
+
+
+def _write_zip(path: Path, entries: dict[str, bytes], *, stored: bool = False) -> Path:
+    compression = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in entries.items():
+            info = zipfile.ZipInfo(name)
+            info.compress_type = compression
+            archive.writestr(info, content)
+    return path
+
+
+def _entries(**overrides: bytes) -> dict[str, bytes]:
+    base = {"project.json": _project_json(), "provenance.json": b"{}", PAYLOAD_NAME: b"data"}
+    base.update(overrides)
+    return base
+
+
+def _patch_central_record(path: Path, offset: int, value: bytes) -> None:
+    """Overwrite bytes in the central directory record of ``PAYLOAD_NAME``.
+
+    ``offset`` counts from the start of the record signature.
+    """
+    raw = bytearray(path.read_bytes())
+    start = raw.find(b"PK\x01\x02")
+    while start != -1:
+        name_length = int.from_bytes(raw[start + 28 : start + 30], "little")
+        if bytes(raw[start + 46 : start + 46 + name_length]) == PAYLOAD_NAME.encode():
+            raw[start + offset : start + offset + len(value)] = value
+            path.write_bytes(bytes(raw))
+            return
+        start = raw.find(b"PK\x01\x02", start + 4)
+    pytest.fail("central directory record not found")
+
+
+def test_load_rejects_encrypted_entries(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "enc.mrcast", _entries())
+    _patch_central_record(path, 8, (0x1).to_bytes(2, "little"))  # general purpose flag bit 0
+
+    with pytest.raises(CorruptedProjectError, match=r"encrypted archive entry 'cad/a\.step'"):
+        load_project(path)
+
+
+def test_load_rejects_an_unsupported_compression_method(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "method.mrcast", _entries(), stored=True)
+    _patch_central_record(path, 10, (99).to_bytes(2, "little"))  # compression method field
+
+    with pytest.raises(CorruptedProjectError, match=r"cannot read archive entry 'cad/a\.step'"):
+        load_project(path)
+
+
+def test_load_rejects_a_corrupt_deflate_stream(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "deflate.mrcast", _entries(**{PAYLOAD_NAME: bytes(range(256))}))
+    raw = bytearray(path.read_bytes())
+    start = raw.find(b"PK\x03\x04")
+    while start != -1:
+        name_length = int.from_bytes(raw[start + 26 : start + 28], "little")
+        extra_length = int.from_bytes(raw[start + 28 : start + 30], "little")
+        if bytes(raw[start + 30 : start + 30 + name_length]) == PAYLOAD_NAME.encode():
+            data_start = start + 30 + name_length + extra_length
+            raw[data_start : data_start + 4] = b"\xff\xff\xff\xff"
+            break
+        start = raw.find(b"PK\x03\x04", start + 4)
+    else:
+        pytest.fail("local header not found")
+    path.write_bytes(bytes(raw))
+
+    with pytest.raises(CorruptedProjectError, match=r"cannot read archive entry 'cad/a\.step'"):
+        load_project(path)
+
+
+def test_load_reports_non_utf8_provenance_json(tmp_path: Path) -> None:
+    path = _write_zip(tmp_path / "p.mrcast", _entries(**{"provenance.json": b"\xff\xfe\x00"}))
+
+    with pytest.raises(CorruptedProjectError, match=r"provenance\.json is not valid UTF-8"):
+        load_project(path)
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [("", "empty archive entry name"), ("input/a\x00.stl", "NUL character")],
+)
+def test_member_names_that_zipfile_cannot_carry_are_still_rejected(name: str, message: str) -> None:
+    # zipfile truncates names at NUL when writing, so these are checked directly.
+    with pytest.raises(UnsafeArchiveError, match=message):
+        validate_member_name(name)
+
+
+def _small_project() -> tuple[Project, dict[str, bytes]]:
+    project = Project(
+        name="Bracket",
+        casting_model=CastingModelRef(path="input/a.stl", original_units="mm", scale_to_m=1.0e-3),
+        created_at=CREATED_AT,
+        modified_at=CREATED_AT,
+    )
+    return project, {"input/a.stl": b"solid\nendsolid\n"}
+
+
+def test_failed_replace_keeps_the_existing_file_and_leaves_no_temp_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, files = _small_project()
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files)
+    before = path.read_bytes()
+
+    def failing_replace(src: object, dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", failing_replace)
+    with pytest.raises(OSError, match="disk full"):
+        save_project(project.model_copy(update={"name": "Bracket rev B"}), path, files)
+
+    assert path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+
+
+def test_interrupted_write_leaves_no_temp_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, files = _small_project()
+
+    def interrupted(self: zipfile.ZipFile, *args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(zipfile.ZipFile, "writestr", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        save_project(project, tmp_path / "bracket.mrcast", files)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path) -> None:
+    # Defense against a ZIP bomb whose declared sizes are understated: the bytes actually
+    # read are counted, not the declared size.
+    content = b"x" * 100
+    path = _write_zip(tmp_path / "big.mrcast", {PAYLOAD_NAME: content}, stored=True)
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo(PAYLOAD_NAME)
+        with pytest.raises(ArchiveTooLargeError, match=r"expands beyond the limit of 50 bytes"):
+            _read_entry(archive, info, path, 50, 50)
+        data, left = _read_entry(archive, info, path, 150, 150)
+    assert data == content
+    assert left == 50

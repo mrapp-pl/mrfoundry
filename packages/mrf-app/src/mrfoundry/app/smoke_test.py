@@ -51,6 +51,9 @@ That is after Python, Qt and VTK are loaded; the CI job times the whole process 
 _SMOKE_TEST_LANGUAGE = "pl"
 """A translated language: switching to it checks that the bundle holds the ``.qm`` files."""
 
+_QT_BUTTON_SOURCE = "Cancel"
+"""Source text of a Qt standard button, translated by Qt's own catalog, not by ours."""
+
 _WINDOWLESS_QT_PLATFORMS = ("offscreen", "minimal")
 """Qt platforms without native windows: VTK cannot render into the 3D view there."""
 
@@ -132,6 +135,12 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
         loop.exec()
         log("main window shown")
 
+        # Checks that the icon images are bundled (create_main_window sets the icon).
+        icon_sizes = sorted(size.width() for size in app.windowIcon().availableSizes())
+        if not icon_sizes:
+            raise RuntimeError("application icon missing")
+        log(f"application icon: {', '.join(str(size) for size in icon_sizes)} px")
+
         # Builds the STL and STEP readers: checks that mrfoundry.cad and OCP are bundled.
         suffixes = window.reader_registry.suffixes
         if not {".stl", ".step", ".stp"} <= suffixes:
@@ -158,8 +167,32 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
         if translated == source:
             raise RuntimeError(f"no translation loaded for language {_SMOKE_TEST_LANGUAGE!r}")
         log(f"language {_SMOKE_TEST_LANGUAGE!r} loaded: {source!r} -> {translated!r}")
+        _check_qt_catalog(log)
         window.close()
     log("main window closed")
+
+
+def _check_qt_catalog(log: _Log) -> None:
+    """Check that Qt's own catalog (``qtbase_<language>.qm``) loaded; raise when it did not.
+
+    ``LanguageSwitcher`` treats that catalog as optional and a missing file is silent, so a
+    bundle without it would show English standard buttons in the Polish interface. Call this
+    after switching to :data:`_SMOKE_TEST_LANGUAGE`.
+    """
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    standard_button = QDialogButtonBox.StandardButton.Cancel
+    box = QDialogButtonBox(standard_button)  # keeps the button alive
+    button = box.button(standard_button)
+    translated = button.text() if button is not None else ""
+    box.deleteLater()
+    if not translated or translated == _QT_BUTTON_SOURCE:
+        raise RuntimeError(
+            f"Qt's own catalog for {_SMOKE_TEST_LANGUAGE!r} did not load: the standard button "
+            f"{_QT_BUTTON_SOURCE!r} reads {translated!r} (is qtbase_{_SMOKE_TEST_LANGUAGE}.qm "
+            "missing from the bundle?)"
+        )
+    log(f"Qt catalog for {_SMOKE_TEST_LANGUAGE!r} loaded: {_QT_BUTTON_SOURCE!r} -> {translated!r}")
 
 
 def _opengl_details(capabilities: str) -> list[str]:

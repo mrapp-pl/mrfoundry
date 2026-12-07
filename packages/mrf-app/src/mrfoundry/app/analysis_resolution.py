@@ -1,0 +1,219 @@
+"""Choice of the analysis resolution (workflow step 5: the technologist approves it).
+
+Before the distance-field analysis the technologist decides how the voxel grid is chosen,
+with the same options as ``mrf analyze``:
+
+* automatic (neither value given): the grid generator chooses the spacing from the
+  estimated thinnest wall,
+* a given thinnest wall thickness in mm (used for the spacing, when it is chosen, and for
+  the resolution check),
+* an explicit voxel spacing in mm,
+* both: the spacing is explicit and the given thinnest wall is used for the check (the
+  same meaning as ``--spacing-mm`` with ``--thinnest-wall-mm``).
+
+The dialog proposes no value and sets no limit beyond the CLI's: a length must be a
+positive, finite number (:func:`mrfoundry.app.cli.positive_length`). It converts the
+millimeters to meters for the workflow call; it computes no spacing itself.
+
+The dialog starts with the last choice of the project, read from the provenance step that
+``run_distance_analysis`` stores with each analysis (:func:`last_resolution`).
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from typing import Final
+
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QLineEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.cli import positive_length
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.numeric_input import parse_decimal
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
+from mrfoundry.project import Provenance
+from mrfoundry.workflow import ANALYSIS_STEP_NAME
+
+__all__ = [
+    "AUTOMATIC",
+    "AnalysisResolution",
+    "AnalysisResolutionDialog",
+    "last_resolution",
+    "parse_length_mm",
+]
+
+
+@dataclass(frozen=True)
+class AnalysisResolution:
+    """How the voxel grid of an analysis is chosen. Both fields ``None`` means automatic.
+
+    Attributes:
+        spacing_mm: Explicit voxel edge length in mm, or ``None``.
+        thinnest_wall_mm: Given thickness of the thinnest wall in mm, or ``None``.
+    """
+
+    spacing_mm: float | None = None
+    thinnest_wall_mm: float | None = None
+
+    @property
+    def spacing_m(self) -> float | None:
+        """The explicit voxel spacing in meters, or ``None``."""
+        return None if self.spacing_mm is None else mm_to_m(self.spacing_mm)
+
+    @property
+    def thinnest_wall_m(self) -> float | None:
+        """The given thinnest wall in meters, or ``None``."""
+        return None if self.thinnest_wall_mm is None else mm_to_m(self.thinnest_wall_mm)
+
+
+AUTOMATIC: Final = AnalysisResolution()
+"""Automatic spacing from the estimated thinnest wall: the default."""
+
+
+def parse_length_mm(text: str) -> float:
+    """Return the length in mm that ``text`` states, with the CLI's validation.
+
+    Both ``.`` and ``,`` are the decimal separator (see
+    :func:`~mrfoundry.app.numeric_input.parse_decimal`); an exponent, a group separator or
+    two separators (``1.234,5``) are rejected instead of guessed.
+
+    Raises:
+        ValueError: ``text`` is not a positive, finite number.
+    """
+    value = parse_decimal(text)
+    if value is None:
+        raise ValueError(f"not a number: {text.strip()!r}")
+    try:
+        return positive_length(repr(value))
+    except argparse.ArgumentTypeError as error:
+        raise ValueError(str(error)) from None
+
+
+def last_resolution(provenance: Provenance) -> AnalysisResolution:
+    """Return the resolution of the project's last analysis, or automatic.
+
+    It is read from the ``requested_spacing_m`` and ``given_thinnest_wall_m`` parameters of
+    the last :data:`~mrfoundry.workflow.ANALYSIS_STEP_NAME` provenance step. The analysis
+    record holds only the grid actually used, which cannot tell an explicit spacing from a
+    chosen one.
+    """
+    for step in reversed(provenance.steps):
+        if step.name == ANALYSIS_STEP_NAME:
+            return AnalysisResolution(
+                spacing_mm=_mm_or_none(step.parameters.get("requested_spacing_m")),
+                thinnest_wall_mm=_mm_or_none(step.parameters.get("given_thinnest_wall_m")),
+            )
+    return AUTOMATIC
+
+
+def _mm_or_none(length_m: object) -> float | None:
+    """The stored length in mm without float noise of the unit conversion, or ``None``."""
+    if isinstance(length_m, bool) or not isinstance(length_m, int | float) or length_m <= 0.0:
+        return None
+    return float(f"{m_to_mm(length_m):.12g}")
+
+
+class AnalysisResolutionDialog(QDialog):
+    """Modal dialog that asks for the analysis resolution."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        initial: AnalysisResolution = AUTOMATIC,
+        decimal_point: str = C_DECIMAL_POINT,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("analysisResolutionDialog")
+        self._resolution = AUTOMATIC
+        self.hint_label = QLabel()
+        self.hint_label.setWordWrap(True)
+        self.wall_check = QCheckBox()
+        self.spacing_check = QCheckBox()
+        for check in (self.wall_check, self.spacing_check):
+            check.toggled.connect(self._sync_inputs)
+        self.wall_edit = QLineEdit()
+        self.spacing_edit = QLineEdit()
+        self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
+        self.error_label.hide()
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.hint_label)
+        layout.addWidget(self.wall_check)
+        layout.addWidget(self.wall_edit)
+        layout.addWidget(self.spacing_check)
+        layout.addWidget(self.spacing_edit)
+        layout.addWidget(self.error_label)
+        layout.addWidget(self.buttons)
+        if initial.thinnest_wall_mm is not None:
+            self.wall_check.setChecked(True)
+            self.wall_edit.setText(self._prefill(initial.thinnest_wall_mm, decimal_point))
+        if initial.spacing_mm is not None:
+            self.spacing_check.setChecked(True)
+            self.spacing_edit.setText(self._prefill(initial.spacing_mm, decimal_point))
+        self._sync_inputs()
+        self.retranslate_ui()
+
+    @staticmethod
+    def _prefill(value_mm: float, decimal_point: str) -> str:
+        """Return ``value_mm`` as text with the UI decimal separator and no exponent."""
+        return localize_number(format_significant(value_mm, 12), decimal_point)
+
+    @property
+    def resolution(self) -> AnalysisResolution:
+        """The accepted resolution; automatic until the dialog is accepted."""
+        return self._resolution
+
+    def _sync_inputs(self) -> None:
+        self.wall_edit.setEnabled(self.wall_check.isChecked())
+        self.spacing_edit.setEnabled(self.spacing_check.isChecked())
+
+    def accept(self) -> None:
+        """Validate the input; accept only a valid choice, else show the reason."""
+        try:
+            wall = parse_length_mm(self.wall_edit.text()) if self.wall_check.isChecked() else None
+            spacing = (
+                parse_length_mm(self.spacing_edit.text())
+                if self.spacing_check.isChecked()
+                else None
+            )
+        except ValueError:
+            self.error_label.setText(
+                self.tr("Invalid length: enter a positive number, for example 2.5.")
+            )
+            self.error_label.show()
+            return
+        self._resolution = AnalysisResolution(spacing_mm=spacing, thinnest_wall_mm=wall)
+        super().accept()
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Analysis resolution"))
+        self.hint_label.setText(
+            self.tr(
+                "With neither value given, the voxel spacing is chosen automatically from the "
+                "estimated thinnest wall. With both, the spacing is the explicit one and the "
+                "given thinnest wall is used for the resolution check."
+            )
+        )
+        self.wall_check.setText(self.tr("Given &thinnest wall thickness (mm):"))
+        self.spacing_check.setText(self.tr("Explicit &voxel spacing (mm):"))

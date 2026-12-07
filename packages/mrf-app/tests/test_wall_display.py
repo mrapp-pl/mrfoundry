@@ -13,7 +13,12 @@ import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.app.field_analysis import ShownAnalysis
-from mrfoundry.app.wall_text import format_with_uncertainty_mm, wall_not_determined
+from mrfoundry.app.wall_text import (
+    format_length_mm,
+    format_with_uncertainty_mm,
+    wall_not_determined,
+)
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
@@ -56,6 +61,32 @@ def test_an_invalid_uncertainty_is_rejected(uncertainty_m: float) -> None:
         format_with_uncertainty_mm(0.04, uncertainty_m)
 
 
+@pytest.mark.parametrize(
+    ("length_m", "expected"),
+    [
+        (0.01234, "12.34"),
+        (0.001234, "1.234"),
+        # 9999.5 mm rounds to 10000 with four digits: a whole number, not 1e+04.
+        (9.9995, "10000"),
+        (12.345, "12345"),
+        (1000.0, "1000000"),
+        (1.234e-8, "0.00001234"),
+    ],
+)
+def test_a_length_is_never_shown_in_exponent_notation(length_m: float, expected: str) -> None:
+    text = format_length_mm(length_m)
+    assert "e" not in text
+    assert text == expected
+
+
+def test_a_length_keeps_all_integer_digits_unlike_the_report_helper() -> None:
+    # By design (see the docstring): 12.3456 m is 12346 mm here, 12350 in the report.
+    assert format_length_mm(12.3456) == "12346"
+    assert format_significant(m_to_mm(12.3456), 4) == "12350"
+    # Below 10000 mm the two helpers agree.
+    assert format_length_mm(0.01234) == format_significant(m_to_mm(0.01234), 4) == "12.34"
+
+
 def _warning(quantity: str) -> AnalysisWarning:
     return AnalysisWarning(code="out_of_range", message="x", quantity=quantity, value=-0.5)
 
@@ -95,15 +126,6 @@ def _shown(record: AnalysisRecord) -> ShownAnalysis:
     mask[1, 1, 1] = True
     grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=record.spacing_m)
     return ShownAnalysis.from_record(record, distance_field_m(grid))
-
-
-@pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
 
 
 @pytest.fixture

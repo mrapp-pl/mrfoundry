@@ -9,10 +9,22 @@ Every analysis run on the project is recorded as an :class:`AnalysisRecord` in
 ``Project.analyses``. The records hold plain JSON values only: this package does
 not depend on NumPy, and array results (such as a distance field) are stored as
 separate files under ``results/`` by ``mrfoundry.workflow``.
+
+The casting model may carry a :class:`MoldOrientation`: the direction of the mold top
+chosen by the technologist (workflow step 2, "Orientation"). It is ``None`` until one is
+chosen, and in projects written before schema version 3.
+
+It may also carry a :class:`PartingPlane` (workflow step 3, "Parting"): a flat plane
+perpendicular to the mold-top direction, stored as its offset from the model origin along
+that direction. A parting plane needs a mold orientation, because the offset is measured
+along it.
 """
 
+import math
+from collections.abc import Mapping
 from datetime import timedelta
-from typing import Annotated, Literal
+from types import MappingProxyType
+from typing import Annotated, Final, Literal
 
 from pydantic import (
     AwareDatetime,
@@ -21,12 +33,14 @@ from pydantic import (
     Field,
     JsonValue,
     field_validator,
+    model_validator,
 )
 
+from mrfoundry.core.units import format_significant
 from mrfoundry.project.errors import UnsafeArchiveError
 from mrfoundry.project.paths import INPUT_DIR, RESULTS_DIR, validate_member_name
 
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 """Schema version written by this version of mrFOUNDRY."""
 
 JsonScalar = str | int | float | bool | None
@@ -55,6 +69,87 @@ def _file_under(value: str, directory: str, what: str) -> str:
     return value
 
 
+MoldUpAxis = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
+"""Axis-aligned mold-top directions, named by the model axis and its sense."""
+
+Vector3 = tuple[float, float, float]
+
+AXIS_DIRECTIONS: Final[Mapping[MoldUpAxis, Vector3]] = MappingProxyType(
+    {
+        "+x": (1.0, 0.0, 0.0),
+        "-x": (-1.0, 0.0, 0.0),
+        "+y": (0.0, 1.0, 0.0),
+        "-y": (0.0, -1.0, 0.0),
+        "+z": (0.0, 0.0, 1.0),
+        "-z": (0.0, 0.0, -1.0),
+    }
+)
+"""Unit vector of each axis-aligned mold-top direction, in model coordinates."""
+
+UNIT_LENGTH_TOLERANCE: Final = 1e-9
+"""Largest accepted difference between the length of a direction vector and 1.
+
+A numerical tolerance for floating-point rounding, not a physical quantity."""
+
+
+class MoldOrientation(_FiniteFrozenModel):
+    """How the casting model sits in the mold: the direction of the mold top.
+
+    ``up`` is a unit vector in the coordinates of the casting model that points to the
+    mold top, that is against gravity while pouring. Any unit vector is accepted; the
+    axis-aligned ones offered by the app are reported by :attr:`axis`.
+    """
+
+    up: Vector3 = Field(
+        description="Unit vector in model coordinates pointing to the mold top (against gravity)."
+    )
+
+    @field_validator("up")
+    @classmethod
+    def _unit_vector(cls, value: Vector3) -> Vector3:
+        length = math.hypot(*value)
+        if length == 0.0:
+            msg = "the mold-top direction must not be the zero vector"
+            raise ValueError(msg)
+        if abs(length - 1.0) > UNIT_LENGTH_TOLERANCE:
+            shown = format_significant(length, 12)
+            msg = f"the mold-top direction must be a unit vector, got length {shown}"
+            raise ValueError(msg)
+        return value
+
+    @classmethod
+    def from_axis(cls, axis: MoldUpAxis) -> "MoldOrientation":
+        """Return the orientation whose mold top points along the model axis ``axis``."""
+        return cls(up=AXIS_DIRECTIONS[axis])
+
+    @property
+    def axis(self) -> MoldUpAxis | None:
+        """The axis-aligned direction equal to :attr:`up`, or ``None`` for any other."""
+        for axis, direction in AXIS_DIRECTIONS.items():
+            if self.up == direction:
+                return axis
+        return None
+
+
+class PartingPlane(_FiniteFrozenModel):
+    """A flat parting plane perpendicular to the mold-top direction (MVP: flat only).
+
+    The plane holds the points ``p`` of the casting model, in model coordinates in meters
+    (the original coordinates times ``scale_to_m``), for which ``dot(up, p) == offset_m``,
+    where ``up`` is the unit vector of the casting model's :class:`MoldOrientation`. Its
+    normal is therefore ``up``, and ``offset_m`` is its signed distance from the model
+    origin along ``up``. The meaning of the offset depends on ``up``, so a parting plane
+    only exists together with a mold orientation.
+    """
+
+    offset_m: float = Field(
+        description=(
+            "Signed distance in meters from the model origin to the plane, along the "
+            "mold-top direction."
+        )
+    )
+
+
 class CastingModelRef(_FrozenModel):
     """Reference to the imported casting model stored under ``input/``."""
 
@@ -65,11 +160,29 @@ class CastingModelRef(_FrozenModel):
     scale_to_m: float = Field(
         gt=0.0, description="Factor that converts the original model units to meters."
     )
+    mold_orientation: MoldOrientation | None = Field(
+        default=None,
+        description="Chosen direction of the mold top in model coordinates; None if not set.",
+    )
+    parting_plane: PartingPlane | None = Field(
+        default=None,
+        description=(
+            "Chosen flat parting plane, perpendicular to the mold-top direction; None if "
+            "not set. Requires mold_orientation."
+        ),
+    )
 
     @field_validator("path")
     @classmethod
     def _path_under_input(cls, value: str) -> str:
         return _file_under(value, INPUT_DIR, "casting model")
+
+    @model_validator(mode="after")
+    def _parting_plane_needs_orientation(self) -> "CastingModelRef":
+        if self.parting_plane is not None and self.mold_orientation is None:
+            msg = "a parting plane needs a mold orientation: its offset is measured along it"
+            raise ValueError(msg)
+        return self
 
 
 class AnalysisInputRef(_FiniteFrozenModel):

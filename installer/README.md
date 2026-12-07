@@ -8,6 +8,7 @@ The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle 
 | --- | --- |
 | `mrfoundry.spec` | PyInstaller spec: onedir bundle `dist/mrfoundry/` with `mrfoundry.exe` (GUI, no console) |
 | `mrfoundry_app.py` | Entry script of the bundle (same as the `mrf-app` command) |
+| `mrf_cli.py` | Entry script of `mrf.exe`, the console tool in the same bundle (same as the `mrf` command; shares `_internal\` with the GUI) |
 | `mrfoundry.iss` | Inno Setup 6 script: `dist/installer/mrfoundry-cast-design-<version>-setup.exe` |
 
 ## Build
@@ -29,6 +30,26 @@ The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`),
 quick way to check the spec without Windows; run the bundle's smoke test there under
 `xvfb-run -a`.
 
+## Bumping the build interpreter
+
+The CI build pins the CPython patch version (`PYTHON_BUILD_VERSION` and `UV_PYTHON` in the
+`env:` of `.github/workflows/build-windows.yml`; `.python-version` stays `3.13` for everything
+else). It uses the python.org build that the `windows-latest` image provides, and
+`UV_PYTHON_DOWNLOADS` is `never` there, so uv does not substitute a downloaded
+python-build-standalone interpreter. The step "Check that the bundled interpreter is the pinned
+one" requires the FileVersion of `python313.dll` in the bundle to equal the pin, and the pin to
+equal `CPYTHON_NOTICES_FOR_PYTHON` in `tools/third_party_licenses.py`.
+
+To bump it (for example when the runner image moves to a newer 3.13.x and the build fails with
+"No interpreter found"), in one PR:
+
+1. Read the version the image now provides in the log of a Build Windows run ("Using CPython ...").
+2. Re-check the CPython-dependent notices in `tools/third_party_licenses.py` against the new tag
+   (`Doc/license.rst`, `PCbuild/get_externals.bat` for libffi, xz and bzip2) and update the
+   texts, URLs and pins there, then `CPYTHON_NOTICES_FOR_PYTHON`.
+3. Set `PYTHON_BUILD_VERSION` and `UV_PYTHON` to the same version.
+4. Update the tests in `tools/tests/test_third_party_licenses.py` that name the old version.
+
 ## What the bundle contains
 
 - The app and its dependencies found by PyInstaller's import analysis, with the hooks of
@@ -37,6 +58,13 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
   (`tools/check_translations.py`), so the bundle never needs a translation build step.
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
+- `mrfoundry/app/resources/mrfoundry-<size>.png`: the window icon images. The same images in
+  `mrfoundry.ico` are the icon of `mrfoundry.exe` and `mrf.exe` (`icon=` in the spec, which
+  also gives `.mrcast` files their icon) and of the setup program (`SetupIconFile` in the
+  `.iss` script). All of them are built from the master artwork `mrfoundry.svg` by
+  `tools/build_app_icon.py` and committed; after changing the SVG run
+  `uv run python tools/build_app_icon.py`. The smoke test fails when the bundle has no icon
+  images.
 - The `mrf-app` package metadata (the About dialog shows its version).
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
@@ -53,7 +81,12 @@ quick way to check the spec without Windows; run the bundle's smoke test there u
   package's `.dist-info`); nothing is typed by hand. A package that ships no license file is
   listed with the note "license file not found in package metadata". When a package ships only `LicenseRef-*` files that its declared license does not name (the Qt wheels ship only `LicenseRef-Qt-Commercial.txt`), the entry says so plainly. CI regenerates the
   notices, compares them with the bundle and checks the installed copy. To list them without
-  a build: `uv run python tools/third_party_licenses.py build/licenses --check`.
+  a build: `uv run python tools/third_party_licenses.py build/licenses --check`. The file
+  starts with the acknowledgements that bundled licenses require in the documentation
+  (FreeType, IJG, Open CASCADE; `DOCUMENTATION_CREDITS`, also in
+  [docs/third-party-credits.md](../docs/third-party-credits.md)). The OCP bindings
+  (`cadquery-ocp-novtk`, `cadquery-ocp-proxy`) ship no license file; their upstream Apache-2.0
+  LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
 
 Some of the bundled libraries are LGPL-licensed: Qt through PySide6 and shiboken6, and `edt`.
 In the install folder they are separate files (Qt's DLLs and the Python extension modules
@@ -63,7 +96,97 @@ terms; the project's own license decision is still open (ADR 0002).
 
 Left out on purpose (see `excludes` in the spec): test and type-checking tools (mypy must
 stay out: pyvista loads its mypy plugin when it finds mypy), Tk, other Qt bindings and
-VTK-m (Viskores) accelerated filters (about 90 MB).
+VTK-m (Viskores) accelerated filters (about 90 MB). The spec also filters files out of the
+collected bundle: Qt Virtual Keyboard and Qt Data Visualization (both GPL only; Data
+Visualization is not on Qt's licensing page list, its sources say
+`LicenseRef-Qt-Commercial OR GPL-3.0-only`, see `tools/check_qt_gpl_only.py`; qtpy imports it
+at start-up only inside `contextlib.suppress`, the app does not use it), the stray OpenSSL DLLs,
+the UCRT copies, and
+the Qt modules and plugins the app never loads on Windows (`UNUSED_QT`: Qt Quick, QML, PDF,
+Network with its TLS plugins, image format and SVG icon plugins, Direct2D). That last list
+comes from a measurement of the DLLs loaded by the running app (the spec comment says which
+paths); CI fails if any of those files is back in the bundle or if a loaded Qt file is missing.
+Before using a new Qt feature (for example JPEG images or networking), take its files off the
+list.
+
+## Upgrade, file association and command line
+
+- **Upgrade:** `[InstallDelete]` removes `{app}\_internal` and `{app}\licenses` as the first
+  step of every installation, so files of a previous version do not stay behind. Nothing else
+  in the install folder is deleted.
+- **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
+  default per-user install (no administrator rights), `HKLM` when the user picks an all-users
+  install (CI installs with `/ALLUSERS` into a temp folder and checks the `HKLM` entries and
+  their removal on uninstall). The `Applications\mrfoundry.exe` key is removed on uninstall
+  too (`uninsdeletekey`; it survived before, found by CI run 47733530535).
+  `ChangesAssociations=yes` refreshes Explorer. The open command is
+  `mrfoundry.exe "%1"`; the app opens a `.mrcast` path given on its command line.
+- **`mrf.exe`:** the command-line tool (`mrf --help`), a console executable in the same folder.
+  It is not added to `PATH`.
+
+CI checks all of this in the "[installer checks]" steps of the Windows workflow.
+
+## What uninstall leaves behind
+
+The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
+the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
+stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
+on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
+all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+
+| What | Path (Windows, per-user) | Where it comes from |
+| --- | --- | --- |
+| Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
+| Settings (UI language, key `ui/language`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`) | `QSettings()` with no arguments (`main.py:83`): user scope, native format, names as above. Key: `languages.py:38` |
+| Qt shader cache, folder `cache\qtshadercache-*` (seen: `cache\qtshadercache-x86_64-little_endian-llp64`) | inside the same folder: `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\cache\` | Written by Qt itself (OpenGL program-binary cache), not by our code; it uses the same organization and application name. Seen on a development machine, not derived from Qt documentation |
+
+The folder and key names were also checked by running the code on Windows
+(`QStandardPaths` and `QSettings.fileName()` after `configure_application()`), and
+`packages/mrf-app/tests/test_uninstall_leftovers.py` fails if the names in the code change.
+
+Qt documentation: the Windows location of `AppLocalDataLocation` is
+`C:/Users/<USER>/AppData/Local/<APPNAME>`, where `<APPNAME>` is "usually the organization
+name, the application name, or both"
+(<https://doc.qt.io/qt-6/qstandardpaths.html>; the page does not say which, so the
+`mrapp\mrFOUNDRY Cast Design` form is what the check above printed). `QSettings` with the
+default `NativeFormat` on Windows stores user settings under
+`HKEY_CURRENT_USER\Software\<organization>\<application>`
+(<https://doc.qt.io/qt-6/qsettings.html>).
+
+Manual cleanup after uninstall: delete the folder `%LOCALAPPDATA%\mrapp` and the registry key
+`HKEY_CURRENT_USER\Software\mrapp` (for example `reg delete "HKCU\Software\mrapp" /f`).
+Both are shared by every mrapp application; if other mrapp software is installed, delete only
+the `mrFOUNDRY Cast Design` subfolder and subkey.
+
+## Release version
+
+The app version, the About dialog and the installer all use one number: the `version` of
+`packages/mrf-app/pyproject.toml`. `build-windows.yml` reads it with
+`importlib.metadata.version('mrf-app')`, passes it to Inno Setup as `/DAppVersion`
+(installer name `mrfoundry-cast-design-<version>-setup.exe`) and bundles the metadata for
+the About dialog (`copy_metadata("mrf-app")` in the spec). The other workspace packages are
+not read by the build.
+
+`mrfoundry.exe` and `mrf.exe` also carry this number in their Windows version resource
+(file Properties, Details): `FileVersion` and `ProductVersion` are the version, `ProductName`
+is "mrFOUNDRY Cast Design", `CompanyName` is "mrapp" (the app's organization name). The spec
+generates the resource with `tools/exe_version_info.py` and PyInstaller's `version=` argument;
+the "Check the version resource of the executables" step of `build-windows.yml` compares it
+with the expected version.
+
+`release.yml` is triggered by any tag `v*` and starts with `tools/check_release_version.py`,
+which fails the run, before anything is built, when the tag version differs from that
+`version`. Only canonical `vX.Y.Z` tags (digits only, no leading zeros) are releases; the
+`version` must be written the same way. Anything else, such as a pre-release tag like
+`v0.1.0-rc1`, fails at `check-version` (there is no pre-release support). Release steps:
+
+1. Set `version` in `packages/mrf-app/pyproject.toml` to `X.Y.Z`, run `uv lock` and commit
+   `uv.lock` too (it records the `mrf-app` version, and CI runs `uv sync --locked`, which
+   fails on a stale lockfile), then merge the pull request.
+2. Tag the merge commit `vX.Y.Z` and push the tag.
+
+The check lives in `release.yml` only (`build-windows.yml` does not contain it) and its
+steps run only for a tag; in the pull request dry run they are skipped. Locally: `python tools/check_release_version.py v0.1.0`.
 
 ## Smoke test
 
@@ -93,6 +216,18 @@ driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has i
 Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
+
+## Native binaries inventory
+
+The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bundle
+`dist\mrfoundry` and uploads the artifact `native-binaries-inventory`: `native-binaries.json`
+and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) is listed with
+its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
+or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
+the Markdown report go to the job summary. The workflow also runs on pushes to `main`
+that change the bundle inputs, so `main` always has an inventory artifact to compare a pull request
+against. The inventory states facts only; it draws no
+license conclusion (issue #30).
 
 ## Measurements
 

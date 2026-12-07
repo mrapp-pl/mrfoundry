@@ -1,0 +1,146 @@
+"""``write_project_report`` without Qt: guards, atomic write and temporary-file cleanup."""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.app import report_export
+from mrfoundry.app.report_export import write_project_report
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    path = tmp_path / "p.mrcast"
+    path.write_bytes(b"not a real project; rendering is stubbed")
+    return path
+
+
+@pytest.fixture(autouse=True)
+def stub_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(report_export, "render_project_file", lambda _p: "<html>ünï</html>")
+
+
+def _temporaries(directory: Path) -> list[Path]:
+    return [p for p in directory.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_missing_project_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="project file not found"):
+        write_project_report(tmp_path / "none.mrcast", tmp_path / "r.html", overwrite=False)
+
+
+def test_output_equal_to_project_is_refused_even_with_overwrite(project: Path) -> None:
+    before = project.read_bytes()
+    with pytest.raises(ValueError, match="must differ"):
+        write_project_report(project, project, overwrite=True)
+    assert project.read_bytes() == before
+
+
+def test_output_reached_through_a_dotdot_path_is_refused(project: Path) -> None:
+    alias = project.parent / "sub" / ".." / project.name
+    (project.parent / "sub").mkdir()
+    with pytest.raises(ValueError, match="must differ"):
+        write_project_report(project, alias, overwrite=True)
+
+
+def test_hard_link_to_the_project_is_refused(project: Path, tmp_path: Path) -> None:
+    link = tmp_path / "link.html"
+    try:
+        os.link(project, link)
+    except OSError:
+        pytest.skip("hard links are not available here")
+    with pytest.raises(ValueError, match="must differ"):
+        write_project_report(project, link, overwrite=True)
+
+
+def test_existing_output_without_overwrite_is_kept(project: Path, tmp_path: Path) -> None:
+    output = tmp_path / "r.html"
+    output.write_text("old", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="--force"):
+        write_project_report(project, output, overwrite=False)
+    assert output.read_text(encoding="utf-8") == "old"
+
+
+def test_overwrite_replaces_existing_output_and_leaves_no_temporary(
+    project: Path, tmp_path: Path
+) -> None:
+    output = tmp_path / "r.html"
+    output.write_text("old", encoding="utf-8")
+    write_project_report(project, output, overwrite=True)
+    assert output.read_bytes() == "<html>ünï</html>".encode()
+    assert _temporaries(tmp_path) == []
+
+
+def test_new_output_is_written(project: Path, tmp_path: Path) -> None:
+    output = tmp_path / "new.html"
+    write_project_report(project, output, overwrite=False)
+    assert output.read_text(encoding="utf-8") == "<html>ünï</html>"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_new_file_gets_the_umask_mode(project: Path, tmp_path: Path) -> None:
+    mask = os.umask(0o022)
+    try:
+        output = tmp_path / "m.html"
+        write_project_report(project, output, overwrite=False)
+    finally:
+        os.umask(mask)
+    assert output.stat().st_mode & 0o777 == 0o644
+
+
+def test_write_never_touches_the_process_umask(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forbidden(_mask: int) -> int:
+        raise AssertionError("os.umask is process-wide; writing a report must not call it")
+
+    monkeypatch.setattr(os, "umask", forbidden)
+    write_project_report(project, tmp_path / "u.html", overwrite=False)
+    assert (tmp_path / "u.html").is_file()
+
+
+def test_failed_replace_removes_the_temporary_and_keeps_the_output(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "r.html"
+    output.write_text("old", encoding="utf-8")
+
+    def broken_replace(_src: object, _dst: object) -> None:
+        raise OSError("disk says no")
+
+    monkeypatch.setattr(os, "replace", broken_replace)
+    with pytest.raises(OSError, match="disk says no"):
+        write_project_report(project, output, overwrite=True)
+    assert output.read_text(encoding="utf-8") == "old"
+    assert _temporaries(tmp_path) == []
+
+
+def test_interrupt_while_writing_removes_the_temporary(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(_src: object, _dst: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        write_project_report(project, tmp_path / "r.html", overwrite=False)
+    assert not (tmp_path / "r.html").exists()
+    assert _temporaries(tmp_path) == []
+
+
+def test_render_failure_leaves_no_file(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(_p: Path) -> str:
+        raise ValueError("cannot render")
+
+    monkeypatch.setattr(report_export, "render_project_file", failing)
+    with pytest.raises(ValueError, match="cannot render"):
+        write_project_report(project, tmp_path / "r.html", overwrite=False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["p.mrcast"]
+
+
+def test_missing_output_directory_raises_file_not_found(project: Path, tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        write_project_report(project, tmp_path / "nodir" / "r.html", overwrite=False)

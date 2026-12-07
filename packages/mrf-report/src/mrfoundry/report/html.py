@@ -10,8 +10,8 @@ All text that comes from the project file goes through :func:`html.escape`.
 
 This first version covers what exists today: the project, the import provenance and the
 distance analyses. The plan also asks for the source key and validity range of every
-number; no rule produces a number yet, so the report says so instead of inventing a
-source.
+number; where no source key is known the report says so (``TODO(source)``) instead of
+inventing one.
 """
 
 import hashlib
@@ -22,15 +22,33 @@ from collections.abc import Iterable
 from importlib import metadata
 from pathlib import Path
 
-from mrfoundry.core.units import m_to_mm
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    VECTOR_COMPONENT_ZERO_BELOW,
+    display_zero,
+    format_significant,
+    m2_to_cm2,
+    m3_to_cm3,
+    m_to_mm,
+)
 from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
+    CastingModelRef,
     LoadedProject,
+    ModulusRecord,
     load_project,
 )
 
-__all__ = ["render_html", "render_project_file"]
+__all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
+
+# Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
+# ``(quantity, method id)``. The method id is the stable identifier of the method and its
+# version (``"<analysis name>@<version>"`` or ``"<modulus method>@<version>"``), never the
+# display label, so a new method or version does not inherit the key of an older one.
+# Empty: refs.bib has no entry yet, and a key is never invented. A test checks that every
+# key listed here exists in refs.bib.
+SOURCE_KEYS: dict[tuple[str, str], str] = {}
 
 _CSS = """
 body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b}
@@ -89,7 +107,12 @@ def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
     else:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
     parts.extend(
-        [_sources_section(), _versions_section(loaded), _hash_section(loaded, project_sha256)]
+        [
+            _assumptions_section(loaded),
+            _sources_section(project.analyses),
+            _versions_section(loaded),
+            _hash_section(loaded, project_sha256),
+        ]
     )
     parts.append("</body></html>\n")
     return "\n".join(parts)
@@ -122,8 +145,14 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Model file", f"<code>{_e(reference.path)}</code>"),
         ("Model file SHA-256", _sha(loaded.files.get(reference.path))),
         ("Original length unit", _e(reference.original_units)),
-        ("Scale to meters", f"{_e(f'{reference.scale_to_m:.12g}')} m per original unit"),
+        (
+            "Scale to meters",
+            f"{_e(format_significant(reference.scale_to_m, 12))} m per original unit",
+        ),
+        ("Mold top direction", _orientation(reference)),
+        ("Parting plane", _parting_plane(reference)),
     ]
+    rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
     out = ["<h2>Model import</h2>", _table(rows)]
     steps = loaded.provenance.steps
     if steps:
@@ -151,13 +180,14 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         (
             "Input length unit",
             f"{_e(record.input_model.source_unit)} "
-            f"(scale to meters {_e(f'{record.input_model.scale_to_m:.12g}')})",
+            f"(scale to meters {_e(format_significant(record.input_model.scale_to_m, 12))})",
         ),
         ("Grid", f"{_e(_grid_shape(record))} voxels"),
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
-        ("Voxels required across the wall", _e(f"{record.min_voxels_across_wall:g}")),
+        *_modulus_rows(record.modulus),
+        ("Voxels required across the wall", _e(format_significant(record.min_voxels_across_wall))),
         ("Timings", _e(_timings(record))),
         ("Results file", _results_file(record, loaded)),
     ]
@@ -193,25 +223,205 @@ def _warning_values(warning: AnalysisWarning) -> str:
     if warning.quantity is not None:
         bits.append(f"quantity {warning.quantity}")
     if warning.value is not None:
-        bits.append(f"value {warning.value:.6g}{unit}")
+        bits.append(f"value {format_significant(warning.value)}{unit}")
     if warning.valid_min is not None or warning.valid_max is not None:
-        low = "-inf" if warning.valid_min is None else f"{warning.valid_min:.6g}"
-        high = "+inf" if warning.valid_max is None else f"{warning.valid_max:.6g}"
+        low = "-inf" if warning.valid_min is None else format_significant(warning.valid_min)
+        high = "+inf" if warning.valid_max is None else format_significant(warning.valid_max)
         bits.append(f"valid range [{low}, {high}]{unit}")
     if not bits:
         return ""
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
 
 
-def _sources_section() -> str:
-    return (
-        "<h2>Sources and validity ranges</h2>"
-        "<p>This report contains no number computed by a rule, so no source key "
-        "(<code>refs.bib</code>) or validity range applies to it yet. The values above "
-        "are measured from the stored geometry and grid; the only validity ranges stored "
-        "are those attached to the warnings. Rules, and with them a source key and a "
-        "validity range for every number, are not part of this version of the report.</p>"
-    )
+_NOT_RECORDED = "not recorded"
+_IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+_Row = tuple[str, str, str, str]
+
+
+def _assumptions_section(loaded: LoadedProject) -> str:
+    """The assumptions the project itself records, each with the stored field it comes from.
+
+    Nothing is computed or assumed here: a line is shown only from a stored field, and a
+    field that an older project does not have reads ``not recorded``. The assumptions of
+    the rules and methods are not covered (they come with the rules).
+    """
+    rows: list[_Row] = []
+    reference = loaded.project.casting_model
+    if reference is not None:
+        rows.append(
+            (
+                "Model",
+                "Length unit of the model",
+                _e(reference.original_units),
+                "casting_model.original_units",
+            )
+        )
+        rows.append(_unit_origin_row(loaded))
+    for number, record in enumerate(loaded.project.analyses, start=1):
+        rows.extend(_analysis_assumption_rows(number, record))
+    out = [
+        "<h2>Assumptions</h2>",
+        "<p>Only what the project stores is listed; each line names the stored field it is "
+        "read from, and a field missing in an older project reads "
+        f'"{_NOT_RECORDED}". Nothing here is recomputed. Assumptions of the rules and '
+        "methods are not listed.</p>",
+    ]
+    if rows:
+        body = "".join(
+            f"<tr><td>{_e(who)}</td><td>{_e(what)}</td><td>{value}</td>"
+            f"<td><code>{_e(field)}</code></td></tr>"
+            for who, what, value, field in rows
+        )
+        out.append(
+            "<table><tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
+            f"<th>Stored field</th></tr>{body}</table>"
+        )
+    else:
+        out.append("<p>No casting model and no analysis is stored in this project.</p>")
+    return "".join(out)
+
+
+def _unit_origin_row(loaded: LoadedProject) -> _Row:
+    """Where the model's length unit comes from, read from the stored import step."""
+    what = "Where the unit comes from"
+    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    if step is None:
+        return ("Model", what, _NOT_RECORDED, f"provenance step '{_IMPORT_STEP}' (absent)")
+    reader = step.parameters.get("reader")
+    requested = step.parameters.get("requested_unit")
+    raw = step.parameters.get("warnings")
+    codes = {c for c in raw.split(",") if c} if isinstance(raw, str) else set()
+    fields = "import step: reader, requested_unit, warnings"
+    if reader == "stl" and requested is not None:
+        origin = "given with --unit or in the app"
+        if requested == "mm":
+            origin += ", or the millimeter default of mrf import"
+        text = f"an STL file has no unit; the import was run with {_e(requested)} ({origin})"
+    elif reader == "step":
+        if "unit_unknown" in codes:
+            text = (
+                "STEP file: warning unit_unknown was recorded (no length unit declared, so "
+                "millimeters were assumed, or inconsistent units; see the import step above)"
+            )
+        else:
+            text = "declared in the STEP file"
+        if "unit_ignored" in codes:
+            text += f"; the requested unit {_e(requested)} was ignored"
+    else:
+        text = _NOT_RECORDED
+    return ("Model", what, text, fields)
+
+
+def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]:
+    who = f"Analysis {number}"
+    source = record.thinnest_wall_source
+    if source is None:
+        wall = "no thinnest wall determined" if record.thinnest_wall_m is None else _NOT_RECORDED
+    else:
+        wall = _e(source)
+        uncertainty = record.thinnest_wall_uncertainty_m
+        if source == "estimated" and uncertainty is not None:
+            wall += f", uncertainty ± {_mm(uncertainty)}"
+    generation = record.grid.get("generation")
+    mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
+    spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
+    return [
+        (
+            who,
+            "Thinnest wall: given or estimated",
+            wall,
+            "thinnest_wall_source, thinnest_wall_uncertainty_m",
+        ),
+        (who, "Voxel spacing source", spacing, "grid.generation.spacing_mode"),
+        (
+            who,
+            "Voxels required across the wall",
+            _e(format_significant(record.min_voxels_across_wall)),
+            "min_voxels_across_wall",
+        ),
+    ]
+
+
+_OWN_METHOD = (
+    "Our own method, not taken from the literature; no literature source applies "
+    "(documented in the <code>mrfoundry.mesh.resolution</code> module docstring)"
+)
+
+
+def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
+    """Literature source and method with validation of every method-derived number.
+
+    Two separate notions: the *literature source* (an entry of ``refs.bib``, or
+    ``TODO(source)`` where none is recorded) and the *method and validation* (method name and
+    version, as stored in the record). The thinnest-wall estimate and its uncertainty are our
+    own numerical method, so they have no literature source and are not ``TODO(source)``. A
+    source key comes only from :data:`SOURCE_KEYS`; no key or range is derived or guessed.
+    """
+    rows: list[str] = []
+    for number, record in enumerate(analyses, start=1):
+        for quantity, method_id, method, own in _method_quantities(record):
+            if own:
+                source = _OWN_METHOD
+            elif key := SOURCE_KEYS.get((quantity, method_id)):
+                source = f"<code>{_e(key)}</code>"
+            else:
+                source = "TODO(source): no source recorded"
+            rows.append(
+                f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{source}</td>"
+                f"<td>{_e(method)}</td><td>none recorded</td></tr>"
+            )
+    out = [
+        "<h2>Sources and validity ranges</h2>",
+        "<p>Volume, area, grid size, spacings and hashes are measured from the stored "
+        "geometry and are not method results. The numbers below come from a method. The "
+        "literature source is an entry of <code>docs/theory/refs.bib</code> "
+        "(<code>TODO(source)</code> where none is recorded); the method and "
+        "validation is the method name and version stored in the record. A validity "
+        "range is shown only where one is stored; the only stored ranges are those "
+        "attached to the warnings above.</p>",
+    ]
+    if rows:
+        out.append(
+            "<table><tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
+            "<th>Method and validation</th><th>Validity range</th></tr>"
+            + "".join(rows)
+            + "</table>"
+        )
+    else:
+        out.append("<p>No method-derived number is stored in this project.</p>")
+    return "".join(out)
+
+
+def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool]]:
+    """``(quantity, method id, method label, own method)`` of the numbers in ``record``.
+
+    A thinnest wall given by the user is an input, not a method result, so it has no row.
+    An estimated thinnest wall and its stated uncertainty are our own numerical method
+    (``own method`` is true): they have no literature source to look up.
+    """
+    analysis_id = f"{record.name}@{record.version}"
+    analysis_label = f"{record.name} v{record.version}"
+    found = [("Largest distance", analysis_id, analysis_label, False)]
+    if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
+        label = record.thinnest_wall_source or "method not recorded"
+        own = record.thinnest_wall_source == "estimated"
+        method = f"{analysis_label}, thinnest wall {label}"
+        found.append(("Thinnest wall", f"{analysis_id}:{label}", method, own))
+        if own and record.thinnest_wall_uncertainty_m is not None:
+            found.append(
+                ("Thinnest wall uncertainty", f"{analysis_id}:{label}:uncertainty", method, own)
+            )
+    if record.modulus is not None:
+        modulus = record.modulus
+        found.append(
+            (
+                "Solidification modulus",
+                f"{modulus.method}@{modulus.version}",
+                f"{modulus.method} v{modulus.version}",
+                False,
+            )
+        )
+    return found
 
 
 def _versions_section(loaded: LoadedProject) -> str:
@@ -260,15 +470,77 @@ def _table(rows: list[tuple[str, str]]) -> str:
 
 def _mm(length_m: float) -> str:
     si = _e(f"{length_m!r} m")
-    return f'<span data-si="{si}" title="{si}">{_e(f"{m_to_mm(length_m):.6g}")} mm</span>'
+    return (
+        f'<span data-si="{si}" title="{si}">{_e(format_significant(m_to_mm(length_m)))} mm</span>'
+    )
+
+
+def _orientation(reference: CastingModelRef) -> str:
+    """The stored mold-top direction (model coordinates), or "not set" in older projects."""
+    orientation = reference.mold_orientation
+    if orientation is None:
+        return "not set"
+    vector = ", ".join(
+        format_significant(display_zero(component, VECTOR_COMPONENT_ZERO_BELOW), 12)
+        for component in orientation.up
+    )
+    axis = orientation.axis
+    prefix = "" if axis is None else f"{axis} axis, "
+    return f"{_e(prefix)}unit vector ({_e(vector)}) in model coordinates"
+
+
+def _parting_plane(reference: CastingModelRef) -> str:
+    """The stored flat parting plane: offset along the mold-top direction, or "not set"."""
+    plane = reference.parting_plane
+    if plane is None:
+        return "not set"
+    offset = _mm(display_zero(plane.offset_m, LENGTH_ZERO_BELOW_M))
+    return f"flat, {offset} from the model origin along the mold top direction"
 
 
 def _wall(record: AnalysisRecord) -> str:
     if record.thinnest_wall_m is None:
         return "not found"
     voxels = record.voxels_across_thinnest_wall
-    across = "" if voxels is None else f", {voxels:.3g} voxels across"
-    return f"{_mm(record.thinnest_wall_m)} ({_e(record.thinnest_wall_source)}{_e(across)})"
+    across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
+    value = _mm(record.thinnest_wall_m)
+    uncertainty = record.thinnest_wall_uncertainty_m
+    if uncertainty is not None:
+        value = f"{value} ± {_mm(uncertainty)}"
+    return f"{value} ({_e(record.thinnest_wall_source)}{_e(across)})"
+
+
+def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
+    """A converted value with its exact stored SI value in ``data-si`` and the tooltip."""
+    si = _e(f"{value_si!r} {unit_si}")
+    return f'<span data-si="{si}" title="{si}">{_e(format_significant(shown))} {unit}</span>'
+
+
+def _volume(volume_m3: float) -> str:
+    return _scaled(volume_m3, m3_to_cm3(volume_m3), "m3", "cm3")
+
+
+def _area(area_m2: float) -> str:
+    return _scaled(area_m2, m2_to_cm2(area_m2), "m2", "cm2")
+
+
+def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
+    """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
+    if modulus is None:
+        return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
+    reference = modulus.reference_volume_m3
+    return [
+        (
+            "Solidification modulus",
+            "undefined" if modulus.modulus_m is None else _mm(modulus.modulus_m),
+        ),
+        ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
+        ("Modulus volume V", _volume(modulus.volume_m3)),
+        ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
+        ("Modulus contact area", _area(modulus.contact_area_m2)),
+        ("Modulus unattributed area", _area(modulus.unattributed_area_m2)),
+        ("Model volume (reference)", "not stored" if reference is None else _volume(reference)),
+    ]
 
 
 def _timings(record: AnalysisRecord) -> str:
@@ -289,6 +561,10 @@ def _results_file(record: AnalysisRecord, loaded: LoadedProject) -> str:
         return "none"
     sha = _sha(loaded.files.get(record.results_file))
     return f"<code>{_e(record.results_file)}</code><br>SHA-256 {sha}"
+
+
+def _cad_file(name: str, content: bytes) -> str:
+    return f"<code>{_e(name)}</code><br>SHA-256 {_sha(content)}"
 
 
 def _sha(content: bytes | None) -> str:
