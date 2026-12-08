@@ -295,6 +295,8 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
+          if (-not $report) { throw "$Name smoke test: no report line in the log" }
           "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           exit 0
