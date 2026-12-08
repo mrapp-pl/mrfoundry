@@ -6,12 +6,12 @@ translation file (read-only here: the ``.ts`` lists every ``tr()`` source text o
 the app), or match a ``{placeholder}`` template of one. If a quote does not, the
 docs are wrong (or the text changed in the code): fix the docs, not the ``.ts``.
 
-How quotes are recognised: each paragraph of the Markdown file (blank-line
+How quotes are recognized: each paragraph of the Markdown file (blank-line
 separated, code fences and inline code skipped) is joined into one line, and every
-``"..."`` inside it is a quote. Normalisation, applied to both sides:
+``"..."`` inside it is a quote. Normalization, applied to both sides:
 
 - whitespace runs collapse to one space (the docs wrap lines), and a literal
-  ``\\n`` in a quote stands for the line break of a source;
+  ``\\n`` in a quote reads as a space too (the line break is not checked);
 - ``&`` keyboard mnemonics are removed from the ``<source>`` (``&amp;`` in XML);
 - a ``{name}`` placeholder in a source and a ``<name>`` placeholder in a quote
   match any text;
@@ -19,8 +19,10 @@ separated, code fences and inline code skipped) is joined into one line, and eve
   before ``: ``, the value after it, a parenthesised part (with or without the
   parentheses) or the text before `` (`` (for example "Size" for
   ``Size: {x} x {y} x {z} mm`` and "STL files" for ``STL files (*.stl *.STL)``);
-- a quote may also be one line of a source that has line breaks (a dialog text
-  with a second paragraph);
+- a quote may also be one paragraph of a dialog text: a line of a source next to
+  a line break that follows ``.``, ``?`` or ``:``, if the line has at least
+  ``MIN_PARAGRAPH_WORDS`` words (so short lines such as the table header
+  ``Spacing\\n[mm]`` or ``{app}, version {version}.`` do not count);
 - a trailing ``.``, ``:``, ``,`` is ignored (the docs quote a sentence inside a
   sentence) and a trailing ``...`` marks a deliberate cut: the quote must then
   be a prefix of a source.
@@ -30,12 +32,14 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 TS_FILE = REPO / "packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts"
+MIN_PARAGRAPH_WORDS = 4  # a line of a source counts on its own only if it is a sentence
 DOCS = (
     "docs/desktop-app.md",
     "docs/user/getting-started.md",
@@ -43,7 +47,7 @@ DOCS = (
 )
 
 # Quotes that are deliberately not a single app string. Each needs a reason.
-# Keys are normalised quote texts (see _norm_quote).
+# Keys are normalized quote texts (see _norm_quote).
 ALLOWED: dict[str, str] = {
     "English": "language name from languages.LANGUAGE_NAMES, not a tr() string",
     "Polski": "language name from languages.LANGUAGE_NAMES, not a tr() string",
@@ -71,7 +75,7 @@ ALLOWED: dict[str, str] = {
 }
 
 # Quotes that should be app strings but do not match the app: the docs are wrong and
-# wait for a fix (issue #388). Keys are normalised quote texts. Remove an entry when
+# wait for a fix (issue #388). Keys are normalized quote texts. Remove an entry when
 # the docs are fixed; test_pending_doc_fixes_are_still_wrong fails until then.
 DOC_FIXES_PENDING: dict[str, str] = {
     "The file declares a length unit for some parts only; the parts without one were "
@@ -96,9 +100,14 @@ def _sources() -> list[str]:
     for src in root.iter("source"):
         text = (src.text or "").replace("&", "")
         out.append(_strip_end(_norm_ws(text)))
-        lines = [_strip_end(_norm_ws(line)) for line in text.splitlines()]
-        if len(lines) > 1:
-            out.extend(line for line in lines if line)
+        lines = [_norm_ws(line) for line in text.splitlines()]
+        for previous, line in pairwise(lines):
+            if previous.endswith((".", "?", ":")):  # a paragraph break, not a wrapped label
+                out.extend(
+                    _strip_end(part)
+                    for part in (previous, line)
+                    if len(part.split()) >= MIN_PARAGRAPH_WORDS
+                )
     return out
 
 
@@ -182,7 +191,7 @@ def test_allow_list_is_short_and_explained() -> None:
 def test_quoted_ui_texts_exist_in_the_app(doc: str) -> None:
     sources = _sources()
     quotes = _quotes(REPO / doc)
-    assert quotes, f"no quotes found in {doc}: the recogniser is broken"
+    assert quotes, f"no quotes found in {doc}: the recognizer is broken"
     exempt = ALLOWED.keys() | DOC_FIXES_PENDING.keys()
     missing = [q for q in quotes if _norm_quote(q) not in exempt and not _matches(q, sources)]
     assert not missing, (
@@ -220,5 +229,8 @@ def test_matcher_rejects_an_invented_quote() -> None:
     )
     assert not _matches("Analysis precision", sources)
     assert not _matches("Siz", sources)
+    assert not _matches("Thinnest", sources)
+    assert not _matches("[mm]", sources)
+    assert not _matches("Foo, version 3", sources)
     assert not _matches("The project <name> could not be read:\\n<reason>", sources)
     assert not _matches("Invented dialog. It does not exist.", sources)
