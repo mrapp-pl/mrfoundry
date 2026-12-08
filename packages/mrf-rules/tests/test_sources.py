@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from mrfoundry.core.profile import profile_source_key
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.rules.sources import check_finite, check_source_keys, missing_source_warning
 
@@ -11,6 +12,12 @@ from mrfoundry.rules.sources import check_finite, check_source_keys, missing_sou
 def test_source_keys_pass_through_without_duplicates() -> None:
     keys = check_source_keys(("Fixture2000", "Fixture2001", "Fixture2000"), parameter="p")
     assert keys == ("Fixture2000", "Fixture2001")
+
+
+def test_foundry_profile_source_keys_are_accepted() -> None:
+    # ADR 0017 section 4: a profile value reaches a rule with this key, unchanged.
+    key = profile_source_key("fictitious_foundry", 3, "fictitious_entry")
+    assert check_source_keys((key, "Fixture2000"), parameter="mu") == (key, "Fixture2000")
 
 
 def test_no_source_keys_is_allowed() -> None:
