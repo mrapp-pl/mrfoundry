@@ -1,10 +1,12 @@
-"""Check that a voxel grid resolves the whole solid, not only its thicker sections.
+"""Check that a voxel grid resolves the whole solid: its thinner sections and its gaps.
 
 Voxel-center sampling keeps a voxel when its center lies inside the solid. A wall thinner
-than about one voxel can fall between two layers of voxel centers and vanish from the grid.
-The thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`) only sees what is on the grid,
-so it then settles on a thicker section and looks reliable. Two checks compare the grid
-with the surface mesh it was filled from:
+than about one voxel can fall between two layers of voxel centers and vanish from the grid;
+a gap (a slot between two sections) narrower than about one voxel can fall between them
+too and close, so that the two sections become one. The thinnest-wall estimate
+(:mod:`mrfoundry.mesh.resolution`) only sees what is on the grid, so it then settles on a
+thicker section and looks reliable. Four measures compare the grid with the surface mesh it
+was filled from:
 
 * **Volume.** The relative deviation ``(V_voxels - V_mesh) / V_mesh`` of the voxel volume
   (inside count times cell volume) from the volume enclosed by the surface mesh. It catches
@@ -18,47 +20,94 @@ with the surface mesh it was filled from:
   discretization error of the volume. Where the solid near a surface point contains a flat
   wall of at least ``3 sqrt(3) / 2`` voxels (about 2.6), one of the 27 voxel centers lies
   inside it whatever the orientation, so a resolved wall never counts; a section thinner
-  than a voxel counts unless it is within about one voxel of a resolved one. The surface is
-  sampled deterministically: points spread over the triangles in proportion to their area
-  (systematic sampling of the cumulative area) with barycentric coordinates from the
-  two-dimensional R2 low-discrepancy sequence, about :data:`SAMPLES_PER_VOXEL_FACE` points
-  per voxel face of surface.
+  than a voxel counts unless it is within about one voxel of a resolved one.
+* **Gap.** The mirror of the surface measure: the share of the surface area with no voxel
+  *outside* the solid in the same neighborhood (issue #239). A gap that closed on the grid
+  leaves its faces with material on every side. In front of a flat face there is a
+  half-space outside the solid, and one of the 27 voxel centers lies in it: the center one
+  step from the point's voxel along the signs of the components of the outward normal
+  lies at least half a voxel beyond the face plane. So an open face never counts, nor, as
+  measured, do the concave edges of the T0 junctions; a gap counts where no row of voxel
+  centers falls into it.
+* **Thin section.** The share of the surface area that lies on a section thinner than
+  ``N`` voxels (``N`` = the required voxels across the thinnest wall, given by the caller
+  as :attr:`FillCheck.thin_section_m`, ``N`` times the largest voxel edge). A surface point
+  lies on such a section when another part of the surface faces it from inside the
+  material closer than that: a point of the surface, with its inward normal within
+  :data:`OPPOSITE_FACE_ANGLE_RAD` of the opposite of the point's own, inside the ball of
+  diameter ``thin_section_m`` that touches the surface at the point from the material
+  side. This is a property of the surface mesh, not of the grid, so it also sees a short
+  thin web between two thick sections, which the ridge test of the thinnest-wall estimate
+  takes for a step of the voxelized surface (issue #239). It is measured only where the
+  caller gives the threshold and the triangles are consistently oriented (otherwise the
+  material side of a triangle is not known). Two faces meeting at a convex edge are not
+  taken for a section unless the edge is sharper than :data:`OPPOSITE_FACE_ANGLE_RAD`
+  (a knife edge, which is thin); the 90 degree edges of a box are far from it.
 
-A grid fails the check when either measure exceeds its tolerance. Both tolerances are
-numerical acceptance criteria, not physical constants:
+The surface is sampled deterministically: points spread over the triangles in proportion to
+their area (systematic sampling of the cumulative area) with barycentric coordinates from
+the two-dimensional R2 low-discrepancy sequence, about :data:`SAMPLES_PER_VOXEL_FACE`
+points per voxel face of surface. Where bodies overlap, the gap and thin-section measures
+count only the points on the boundary of the material
+(:func:`~mrfoundry.geometry.shells.on_material_boundary`): a face of one body inside
+another has material on both sides and is neither a gap nor a section. That test casts rays
+against every shell, so it is taken only on the points where it can change a measure: the
+points without an outside voxel nearby, and the points of the thin-section measure only
+when some point lies on a thin section with every point taken into account (leaving points
+out can only remove thin sections). On a body with a void it used to be taken on every
+point and made the fill check 2.5 to 4 times slower than the rest of the pass (review of
+#306: the default path on a hollow sphere of 100 mm with a 6 mm wall took 0.74 s on main,
+3.62 s with the test on every point and 1.16 s now).
+
+A grid does not resolve the whole solid when the volume, the surface or the gap measure
+exceeds its tolerance; it does not resolve the thinner sections when the thin-section
+measure exceeds its tolerance (the grid then keeps them, with too few voxels across).
+The tolerances are numerical acceptance criteria, not physical constants:
 
 * :data:`VOLUME_DEVIATION_RTOL`: on the T0 solids at the minimum resolution (4 to 4.75
   voxels across the thinnest wall, axis-aligned and in the four oblique orientations of the
   ``mrf-mesh`` tests), the largest deviation measured is 24.0 % (the sphere, 4 voxels
   across its diameter); the L, T and X junctions reach 10 %, the cylinder 9.5 %. The
   tolerance leaves a margin of a quarter above that.
-* :data:`UNRESOLVED_SURFACE_TOLERANCE`: the share measured on the same grids is zero. The
-  tolerance leaves room for sharp edges and small details thinner than a voxel, which do
-  not change the distance field of the casting.
+* :data:`UNRESOLVED_SURFACE_TOLERANCE`, used for the surface, the gap and the thin-section
+  share: the surface and the gap share measured on the same grids are zero, and so is the
+  thin-section share with the threshold at 4 voxels (on the tessellated sphere and
+  cylinder at 4.25 voxels: their flats are up to 0.13 % closer than the diameter, so at
+  exactly 4 voxels they rightly count). The tolerance leaves room for sharp edges and
+  small details thinner than a voxel, which do not change the distance field of the
+  casting.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial import cKDTree
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
     "FINER_INPUT_ADVICE",
+    "OPPOSITE_FACE_ANGLE_RAD",
     "SAMPLES_PER_VOXEL_FACE",
+    "THIN_SECTION_QUANTITY",
+    "UNRESOLVED_GAP_QUANTITY",
     "UNRESOLVED_SURFACE_QUANTITY",
     "UNRESOLVED_SURFACE_TOLERANCE",
     "VOLUME_DEVIATION_QUANTITY",
     "VOLUME_DEVIATION_RTOL",
     "FillCheck",
+    "SectionShare",
     "check_fill",
     "fill_check_warnings",
+    "sections_thinner_than",
+    "thin_section_warnings",
 ]
 
 VOLUME_DEVIATION_RTOL = 0.3
@@ -68,8 +117,17 @@ a physical constant."""
 
 UNRESOLVED_SURFACE_TOLERANCE = 0.01
 """Largest share of the surface area with no inside voxel in its 3 x 3 x 3 neighborhood on a
-grid that resolves the whole solid (see the module docstring). A numerical acceptance
+grid that resolves the whole solid, and likewise with no outside voxel there (gap) or on a
+section thinner than the required voxels (see the module docstring). A numerical acceptance
 criterion, not a physical constant."""
+
+OPPOSITE_FACE_ANGLE_RAD = math.pi / 4.0
+"""Largest angle between the inward normal of a surface point and the opposite of the
+inward normal at another surface point for the two to face each other across a section
+(see the module docstring): 45 degrees, half way between parallel faces (0, a section) and
+the faces of a box edge (90 degrees, not a section). A draft of a few degrees on both faces
+of a wall keeps it a section; a wedge counts as one where its included angle is below this
+angle. A numerical parameter, not a physical constant."""
 
 SAMPLES_PER_VOXEL_FACE = 2.0
 """Surface sample points per area of the smallest voxel face. A numerical parameter, not a
@@ -81,6 +139,14 @@ VOLUME_DEVIATION_QUANTITY = "voxel_volume_deviation"
 UNRESOLVED_SURFACE_QUANTITY = "unresolved_surface_fraction"
 """Quantity of the warning that part of the surface has no inside voxel near it."""
 
+UNRESOLVED_GAP_QUANTITY = "unresolved_gap_fraction"
+"""Quantity of the warning that part of the surface has no outside voxel near it (a gap
+closed on the grid)."""
+
+THIN_SECTION_QUANTITY = "thin_section_fraction"
+"""Quantity of the warning that part of the surface lies on a section with fewer voxels
+across it than required."""
+
 FINER_INPUT_ADVICE = "give a finer voxel spacing or the thinnest wall thickness explicitly"
 """Advice appended to the warnings that part of the solid is not resolved."""
 
@@ -88,6 +154,13 @@ FINER_INPUT_ADVICE = "give a finer voxel spacing or the thinnest wall thickness 
 # tolerance on any grid, and a bounded cost near the cell limit. Software limits.
 _MIN_SAMPLES = 20_000
 _MAX_SAMPLES = 2_000_000
+# Relative tolerance on the thin-section threshold: a section exactly as thick as the
+# threshold (N voxels across a face-aligned wall) is not thinner than it.
+_THIN_SECTION_RTOL = 1e-9
+# Largest number of surface points queried by the thin-section measure: enough for a share
+# of a small fraction of the tolerance, at a bounded cost near the cell limit. A software
+# limit.
+_MAX_THIN_SECTION_QUERIES = 5_000
 # Generator of the R2 sequence: the plastic number, the real root of x**3 = x + 1 (a
 # mathematical constant).
 _PLASTIC_NUMBER = 1.324717957244746
@@ -105,11 +178,26 @@ class FillCheck:
             each minus its voids.
         unresolved_surface_fraction: Share of the surface area with no inside voxel in the
             3 x 3 x 3 neighborhood of its voxel.
+        unresolved_gap_fraction: Share of the surface area with no outside voxel in that
+            neighborhood (a gap closed on the grid).
+        thin_section_m: Thickness below which a section has fewer voxels across it than
+            required, or ``None`` when the thin-section measure was not taken.
+        thin_section_fraction: Share of the surface area on sections thinner than
+            ``thin_section_m``, or ``None`` when the measure was not taken.
+        thin_section_target_m: When that share exceeds the tolerance, the section
+            thickness below which only the tolerated share of the surface lies (measured
+            along the inward normal to the facing surface): a grid with the required voxels
+            across it passes the measure, as far as these thicknesses are exact. ``None``
+            otherwise.
     """
 
     voxel_volume_m3: float
     mesh_volume_m3: float
     unresolved_surface_fraction: float
+    unresolved_gap_fraction: float = 0.0
+    thin_section_m: float | None = None
+    thin_section_fraction: float | None = None
+    thin_section_target_m: float | None = None
 
     @property
     def volume_deviation(self) -> float:
@@ -127,9 +215,23 @@ class FillCheck:
         return self.unresolved_surface_fraction <= UNRESOLVED_SURFACE_TOLERANCE
 
     @property
+    def gaps_resolved(self) -> bool:
+        """Whether the share of surface in closed gaps is within the tolerance."""
+        return self.unresolved_gap_fraction <= UNRESOLVED_SURFACE_TOLERANCE
+
+    @property
     def resolved(self) -> bool:
-        """Whether the grid resolves the whole solid by both measures."""
-        return self.volume_resolved and self.surface_resolved
+        """Whether the grid resolves the whole solid by the volume, surface and gap measures."""
+        return self.volume_resolved and self.surface_resolved and self.gaps_resolved
+
+    @property
+    def sections_resolved(self) -> bool:
+        """Whether the share of surface on too thin sections is within the tolerance.
+
+        ``True`` when the thin-section measure was not taken.
+        """
+        share = self.thin_section_fraction
+        return share is None or share <= UNRESOLVED_SURFACE_TOLERANCE
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the check."""
@@ -138,12 +240,28 @@ class FillCheck:
             "mesh_volume_m3": self.mesh_volume_m3,
             "volume_deviation": self.volume_deviation,
             "unresolved_surface_fraction": self.unresolved_surface_fraction,
+            "unresolved_gap_fraction": self.unresolved_gap_fraction,
+            "thin_section_m": self.thin_section_m,
+            "thin_section_fraction": self.thin_section_fraction,
+            "thin_section_target_m": self.thin_section_target_m,
             "resolved": self.resolved,
+            "sections_resolved": self.sections_resolved,
         }
 
 
-def _surface_samples(triangles_m: NDArray[np.float64], count: int) -> NDArray[np.float64]:
-    """``count`` points spread over the triangles in proportion to their area."""
+BoundaryTest = Callable[[NDArray[np.float64], NDArray[np.int64]], NDArray[np.bool_]]
+"""Which surface points (given with the index of their triangle) lie on the boundary of
+the material, as :func:`~mrfoundry.geometry.shells.on_material_boundary` tells."""
+
+
+def _surface_samples(
+    triangles_m: NDArray[np.float64], count: int
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """``count`` points spread over the triangles in proportion to their area.
+
+    Returns:
+        The points and the index of the triangle of each.
+    """
     a = triangles_m[:, 0]
     e1 = triangles_m[:, 1] - a
     e2 = triangles_m[:, 2] - a
@@ -156,28 +274,174 @@ def _surface_samples(triangles_m: NDArray[np.float64], count: int) -> NDArray[np
     outside = uv.sum(axis=1) > 1.0
     uv[outside] = 1.0 - uv[outside]
     points: NDArray[np.float64] = a[index] + uv[:, :1] * e1[index] + uv[:, 1:] * e2[index]
-    return points
+    return points, index.astype(np.int64)
 
 
-def _unresolved_surface_fraction(grid: VoxelGrid, triangles_m: NDArray[np.float64]) -> float:
+class _Boundary:
+    """Which surface samples lie on the boundary of the material, tested on demand.
+
+    The test (:func:`~mrfoundry.geometry.shells.on_material_boundary`) casts rays against
+    every shell, so on a model with several shells it costs more than the rest of the fill
+    check. The measures ask it only for the samples where the answer can change their
+    result, and each sample is tested at most once.
+    """
+
+    def __init__(
+        self, points: NDArray[np.float64], index: NDArray[np.int64], test: BoundaryTest | None
+    ) -> None:
+        self._points = points
+        self._index = index
+        self._test = test
+        self._known = np.zeros(len(points), dtype=bool)
+        self._value = np.ones(len(points), dtype=bool)
+
+    def of(self, samples: NDArray[np.int64]) -> NDArray[np.bool_]:
+        """Whether each of the given samples (indices) lies on the boundary."""
+        if self._test is None:
+            return np.ones(len(samples), dtype=bool)
+        new = samples[~self._known[samples]]
+        if len(new):
+            new = np.unique(new)
+            self._value[new] = self._test(self._points[new], self._index[new])
+            self._known[new] = True
+        flags: NDArray[np.bool_] = self._value[samples]
+        return flags
+
+
+@dataclass(frozen=True)
+class _NeighborhoodShares:
+    """Shares of the surface samples without an inside, or an outside, voxel nearby."""
+
+    without_inside: float
+    without_outside: float
+
+
+def _neighborhood_shares(
+    grid: VoxelGrid, points: NDArray[np.float64], boundary: _Boundary
+) -> _NeighborhoodShares:
+    """The surface and the gap measure of the module docstring."""
     spacing = np.asarray(grid.spacing_m)
-    e1 = triangles_m[:, 1] - triangles_m[:, 0]
-    e2 = triangles_m[:, 2] - triangles_m[:, 0]
-    area = 0.5 * float(np.linalg.norm(np.cross(e1, e2), axis=1).sum())
-    face = float(np.prod(np.sort(spacing)[:2]))
-    count = min(max(math.ceil(SAMPLES_PER_VOXEL_FACE * area / face), _MIN_SAMPLES), _MAX_SAMPLES)
-    points = _surface_samples(triangles_m, count)
     shape = np.asarray(grid.shape)
     voxel = np.floor((points - np.asarray(grid.origin_m)) / spacing).astype(np.int64)
     voxel = np.clip(voxel, 0, shape - 1)
     linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid.shape)
     unique, inverse = np.unique(linear, return_inverse=True)
     cells = np.stack(np.unravel_index(unique, grid.shape), axis=1)
-    covered = np.zeros(len(unique), dtype=bool)
+    inside = np.zeros(len(unique), dtype=bool)
+    outside = np.zeros(len(unique), dtype=bool)
     for offset in np.ndindex(3, 3, 3):
         neighbor = np.clip(cells + np.asarray(offset) - 1, 0, shape - 1)
-        covered |= grid.mask[neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]]
-    return float(1.0 - covered[inverse].mean())
+        value = grid.mask[neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]]
+        inside |= value
+        outside |= ~value
+    # Only the points without an outside voxel nearby can lie in a closed gap: the boundary
+    # test, which is costly where there are several shells, is taken on those alone.
+    candidates = np.flatnonzero(~outside[inverse])
+    closed = int(np.count_nonzero(boundary.of(candidates)))
+    return _NeighborhoodShares(
+        without_inside=float(1.0 - inside[inverse].mean()),
+        without_outside=closed / len(points),
+    )
+
+
+@dataclass(frozen=True)
+class _ThinSections:
+    """The thin-section share and the section thickness at the tolerated share."""
+
+    share: float
+    target_m: float | None
+
+
+def _thin_sections(
+    points: NDArray[np.float64],
+    inward: NDArray[np.float64],
+    boundary: _Boundary,
+    thin_section_m: float,
+    stride: int,
+) -> _ThinSections:
+    """The thin-section measure of the module docstring.
+
+    Each boundary point ``q`` with inward normal ``m_q`` is mapped to ``(q, lam m_q)`` and
+    a boundary point ``p`` is queried from ``(c, -lam m_p)``, where ``c = p + m_p d / 2`` is
+    the center of the ball of diameter ``d = thin_section_m`` that touches the surface at
+    ``p`` from the material side, ``lam = (d / 2) / b_max`` and
+    ``b_max = 2 sin(OPPOSITE_FACE_ANGLE_RAD / 2)``, the length of ``m_q + m_p`` for two
+    normals at that angle from opposite. ``q`` lies within ``d / 2`` of the query when
+    ``(|q - c| / (d / 2))**2 + (|m_q + m_p| / b_max)**2 <= 1``: it lies in that ball and
+    faces ``p`` (a point of the same face, ``|m_q + m_p| = 2``, never does). Parallel faces
+    use the whole ball; faces near the largest angle only its center.
+
+    The measure uses every ``stride``-th sample, about :data:`SAMPLES_PER_VOXEL_FACE` per
+    voxel face (the other measures use at least ``_MIN_SAMPLES``, far denser on a coarse
+    grid, which would make the queries slow), and queries at most
+    :data:`_MAX_THIN_SECTION_QUERIES` of them: the samples are spread in proportion to the
+    area, so every k-th one is too. Two points per voxel face put several points in front
+    of a point on a section down to a fraction of a voxel thick. The thickness of a section
+    at a queried point is the depth of the facing point found, along the inward normal
+    (exact for parallel faces).
+    """
+    used = np.arange(0, len(points), stride)
+    queried = used[:: max(1, math.ceil(len(used) / _MAX_THIN_SECTION_QUERIES))]
+    # Leaving the points off the boundary out only removes facing points and queries, so
+    # when no queried point lies on a thin section with them in, none does without them:
+    # the boundary test is needed only when some does.
+    depth = _section_depths(points, inward, used, queried, thin_section_m)
+    if len(depth):
+        on = used[boundary.of(used)]
+        asked = queried[boundary.of(queried)]
+        depth = _section_depths(points, inward, on, asked, thin_section_m)
+    allowed = math.floor(UNRESOLVED_SURFACE_TOLERANCE * len(queried))
+    target = float(np.sort(depth)[allowed]) if len(depth) > allowed else None
+    return _ThinSections(len(depth) / len(queried), target)
+
+
+def _section_depths(
+    points: NDArray[np.float64],
+    inward: NDArray[np.float64],
+    facing: NDArray[np.int64],
+    asked: NDArray[np.int64],
+    thin_section_m: float,
+) -> NDArray[np.float64]:
+    """Section thickness at each asked point that lies on a section thinner than the
+    threshold, with the given points as the facing surface (see :func:`_thin_sections`)."""
+    if len(facing) < 2 or len(asked) == 0:
+        return np.zeros(0)
+    radius = 0.5 * thin_section_m * (1.0 - _THIN_SECTION_RTOL)
+    b_max = 2.0 * math.sin(0.5 * OPPOSITE_FACE_ANGLE_RAD)
+    scale = 0.5 * thin_section_m / b_max
+    tree = cKDTree(np.hstack([points[facing], scale * inward[facing]]))
+    p, m = points[asked], inward[asked]
+    centers = np.hstack([p + 0.5 * thin_section_m * m, -scale * m])
+    distance, found = tree.query(centers, k=1, distance_upper_bound=radius)
+    thin = distance <= radius
+    depth: NDArray[np.float64] = np.einsum(
+        "ij,ij->i", points[facing[found[thin]]] - p[thin], m[thin]
+    )
+    return depth
+
+
+@dataclass(frozen=True)
+class _Samples:
+    """The surface samples of the measures on a grid with the given voxel edges."""
+
+    points: NDArray[np.float64]
+    index: NDArray[np.int64]
+    stride: int
+    """Every ``stride``-th sample gives about :data:`SAMPLES_PER_VOXEL_FACE` per voxel face
+    (the thin-section measure uses those, see :func:`_thin_sections`)."""
+
+    @classmethod
+    def of(
+        cls, triangles_m: NDArray[np.float64], spacing_m: tuple[float, float, float]
+    ) -> _Samples:
+        e1 = triangles_m[:, 1] - triangles_m[:, 0]
+        e2 = triangles_m[:, 2] - triangles_m[:, 0]
+        area = 0.5 * float(np.linalg.norm(np.cross(e1, e2), axis=1).sum())
+        face = float(np.prod(np.sort(np.asarray(spacing_m))[:2]))
+        needed = max(math.ceil(SAMPLES_PER_VOXEL_FACE * area / face), 1)
+        count = min(max(needed, _MIN_SAMPLES), _MAX_SAMPLES)
+        points, index = _surface_samples(triangles_m, count)
+        return cls(points, index, max(1, count // needed))
 
 
 def check_fill(
@@ -186,6 +450,9 @@ def check_fill(
     mesh_volume_m3: float,
     *,
     voxel_volume_m3: float | None = None,
+    inward_normals: NDArray[np.float64] | None = None,
+    on_boundary: BoundaryTest | None = None,
+    thin_section_m: float | None = None,
 ) -> FillCheck:
     """Compare a voxel grid with the closed surface mesh it was filled from.
 
@@ -198,17 +465,105 @@ def check_fill(
             ``mesh_volume_m3`` (the stacked volume of
             :class:`~mrfoundry.mesh.voxelize.MaterialFill`); by default the volume of the
             inside voxels of ``grid``.
+        inward_normals: Unit normal of every triangle, pointing into the material, shape
+            ``(n, 3)``; ``None`` when the material side is not known (the thin-section
+            measure is then not taken).
+        on_boundary: Which surface points lie on the boundary of the material; ``None``
+            when every point does (no overlapping bodies).
+        thin_section_m: Thickness below which a section has fewer voxels across it than
+            required; ``None`` to leave the thin-section measure out.
 
     Returns:
-        Both measures of the module docstring.
+        The measures of the module docstring.
     """
     if not (math.isfinite(mesh_volume_m3) and mesh_volume_m3 > 0.0):
         raise ValueError(f"the mesh volume must be positive and finite, got {mesh_volume_m3!r}")
+    if thin_section_m is not None and not (math.isfinite(thin_section_m) and thin_section_m > 0.0):
+        raise ValueError(f"thin_section_m must be positive and finite, got {thin_section_m!r}")
+    samples = _Samples.of(triangles_m, grid.spacing_m)
+    boundary = _Boundary(samples.points, samples.index, on_boundary)
+    shares = _neighborhood_shares(grid, samples.points, boundary)
+    thin: _ThinSections | None = None
+    if thin_section_m is not None and inward_normals is not None:
+        thin = _thin_sections(
+            samples.points,
+            inward_normals[samples.index],
+            boundary,
+            thin_section_m,
+            samples.stride,
+        )
     return FillCheck(
         voxel_volume_m3=grid.volume_m3 if voxel_volume_m3 is None else voxel_volume_m3,
         mesh_volume_m3=mesh_volume_m3,
-        unresolved_surface_fraction=_unresolved_surface_fraction(grid, triangles_m),
+        unresolved_surface_fraction=shares.without_inside,
+        unresolved_gap_fraction=shares.without_outside,
+        thin_section_m=None if thin is None else thin_section_m,
+        thin_section_fraction=None if thin is None else thin.share,
+        thin_section_target_m=None if thin is None else thin.target_m,
     )
+
+
+@dataclass(frozen=True)
+class SectionShare:
+    """Share of the surface on sections thinner than a given thickness.
+
+    Attributes:
+        thickness_m: The thickness.
+        fraction: Share of the surface area on sections thinner than ``thickness_m`` (the
+            thin-section measure of the module docstring with that threshold).
+        section_m: When the share exceeds :data:`UNRESOLVED_SURFACE_TOLERANCE`, the section
+            thickness below which only the tolerated share of the surface lies; ``None``
+            otherwise.
+    """
+
+    thickness_m: float
+    fraction: float
+    section_m: float | None
+
+    @property
+    def within_tolerance(self) -> bool:
+        """Whether the share is within :data:`UNRESOLVED_SURFACE_TOLERANCE`."""
+        return self.fraction <= UNRESOLVED_SURFACE_TOLERANCE
+
+
+def sections_thinner_than(
+    triangles_m: NDArray[np.float64],
+    inward_normals: NDArray[np.float64],
+    thickness_m: float,
+    spacing_m: tuple[float, float, float],
+    *,
+    on_boundary: BoundaryTest | None = None,
+) -> SectionShare:
+    """The thin-section measure with any threshold, sampled as on a grid of ``spacing_m``.
+
+    The thinnest-wall estimate takes only the ridges of the distance field, so a section
+    without a ridge of its own (a web shorter than it is thick between two thicker
+    sections, found in the review of #306) is not seen by it: a share above the tolerance
+    with ``thickness_m`` the smallest wall the estimate allows says the estimate is too
+    large (:mod:`mrfoundry.mesh.generate`).
+
+    Args:
+        triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
+        inward_normals: Unit normal of every triangle, pointing into the material.
+        thickness_m: The threshold; positive.
+        spacing_m: Voxel edges that set the sample density (as in :func:`check_fill`).
+        on_boundary: Which surface points lie on the boundary of the material; ``None``
+            when every point does.
+
+    Returns:
+        The share and, above the tolerance, the section thickness at the tolerated share.
+    """
+    if not (math.isfinite(thickness_m) and thickness_m > 0.0):
+        raise ValueError(f"thickness_m must be positive and finite, got {thickness_m!r}")
+    samples = _Samples.of(triangles_m, spacing_m)
+    thin = _thin_sections(
+        samples.points,
+        inward_normals[samples.index],
+        _Boundary(samples.points, samples.index, on_boundary),
+        thickness_m,
+        samples.stride,
+    )
+    return SectionShare(thickness_m=thickness_m, fraction=thin.share, section_m=thin.target_m)
 
 
 def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
@@ -247,4 +602,47 @@ def fill_check_warnings(check: FillCheck) -> list[RuleWarning]:
                 ),
             )
         )
+    if not check.gaps_resolved:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=UNRESOLVED_GAP_QUANTITY,
+                value=check.unresolved_gap_fraction,
+                valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+                message=(
+                    f"{prefix}: {check.unresolved_gap_fraction:.1%} of its surface has no "
+                    f"voxel outside the solid within one voxel (at most "
+                    f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so gaps narrower than a "
+                    "voxel are closed on the grid and the distance field is too large next "
+                    "to them; give a finer voxel spacing"
+                ),
+            )
+        )
     return warnings
+
+
+def thin_section_warnings(check: FillCheck) -> list[RuleWarning]:
+    """Warning (rule 11) that part of the surface lies on sections with too few voxels.
+
+    The thinnest-wall estimate may not see such a section (a short web between thicker
+    sections), so the grid may be too coarse for it although the estimate is resolved.
+    """
+    share = check.thin_section_fraction
+    if share is None or check.sections_resolved:
+        return []
+    assert check.thin_section_m is not None  # measured together with the share
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=THIN_SECTION_QUANTITY,
+            value=share,
+            valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+            message=(
+                f"{share:.1%} of the surface lies on sections thinner than "
+                f"{check.thin_section_m:.6g} m, which get fewer voxels across them than "
+                f"required (at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), so the "
+                "distance field there and the thinnest-wall estimate are unreliable; "
+                f"{FINER_INPUT_ADVICE}"
+            ),
+        )
+    ]

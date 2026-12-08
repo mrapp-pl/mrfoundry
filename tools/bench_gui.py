@@ -5,6 +5,7 @@ Usage::
     uv run python tools/bench_gui.py [--repeat 3] [--no-3d] [--out results.json]
     uv run python tools/bench_gui.py --generate 6 --spacing-mm 0.8   # larger generated model
     uv run python tools/bench_gui.py --model block.stl --unit mm --spacing-mm 0.8
+    uv run python tools/bench_gui.py --generate 4 --profile gui.prof --profile-top 30
 
 PLAN section 4 and ADR 0001 ("Language and architecture") bring in native code when "a GUI
 interaction takes longer than 1 s". Nothing measured that; this tool does. For each
@@ -41,13 +42,23 @@ window is then shown, so the view renders. Offscreen Qt platforms and machines w
 OpenGL build the window without the view (``view_3d`` is ``false`` in the output) and the
 render time is not measured. The spread between runs is large on a loaded machine; there is
 no alarm beyond the threshold check.
+
+``--profile PATH`` writes a ``cProfile`` dump (readable with ``pstats``) of the import and
+open-project interactions and prints the top ``--profile-top`` functions to stderr, so the
+JSON on stdout does not change. ``cProfile`` sees only the thread that enables it: this is the
+GUI thread (the synchronous start and the event processing, which is what ``blocked_s``
+measures), not the background worker. It slows the run, so do not read the timings of a
+profiled run as measurements.
 """
 
 from __future__ import annotations
 
 import argparse
+import cProfile
+import io
 import json
 import math
+import pstats
 import sys
 import tempfile
 import time
@@ -74,6 +85,8 @@ INTERACTIONS = (
     "export_report",
 )
 _IMPORTS = ("import_stl", "import_step")
+_PROFILED = ("import_stl", "import_step", "open_project")
+DEFAULT_PROFILE_TOP = 20
 _STEP_SUFFIXES = (".step", ".stp")
 BLOCK_EXTENTS_MM = (200.0, 150.0, 100.0)
 """Edge lengths of the generated block. A bench value, not a casting dimension."""
@@ -192,9 +205,28 @@ def interactions_for(model: Path | None) -> tuple[str, ...]:
 
 
 def run_interaction(
+    app: QApplication,
+    window: MainWindow,
+    name: str,
+    start: Callable[[], bool],
+    profiler: cProfile.Profile | None = None,
+) -> Measurement:
+    """Start ``start`` (it returns whether a job started) and pump events until it ends.
+
+    ``profiler`` (if given) is enabled for the profiled interactions only, on this thread.
+    """
+    if profiler is None or name not in _PROFILED:
+        return _run_interaction(app, window, name, start)
+    profiler.enable()
+    try:
+        return _run_interaction(app, window, name, start)
+    finally:
+        profiler.disable()
+
+
+def _run_interaction(
     app: QApplication, window: MainWindow, name: str, start: Callable[[], bool]
 ) -> Measurement:
-    """Start ``start`` (it returns whether a job started) and pump events until it ends."""
     began = time.perf_counter()
     started = start()
     call_s = time.perf_counter() - began
@@ -252,6 +284,7 @@ def measure_once(
     model: Path | None = None,
     unit: str | None = "mm",
     resolution: AnalysisResolution | None = None,
+    profiler: cProfile.Profile | None = None,
 ) -> Run:
     """Run every interaction once in a fresh window; model files go to ``directory``.
 
@@ -291,15 +324,19 @@ def measure_once(
         for name in interactions_for(model):
             if name == "import_stl":
                 measurements.append(
-                    run_interaction(app, window, name, lambda: window.load_model(stl, unit))
+                    run_interaction(
+                        app, window, name, lambda: window.load_model(stl, unit), profiler
+                    )
                 )
             elif name == "import_step":
                 measurements.append(
-                    run_interaction(app, window, name, lambda: window.load_model(step))
+                    run_interaction(app, window, name, lambda: window.load_model(step), profiler)
                 )
             elif name == "open_project":
                 measurements.append(
-                    run_interaction(app, window, name, lambda: window.open_project(project))
+                    run_interaction(
+                        app, window, name, lambda: window.open_project(project), profiler
+                    )
                 )
             elif name == "start_analysis":
                 measurements.append(
@@ -331,6 +368,7 @@ def measure(
     model: Path | None = None,
     unit: str | None = "mm",
     spacing_mm: float | None = None,
+    profiler: cProfile.Profile | None = None,
 ) -> dict[str, object]:
     """Run the interactions ``repeat`` times; return the result as a JSON-ready dict."""
     from PySide6.QtWidgets import QApplication
@@ -355,6 +393,7 @@ def measure(
                     model=model,
                     unit=unit,
                     resolution=resolution,
+                    profiler=profiler,
                 )
             )
     interactions = {}
@@ -388,6 +427,13 @@ def violations(result: dict[str, object], threshold_s: float = THRESHOLD_S) -> l
     return [name for name, data in interactions.items() if data["max_blocked_s"] > threshold_s]
 
 
+def profile_report(profiler: cProfile.Profile, top: int) -> str:
+    """The ``top`` functions of ``profiler`` by cumulative time, as text."""
+    stream = io.StringIO()
+    pstats.Stats(profiler, stream=stream).sort_stats("cumulative").print_stats(top)
+    return stream.getvalue()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--repeat", type=int, default=3, help="number of runs (default 3)")
@@ -402,6 +448,19 @@ def main(argv: list[str] | None = None) -> int:
         metavar="K",
         help=f"measure a generated block of 12*4**K triangles (K 0..{MAX_SUBDIVISIONS})",
     )
+    parser.add_argument(
+        "--profile",
+        type=Path,
+        metavar="PATH",
+        help="write a cProfile dump of import and open project to PATH; print the top to stderr",
+    )
+    parser.add_argument(
+        "--profile-top",
+        type=int,
+        default=DEFAULT_PROFILE_TOP,
+        metavar="N",
+        help=f"functions to print with --profile (default {DEFAULT_PROFILE_TOP})",
+    )
     parser.add_argument("--unit", default="mm", help="unit of an STL model (default mm)")
     parser.add_argument("--spacing-mm", type=float, help="voxel size of the analysis, mm")
     args = parser.parse_args(argv)
@@ -411,9 +470,18 @@ def main(argv: list[str] | None = None) -> int:
         if args.generate is not None:
             model = Path(tmp) / f"block_{triangle_count(args.generate)}.stl"
             write_tessellated_block(model, args.generate)
+        profiler = None if args.profile is None else cProfile.Profile()
         result = measure(
-            args.repeat, view_3d=view_3d, model=model, unit=args.unit, spacing_mm=args.spacing_mm
+            args.repeat,
+            view_3d=view_3d,
+            model=model,
+            unit=args.unit,
+            spacing_mm=args.spacing_mm,
+            profiler=profiler,
         )
+    if profiler is not None:
+        profiler.dump_stats(str(args.profile))
+        print(profile_report(profiler, args.profile_top), file=sys.stderr)
     text = json.dumps(result, indent=2)
     print(text)
     if args.out is not None:

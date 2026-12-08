@@ -8,11 +8,17 @@ import pytest
 from mrfoundry.app.hot_spot_markers import (
     ZONE_COLORS_RGB,
     hot_spot_markers,
+    markers_from_zones,
     zone_color_rgb,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.workflow import FeedingZoneAnalysis, analyze_casting_model, analyze_hot_spots
+from mrfoundry.workflow import (
+    FeedingZone,
+    FeedingZoneAnalysis,
+    analyze_casting_model,
+    analyze_hot_spots,
+)
 
 _H = 0.0025
 _BOXES = (
@@ -51,6 +57,27 @@ def test_one_marker_per_zone_in_meters_with_the_inscribed_radius(
         assert polar_extent / 2 == pytest.approx(zone.inscribed_radius_m, rel=1e-6)
 
 
+def test_sphere_is_the_peak_radius_around_the_position_and_is_not_clipped() -> None:
+    # Documented behavior: the radius is the peak value, not the field at the position, so
+    # the sphere may reach outside the casting. A zone near a face shows it.
+    zone = FeedingZone(
+        zone=1,
+        position_m=(0.018, 0.018, 0.018),
+        index=(7, 7, 7),
+        inscribed_radius_m=0.02,
+        prominence_m=None,
+        volume_m3=1e-4,
+        modulus_m=None,
+        cooling_area_m2=0.01,
+        contact_area_m2=0.0,
+        shape_factor=None,
+    )
+    marker = markers_from_zones([zone]).markers[0]
+
+    assert marker.radius_m == 0.02
+    assert marker.sphere.bounds[0] < 0.0  # reaches about 2 mm past the face at 0
+
+
 def test_label_and_center_points_match_the_zones(dumbbell: FeedingZoneAnalysis) -> None:
     markers = hot_spot_markers(dumbbell)
 
@@ -79,3 +106,39 @@ def test_colors_are_distinct_per_zone_and_repeat_after_the_palette() -> None:
     assert zone_color_rgb(len(ZONE_COLORS_RGB) + 1) == first[0]
     with pytest.raises(ValueError, match="start at 1"):
         zone_color_rgb(0)
+
+
+def test_markers_from_zones_match_the_analysis_markers(dumbbell: FeedingZoneAnalysis) -> None:
+    cores = {spot.zone: spot.core_centroid_m for spot in dumbbell.hot_spots.hot_spots}
+
+    plain = markers_from_zones(iter(dumbbell.zones))
+    with_cores = markers_from_zones(dumbbell.zones, cores)
+
+    for built, expected in (
+        (plain, hot_spot_markers(dumbbell)),
+        (with_cores, hot_spot_markers(dumbbell, include_cores=True)),
+    ):
+        assert len(built) == len(expected)
+        for got, want in zip(built.markers, expected.markers, strict=True):
+            assert (got.zone, got.center_m, got.radius_m, got.label) == (
+                want.zone,
+                want.center_m,
+                want.radius_m,
+                want.label,
+            )
+            assert got.color_rgb == want.color_rgb
+            assert got.core_centroid_m == want.core_centroid_m
+            assert got.sphere.n_points == want.sphere.n_points
+
+
+def test_markers_from_zones_partial_cores_and_unknown_label(
+    dumbbell: FeedingZoneAnalysis,
+) -> None:
+    first = dumbbell.zones[0]
+    markers = markers_from_zones(dumbbell.zones, {first.zone: (1.0, 2.0, 3.0)})
+    assert markers.markers[0].core_centroid_m == (1.0, 2.0, 3.0)
+    assert all(m.core_centroid_m is None for m in markers.markers[1:])
+    assert markers_from_zones([]).label_points_m.shape == (0, 3)
+
+    with pytest.raises(ValueError, match="not zones"):
+        markers_from_zones(dumbbell.zones, {999: (0.0, 0.0, 0.0)})

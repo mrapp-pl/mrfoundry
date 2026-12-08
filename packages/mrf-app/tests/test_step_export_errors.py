@@ -30,7 +30,7 @@ def test_selecting_a_solid_of_a_project_without_a_casting_model_explains_why() -
         step_export._select_solid([], None, None)
 
 
-def test_an_unreadable_stored_solid_becomes_a_value_error(
+def test_an_unreadable_stored_solid_keeps_its_error_type_and_names_the_solid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model = tmp_path / "casting.step"
@@ -42,7 +42,7 @@ def test_an_unreadable_stored_solid_becomes_a_value_error(
         raise StepError("garbled")
 
     monkeypatch.setattr(step_export, "read_cad_solid", broken)
-    with pytest.raises(ValueError, match=r"cannot read the solid 'cad/casting.step': garbled"):
+    with pytest.raises(StepError, match=r"cannot read the solid 'cad/casting.step': garbled"):
         step_export.export_project_solid(project, tmp_path / "out.step")
 
 

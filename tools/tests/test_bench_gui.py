@@ -91,3 +91,33 @@ def test_peak_working_set_is_a_positive_number_of_bytes() -> None:
     tool = _load_tool()
     peak = tool.peak_working_set_bytes()
     assert peak is None or peak > 1_000_000
+
+
+@pytest.mark.gui
+def test_profile_writes_a_parsable_dump_and_leaves_the_json_unchanged(
+    qapp: object, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    import pstats
+
+    tool = _load_tool()
+    prof = tmp_path / "gui.prof"
+    base = ["--generate", "0", "--repeat", "1", "--no-3d", "--threshold-s", "1000"]
+    assert tool.main([*base, "--profile", str(prof), "--profile-top", "5"]) == 0
+    profiled = capsys.readouterr()
+    assert tool.main(base) == 0
+    plain = capsys.readouterr()
+
+    assert prof.is_file()
+    assert pstats.Stats(str(prof)).stats  # type: ignore[attr-defined]
+    assert "function calls" in profiled.err
+    assert "function calls" not in plain.err
+    keys = json.loads(profiled.out).keys()
+    assert keys == json.loads(plain.out).keys()
+    assert "profile" not in keys
+
+
+def test_profile_covers_import_and_open_project_only() -> None:
+    tool = _load_tool()
+    assert tool.DEFAULT_PROFILE_TOP == 20
+    assert set(tool._PROFILED) == {"import_stl", "import_step", "open_project"}

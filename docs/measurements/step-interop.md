@@ -14,11 +14,69 @@ independent kernel (the choice and the check are Maciej's). What this check adds
 repeatable, automatic test of our STEP writer and reader against a second application with its
 own STEP translation code and its own OCCT build, which catches regressions of the export.
 
+## Manual check in Onshape (M1)
+
+Decision by Maciej (2026-12-07): the second CAD program for the manual STEP check is Onshape.
+FreeCAD is not used for this, because it reads STEP through OCCT, the same kernel as ours, so it
+is not an independent reader.
+
+**Status: not yet done.** The check is to be run by a person with an Onshape account. The results
+table below is empty.
+
+**Why a second, non-OCCT reader.** Onshape runs on the Parasolid modeling kernel, which is a
+different kernel from OCCT. A file that Onshape reads with its own STEP translation is evidence of
+interoperability that FreeCAD cannot give (see above). Source: Onshape Help, "Importing Files",
+<https://cad.onshape.com/help/Content/uploadfiles.htm>, which says "Onshape and SOLIDWORKS both run
+on the Parasolid modeling kernel". Onshape's supported formats page lists STEP (AP203, AP214, AP242)
+for import of parts: <https://cad.onshape.com/help/Content/File/supported_file_formats.htm>.
+
+**Which files to check.** The same files that the CI check produces: the `ours/` folder of the
+`step-interop` artifact (the workflow uploads `${{ runner.temp }}/step-interop`). It holds, for each
+of the five test solids, `<name>.AP214.step` and `<name>.AP242.step`, ten files in total. The
+`fc/` and `back/` folders (written by FreeCAD) are not part of this manual check. Use the
+`report.json` in the same artifact as the reference: its `expected_volume_m3` values come from our
+code (`shape_signature`).
+
+**What to record, per file:**
+
+1. Validity: whether Onshape imports the file without an error, and any warning it shows
+   (quote the message).
+2. Solid count: the number of parts that the import creates (expected 1).
+3. Face count: the number of faces, if Onshape shows it. TODO(source): confirm where Onshape shows
+   face counts.
+4. Volume: from Onshape's mass properties of the imported part, compared with `expected_volume_m3`
+   from `report.json` using the same relative tolerance as above, `STEP_VERIFY_RTOL` = 1e-6
+   (relative). Record the volume with the number of digits Onshape displays. If the display has
+   fewer digits than needed for 1e-6, say so and do not claim the tolerance was met.
+   TODO(source): confirm Onshape's displayed precision for mass properties.
+
+Record the Onshape version or date of the test, the file name, and the result in the table below.
+
+| file | valid (import without error) | solids | faces | volume (m3, as displayed) | expected volume (m3, report.json) | relative difference | notes |
+|---|---|---|---|---|---|---|---|
+| box_with_cylinder.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| box_with_cylinder.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t0_l_junction.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t0_l_junction.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t0_cylinder.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t0_cylinder.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t0_sphere.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t0_sphere.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| casting_with_riser.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| casting_with_riser.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+
+The M1 criterion "STEP opens in >= 2 CAD programs" is met only when this table is filled in and
+the results are recorded here.
+
 ## What is checked
 
 Test solids (built with `mrf-cad`, all in meters): the demo box with a cylinder
 (`make_box_with_cylinder`) and three T0 solids (`make_t0_solid`): an L junction, a cylinder and a
-sphere. The input STEP file of each is written with `write_step(verify=True)`.
+sphere. A fifth solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
+`fuse_with_casting`): a 0.2 x 0.15 x 0.1 m box, riser 0.06 m in diameter and 0.09 m high, neck
+0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The input STEP file of
+each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
+measure validity, solids, faces and volume.
 
 1. `mrf import` the file into a `.mrcast` project, then `mrf export-step` it as AP214 and as
    AP242 (two files per solid).
@@ -54,7 +112,7 @@ log and in the report.
 
 Run [47723006475](https://github.com/mrapp-pl/mrfoundry/actions/runs/47723006475) on the pull
 request branch `ci/step-interop-freecad`: green. FreeCAD 26.3.0, build 20261203. Tolerance 1e-6.
-All 16 checks passed; every solid was valid with one solid. Values from the run log:
+All 16 checks passed (the casting_with_riser rows come from the later run 47885660022 on branch g9-step-interop-riser, 20 checks in total, all passed); every solid was valid with one solid. Values from the run log:
 
 | check | file | solids | faces | volume (m3) | relative difference |
 |---|---|---|---|---|---|
@@ -66,6 +124,8 @@ All 16 checks passed; every solid was valid with one solid. Values from the run 
 | ours -> FreeCAD | t0_cylinder.AP242 | 1 | 3 | 0.0002261946711 | 3.59e-16 |
 | ours -> FreeCAD | t0_sphere.AP214 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
 | ours -> FreeCAD | t0_sphere.AP242 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
+| ours -> FreeCAD | casting_with_riser.AP214 | 1 | 10 | 0.003273318561 | 2.91e-15 |
+| ours -> FreeCAD | casting_with_riser.AP242 | 1 | 10 | 0.003273318561 | 2.91e-15 |
 | FreeCAD -> ours | box_with_cylinder.AP214 | 1 | 8 | 0.0004502654825 | 3.85e-15 |
 | FreeCAD -> ours | box_with_cylinder.AP242 | 1 | 8 | 0.0004502654825 | 3.85e-15 |
 | FreeCAD -> ours | t0_l_junction.AP214 | 1 | 8 | 0.00018 | 0 |
@@ -74,6 +134,8 @@ All 16 checks passed; every solid was valid with one solid. Values from the run 
 | FreeCAD -> ours | t0_cylinder.AP242 | 1 | 3 | 0.0002261946711 | 1.2e-16 |
 | FreeCAD -> ours | t0_sphere.AP214 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
 | FreeCAD -> ours | t0_sphere.AP242 | 1 | 1 | 0.0002680825731 | 2.02e-16 |
+| FreeCAD -> ours | casting_with_riser.AP214 | 1 | 10 | 0.003273318561 | 2.65e-15 |
+| FreeCAD -> ours | casting_with_riser.AP242 | 1 | 10 | 0.003273318561 | 2.65e-15 |
 
 Later runs write the same table to the job summary and keep the STEP files and `report.json`
 as the artifact `step-interop`.
