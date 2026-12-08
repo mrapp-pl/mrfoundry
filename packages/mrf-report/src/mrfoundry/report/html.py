@@ -254,6 +254,12 @@ def _warning_values(warning: AnalysisWarning) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
+# report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
+# quantity constants.
+_UNRESOLVED_SOLID_QUANTITIES = frozenset(
+    {"voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"}
+)
 _Row = tuple[str, str, str, str]
 
 
@@ -561,6 +567,14 @@ def _parting_plane(reference: CastingModelRef) -> str:
 
 
 def _wall(record: AnalysisRecord) -> str:
+    # As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
+    # grid that misses part of the solid, or closes a gap in it, is "not determined", also when
+    # an older record still stores a value. Without such a warning no wall is "not found".
+    lost = record.thinnest_wall_source == "estimated" and any(
+        w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
+    )
+    if lost:
+        return "not determined"
     if record.thinnest_wall_m is None:
         return "not found"
     voxels = record.voxels_across_thinnest_wall

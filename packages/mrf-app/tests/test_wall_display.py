@@ -277,3 +277,14 @@ def test_an_absurd_length_keeps_the_exponent_instead_of_hundreds_of_digits(
     length_m: float, expected: str
 ) -> None:
     assert format_length_mm(length_m) == expected
+
+
+def test_the_report_mirrors_the_unresolved_quantities() -> None:
+    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES
+
+    assert {
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    } == _UNRESOLVED_SOLID_QUANTITIES

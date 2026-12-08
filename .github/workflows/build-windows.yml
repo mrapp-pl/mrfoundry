@@ -156,6 +156,12 @@ jobs:
       - name: Install the workspace and PyInstaller
         run: uv sync --all-packages --locked --no-dev --group installer
 
+      # The .qm files are not committed: compile them from the .ts sources with the locked
+      # PySide6 before PyInstaller, which bundles them (installer/mrfoundry.spec fails when
+      # one is missing). Keep in step with build-reproducibility.yml.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run --no-sync python -m mrfoundry.app.translation_build
+
       - name: Build the onedir bundle (PyInstaller)
         run: |
           $sw = [Diagnostics.Stopwatch]::StartNew()
