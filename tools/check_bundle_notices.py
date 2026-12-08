@@ -19,7 +19,7 @@ format of the notices index and of the build step, names compared as PEP 503 nam
 
 Exceptions, all printed (never silent):
 
-- the own packages: distributions ``mrfoundry`` and ``mrf-*`` (their licence is the project's);
+- the own packages: distributions ``mrfoundry`` and ``mrf-*`` (their license is the project's);
 - ``NOT_IN_BUNDLE`` of ``tools/third_party_licenses.py`` (pyside6-addons, -pdf, -webengine): they
   share the ``PySide6`` folder with PySide6-Essentials, so the folder name maps to them too, but
   none of their files is in the bundle (evidence in the comment of ``NOT_IN_BUNDLE``);
