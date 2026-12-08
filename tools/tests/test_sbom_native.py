@@ -313,3 +313,24 @@ def test_is_missing_carrier_only_matches_carrier_entries(sbom: ModuleType) -> No
     assert sbom.is_missing_carrier(f"X: OCP.pyd{sbom.CARRIER_SUFFIX}")
     assert not sbom.is_missing_carrier("Qt 6 - Qt translations: qt_en.qm")
     assert not sbom.is_missing_carrier("X: TKDEGLTF-<hash>.dll")
+
+
+def test_cli_summary_counts_nested_files_not_only_dlls(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The summary label counts every file nested in a library, Qt .qm catalogs included.
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(
+        inventory, _inventory(sbom) + _qt_inventory(sbom) + qm + _carrier_entries(sbom)
+    )
+    assert sbom.main([str(inventory), str(tmp_path / "sbom.cdx.json")]) == 0
+    out = capsys.readouterr().out
+    bom, _ = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm + _carrier_entries(sbom))
+    nested = sum(len(c.get("components", [])) for c in bom["components"] if c["type"] == "library")
+    assert f"({nested} files nested)" in out
+    assert "DLL files nested" not in out
