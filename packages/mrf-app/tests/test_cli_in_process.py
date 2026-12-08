@@ -64,6 +64,27 @@ def test_import_without_a_unit_assumes_mm_and_says_so(
     assert "source unit: mm" in captured.out
 
 
+def test_import_withholds_the_volume_of_a_model_with_an_inverted_body(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals. The
+    # signed volume of the surface (0.000488 m3) is wrong and must not be printed as the volume.
+    cube = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+    inverted = trimesh.creation.box(bounds=[[0.2, 0.0, 0.0], [0.28, 0.08, 0.08]])
+    inverted = trimesh.Trimesh(inverted.vertices, inverted.faces[:, ::-1], process=False)
+    stl = tmp_path / "mixed.stl"
+    stl.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate([cube, inverted])))
+
+    code = cli.main(["import", str(stl), "--unit", "m", "-o", str(tmp_path / "out.mrcast")])
+    captured = capsys.readouterr()
+
+    assert code == cli.EXIT_OK
+    assert "warning: 1 of the 2 bodies (closed shells) of the surface has normals" in captured.err
+    assert "watertight: yes" in captured.out
+    assert "volume: not available (see the warnings)" in captured.out
+    assert "0.000488" not in captured.out
+
+
 def test_import_refuses_to_overwrite_without_force(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

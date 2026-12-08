@@ -13,6 +13,11 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
      surface (by up to a factor of ``sqrt(3)``), however fine the grid. A point of the
      surface belongs to the region of the nearest labeled voxel center in the 3 x 3 x 3
      voxel neighborhood of the voxel that contains it (see "Surface attribution" below).
+   * Only surface on the **boundary of the material** enters ``A``. Where separate bodies
+     of the model touch (a riser standing on a face of the casting, a plate split into two
+     bodies) or overlap, the faces that lie against or inside another body are surface of
+     the mesh but not of the casting: the metal does not cool through them. See "Internal
+     surface" below.
    * The **contact sections** with neighboring regions are not part of the casting
      surface, so they never enter ``A``: a zone does not cool through the section it shares
      with a neighboring zone. Their area is reported (``contact_area_m2``) for information,
@@ -52,6 +57,22 @@ beyond it. A point farther outside has no voxel of the grid among the 27 around 
 left unattributed: a surface mesh that does not match the grid (another unit, a shifted or
 transformed model) gives the unattributed-surface warning instead of a modulus that looks
 valid.
+
+Internal surface
+----------------
+
+The surface mesh of a model with several bodies holds the faces where two bodies touch
+twice, once per body, and the faces of a body that reach into another body once. Neither
+is casting surface. A sample point counts as cooling surface only when it lies on the
+boundary of the material (:func:`mrfoundry.geometry.shells.on_material_boundary`, the test
+the voxel grid generation uses for its unresolved-surface check); its area is otherwise
+*internal* (``internal_area_m2``) and enters neither ``A`` nor the unattributed area. For
+this the triangles are joined into a surface mesh again (equal vertices merged, touching
+bodies separated as on import, :mod:`mrfoundry.geometry.mesh_cleanup`) and split into
+closed shells. A surface with one shell has no internal surface, and only the sample points
+of triangles near another shell are tested. Example: a 100 mm cube with a riser of the same
+footprint, 50 mm high, as a second body: ``A`` is 800 cm2, as for the fused
+100 x 100 x 150 mm block, not the 1000 cm2 of both surfaces.
 
 Warnings (rule 11)
 ------------------
@@ -94,20 +115,22 @@ Memory
 
 The attribution keeps two numbers per surface sample: the area it carries and the region
 it goes to (8 bytes each); while the areas are built, their parts and the joined array are
-alive together (16 bytes). The sample points, their voxels and the labels around them are
-computed for at most ``_CHUNK`` samples at a time, and the 27 voxels around a point are
-visited one after the other. The label array is used as given, without a copy (a boolean
-mask as a ``uint8`` view, so :func:`casting_modulus` copies nothing); checking it and
-counting the contact area take a few one-byte arrays of the grid. So the memory is about
-17 bytes per sample, at most 25 when no sample is attributed (at most
-:data:`MAX_SURFACE_SAMPLES` samples: 100 MB), plus 4 bytes per grid cell, plus the block of
-``_CHUNK`` samples (a few MB). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4
-voxels (1.4e6 samples, 0.55e6 cells): 33 MB. Before issue #241 (finding 8) the labels and
-coordinates of the 27 voxels around every sampled voxel were built at once and the label
-array was copied three times as int64: 504 MB on that plate.
-
-Limitation: where separate bodies overlap, their surfaces inside the other body count as
-casting surface (the import warns about overlapping bodies).
+alive together (16 bytes). The sample points, their voxels, the labels around them and the
+internal-surface test are computed for at most ``_CHUNK`` samples at a time, and the 27
+voxels around a point are visited one after the other. The label array is used as given,
+without a copy (a boolean mask as a ``uint8`` view, so :func:`casting_modulus` copies
+nothing); checking it and counting the contact area take a few one-byte arrays of the grid.
+So the memory is about 17 bytes per sample, at most 25 when no sample is attributed or all
+are internal (at most :data:`MAX_SURFACE_SAMPLES` samples: 100 MB), plus 4 bytes per grid
+cell, plus the block of ``_CHUNK`` samples (a few MB), plus the surface mesh rebuilt for the
+internal-surface test, which grows with the triangles, not with the samples (and the
+answers handed on for the tested voxels of a triangle split over several blocks, 9 bytes
+each). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
+0.55e6 cells): 34 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so
+that the internal-surface test runs: 41 MB. Before issue #241 (finding 8) the labels and coordinates
+of the 27 voxels around every sampled voxel were built at once and the label array was
+copied three times as int64, and the internal-surface test (issue #242) took the points,
+triangles and voxels of all samples at once: 575 MB on that plate, 593 MB as two bodies.
 
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
@@ -124,6 +147,9 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
+from mrfoundry.geometry.shells import ShellStructure, find_shells, on_material_boundary
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
 
@@ -152,9 +178,10 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "1"
+MODULUS_METHOD_VERSION: Final = "2"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
-give a different modulus."""
+give a different modulus. Version 2 leaves out the internal surface of touching or
+overlapping bodies (module docstring, "Internal surface")."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -201,11 +228,19 @@ MODULUS_VOLUME_QUANTITY: Final = "modulus_region_cells"
 # attribution that does not grow with the surface (module docstring, "Memory"). A software
 # parameter.
 _CHUNK: Final = 65_536
+# Owner of a sample point on internal surface (module docstring, "Internal surface") while
+# the attribution runs; region labels are never negative. A marker, not a number.
+_INTERNAL: Final = -1
 _SMALLEST_AREA_M2: Final = math.nextafter(0.0, 1.0)
 """Lower end of the cooling-area range of the warning that a region touches no casting
 surface: the smallest positive float, so that the value 0 of that warning lies outside its
 range. Not a tolerance."""
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
+# Distance, as a fraction of the bounding-box diagonal, within which a sample point must
+# come to the bounding box of another shell to be tested for the material boundary. Far
+# above the offset of that test (1e-6 of the diagonal), so the filter never skips a point
+# the test could find internal; a software parameter for speed only.
+_NEAR_OTHER_SHELL_FRACTION: Final = 1e-3
 
 
 @dataclass(frozen=True)
@@ -214,21 +249,32 @@ class SurfaceAttribution:
 
     Attributes:
         area_by_label_m2: Cooling area of each label that owns part of the surface.
-        unattributed_area_m2: Surface area with no labeled voxel among the 27 voxels
-            around it.
-        total_area_m2: Area of the surface mesh (the sum of all the above).
+        unattributed_area_m2: Casting surface area with no labeled voxel among the 27
+            voxels around it.
+        total_area_m2: Area of the surface mesh (the sum of all the above and the
+            internal area).
+        internal_area_m2: Area of the surface mesh that is not on the boundary of the
+            material (faces where separate bodies touch or overlap, module docstring); not
+            casting surface.
     """
 
     area_by_label_m2: dict[int, float]
     unattributed_area_m2: float
     total_area_m2: float
+    internal_area_m2: float = 0.0
+
+    @property
+    def casting_area_m2(self) -> float:
+        """Area of the casting surface: the surface mesh without its internal surface."""
+        return self.total_area_m2 - self.internal_area_m2
 
     @property
     def unattributed_fraction(self) -> float:
-        """Share of the surface area left unattributed (0 for an empty surface)."""
-        if self.total_area_m2 <= 0.0:
+        """Share of the casting surface left unattributed (0 for an empty surface)."""
+        casting = self.casting_area_m2
+        if casting <= 0.0:
             return 0.0
-        return self.unattributed_area_m2 / self.total_area_m2
+        return self.unattributed_area_m2 / casting
 
 
 @dataclass(frozen=True)
@@ -248,6 +294,8 @@ class RegionModulus:
         unattributed_area_m2: Casting surface area attributed to no region (whole label
             array, not only this region).
         surface_area_m2: Area of the whole surface mesh.
+        internal_area_m2: Area of the surface mesh that is not casting surface: faces
+            where separate bodies touch or overlap (module docstring, "Internal surface").
         warnings: Warnings (rule 11).
     """
 
@@ -260,6 +308,7 @@ class RegionModulus:
     reference_volume_m3: float | None
     unattributed_area_m2: float
     surface_area_m2: float
+    internal_area_m2: float = 0.0
     warnings: tuple[RuleWarning, ...] = ()
 
     @property
@@ -284,6 +333,7 @@ class RegionModulus:
             "volume_deviation": self.volume_deviation,
             "unattributed_area_m2": self.unattributed_area_m2,
             "surface_area_m2": self.surface_area_m2,
+            "internal_area_m2": self.internal_area_m2,
             "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
 
@@ -380,7 +430,8 @@ class _SurfaceSamples:
     """Sample points of the surface (module docstring), produced in bounded blocks.
 
     The points are ordered by subdivision, then by triangle, then by sub-triangle; the
-    areas they carry (``weights``, in the same order) add up to the mesh area.
+    areas they carry (``weights``, in the same order) add up to the mesh area. The points of
+    one triangle are therefore consecutive.
     """
 
     a: NDArray[np.float64]
@@ -411,8 +462,9 @@ class _SurfaceSamples:
         ]
         return cls(a, e1, e2, counts, np.concatenate(weights) if weights else np.zeros(0))
 
-    def blocks(self, size: int) -> Iterator[tuple[int, NDArray[np.float64]]]:
-        """``(index of the first point, points)`` in blocks of at most ``size`` points.
+    def blocks(self, size: int) -> Iterator[tuple[int, NDArray[np.float64], NDArray[np.int64]]]:
+        """``(index of the first point, points, triangle of each point)`` in blocks of at
+        most ``size`` points.
 
         The sub-triangles of a triangle with more of them than ``size`` are split over
         several blocks.
@@ -441,8 +493,155 @@ class _SurfaceSamples:
                     + uv[None, :, :1] * self.e1[part, None, :]
                     + uv[None, :, 1:] * self.e2[part, None, :]
                 ).reshape(-1, 3)
-                yield begin, points
+                yield begin, points, np.repeat(part, high - low)
                 begin += len(points)
+
+
+@dataclass(frozen=True)
+class _MaterialBoundary:
+    """The test whether sample points lie on the boundary of the material (module
+    docstring, "Internal surface"), set up once for a surface with several shells.
+
+    The setup (the surface mesh joined again, touching bodies separated, its shells and
+    their bounding boxes) grows with the triangles; :meth:`test` then takes the sample
+    points block by block.
+    """
+
+    mesh: SurfaceMesh
+    structure: ShellStructure
+    face_map: NDArray[np.int64]
+    """Index into the rebuilt mesh of every input triangle, -1 for one without area."""
+    boxes: NDArray[np.float64]
+    """Bounding box of every shell, shape ``(shells, 2, 3)``."""
+    meeting: NDArray[np.bool_]
+    """Whether the boxes of two different shells come within ``reach`` of each other."""
+    reach: float
+
+    @classmethod
+    def of(cls, triangles: NDArray[np.float64]) -> _MaterialBoundary | None:
+        """The test for these triangles; ``None`` when every point lies on the boundary
+        (no triangle with area, one shell, or a mesh not consistently oriented)."""
+        if len(triangles) == 0:
+            return None
+        mesh = SurfaceMesh.from_arrays(
+            triangles.reshape(-1, 3), np.arange(3 * len(triangles)).reshape(-1, 3)
+        )
+        faces = mesh.faces
+        # Triangles whose corners coincide carry no area, and the separation needs them
+        # gone.
+        kept = (
+            (faces[:, 0] != faces[:, 1])
+            & (faces[:, 1] != faces[:, 2])
+            & (faces[:, 0] != faces[:, 2])
+        )
+        if not kept.any():
+            return None
+        if not kept.all():
+            mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
+        mesh, _ = separate_touching_bodies(mesh)
+        structure = find_shells(mesh)
+        shells = structure.shells
+        if len(shells) < 2 or not structure.oriented:
+            return None
+        corners = mesh.triangles_m
+        reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
+        boxes = np.array(
+            [
+                [
+                    corners[shell.face_indices].min(axis=(0, 1)),
+                    corners[shell.face_indices].max(axis=(0, 1)),
+                ]
+                for shell in shells
+            ]
+        )
+        meeting = np.all(
+            (boxes[:, None, 0] <= boxes[None, :, 1] + reach)
+            & (boxes[None, :, 0] <= boxes[:, None, 1] + reach),
+            axis=2,
+        )
+        np.fill_diagonal(meeting, False)
+        face_map = np.full(len(triangles), -1, dtype=np.int64)
+        face_map[np.flatnonzero(kept)] = np.arange(len(corners))
+        return cls(mesh, structure, face_map, boxes, meeting, reach)
+
+    def test(
+        self,
+        points: NDArray[np.float64],
+        face_of_point: NDArray[np.int64],
+        group_of_point: NDArray[np.int64],
+        earlier: _TestedGroups,
+    ) -> tuple[NDArray[np.bool_], _TestedGroups]:
+        """Whether each point of a block lies on the boundary of the material.
+
+        The points of one group (the samples of one triangle in one voxel) share the answer
+        for their first tested point, so the boundary between casting and internal surface
+        is resolved to a voxel, as the attribution itself is. The points of a triangle are
+        consecutive, so a group can reach into the next block only through the last
+        triangle of a block: ``earlier`` holds the answers of the groups of the previous
+        block's last triangle, and the second result those of this block's last triangle
+        (with ``earlier`` when it is the same triangle). So the answers do not depend on
+        where the blocks begin.
+        """
+        flags = np.ones(len(points), dtype=bool)
+        mapped = self.face_map[face_of_point]
+        known = np.flatnonzero(mapped >= 0)
+        shell_of_point = self.structure.face_shell[mapped[known]]
+        # Only a point near another shell can have material of another shell just off it.
+        near = np.zeros(len(known), dtype=bool)
+        for k in np.flatnonzero(self.meeting.any(axis=1)):
+            own = np.flatnonzero(shell_of_point == k)
+            own_points = points[known[own]]
+            for j in np.flatnonzero(self.meeting[k]):
+                near[own] |= np.all(
+                    (own_points >= self.boxes[j, 0] - self.reach)
+                    & (own_points <= self.boxes[j, 1] + self.reach),
+                    axis=1,
+                )
+        tested = known[near]
+        groups, first, inverse = np.unique(
+            group_of_point[tested], return_index=True, return_inverse=True
+        )
+        answer = np.empty(len(groups), dtype=bool)
+        # Groups already tested in the previous block keep their answer.
+        found = np.zeros(len(groups), dtype=bool)
+        if len(earlier.groups) and len(groups):
+            position = np.minimum(np.searchsorted(earlier.groups, groups), len(earlier.groups) - 1)
+            found = earlier.groups[position] == groups
+            answer[found] = earlier.answers[position[found]]
+        new = ~found
+        if new.any():
+            chosen = tested[first[new]]
+            answer[new] = on_material_boundary(
+                self.mesh, self.structure, points[chosen], mapped[chosen]
+            )
+        flags[tested] = answer[inverse.ravel()]
+        if not len(points):
+            return flags, earlier
+        last_face = int(face_of_point[-1])
+        of_last = face_of_point[tested[first]] == last_face
+        groups, answer = groups[of_last], answer[of_last]
+        if earlier.face == last_face:
+            kept = ~np.isin(earlier.groups, groups)
+            groups = np.concatenate([groups, earlier.groups[kept]])
+            answer = np.concatenate([answer, earlier.answers[kept]])
+            order = np.argsort(groups)
+            groups, answer = groups[order], answer[order]
+        return flags, _TestedGroups(last_face, groups, answer)
+
+
+@dataclass(frozen=True)
+class _TestedGroups:
+    """Answers of the material-boundary test for the tested groups of one triangle, the
+    groups sorted (see :meth:`_MaterialBoundary.test`)."""
+
+    face: int
+    groups: NDArray[np.int64]
+    answers: NDArray[np.bool_]
+
+    @classmethod
+    def none(cls) -> _TestedGroups:
+        """No group tested yet."""
+        return cls(-1, np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool))
 
 
 def attribute_surface(
@@ -473,9 +672,30 @@ def _attribute(
     weights = samples.weights
     total_area = float(math.fsum(weights)) if len(weights) else 0.0
     owner = np.zeros(len(weights), dtype=np.int64)
-    for begin, points in samples.blocks(_CHUNK):
-        owner[begin : begin + len(points)] = _owners(label_array, points, origin, spacing, shape)
+    boundary = _MaterialBoundary.of(triangles)
+    # A group of points shares one boundary test: the points of one triangle in one voxel,
+    # cells beyond the grid clipped to one layer around it.
+    padded = shape + 2
+    cells_padded = int(np.prod(padded))
+    tested = _TestedGroups.none()
+    for begin, points, face_of_point in samples.blocks(_CHUNK):
+        block = owner[begin : begin + len(points)]
+        if boundary is None:
+            block[:] = _owners(label_array, points, origin, spacing, shape)
+            continue
+        cell = np.floor((points - origin) / spacing)
+        clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
+        del cell
+        cell_key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
+        del clipped
+        group = face_of_point * cells_padded + cell_key
+        on_boundary, tested = boundary.test(points, face_of_point, group, tested)
+        block[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
+        block[~on_boundary] = _INTERNAL
+    internal_area = float(math.fsum(weights[owner == _INTERNAL]))
     unattributed = float(math.fsum(weights[owner == 0]))
+    # The internal samples go to no region: to bin 0, which the sums below leave out.
+    np.maximum(owner, 0, out=owner)
     sums: dict[int, float] = {}
     if len(owner) and int(owner.max()) <= len(owner):
         # Labels no larger than the number of samples (zone labels count from 1): binned by
@@ -490,7 +710,10 @@ def _attribute(
         partial = np.bincount(inverse, weights=weights[attributed])
         sums = {int(k): float(v) for k, v in zip(keys.tolist(), partial.tolist(), strict=True)}
     return SurfaceAttribution(
-        area_by_label_m2=sums, unattributed_area_m2=unattributed, total_area_m2=total_area
+        area_by_label_m2=sums,
+        unattributed_area_m2=unattributed,
+        total_area_m2=total_area,
+        internal_area_m2=internal_area,
     )
 
 
@@ -710,6 +933,7 @@ def region_modulus(
         reference_volume_m3=reference_volume_m3,
         unattributed_area_m2=attribution.unattributed_area_m2,
         surface_area_m2=attribution.total_area_m2,
+        internal_area_m2=attribution.internal_area_m2,
         warnings=tuple(warnings),
     )
 

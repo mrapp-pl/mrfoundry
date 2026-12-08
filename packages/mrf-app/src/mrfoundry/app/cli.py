@@ -107,6 +107,7 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
+from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
@@ -802,7 +803,13 @@ def _print_model(result: ImportResult, out: TextIO) -> None:
     print(f"triangles: {len(mesh.faces)}", file=out)
     watertight = mesh.is_watertight
     print(f"watertight: {'yes' if watertight else 'no'}", file=out)
-    if watertight:
+    if not watertight:
+        return
+    if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in result.warnings):
+        # The signed volume of the surface would be wrong (inverted bodies subtract, overlaps
+        # count twice); the warnings say why. The model panel of the GUI withholds it too.
+        print("volume: not available (see the warnings)", file=out)
+    else:
         print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
 
 

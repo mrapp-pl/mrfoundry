@@ -1,0 +1,186 @@
+"""Tests of the clean-up after the vertex merge: collapsed triangles and touching bodies.
+
+Issue #242, findings 1 and 3: separate bodies that share corners, edges or faces were
+reported as not watertight, and collapsed STL facets made a closed surface look open.
+"""
+
+import numpy as np
+import pytest
+import trimesh
+from numpy.typing import ArrayLike
+from scipy.spatial.transform import Rotation
+
+from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh
+from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
+from mrfoundry.geometry.shells import ShellRole, find_shells, overlapping_shells
+
+Part = tuple[np.ndarray, np.ndarray]
+
+
+def _box(lo_m: ArrayLike, hi_m: ArrayLike) -> Part:
+    box = trimesh.creation.box(bounds=np.array([lo_m, hi_m], dtype=np.float64))
+    return np.asarray(box.vertices), np.asarray(box.faces)
+
+
+def _mirrored_in_z(part: Part, z_m: float) -> Part:
+    """The part mirrored in the plane ``z = z_m``, with its triangles turned outwards again."""
+    vertices, faces = part
+    mirrored = vertices.copy()
+    mirrored[:, 2] = 2.0 * z_m - mirrored[:, 2]
+    return mirrored, faces[:, ::-1]
+
+
+def _mesh(*parts: Part, rotation: np.ndarray | None = None) -> SurfaceMesh:
+    """All parts in one surface, with equal vertices merged across the parts."""
+    vertices, faces, offset = [], [], 0
+    for part_vertices, part_faces in parts:
+        vertices.append(part_vertices)
+        faces.append(part_faces + offset)
+        offset += len(part_vertices)
+    stacked = np.vstack(vertices)
+    if rotation is not None:
+        stacked = stacked @ rotation.T
+    return SurfaceMesh.from_arrays(stacked, np.vstack(faces))
+
+
+def _volume_m3(part: Part) -> float:
+    return float(trimesh.Trimesh(*part, process=False).volume)
+
+
+CASTING = _box([0.0, 0.0, 0.0], [0.1, 0.1, 0.1])
+RISER_SAME_FOOTPRINT = _box([0.0, 0.0, 0.1], [0.1, 0.1, 0.15])
+_CYLINDER = trimesh.creation.cylinder(radius=0.03, height=0.1, sections=32)
+_SLEEVE = trimesh.creation.annulus(r_min=0.03, r_max=0.04, height=0.1, sections=32)
+
+TOUCHING = {
+    # Casting with a riser of the same footprint on its top face (the riser's bottom face
+    # is triangulated differently from the casting's top face: only the rim is shared).
+    "same-footprint-riser": (CASTING, RISER_SAME_FOOTPRINT),
+    # The same, with the shared face triangulated alike, so its diagonal is shared too.
+    "same-footprint-shared-diagonal": (CASTING, _mirrored_in_z(CASTING, 0.1)),
+    # Two boxes forming an L that touch along one edge only.
+    "shared-edge": (CASTING, _box([0.1, 0.1, 0.0], [0.2, 0.2, 0.1])),
+    # A plate split into two halves.
+    "split-plate": (
+        _box([0.0, 0.0, 0.0], [0.05, 0.1, 0.02]),
+        _box([0.05, 0.0, 0.0], [0.1, 0.1, 0.02]),
+    ),
+    # A riser cylinder and a sleeve tube around it, sharing the cylinder face.
+    "riser-and-sleeve": (
+        (np.asarray(_CYLINDER.vertices), np.asarray(_CYLINDER.faces)),
+        (np.asarray(_SLEEVE.vertices), np.asarray(_SLEEVE.faces)),
+    ),
+    # Three bodies stacked, and four boxes around one shared vertical edge.
+    "three-stacked": (
+        CASTING,
+        RISER_SAME_FOOTPRINT,
+        _box([0.0, 0.0, 0.15], [0.1, 0.1, 0.2]),
+    ),
+    "four-around-an-edge": (
+        CASTING,
+        _box([0.1, 0.0, 0.0], [0.2, 0.1, 0.1]),
+        _box([0.0, 0.1, 0.0], [0.1, 0.2, 0.1]),
+        _box([0.1, 0.1, 0.0], [0.2, 0.2, 0.1]),
+    ),
+}
+
+
+@pytest.mark.parametrize("rotated", [False, True], ids=["axis-aligned", "rotated"])
+@pytest.mark.parametrize("parts", TOUCHING.values(), ids=TOUCHING.keys())
+def test_touching_bodies_are_watertight_once_separated(
+    parts: tuple[Part, ...], rotated: bool
+) -> None:
+    rotation = Rotation.random(random_state=np.random.default_rng(242)).as_matrix()
+    merged = _mesh(*parts, rotation=rotation if rotated else None)
+    # The merge across bodies makes the shared edges look non-manifold.
+    assert not merged.is_watertight
+
+    mesh, separated = separate_touching_bodies(merged)
+
+    assert separated > 0
+    assert mesh.is_watertight
+    assert check_surface_mesh(mesh, source_unit="m") == []
+    structure = find_shells(mesh)
+    assert len(structure.shells) == len(parts)
+    assert all(shell.role is ShellRole.BODY for shell in structure.shells)
+    expected_m3 = sum(_volume_m3(part) for part in parts)
+    assert mesh.volume_m3 == pytest.approx(expected_m3, rel=1e-9)
+    assert structure.material_volume_m3 == pytest.approx(expected_m3, rel=1e-9)
+    # Only vertices are duplicated: the triangles and their corners stay the same.
+    assert len(mesh.faces) == len(merged.faces)
+    np.testing.assert_allclose(
+        np.sort(mesh.triangles_m.reshape(-1, 9), axis=0),
+        np.sort(merged.triangles_m.reshape(-1, 9), axis=0),
+    )
+
+
+def test_grid_aligned_boxes_that_only_touch_are_all_watertight_and_apart() -> None:
+    # The reviewer's probe for issue #242: random pairs of boxes on a 25 mm grid that touch
+    # along a face, an edge or a vertex without overlapping.
+    rng = np.random.default_rng(242)
+    step_m = 0.025
+    touching = not_watertight = overlapping = 0
+    for _ in range(1500):
+        lo_a = rng.integers(0, 3, 3) * step_m
+        hi_a = lo_a + rng.integers(1, 4, 3) * step_m
+        lo_b = rng.integers(0, 6, 3) * step_m
+        hi_b = lo_b + rng.integers(1, 4, 3) * step_m
+        common = np.minimum(hi_a, hi_b) - np.maximum(lo_a, lo_b)
+        if np.any(common < 0.0) or np.all(common > 0.0):
+            continue  # apart, or overlapping
+        touching += 1
+        mesh, _ = separate_touching_bodies(_mesh(_box(lo_a, hi_a), _box(lo_b, hi_b)))
+        if not mesh.is_watertight:
+            not_watertight += 1
+        elif overlapping_shells(mesh, find_shells(mesh)):
+            overlapping += 1
+    assert touching > 100
+    assert (not_watertight, overlapping) == (0, 0)
+
+
+def test_coincident_copies_of_a_body_are_not_separated() -> None:
+    # Two copies of the same box at the same place are not two touching bodies: every edge
+    # has two equally good partners, so the edges are left as they are.
+    merged = _mesh(CASTING, CASTING)
+    mesh, separated = separate_touching_bodies(merged)
+    assert separated == 0
+    assert mesh is merged
+    assert [w.code for w in check_surface_mesh(mesh, source_unit="m")] == [
+        ImportWarningCode.NOT_WATERTIGHT
+    ]
+
+
+def test_bodies_without_shared_edges_are_returned_unchanged() -> None:
+    # A riser strictly inside the top face shares no vertex with the casting.
+    merged = _mesh(CASTING, _box([0.02, 0.02, 0.1], [0.08, 0.08, 0.2]))
+    assert merged.is_watertight
+    mesh, separated = separate_touching_bodies(merged)
+    assert separated == 0
+    assert mesh is merged
+
+
+def test_an_open_surface_stays_open() -> None:
+    vertices, faces = CASTING
+    merged = _mesh(RISER_SAME_FOOTPRINT, (vertices, faces[2:]))  # casting without 2 triangles
+    mesh, _ = separate_touching_bodies(merged)
+    assert not mesh.is_watertight
+
+
+def test_collapsed_triangles_are_dropped() -> None:
+    vertices, faces = CASTING
+    a, b = faces[0, 0], faces[0, 1]
+    collapsed = np.array([[a, a, b], [b, b, b], [a, b, a]])
+    merged = SurfaceMesh.from_arrays(vertices, np.vstack([faces, collapsed]))
+    assert not merged.is_watertight
+
+    mesh, removed = drop_collapsed_triangles(merged)
+
+    assert removed == 3
+    assert mesh.is_watertight
+    np.testing.assert_array_equal(mesh.faces, merged.faces[: len(faces)])
+    assert check_surface_mesh(mesh, source_unit="m") == []
+
+
+def test_a_mesh_without_collapsed_triangles_is_returned_unchanged() -> None:
+    merged = _mesh(CASTING)
+    assert drop_collapsed_triangles(merged) == (merged, 0)

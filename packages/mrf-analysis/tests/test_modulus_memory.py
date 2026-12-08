@@ -12,10 +12,12 @@ from types import ModuleType
 
 import numpy as np
 import pytest
+import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.modulus import attribute_surface, casting_modulus, region_modulus
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
 modulus_module: ModuleType = importlib.import_module("mrfoundry.analysis.modulus")
@@ -50,6 +52,19 @@ def _thin_plate(cells_across: int) -> tuple[t0.T0Solid, VoxelGrid]:
     return solid, generate_voxel_grid(solid.mesh, SPACING_M).grid
 
 
+def _bodies(*boxes_m: tuple[tuple[float, float, float], tuple[float, float, float]]) -> SurfaceMesh:
+    """Boxes as separate bodies of one surface mesh, imported like an STL file (equal
+    vertices merged, touching bodies separated)."""
+    parts = [trimesh.creation.box(bounds=np.array(box)) for box in boxes_m]
+    offsets = np.cumsum([0] + [len(part.vertices) for part in parts[:-1]])
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([part.vertices for part in parts]),
+        np.concatenate([part.faces + offset for part, offset in zip(parts, offsets, strict=True)]),
+    )
+    separated, _ = separate_touching_bodies(mesh)
+    return separated
+
+
 def _halves(grid: VoxelGrid) -> NDArray[np.int64]:
     xs = grid.centers_m(0)
     labels: NDArray[np.int64] = np.where(grid.mask, np.where(xs[:, None, None] < 0.0, 1, 2), 0)
@@ -71,6 +86,51 @@ def test_peak_memory_is_bounded_per_sample_and_cell(monkeypatch: pytest.MonkeyPa
     assert result.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
     # Before the fix: about 350 bytes per sample (226 MB for 200 x 200 x 4 voxels).
     assert peak <= BYTES_PER_SAMPLE * samples + BYTES_PER_CELL * grid.mask.size + SLACK_BYTES
+
+
+def test_peak_memory_of_touching_bodies_is_bounded_per_sample_and_cell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The thin plate split into two bodies: the internal-surface test runs block by block
+    # too, and the faces where the halves touch are internal.
+    half = 75 * SPACING_M
+    thickness = 4 * SPACING_M
+    mesh = _bodies(
+        ((-half, -half, 0.0), (0.0, half, thickness)), ((0.0, -half, 0.0), (half, half, thickness))
+    )
+    grid = generate_voxel_grid(mesh, SPACING_M).grid
+    triangles = mesh.triangles_m
+    samples = len(modulus_module._SurfaceSamples.of(triangles, SPACING_M).weights)
+    monkeypatch.setattr(modulus_module, "_CHUNK", SMALL_CHUNK)
+    tracemalloc.start()
+    try:
+        result = casting_modulus(grid, triangles, reference_volume_m3=mesh.volume_m3)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result.internal_area_m2 == pytest.approx(2 * thickness * 2 * half, rel=AREA_RTOL)
+    assert result.cooling_area_m2 == pytest.approx(
+        mesh.area_m2 - result.internal_area_m2, rel=AREA_RTOL
+    )
+    assert peak <= BYTES_PER_SAMPLE * samples + BYTES_PER_CELL * grid.mask.size + SLACK_BYTES
+
+
+@pytest.mark.parametrize("chunk", [7, 97])
+def test_internal_surface_is_the_same_in_any_blocks(
+    monkeypatch: pytest.MonkeyPatch, chunk: int
+) -> None:
+    # A riser off the voxel borders on the top face of a cube: the samples of one triangle
+    # in one voxel share one boundary test, also where small blocks split the triangle.
+    mm = 1e-3
+    mesh = _bodies(
+        ((0.0, 0.0, 0.0), (100 * mm, 100 * mm, 100 * mm)),
+        ((25.3 * mm, 24.1 * mm, 100 * mm), (75.7 * mm, 75.2 * mm, 150 * mm)),
+    )
+    grid = generate_voxel_grid(mesh, 5 * mm).grid
+    expected = attribute_surface(grid, grid.mask, mesh.triangles_m)
+    assert expected.internal_area_m2 > 0.0
+    monkeypatch.setattr(modulus_module, "_CHUNK", chunk)
+    assert attribute_surface(grid, grid.mask, mesh.triangles_m) == expected
 
 
 @pytest.mark.parametrize("chunk", [7, 1000])
