@@ -95,7 +95,7 @@ def _check_cite(line: str, cite: re.Match[str]) -> str | None:
     before = line[: cite.start()]
     if before.lower().endswith(_DOCSTRING_BEFORE):
         closing = [n for n in range(first + 1, last + 1) if '"""' in code[n - 1]]
-        if not code[first - 1].startswith('"""') or closing != [last]:
+        if first != 1 or not code[0].startswith('"""') or closing != [last]:
             return f"{where} is not the module docstring"
         return None
     if before.endswith(_RECORDS_BEFORE):
@@ -121,6 +121,8 @@ def test_doc_cites_point_at_the_named_code(doc_text: str) -> None:
     """
     cites = _cites(doc_text)
     assert len(cites) >= 40
+    # A cite in another form ("`core/profile.py:1`", "`profile.py`:1") would be skipped silently.
+    assert len(cites) == len(re.findall(r"\.py`?:\d|`:\d", doc_text))
     problems = [problem for line, cite in cites if (problem := _check_cite(line, cite))]
     assert not problems, "stale or unchecked cites in docs/foundry-profile.md: " + "; ".join(
         problems
