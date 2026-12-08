@@ -361,7 +361,9 @@ has about eight times as many voxels, so the check runs only when asked. `--rise
 given more than once and has no default: it prints the feeding route of every other zone to the
 riser zones, with the Heuvers check at each neck (the radius of the neck, the largest hot spot
 behind it and the padding the neck would need, the deficit). A number outside the zone list (1 to
-the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. Both
+the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. The
+convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
+`match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
 For the dumbbell above:
 

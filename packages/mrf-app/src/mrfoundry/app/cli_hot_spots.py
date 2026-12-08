@@ -166,11 +166,15 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     riser_zones: list[int] = args.riser_zone or []
     routes: FeedingAnalysis | None = None
     if riser_zones:
-        try:  # the range check of the job: before any output and before the slow convergence
-            routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
-        except ValueError as exc:
-            print(f"error: {exc}", file=err)
-            return EXIT_USAGE
+        count = len(result.hot_spots.hot_spots)
+        for zone in riser_zones:  # range check: before any output and before the slow convergence
+            if not 1 <= zone <= count:
+                print(
+                    f"error: riser zone {zone} is not a zone label of the analysis (1 to {count})",
+                    file=err,
+                )
+                return EXIT_USAGE
+        routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
     if args.convergence:
         convergence = run_hot_spot_convergence(

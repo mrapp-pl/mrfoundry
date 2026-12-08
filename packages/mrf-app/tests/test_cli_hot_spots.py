@@ -216,3 +216,17 @@ def test_riser_zone_must_be_a_whole_number(
         cli.main(["hot-spots", str(dumbbell), "--riser-zone", "x"])
     assert raised.value.code == cli.EXIT_USAGE
     assert "not a whole number" in capsys.readouterr().err
+
+
+def test_calculation_error_of_the_routes_is_a_failure_not_a_usage_error(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ValueError("calculation went wrong")
+
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.feeding_routes", fail)
+    code = cli.main(["hot-spots", str(dumbbell), "--riser-zone", "1"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_ERROR
+    assert "calculation went wrong" in captured.err
+    assert captured.out == ""
