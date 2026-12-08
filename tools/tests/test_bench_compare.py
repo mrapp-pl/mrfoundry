@@ -154,7 +154,7 @@ def test_read_run_hot_spots_keys_and_skips_non_ok(tmp_path: Path) -> None:
             _hs_entry("tilted_cylinder", 3e7, 0.0, status="aborted"),
         ],
     )
-    expected = {"block/1e+06vox": 2.0, "tilted_plate/1e+07vox": 3.0}
+    expected = {"block/1000000vox": 2.0, "tilted_plate/10000000vox": 3.0}
     assert tool.read_run(run) == expected
     assert tool.read_run(run, "hot-spots") == expected
 
@@ -164,7 +164,7 @@ def test_read_run_hot_spots_falls_back_to_reps(tmp_path: Path) -> None:
     entry = _hs_entry("block", 1e6, 1.0)
     entry["summary"] = {}
     entry["result"]["reps"] = [{"total_s": 1.0}, {"total_s": 3.0}, {"total_s": 2.0}]
-    assert tool.read_run(_write_hs(tmp_path / "h.json", [entry])) == {"block/1e+06vox": 2.0}
+    assert tool.read_run(_write_hs(tmp_path / "h.json", [entry])) == {"block/1000000vox": 2.0}
 
 
 def test_detect_kind() -> None:
@@ -180,13 +180,13 @@ def test_main_hot_spots_warns_with_kind_title(
 ) -> None:
     tool = _load_tool()
     base = tmp_path / "base.json"
-    base.write_text(json.dumps(tool.summarize([{"block/1e+06vox": 1.0}])), encoding="utf-8")
+    base.write_text(json.dumps(tool.summarize([{"block/1000000vox": 1.0}])), encoding="utf-8")
     run = _write_hs(tmp_path / "h.json", [_hs_entry("block", 1e6, 1.5)])
     md = tmp_path / "r.md"
     args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]
     assert tool.main([*args, "--markdown", str(md)]) == 0
     out = capsys.readouterr().out
-    assert "::warning title=Hot-spots benchmark regression::block/1e+06vox" in out
+    assert "::warning title=Hot-spots benchmark regression::block/1000000vox" in out
     assert md.read_text(encoding="utf-8").startswith("Hot-spots benchmark, 1 repetitions")
 
 
@@ -202,3 +202,71 @@ def test_edt_markdown_title_unchanged() -> None:
     tool = _load_tool()
     text = tool.markdown(tool.summarize([{"a": 1.0}]), None)
     assert text.startswith("EDT benchmark, 1 repetitions (total time = grid + EDT).")
+
+
+def test_hot_spots_keys_keep_1_5e6_2e6_and_2_5e6_apart(tmp_path: Path) -> None:
+    tool = _load_tool()
+    run = _write_hs(
+        tmp_path / "h.json",
+        [
+            _hs_entry("block", 1.5e6, 1.0),
+            _hs_entry("block", 2e6, 2.0),
+            _hs_entry("block", 2.5e6, 3.0),
+        ],
+    )
+    assert tool.read_run(run) == {
+        "block/1500000vox": 1.0,
+        "block/2000000vox": 2.0,
+        "block/2500000vox": 3.0,
+    }
+
+
+def test_hot_spots_duplicate_case_in_one_file_is_an_error(tmp_path: Path) -> None:
+    tool = _load_tool()
+    run = _write_hs(
+        tmp_path / "h.json", [_hs_entry("block", 2e6, 1.0), _hs_entry("block", 2e6, 2.0)]
+    )
+    with pytest.raises(SystemExit, match="duplicate"):
+        tool.read_run(run)
+
+
+def test_missing_cases_lists_baseline_cases_absent_from_the_current_summary() -> None:
+    tool = _load_tool()
+    base = tool.summarize([{"block/1000000vox": 1.0, "block/3000000vox": 2.0}])
+    cur = tool.summarize([{"block/1000000vox": 1.0}])
+    assert tool.missing_cases(cur, base) == ["block/3000000vox"]
+    assert tool.missing_cases(base, cur) == []
+
+
+def test_main_hot_spots_warns_when_a_baseline_case_is_not_ok_now(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    base = tmp_path / "base.json"
+    base.write_text(
+        json.dumps(tool.summarize([{"block/1000000vox": 1.0, "block/3000000vox": 2.0}])),
+        encoding="utf-8",
+    )
+    run = _write_hs(
+        tmp_path / "h.json",
+        [_hs_entry("block", 1e6, 1.0), _hs_entry("block", 3e6, 0.0, status="aborted")],
+    )
+    md = tmp_path / "r.md"
+    args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]
+    assert tool.main([*args, "--markdown", str(md)]) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=Hot-spots benchmark case missing::block/3000000vox" in out
+    assert "regression::" not in out
+    assert "block/3000000vox" in md.read_text(encoding="utf-8").split("not ok")[-1]
+
+
+def test_main_hot_spots_has_no_missing_warning_when_every_case_is_still_ok(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(tool.summarize([{"block/1000000vox": 1.0}])), encoding="utf-8")
+    run = _write_hs(tmp_path / "h.json", [_hs_entry("block", 1e6, 1.0)])
+    args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]
+    assert tool.main(args) == 0
+    assert "::warning" not in capsys.readouterr().out

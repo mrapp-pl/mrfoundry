@@ -135,3 +135,29 @@ def test_a_tiny_case_runs_end_to_end(tmp_path: Path) -> None:
     assert entry["result"]["status"] == "ok"
     assert entry["result"]["inside_voxels"] > 0
     assert entry["summary"]["median_total_s"] > 0
+
+
+@pytest.mark.parametrize("step", ["convergence", "routes"])
+def test_other_steps_run_end_to_end(tmp_path: Path, step: str) -> None:
+    out = tmp_path / "result.json"
+    args = ["--step", step, "--shape", "block", "--voxels", "2e4", "--repeat", "1"]
+    assert bench.main([*args, "--out", str(out)]) == 0
+    (entry,) = json.loads(out.read_text(encoding="utf-8"))
+    assert entry["result"]["status"] == "ok"
+    assert entry["result"]["step"] == step
+    assert entry["summary"]["median_total_s"] > 0
+    extra = entry["result"]["extra"]
+    if step == "convergence":
+        assert extra["fine_inside_voxels"] > extra["coarse_inside_voxels"] > 0
+    else:
+        assert extra["routes"] >= 0
+
+
+def test_bulbs_row_has_several_zones_and_routes_on_a_tiny_grid(tmp_path: Path) -> None:
+    out = tmp_path / "result.json"
+    args = ["--step", "routes", "--shape", "bulbs_row", "--voxels", "2e4", "--repeat", "1"]
+    assert bench.main([*args, "--out", str(out)]) == 0
+    (entry,) = json.loads(out.read_text(encoding="utf-8"))
+    assert entry["result"]["status"] == "ok"
+    assert entry["result"]["zones"] >= 2
+    assert entry["result"]["extra"]["routes"] >= 1

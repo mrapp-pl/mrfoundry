@@ -33,6 +33,21 @@ def test_cylinder_properties() -> None:
     assert t0.cylinder(0.05, 0.04).inscribed_radius_m == pytest.approx(0.02)
 
 
+@pytest.mark.parametrize("radius_m", [0.05, 1e-3, 9e-4, 5e-4, 1e-4, 1e-6])
+@pytest.mark.parametrize("sections", [3, 64, 256])
+def test_cylinder_mesh_is_closed_at_every_radius(radius_m: float, sections: int) -> None:
+    # Issue #239 finding 5: trimesh dropped the cap triangles, whose area in m^2 fell below
+    # its merge tolerance, for radii below about 0.9 mm with 256 sections.
+    height_m = 4.0 * radius_m
+    mesh = t0.cylinder(radius_m, height_m, sections=sections).mesh
+    assert mesh.is_watertight
+    assert len(mesh.vertices_m) == 2 * sections + 2
+    assert len(mesh.faces) == 4 * sections
+    # The prism over the inscribed regular polygon, with outward normals.
+    polygon_m2 = sections / 2.0 * math.sin(2.0 * math.pi / sections) * radius_m**2
+    assert mesh.volume_m3 == pytest.approx(polygon_m2 * height_m, rel=1e-12)
+
+
 def test_plate_properties() -> None:
     solid = t0.plate(0.02, 0.4, 0.3)
     assert solid.volume_m3 == pytest.approx(0.02 * 0.4 * 0.3)

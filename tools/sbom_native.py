@@ -130,6 +130,10 @@ def _usable_version(version: str) -> str | None:
     return None if "TODO" in version or version.lower().startswith("unknown") else version
 
 
+# Ends the ``missing`` entry of a component without a DLL of its own whose carrier file is absent.
+CARRIER_SUFFIX = " (compiled into)"
+
+
 def vtk_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any]]:
     """Libraries vendored by VTK, from ``notices_vtk.LIBRARIES``."""
     wheel = _owner_version(files, "vtk")
@@ -202,7 +206,7 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
             # Reported as a property, not nested: such a DLL is also a DLL entry elsewhere.
             carriers = _find_carrier(files, comp.compiled_into)
             if not carriers:
-                missing.append(f"{comp.name}: {comp.compiled_into} (compiled into)")
+                missing.append(f"{comp.name}: {comp.compiled_into}{CARRIER_SUFFIX}")
         props = [
             ("source", "tools/notices_ocp.py"),
             (
@@ -381,6 +385,11 @@ def unattributed_files(files: list[Entry], claimed: set[str]) -> list[dict[str, 
     return [_file_component(f) for f in files if f["owner"] in UNOWNED and f["path"] not in claimed]
 
 
+def is_missing_carrier(item: str) -> bool:
+    """True for a ``missing`` entry of a ``compiled_into`` carrier (a hard error in ``main``)."""
+    return item.endswith(CARRIER_SUFFIX)
+
+
 def _claimed(components: Iterable[dict[str, Any]]) -> set[str]:
     return {
         c["name"] for comp in components for c in comp.get("components", []) if c["type"] == "file"
@@ -431,9 +440,15 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(libs)} libraries ({nested} DLL files nested), {len(files)} unattributed files, "
         f"written to {args.output}"
     )
+    # A missing carrier means the SBOM claims a component that the bundle no longer holds: an
+    # error (exit 1). Other missing entries (an absent DLL or Qt .qm catalog) stay warnings.
+    carriers = [item for item in missing if is_missing_carrier(item)]
     for item in missing:
-        print(f"warning: not in the inventory: {item}", file=sys.stderr)
-    return 0
+        if not is_missing_carrier(item):
+            print(f"warning: not in the inventory: {item}", file=sys.stderr)
+    for item in carriers:
+        print(f"error: compiled-into file not in the inventory: {item}", file=sys.stderr)
+    return 1 if carriers else 0
 
 
 if __name__ == "__main__":

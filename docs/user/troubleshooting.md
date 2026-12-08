@@ -9,6 +9,7 @@ Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
 [Where the log file is](#where-the-log-file-is), [Opening a model](#opening-a-model),
 [Opening and saving a project](#opening-and-saving-a-project), [Analysis](#analysis),
 [Report](#report), [Hot spots (`mrf hot-spots`)](#hot-spots-mrf-hot-spots),
+[Hot spots in the desktop app](#hot-spots-in-the-desktop-app),
 [STEP and the command line](#step-and-the-command-line). How large a model can be, and how much
 memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.md).
 
@@ -215,6 +216,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution".
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
+- "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside
+  the solid nearby ..." (gap check) A gap narrower than a voxel is closed, so the distance field
+  next to it is too large and an estimated thinnest wall reads "not determined". Only a finer voxel
+  spacing helps; giving the thinnest wall does not.
+- "N % of the surface lies on sections with fewer voxels across them than required ..."
+  (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
+  Give a finer spacing or the thinnest wall.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.
@@ -265,8 +273,10 @@ top, the parting plane), save first.
 
 `mrf hot-spots` finds the hot spots and feeding zones of a stored analysis. The options, an
 example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the numbers mean is in
-[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). Only the command line runs this
-step; the desktop app does not. Errors are one line on stderr starting with `error:` and exit
+[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). The desktop app runs the step
+too (**Analysis > Find hot spots**, see
+[In the desktop app](hot-spots-and-feeding-zones.md#in-the-desktop-app)); this section is about
+the command. Errors are one line on stderr starting with `error:` and exit
 code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli.py`:
 `EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
 
@@ -329,8 +339,8 @@ Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong com
 code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
-The STEP export is not in the desktop app on `main`; use `mrf export-step`
-([cli.md](../cli.md#mrf-export-step)).
+The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
+([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command; the app shows the same text.
 
 | `mrf` text | Cause and what to do | Code |
 | --- | --- | --- |
@@ -339,9 +349,23 @@ The STEP export is not in the desktop app on `main`; use `mrf export-step`
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
 | `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
-| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by the desktop app, which does not store a solid yet. Run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
+| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: ... the STEP model is not a closed solid` (during `mrf import`) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py`, `mrf-cad/src/mrfoundry/cad/project_solids.py` |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `error: the STEP file written cannot be read back: ...` or a message that centre of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
+
+## Hot spots in the desktop app
+
+- **Analysis > Find hot spots is disabled.** The item needs an analysis that is shown in the
+  window (run **Analyze**, or choose a stored one in the project panel) with the casting model loaded, and no other job running.
+- **"Hot spots failed".** The dialog shows "The hot spots could not be found:" and the reason.
+  Check the model and its unit; the warnings are explained in
+  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#warnings).
+- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
+  No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
+  rough guide from one computer; see
+  [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).
+- **The panel is gone or empty.** The result is "Not stored in the project yet": it is removed
+  when you analyze again, choose another analysis, open another project or close the project. Run **Find hot spots** again.

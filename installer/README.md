@@ -250,8 +250,11 @@ step only; it is not shipped), and after a silent install of the setup `.exe`.
 are open decisions (sprint 0 report, SmartScreen section). The build is prepared so that adding
 a certificate later is a configuration change, not a code change. A build is signed only when
 `release.yml` calls `build-windows.yml` for a push of a `v*` tag (see "When signing runs");
-without a certificate every signing step is skipped and the setup `.exe` has the same content as before (CI checks that the
-installed file list equals the bundle file list).
+in every other run (pull request, push to `main`, manual run, dry run) every signing step is
+skipped and the setup `.exe` has the same content as before (CI checks that the installed file
+list equals the bundle file list). A `v*` tag release with empty signing secrets fails; it is
+never published unsigned silently. Until a certificate exists, a tag release therefore cannot
+pass.
 
 ### What is signed, and in what order
 
@@ -299,16 +302,24 @@ ref (in a called workflow these are the caller's values), enters the GitHub Envi
 changes a workflow), a push to `main`, a manual run and the `release.yml` dry run are never
 signed, whatever secrets exist, and their steps do not receive the secrets.
 
-Recommended setup, done by the maintainer in the repository settings (not done by any commit):
-create the Environment `windows-signing` (Settings > Environments) with required reviewers,
-"Deployment branches and tags" limited to the tag pattern `v*`, and the two secrets below stored
-in that environment, not as repository secrets
+Setup, done by the maintainer in the repository settings (not done by any commit). Before the
+first `v*` tag run, the Environment `windows-signing` must exist (Settings > Environments) with
+"Deployment branches and tags" limited to the tag pattern `v*` (required reviewers are
+optional), and the two secrets below must be stored in that environment, not as repository
+secrets
 (<https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment>).
+A tag ruleset that restricts who may create `v*` tags is recommended, because anyone who can
+push such a tag starts a run that is allowed to use the environment.
+
 `release.yml` forwards `secrets.WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PFX_PASSWORD` to the
-called workflow. Not verified, because no environment or secret exists: whether those forwarded
-expressions resolve to the environment's secrets when the environment is entered only by the
-called job. Check it with the first signed run; if they come out empty the signing build fails
-on purpose (a missing password), it never signs with a wrong certificate.
+called workflow by name. GitHub's documentation for reusable workflows says that the caller
+workflow must still pass the secret, that a secret can be passed by name even if it only exists
+in the environment, and that an environment secret takes precedence over a repository or
+organization secret of the same name
+(<https://docs.github.com/en/actions/sharing-automations/reusing-workflows>, "Reuse workflows").
+In a `v*` tag release, if `WINDOWS_SIGN_PFX_BASE64` is empty, or is set without the password or
+the timestamp variable, the "Detect the code-signing configuration" step fails the job on
+purpose; it never signs with a wrong certificate and never ships a silently unsigned release.
 
 ### Configuring it (what the maintainer has to provide)
 

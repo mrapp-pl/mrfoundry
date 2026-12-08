@@ -35,6 +35,11 @@ They are not the same quantity, so ``*_bytes`` numbers from the two systems are 
 directly; compare only runs on the same system (nightly on ubuntu against nightly on ubuntu).
 Unsupported systems (macOS, for one) exit with code 2.
 
+Steps (``--step``): ``zones`` (default) times ``analyze_hot_spots``; ``convergence`` times
+``mrfoundry.analysis.hot_spot_convergence`` (h from ``--voxels``, so about eight times as many
+voxels at h/2); ``routes`` times ``mrfoundry.analysis.feeding_routes`` with the first zone as
+the riser zone.
+
 Shapes (all with ``--voxels`` inside voxels as the target; the spacing is set from the volume
 of the solid, so the real count is a little different and is reported):
 
@@ -69,7 +74,8 @@ from typing import Any
 if sys.platform == "win32":
     from ctypes import wintypes
 
-SHAPES = ("block", "tilted_plate", "tilted_cylinder")
+SHAPES = ("block", "tilted_plate", "tilted_cylinder", "bulbs_row")
+STEPS = ("zones", "convergence", "routes")
 DEFAULT_VOXELS = (1e6, 1e7, 3e7)
 DEFAULT_LIMIT_GB = 2.0
 BYTES_PER_GB = 1e9
@@ -84,6 +90,15 @@ _BLOCK_EXTENTS_MM = (200.0, 150.0, 100.0)
 _PLATE_EXTENTS_MM = (240.0, 240.0, 80.0)
 _CYLINDER_RADIUS_MM = 50.0
 _CYLINDER_HEIGHT_MM = 200.0
+_BULBS_ROW_BOXES_MM = (
+    ((0.0, 0.0, 0.0), (100.0, 100.0, 100.0)),
+    ((100.0, 40.0, 40.0), (200.0, 60.0, 60.0)),
+    ((200.0, 15.0, 15.0), (270.0, 85.0, 85.0)),
+    ((270.0, 40.0, 40.0), (340.0, 60.0, 60.0)),
+    ((340.0, 25.0, 25.0), (390.0, 75.0, 75.0)),
+)
+"""``bulbs_row``: cubes of 100, 70 and 50 mm joined by 20 mm x 20 mm bars, a row along x
+(the dumbbell of the workflow tests, extended). Three thick zones joined by thin necks."""
 _TILT_DEGREES = (23.0, 31.0)
 """Rotation about x and y of the tilted shapes: generic angles, not multiples of 90."""
 
@@ -320,6 +335,7 @@ class Case:
 
     shape: str
     target_voxels: float
+    step: str = "zones"
 
 
 @dataclass
@@ -350,6 +366,8 @@ class CaseResult:
     process_peak_bytes: int = 0
     load: dict[str, int] = field(default_factory=dict)
     reps: list[Rep] = field(default_factory=list)
+    step: str = "zones"
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -364,6 +382,16 @@ def make_mesh_mm(shape: str) -> Any:
 
     if shape == "block":
         return trimesh.creation.box(extents=list(_BLOCK_EXTENTS_MM))
+    if shape == "bulbs_row":
+        from mrfoundry.geometry import t0
+
+        boxes = [
+            (tuple(v * 1e-3 for v in lo), tuple(v * 1e-3 for v in hi))
+            for lo, hi in _BULBS_ROW_BOXES_MM
+        ]
+        mesh = t0.boxes_union_mesh(boxes)  # type: ignore[arg-type]
+        mesh.apply_scale(1e3)  # type: ignore[no-untyped-call]
+        return mesh
     if shape == "tilted_plate":
         mesh = trimesh.creation.box(extents=list(_PLATE_EXTENTS_MM))
     elif shape == "tilted_cylinder":
@@ -384,10 +412,21 @@ def spacing_for_voxels_mm(volume_mm3: float, target_voxels: float) -> float:
     return float((volume_mm3 / target_voxels) ** (1.0 / 3.0))
 
 
-def run_child(shape: str, target_voxels: float, repeat: int) -> None:
-    """Build, analyze and measure one case; report through stdout lines (module docstring)."""
+def run_child(shape: str, target_voxels: float, repeat: int, step: str = "zones") -> None:
+    """Build, analyze and measure one case; report through stdout lines (module docstring).
+
+    ``zones`` times ``analyze_hot_spots`` on a finished distance-field analysis. ``routes``
+    times ``feeding_routes`` (the first zone, the largest, as the only riser zone; on
+    ``bulbs_row`` it is the end bulb, so the other zones are fed through the bars) on the hot
+    spots of one untimed ``analyze_hot_spots``. ``convergence`` times ``hot_spot_convergence``
+    (grids at h and h/2, both hot-spot sets, comparison) from the mesh, with h set by
+    ``target_voxels``; nothing upstream is built, so its memory includes both grids and
+    distance fields.
+    """
     import numpy as np
 
+    from mrfoundry.analysis.feeding import feeding_routes
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.workflow import analyze_casting_model, analyze_hot_spots
 
@@ -397,42 +436,61 @@ def run_child(shape: str, target_voxels: float, repeat: int) -> None:
     mesh_mm = make_mesh_mm(shape)
     spacing_mm = spacing_for_voxels_mm(float(mesh_mm.volume), target_voxels)
     mesh = SurfaceMesh.from_arrays(mesh_mm.vertices * 1e-3, mesh_mm.faces)
-    analysis = analyze_casting_model(mesh, spacing_mm * 1e-3)
-    grid = analysis.analysis.field.grid
-    inside = int(np.count_nonzero(grid.mask))
-    info: dict[str, Any] = {
-        "inside_voxels": inside,
-        "cells": int(math.prod(grid.mask.shape)),
-        "grid_shape": list(grid.mask.shape),
-        "spacing_mm": spacing_mm,
-    }
+    analysis: Any = None
+    zones_result: Any = None
+    info: dict[str, Any] = {"spacing_mm": spacing_mm}
+    if step != "convergence":
+        analysis = analyze_casting_model(mesh, spacing_mm * 1e-3)
+        grid = analysis.analysis.field.grid
+        info.update(
+            inside_voxels=int(np.count_nonzero(grid.mask)),
+            cells=int(math.prod(grid.mask.shape)),
+            grid_shape=list(grid.mask.shape),
+        )
+        if step == "routes":
+            zones_result = analyze_hot_spots(analysis, mesh)  # input of the step, not timed
     print(_RESULT_PREFIX + json.dumps({"info": info}), flush=True)
     reps: list[dict[str, Any]] = []
-    last = None
+    last: Any = None
     for index in range(1, repeat + 1):
         last = None
         gc.collect()
         baseline = own_memory()[0]
         print(f"{_PHASE_PREFIX}{index} {baseline}", flush=True)
         began = time.perf_counter()
-        last = analyze_hot_spots(analysis, mesh)
+        if step == "convergence":
+            last = hot_spot_convergence(mesh, spacing_mm * 1e-3)
+        elif step == "routes":
+            last = feeding_routes(zones_result.hot_spots, riser_zones=[zones_result.zones[0].zone])
+        else:
+            last = analyze_hot_spots(analysis, mesh)
         total = time.perf_counter() - began
         print(f"{_PHASE_PREFIX}0 0", flush=True)
-        reps.append(
-            {
-                "total_s": total,
-                "hot_spots_s": last.timings_s["hot_spots"],
-                "zone_moduli_s": last.timings_s["zone_moduli"],
-                "baseline_bytes": baseline,
-            }
-        )
+        entry: dict[str, Any] = {"total_s": total, "baseline_bytes": baseline}
+        if step == "zones":
+            entry["hot_spots_s"] = last.timings_s["hot_spots"]
+            entry["zone_moduli_s"] = last.timings_s["zone_moduli"]
+        reps.append(entry)
     assert last is not None
-    final = {
-        "reps": reps,
-        "zones": len(last.zones),
-        "regional_maxima": last.hot_spots.regional_maxima,
-        "process_peak_bytes": own_memory()[1],
-    }
+    final: dict[str, Any] = {"reps": reps, "process_peak_bytes": own_memory()[1]}
+    if step == "zones":
+        final["zones"] = len(last.zones)
+        final["regional_maxima"] = last.hot_spots.regional_maxima
+    elif step == "routes":
+        final["zones"] = len(zones_result.zones)
+        final["extra"] = {"routes": len(last.routes), "unfed_zones": len(last.unfed_zones)}
+    else:
+        study, cmp = last.study, last.comparison
+        final["extra"] = {
+            "coarse_inside_voxels": int(np.count_nonzero(study.coarse.grid.mask)),
+            "fine_inside_voxels": int(np.count_nonzero(study.fine.grid.mask)),
+            "coarse_cells": int(math.prod(study.coarse.grid.mask.shape)),
+            "fine_cells": int(math.prod(study.fine.grid.mask.shape)),
+            "coarse_hot_spots": cmp.coarse_count,
+            "fine_hot_spots": cmp.fine_count,
+            "matches": len(cmp.matches),
+            "warnings": len(last.warnings),
+        }
     print(_RESULT_PREFIX + json.dumps(final), flush=True)
 
 
@@ -443,7 +501,7 @@ def run_child(shape: str, target_voxels: float, repeat: int) -> None:
 
 def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseResult:
     """Run one case in a child process and poll its memory."""
-    result = CaseResult(case.shape, case.target_voxels, "ok", load=machine_load())
+    result = CaseResult(case.shape, case.target_voxels, "ok", load=machine_load(), step=case.step)
     command = [
         sys.executable,
         str(Path(__file__).resolve()),
@@ -451,6 +509,8 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
         case.shape,
         str(case.target_voxels),
         str(repeat),
+        "--child-step",
+        case.step,
     ]
     proc = subprocess.Popen(command, stdout=subprocess.PIPE, text=True, bufsize=1)
     state: dict[str, Any] = {"phase": 0, "baseline": 0, "peaks": {}, "results": [], "pid": 0}
@@ -520,16 +580,20 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
         result.detail = f"child exit code {proc.returncode}"
         return result
     final = results[1]
-    result.zones = final["zones"]
-    result.regional_maxima = final["regional_maxima"]
+    result.zones = final.get("zones", 0)
+    result.regional_maxima = final.get("regional_maxima", 0)
+    result.extra = final.get("extra", {})
+    if case.step == "convergence":
+        result.inside_voxels = result.extra["coarse_inside_voxels"]
+        result.cells = result.extra["coarse_cells"]
     result.process_peak_bytes = final["process_peak_bytes"]
     for index, rep in enumerate(final["reps"], start=1):
         base, top = state["peaks"].get(index, (rep["baseline_bytes"], rep["baseline_bytes"]))
         result.reps.append(
             Rep(
                 total_s=rep["total_s"],
-                hot_spots_s=rep["hot_spots_s"],
-                zone_moduli_s=rep["zone_moduli_s"],
+                hot_spots_s=rep.get("hot_spots_s", 0.0),
+                zone_moduli_s=rep.get("zone_moduli_s", 0.0),
                 peak_delta_bytes=max(top - base, 0),
                 baseline_bytes=rep["baseline_bytes"],
             )
@@ -560,12 +624,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--shape", nargs="+", choices=SHAPES, default=list(SHAPES))
     parser.add_argument("--voxels", nargs="+", type=float, default=list(DEFAULT_VOXELS))
+    parser.add_argument("--step", choices=STEPS, default="zones")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--limit-gb", type=float, default=DEFAULT_LIMIT_GB)
     parser.add_argument("--poll-s", type=float, default=0.005)
     parser.add_argument("--min-free-gb", type=float, default=0.0)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--child", nargs=3, metavar=("SHAPE", "VOXELS", "REPEAT"))
+    parser.add_argument("--child-step", choices=STEPS, default="zones", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 
 
@@ -578,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if args.child:
         shape, voxels, repeat = args.child
-        run_child(shape, float(voxels), int(repeat))
+        run_child(shape, float(voxels), int(repeat), args.child_step)
         return 0
     results = []
     for shape in args.shape:
@@ -588,14 +654,19 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"skip {shape} {target:.0e}: free {free_gb:.2f} GB < {args.min_free_gb}")
                 continue
             result = run_case(
-                Case(shape, target), args.repeat, int(args.limit_gb * BYTES_PER_GB), args.poll_s
+                Case(shape, target, args.step),
+                args.repeat,
+                int(args.limit_gb * BYTES_PER_GB),
+                args.poll_s,
             )
             summary = summarize(result)
             print(
-                f"{shape} target {target:.0e}: {result.status} {result.detail} "
+                f"{args.step} {shape} target {target:.0e}: {result.status} {result.detail} "
                 f"inside={result.inside_voxels} cells={result.cells} {summary} load={result.load}",
                 flush=True,
             )
+            if result.extra:
+                print(f"  {result.extra}", flush=True)
             results.append({"result": asdict(result), "summary": summary})
     if args.out:
         args.out.write_text(json.dumps(results, indent=2), encoding="utf-8")

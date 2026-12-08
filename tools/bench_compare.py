@@ -12,7 +12,9 @@ runs are repetitions of the same benchmark; the tool reduces every case to the m
 total time and records the spread across the repetitions, so that the noise of the runner is
 measured before any threshold is trusted. An EDT case is identified by label, grid path and
 voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count (time = the
-median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped).
+median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped,
+and a baseline case that is then missing from the
+current run is reported as a ``::warning::``).
 
 Comparison with a baseline (the summary of a previous nightly) is informational: a case
 whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a GitHub
@@ -35,7 +37,8 @@ from typing import Any
 
 REGRESSION_THRESHOLD = 0.20
 """Relative growth of the median time that counts as a regression: PLAN section 5 (CI
-workflows, row "nightly": "benchmark (alert on regression over 20 %)")."""
+workflows, row "nightly": "benchmark (alert on regression over 20 %)"; docs/PLAN.md line 153
+of the internal plan repository)."""
 
 SUMMARY_VERSION = 1
 """The summary layout is the same for every kind (``{version, runs, cases}``), so the version
@@ -53,8 +56,12 @@ def case_key(row: dict[str, Any]) -> str:
 
 
 def hot_spots_case_key(result: dict[str, Any]) -> str:
-    """Stable identifier of a ``bench_hot_spots.py`` case: shape and target voxel count."""
-    return f"{result['shape']}/{float(result['target_voxels']):.0e}vox"
+    """Stable identifier of a ``bench_hot_spots.py`` case: shape and target voxel count.
+
+    The target is written exactly (``.17g``: 1.5e6 is ``1500000``, 2e6 ``2000000``). A format
+    with fewer digits (``.0e``) merged 1.5e6, 2e6 and 2.5e6 into one key.
+    """
+    return f"{result['shape']}/{float(result['target_voxels']):.17g}vox"
 
 
 def detect_kind(data: Any) -> str:
@@ -78,7 +85,10 @@ def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
             if not reps:
                 continue
             total = statistics.median(reps)
-        times[hot_spots_case_key(result)] = float(total)
+        key = hot_spots_case_key(result)
+        if key in times:
+            raise SystemExit(f"duplicate benchmark case {key!r} in one file")
+        times[key] = float(total)
     return times
 
 
@@ -150,8 +160,22 @@ def compare(
     return rows
 
 
+def missing_cases(current: dict[str, Any], baseline: dict[str, Any]) -> list[str]:
+    """Cases of the baseline summary that the current summary does not have.
+
+    Summaries hold only cases that ended ``ok``, so a case that was killed at the memory
+    limit, crashed or was skipped in the current run is absent here although the previous
+    nightly measured it. :func:`compare` leaves such a case out, so it is reported separately.
+    """
+    have = current.get("cases", {})
+    return sorted(key for key in baseline.get("cases", {}) if key not in have)
+
+
 def markdown(
-    summary: dict[str, Any], comparison: list[dict[str, Any]] | None, kind: str = "edt"
+    summary: dict[str, Any],
+    comparison: list[dict[str, Any]] | None,
+    kind: str = "edt",
+    missing: Sequence[str] = (),
 ) -> str:
     what = "(total time = grid + EDT)" if kind == "edt" else "(median total time per run)"
     lines = [
@@ -183,6 +207,13 @@ def markdown(
             )
         if not comparison:
             lines.append("| (no common cases) | | | | |")
+        if missing:
+            lines += [
+                "",
+                "Cases measured ok in the previous nightly but not ok (or absent) now: "
+                + ", ".join(missing)
+                + ". See the benchmark log.",
+            ]
     return "\n".join(lines) + "\n"
 
 
@@ -210,6 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
     comparison: list[dict[str, Any]] | None = None
+    absent: list[str] = []
     if args.baseline is not None and args.baseline.is_file():
         baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
         comparison = compare(summary, baseline)
@@ -220,7 +252,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"{r['current_s']:.3f} s against {r['baseline_s']:.3f} s "
                     f"({r['change'] * 100:+.1f} %, threshold {REGRESSION_THRESHOLD:.0%})"
                 )
-    report = markdown(summary, comparison, kind)
+        if kind == "hot-spots":
+            absent = missing_cases(summary, baseline)
+            for key in absent:
+                print(
+                    f"::warning title={KIND_TITLES[kind]} benchmark case missing::{key} ended ok "
+                    "in the previous nightly but is missing or not ok in this run (killed at "
+                    "the memory limit, crashed or skipped); it is not compared"
+                )
+    report = markdown(summary, comparison, kind, absent)
     print(report)
     if args.markdown is not None:
         args.markdown.write_text(report, encoding="utf-8")

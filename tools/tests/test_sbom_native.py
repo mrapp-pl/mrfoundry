@@ -167,17 +167,27 @@ def test_qt_version_withheld_when_pyside_differs(sbom: ModuleType) -> None:
     assert all("version" not in c for c in qt_entries)
 
 
+def _write_inventory(path: Path, entries: list[dict[str, Any]]) -> None:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for e in entries:
+        groups.setdefault(str(e["owner"]), []).append({k: v for k, v in e.items() if k != "owner"})
+    path.write_text(
+        json.dumps({"groups": [{"owner": o, "files": f} for o, f in groups.items()]}),
+        encoding="utf-8",
+    )
+
+
+def _carrier_entries(sbom: ModuleType) -> list[dict[str, Any]]:
+    owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
+    return [_entry(p, owner) for p in _carrier_rel(sbom).values()]
+
+
 def test_cli_writes_the_file_and_warns(
     sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     inventory = tmp_path / "native-binaries.json"
-    groups: dict[str, list[dict[str, Any]]] = {}
-    for e in _inventory(sbom):
-        groups.setdefault(str(e["owner"]), []).append({k: v for k, v in e.items() if k != "owner"})
-    inventory.write_text(
-        json.dumps({"groups": [{"owner": o, "files": f} for o, f in groups.items()]}),
-        encoding="utf-8",
-    )
+    # With the carriers present only warnings remain (absent DLLs).
+    _write_inventory(inventory, _inventory(sbom) + _carrier_entries(sbom))
     out = tmp_path / "sbom.cdx.json"
     assert sbom.main([str(inventory), str(out)]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["specVersion"] == sbom.SPEC_VERSION
@@ -256,3 +266,50 @@ def test_carrier_hash_placeholder_needs_a_32_hex_hash(sbom: ModuleType) -> None:
     good = _entry(f"_internal/{rel.replace('<hash>', 'a' * 32)}", "x")
     bad = _entry(f"_internal/{rel.replace('<hash>', 'zz')}", "x")
     assert sbom._find_carrier([good, bad], rel) == [good]
+
+
+def test_cli_fails_when_a_carrier_is_missing_but_still_writes_the_file(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(inventory, _inventory(sbom))  # no carrier in the inventory
+    out = tmp_path / "sbom.cdx.json"
+    assert sbom.main([str(inventory), str(out)]) == 1
+    assert out.is_file()
+    err = capsys.readouterr().err
+    assert "error: compiled-into file not in the inventory" in err
+    for name in _carrier_rel(sbom):
+        assert f"error: compiled-into file not in the inventory: {name}:" in err
+
+
+def test_qt_translations_in_the_inventory_are_found(sbom: ModuleType) -> None:
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    assert qm
+    bom, missing = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm)
+    assert not [m for m in missing if "translations" in m]
+    unit = next(c for c in bom["components"] if c["name"].startswith("Qt 6 - Qt translations"))
+    assert len(unit["components"]) == len(qm)
+    # Absent from the inventory: still one warning per catalog.
+    _, absent = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom))
+    assert len([m for m in absent if "translations" in m]) == len(qm)
+
+
+def test_cli_missing_dll_stays_a_warning(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(inventory, _carrier_entries(sbom))  # carriers only: every DLL is absent
+    assert sbom.main([str(inventory), str(tmp_path / "sbom.cdx.json")]) == 0
+    err = capsys.readouterr().err
+    assert "warning: not in the inventory" in err
+    assert "error:" not in err
+
+
+def test_is_missing_carrier_only_matches_carrier_entries(sbom: ModuleType) -> None:
+    assert sbom.is_missing_carrier(f"X: OCP.pyd{sbom.CARRIER_SUFFIX}")
+    assert not sbom.is_missing_carrier("Qt 6 - Qt translations: qt_en.qm")
+    assert not sbom.is_missing_carrier("X: TKDEGLTF-<hash>.dll")
