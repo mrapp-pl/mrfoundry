@@ -1,0 +1,121 @@
+"""Several cylindrical risers: separate solids and fusion with a box casting."""
+
+import math
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.TopoDS import TopoDS_Shape
+
+from mrfoundry.cad import StepSchema, is_closed_solid, is_valid, shape_signature, write_step
+from mrfoundry.cad.risers import CylinderRiserGeometry, casting_with_risers, riser_solids
+
+VOLUME_RTOL = 1e-6
+REBUILD_RTOL = 1e-9
+BOX_M = (0.2, 0.15, 0.1)
+UP = (0.0, 0.0, 1.0)
+# Two risers on the top face of the box, 40 mm apart between the bodies.
+RISERS = (
+    CylinderRiserGeometry(0.06, 0.09, 0.04, 0.015, (0.05, 0.075, 0.1), UP),
+    CylinderRiserGeometry(0.05, 0.08, 0.03, 0.0, (0.15, 0.075, 0.1), UP),
+)
+
+
+def _box() -> TopoDS_Shape:
+    return BRepPrimAPI_MakeBox(*BOX_M).Shape()
+
+
+def _cylinder_m3(diameter_m: float, height_m: float) -> float:
+    return math.pi * (diameter_m / 2.0) ** 2 * height_m
+
+
+def _riser_m3(riser: CylinderRiserGeometry) -> float:
+    return _cylinder_m3(riser.d_m, riser.h_m) + _cylinder_m3(riser.neck_d_m, riser.neck_h_m)
+
+
+def test_box_with_two_risers_is_one_valid_solid_with_summed_volume() -> None:
+    fused = casting_with_risers(_box(), RISERS)
+
+    signature = shape_signature(fused)
+    assert is_valid(fused)
+    assert is_closed_solid(fused)
+    assert signature.solids == 1
+    expected = math.prod(BOX_M) + sum(_riser_m3(riser) for riser in RISERS)
+    assert signature.volume_m3 == pytest.approx(expected, rel=VOLUME_RTOL)
+
+
+def test_rebuild_gives_same_signature() -> None:
+    first = shape_signature(casting_with_risers(_box(), RISERS))
+    second = shape_signature(casting_with_risers(_box(), RISERS))
+
+    assert second.faces == first.faces
+    assert (first.solids, first.shells, first.edges, first.vertices) == (
+        second.solids,
+        second.shells,
+        second.edges,
+        second.vertices,
+    )
+    assert second.volume_m3 == pytest.approx(first.volume_m3, rel=REBUILD_RTOL)
+    assert second.area_m2 == pytest.approx(first.area_m2, rel=REBUILD_RTOL)
+
+
+@pytest.mark.parametrize("schema", ["AP214", "AP242"])
+def test_fused_casting_passes_step_verification(schema: StepSchema, tmp_path: Path) -> None:
+    path = tmp_path / "casting_with_risers.step"
+
+    write_step(casting_with_risers(_box(), RISERS), path, schema, verify=True)
+
+    assert path.stat().st_size > 0
+
+
+def test_riser_solids_are_separate_valid_solids() -> None:
+    compound = riser_solids(RISERS)
+
+    signature = shape_signature(compound)
+    assert is_valid(compound)
+    assert signature.solids == len(RISERS)
+    expected = sum(_riser_m3(riser) for riser in RISERS)
+    assert signature.volume_m3 == pytest.approx(expected, rel=VOLUME_RTOL)
+
+
+def test_riser_solids_of_no_risers_is_empty() -> None:
+    assert shape_signature(riser_solids(())).solids == 0
+
+
+def test_riser_moved_1_mm_away_is_rejected_with_its_index() -> None:
+    lifted = replace(RISERS[1], position_m=(0.15, 0.075, 0.101))
+
+    with pytest.raises(ValueError, match=r"riser 1 does not touch the casting"):
+        casting_with_risers(_box(), (RISERS[0], lifted))
+
+
+def test_riser_touching_only_another_riser_is_rejected() -> None:
+    # The second riser stands on top of the first one, not on the casting.
+    first = RISERS[0]
+    on_top = CylinderRiserGeometry(0.03, 0.05, 0.02, 0.0, (0.05, 0.075, 0.205), UP)
+    assert first.position_m[2] + first.neck_h_m + first.h_m == pytest.approx(0.205)
+
+    with pytest.raises(ValueError, match=r"riser 1 does not touch the casting"):
+        casting_with_risers(_box(), (first, on_top))
+
+
+def test_overlapping_risers_are_rejected_with_both_indices() -> None:
+    overlapping = replace(RISERS[1], position_m=(0.09, 0.075, 0.1))
+
+    with pytest.raises(ValueError, match=r"riser 0 and riser 1 overlap"):
+        casting_with_risers(_box(), (RISERS[0], overlapping))
+    with pytest.raises(ValueError, match=r"riser 0 and riser 1 overlap"):
+        riser_solids((RISERS[0], overlapping))
+
+
+def test_invalid_riser_dimension_names_its_index() -> None:
+    broken = replace(RISERS[1], d_m=0.0)
+
+    with pytest.raises(ValueError, match=r"riser 1: d_m must be a finite positive number"):
+        riser_solids((RISERS[0], broken))
+
+
+def test_no_risers_is_rejected() -> None:
+    with pytest.raises(ValueError, match="at least one riser"):
+        casting_with_risers(_box(), ())
