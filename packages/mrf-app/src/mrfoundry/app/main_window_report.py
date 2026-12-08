@@ -94,8 +94,11 @@ def export_report_dialog(window: "MainWindow") -> bool:
     when the save fails, its error dialog shows and nothing is exported. The file is
     asked for after that question, so a cancelled file dialog saves nothing. The format
     follows the suffix of the chosen name, or the selected filter when the name has
-    none. Returns whether the export job (or the save before it) started.
+    none. A value typed into the parting plane spin box but not confirmed yet is committed
+    first, so it counts as an unsaved change. Returns whether the export job (or the save
+    before it) started.
     """
+    window.parting_plane_panel.commit_pending_input()
     path = window._project_path
     if path is None or window._loaded_project is None or window.is_busy:
         return False
