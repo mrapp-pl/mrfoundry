@@ -105,7 +105,7 @@ existing bound for them: ``PROPERTY_RTOL`` in ``mrf-cad/tests/test_t0_solids.py`
 there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 
 The same value is used for position and orientation, scaled to the size of the shape: the
-centre of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
+center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
 each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` times volume times
 diagonal squared. The repository has no separate bound for these quantities."""
 
@@ -255,7 +255,7 @@ def write_step(
             time, so exporting the same shape twice gives identical bytes.
         verify: read the written file back (before it is moved into place) and compare it
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
-            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the centre of
+            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
             mass and inertia matrix (position and orientation) within the tolerances described at
             :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
             :class:`StepVerificationError` is raised and the target is left untouched.
@@ -314,32 +314,32 @@ def write_step(
 
 
 def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
-    """Centre of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
+    """Center of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
     properties = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, properties)
-    centre = properties.CentreOfMass()
+    center = properties.CentreOfMass()
     inertia = properties.MatrixOfInertia()
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
     low, high = box.CornerMin(), box.CornerMax()
     return (
-        (centre.X(), centre.Y(), centre.Z()),
+        (center.X(), center.Y(), center.Z()),
         [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
         low.Distance(high),
     )
 
 
 def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str]:
-    """Differences in position and orientation: centre of mass and inertia matrix."""
-    want_centre, want_inertia, diagonal = _mass_properties(shape)
-    got_centre, got_inertia, _ = _mass_properties(restored)
+    """Differences in position and orientation: center of mass and inertia matrix."""
+    want_center, want_inertia, diagonal = _mass_properties(shape)
+    got_center, got_inertia, _ = _mass_properties(restored)
     problems: list[str] = []
-    centre_tolerance = STEP_VERIFY_RTOL * diagonal
-    shift = math.dist(got_centre, want_centre)
-    if shift > centre_tolerance:
+    center_tolerance = STEP_VERIFY_RTOL * diagonal
+    shift = math.dist(got_center, want_center)
+    if shift > center_tolerance:
         problems.append(
-            f"centre of mass moved by {format_significant(shift, 3)} m "
-            f"(tolerance {format_significant(centre_tolerance, 3)} m)"
+            f"center of mass moved by {format_significant(shift, 3)} m "
+            f"(tolerance {format_significant(center_tolerance, 3)} m)"
         )
     inertia_tolerance = STEP_VERIFY_RTOL * abs(volume_m3(shape)) * diagonal**2
     if any(
@@ -355,11 +355,11 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
 
     The file must be readable, pass :func:`mrfoundry.cad.solids.is_valid`, have the same
     number of solids, shells and faces as ``shape``, and agree in volume and area within
-    :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the centre of
+    :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the center of
     mass and the inertia matrix about the origin, within the tolerances described at
     :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. Not checked:
     the numbers of edges and vertices, the surface types, and the geometry between these
-    integral quantities (a mirror through a plane that leaves the centre of mass and all
+    integral quantities (a mirror through a plane that leaves the center of mass and all
     second moments unchanged is not seen); ``passed`` does not mean the geometry is identical.
 
     Returns:
