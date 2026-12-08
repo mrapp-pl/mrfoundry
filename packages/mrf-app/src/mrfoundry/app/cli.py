@@ -102,6 +102,7 @@ from mrfoundry.app.wall_text import (
     UNRESOLVED_SOLID_QUANTITIES,
     format_length_mm,
     format_with_uncertainty_mm,
+    voxel_count_below,
     wall_not_determined,
 )
 from mrfoundry.core.units import (
@@ -548,6 +549,17 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         )
 
 
+def _voxels_across_text(voxels: float, minimum: float) -> str:
+    """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
+
+    A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
+    so the line would read "4 voxels across; at least 4 needed"; it is shown as in the app.
+    """
+    if voxels < minimum:
+        return voxel_count_below(voxels, minimum)
+    return format_significant(voxels, 3)
+
+
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -563,7 +575,11 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
+        across = (
+            ""
+            if voxels is None
+            else f", {_voxels_across_text(voxels, record.min_voxels_across_wall)} voxels across"
+        )
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
