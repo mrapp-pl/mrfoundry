@@ -1,6 +1,7 @@
 """The draft PDF report (``mrf report`` with a ``.pdf`` output, Qt ``QTextDocument``)."""
 
 import hashlib
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -9,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtPdf import QPdfDocument
 
@@ -200,7 +201,12 @@ def test_pdf_prints_the_warning_block_of_an_analysis_with_a_warning(tmp_path: Pa
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
     if QFontDatabase.families():
-        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        # Qt prints the page number at the foot of every page: drop it, so that a block that
+        # lands on a page break cannot get a number into the middle of the message.
+        pages = (
+            re.sub(r"\s*\d+\s*$", "", document.getAllText(page).text())
+            for page in range(document.pageCount())
+        )
         text = " ".join(" ".join(pages).split())
         # The heading with the count, the code, the message and the stored values (SI).
         assert "Warnings (1)" in text
@@ -210,6 +216,18 @@ def test_pdf_prints_the_warning_block_of_an_analysis_with_a_warning(tmp_path: Pa
         assert "value 0.0125 m" in text
         assert "valid range [0.0005, 0.01] m" in text
         assert "No warnings." not in text
+        # The frame: Qt draws it for a table cell, not for a div. Look for a long horizontal
+        # run of the frame's red (#b00020) on page 1; the red heading text has no such run.
+        image = document.render(0, QSize(1240, 1754))
+        longest = 0
+        for y in range(image.height()):
+            run = 0
+            for x in range(image.width()):
+                color = image.pixelColor(x, y)
+                is_red = color.red() > 140 and color.green() < 60 and color.blue() < 80
+                run = run + 1 if is_red else 0
+                longest = max(longest, run)
+        assert longest > 300, longest
     buffer.close()
 
 

@@ -222,16 +222,26 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
     )
 
 
+_WARNINGS_FRAME = "border:3px solid #b00020;background-color:#fdecea"
+_WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
+
+
 def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
     items = list(warnings)
     if not items:
         return '<p class="ok">No warnings.</p>'
-    lines = [f'<div class="warnings"><h3>Warnings ({len(items)})</h3><ul>']
+    # A one-cell table, not a div: Qt rich text (the PDF renderer) draws borders on tables and
+    # cells but not on divs. The inline style repeats the class rule for that renderer.
+    lines = [
+        f'<table class="warnings" style="{_WARNINGS_FRAME}">'
+        f'<tr><td style="{_WARNINGS_CELL}">'
+        f"<h3>Warnings ({len(items)})</h3><ul>"
+    ]
     lines.extend(
         f"<li><strong>{_e(w.code)}</strong>: {_e(w.message)}{_warning_values(w)}</li>"
         for w in items
     )
-    lines.append("</ul></div>")
+    lines.append("</ul></td></tr></table>")
     return "".join(lines)
 
 
