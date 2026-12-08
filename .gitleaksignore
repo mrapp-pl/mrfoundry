@@ -1,0 +1,9 @@
+# False positives of the generic-api-key rule: a fictitious BibTeX key
+# ("source = { bibtex_key = ... }") in the foundry profile test fixtures of
+# commit 80e35ea on feat/foundry-profile-core (PR #391). The key was renamed
+# to Fixture2026a in a later commit; these entries cover the old commit,
+# which stays in the branch history.
+80e35ea3d494427fe8f57778929eb6d69e7b248d:tests/fixtures/profiles/fictitious_foundry_a/catalogs/sleeves/fictitious_vendor_a.toml:generic-api-key:18
+80e35ea3d494427fe8f57778929eb6d69e7b248d:tests/fixtures/profiles/fictitious_foundry_a/materials/fictitious_sleeve_a.toml:generic-api-key:17
+80e35ea3d494427fe8f57778929eb6d69e7b248d:tests/fixtures/profiles/fictitious_foundry_a/catalogs/filters/fictitious_vendor_a.toml:generic-api-key:19
+80e35ea3d494427fe8f57778929eb6d69e7b248d:packages/mrf-core/tests/test_materials_check.py:generic-api-key:277
