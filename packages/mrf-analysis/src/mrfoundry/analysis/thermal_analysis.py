@@ -1,0 +1,611 @@
+"""Thermal analysis (ATD) cooling curves: data model, CSV import and the first derivative.
+
+This is the skeleton from the proposed ADR 0010, section 6. It reads a cooling curve recorded in
+a thermal analysis cup, converts it to SI (time in s, temperature in K; rule 1 in AGENTS.md) and
+computes the cooling rate dT/dt.
+
+Implemented:
+
+- :class:`CoolingCurve`: equal-length arrays ``time_s`` and ``temperature_k``, finite, time
+  strictly increasing, with :class:`CurveMetadata` about the sample, cup and instrument.
+- :func:`read_cooling_curve_csv` / :func:`parse_cooling_curve_csv`: a CSV with a header row. The
+  separator, the decimal mark and the time and temperature units are explicit arguments and are
+  never guessed; a decimal comma is accepted only with the ``;`` separator. A unit written in
+  the time or temperature header (``[ms]``, ``t/ms``, ``time_ms``, ``T_K``, ``temp C``, ...)
+  that contradicts the argument is an error, as are a missing header row and a data row whose
+  cell count differs from the header's. An optional plausible temperature
+  range is the caller's choice; there is no default bound until one has a source.
+- :meth:`CoolingCurve.cooling_rate`: dT/dt by central differences on the (possibly non-uniform)
+  time grid, one-sided at the ends, optionally after a centered moving average with an explicit
+  odd window. The default is no smoothing, and the window used is recorded in the result,
+  because smoothing distorts narrow peaks and shifts extrema.
+
+Not implemented, TODO(source) (ADR 0010, section 6): detection of characteristic points
+(liquidus arrest, eutectic undercooling and recalescence, solidus, dendrite coherency) from the
+derivatives; validity checks of a measurement; Newtonian and Fourier zero curves; the solid
+fraction and latent heat with an uncertainty interval; carbon equivalent, C and Si regressions.
+Each needs a sourced method and, for the regressions, cup-specific coefficients.
+"""
+
+import csv
+import hashlib
+import io
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Final, Literal
+
+import numpy as np
+from numpy.typing import NDArray
+
+from mrfoundry.core.units import degc_to_k
+
+__all__ = [
+    "CoolingCurve",
+    "CoolingRate",
+    "CsvFormatError",
+    "CurveMetadata",
+    "moving_average",
+    "parse_cooling_curve_csv",
+    "read_cooling_curve_csv",
+]
+
+TemperatureUnit = Literal["degC", "K"]
+TimeUnit = Literal["s", "ms"]
+Separator = Literal[";", ","]
+DecimalMark = Literal[".", ","]
+
+_TIME_FACTORS_S: Final[dict[str, float]] = {"s": 1.0, "ms": 1e-3}
+"""Unit conversion factors to seconds (definitions of the units, not physical constants)."""
+
+_MIN_POINTS: Final = 2
+"""Fewest points a curve may have: a derivative needs two. Not a physical constant."""
+
+_TEMPERATURE_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    ("degC", re.compile(r"°\s*C|deg\s*C|\[\s*C\s*\]|\(\s*C\s*\)|\bcelsius\b", re.IGNORECASE)),
+    # Only a bracketed, slashed or spelled-out K counts here: a bare K is too often the
+    # thermocouple type ("TC type K", "K-type") in a header that is in degC. A K written as
+    # the last word of the header ("T_K", "temp K") is handled by the suffix table below.
+    (
+        "K",
+        re.compile(r"\[\s*K\s*\]|\(\s*K\s*\)|/\s*K\b|°\s*K\b|\bkelvins?\b", re.IGNORECASE),
+    ),
+    (
+        "degF",
+        re.compile(
+            r"°\s*F\b|deg\s*F\b|\[\s*°?\s*F\s*\]|\(\s*°?\s*F\s*\)|/\s*°?\s*F\b|\bfahrenheit\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+"""Unit hints recognized anywhere in the temperature header (``°C``, ``[K]``, ``T/K``,
+``kelvin``, ...). ``degF`` is recognized so that a header in degF is an error rather than being
+read as degC or K; it is not an accepted unit."""
+
+_TIME_HEADER_HINTS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    (
+        "ms",
+        re.compile(
+            r"\[\s*ms\s*\]|\(\s*ms\s*\)|/\s*ms\b|\bmsecs?\b|\bmilliseconds?\b", re.IGNORECASE
+        ),
+    ),
+    (
+        "s",
+        re.compile(r"\[\s*s\s*\]|\(\s*s\s*\)|/\s*s\b|\bsecs?\b|\bseconds?\b", re.IGNORECASE),
+    ),
+    (
+        "min",
+        re.compile(r"\[\s*min\s*\]|\(\s*min\s*\)|/\s*min\b|\bminutes?\b", re.IGNORECASE),
+    ),
+    ("h", re.compile(r"\[\s*h\s*\]|\(\s*h\s*\)|/\s*h\b|\bhours?\b", re.IGNORECASE)),
+)
+"""Unit hints recognized anywhere in the time header. ``min`` and ``h`` are recognized so that a
+header in those units is an error rather than being read as seconds; they are not accepted
+units."""
+
+_HEADER_WORD: Final = re.compile(r"°?[^\W_]+")
+"""A word of a header: letters and digits, split at spaces, underscores and punctuation."""
+
+_TEMPERATURE_HEADER_SUFFIXES: Final[dict[str, str]] = {
+    **dict.fromkeys(("c", "degc", "°c", "celsius"), "degC"),
+    **dict.fromkeys(("k", "degk", "°k", "kelvin", "kelvins"), "K"),
+    **dict.fromkeys(("f", "degf", "°f", "fahrenheit"), "degF"),
+}
+"""Units recognized as the last word of a temperature header of two or more words, in any
+letter case: ``T_K``, ``temperature_k``, ``temp C``, ``T_degC``."""
+
+_TIME_HEADER_SUFFIXES: Final[dict[str, str]] = {
+    **dict.fromkeys(("s", "sec", "secs", "second", "seconds"), "s"),
+    **dict.fromkeys(("ms", "msec", "msecs", "millisecond", "milliseconds"), "ms"),
+    **dict.fromkeys(("us", "µs", "μs", "usec", "microsecond", "microseconds"), "µs"),
+    **dict.fromkeys(("min", "mins", "minute", "minutes"), "min"),
+    **dict.fromkeys(("h", "hr", "hrs", "hour", "hours"), "h"),
+}
+"""Units recognized as the last word of a time header of two or more words, in any letter
+case: ``time_s``, ``t_ms``, ``Time ms``, ``time_min``."""
+
+_THERMOCOUPLE_WORDS: Final = frozenset({"type", "tc", "thermocouple"})
+"""A last header word after one of these is the thermocouple type ("TC type K", "T_TC_K"),
+not a unit."""
+
+_NUMBER: Final = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+"""A decimal number in ASCII digits with an optional exponent. Stricter than ``float()``,
+which also accepts digit-group underscores (``1_0``), non-ASCII digits and nan and inf."""
+
+_NON_FINITE: Final = re.compile(r"[+-]?(?:nan|inf(?:inity)?)", re.IGNORECASE)
+
+_ISO_8601: Final = re.compile(
+    r"\d{4}-\d{2}-\d{2}"
+    r"(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?",
+    re.ASCII,
+)
+"""ISO 8601 calendar date in the extended format, optionally with a time and a UTC offset."""
+
+
+class CsvFormatError(ValueError):
+    """A cooling-curve CSV cannot be read; the message names the line where possible."""
+
+
+@dataclass(frozen=True)
+class CurveMetadata:
+    """What is known about a recorded cooling curve. Every field is optional.
+
+    Every field is free text except ``recorded_at``, which is an ISO 8601 calendar date in the
+    extended format (``2026-03-14``), optionally with a time and a UTC offset
+    (``2026-03-14T09:30:00+01:00``). ``source_file`` and ``source_sha256`` are filled by
+    :func:`read_cooling_curve_csv`.
+
+    Raises:
+        ValueError: on construction, if ``recorded_at`` is not such a date or date and time.
+    """
+
+    sample_id: str | None = None
+    alloy: str | None = None
+    cup_type: str | None = None
+    cup_manufacturer: str | None = None
+    thermocouple_type: str | None = None
+    instrument: str | None = None
+    software_version: str | None = None
+    recorded_at: str | None = None
+    composition_reference: str | None = None
+    source_file: str | None = None
+    source_sha256: str | None = None
+    notes: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.recorded_at is not None:
+            _check_iso_8601(self.recorded_at)
+
+
+def _check_iso_8601(text: str) -> None:
+    message = f"recorded_at {text!r} is not an ISO 8601 date such as '2026-03-14'"
+    if _ISO_8601.fullmatch(text) is None:
+        raise ValueError(message)
+    try:
+        datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(message) from None
+
+
+def _read_only(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    copy = np.array(values, dtype=np.float64, copy=True)
+    copy.flags.writeable = False
+    return copy
+
+
+@dataclass(frozen=True)
+class CoolingRate:
+    """dT/dt of a cooling curve on the curve's own time points.
+
+    Attributes:
+        time_s: the time points, in s.
+        rate_k_per_s: dT/dt at each point, in K/s (negative while the sample cools).
+        smoothing_window: the moving-average window in points applied to the temperature before
+            differentiation, or ``None`` when the raw curve was differentiated.
+    """
+
+    time_s: NDArray[np.float64]
+    rate_k_per_s: NDArray[np.float64]
+    smoothing_window: int | None
+
+
+@dataclass(frozen=True)
+class CoolingCurve:
+    """A cooling curve in SI units: time in s, temperature in K.
+
+    Raises:
+        ValueError: on construction, if the arrays are not one-dimensional, differ in length,
+            have fewer than two points, contain non-finite values or temperatures below 0 K, or
+            if the time is not strictly increasing.
+    """
+
+    time_s: NDArray[np.float64]
+    temperature_k: NDArray[np.float64]
+    metadata: CurveMetadata = field(default_factory=CurveMetadata)
+
+    def __post_init__(self) -> None:
+        time_s = np.asarray(self.time_s, dtype=np.float64)
+        temperature_k = np.asarray(self.temperature_k, dtype=np.float64)
+        if time_s.ndim != 1 or temperature_k.ndim != 1:
+            raise ValueError("time_s and temperature_k must be one-dimensional")
+        if time_s.shape != temperature_k.shape:
+            raise ValueError(
+                f"time_s has {time_s.size} points but temperature_k has {temperature_k.size}"
+            )
+        if time_s.size < _MIN_POINTS:
+            raise ValueError(f"a cooling curve needs at least {_MIN_POINTS} points")
+        for name, values in (("time_s", time_s), ("temperature_k", temperature_k)):
+            bad = np.flatnonzero(~np.isfinite(values))
+            if bad.size:
+                raise ValueError(f"{name}[{bad[0]}] is not a finite number")
+        below_zero = np.flatnonzero(temperature_k < 0.0)
+        if below_zero.size:
+            raise ValueError(f"temperature_k[{below_zero[0]}] is below absolute zero")
+        steps = np.diff(time_s)
+        not_increasing = np.flatnonzero(steps <= 0.0)
+        if not_increasing.size:
+            index = int(not_increasing[0]) + 1
+            raise ValueError(
+                f"time_s must be strictly increasing: point {index} ({time_s[index]} s) does not "
+                f"follow point {index - 1} ({time_s[index - 1]} s)"
+            )
+        object.__setattr__(self, "time_s", _read_only(time_s))
+        object.__setattr__(self, "temperature_k", _read_only(temperature_k))
+
+    @property
+    def point_count(self) -> int:
+        """Number of recorded points."""
+        return int(self.time_s.size)
+
+    def cooling_rate(self, *, smoothing_window: int | None = None) -> CoolingRate:
+        """Return dT/dt, optionally after a centered moving average of the temperature.
+
+        The derivative is the second-order central difference for non-uniform spacing inside
+        the curve and a first-order one-sided difference at both ends (``numpy.gradient``
+        with ``edge_order=1``).
+
+        Args:
+            smoothing_window: odd number of points of the centered moving average applied to
+                the temperature first (a numerical parameter, not a physical constant), or
+                ``None`` for no smoothing. The window counts points, so on a non-uniform grid
+                it spans different time intervals.
+
+        Raises:
+            ValueError: if the window is not an odd integer of at least 3 and at most the
+                number of points.
+        """
+        temperature = self.temperature_k
+        if smoothing_window is not None:
+            temperature = moving_average(temperature, smoothing_window)
+        rate = np.gradient(temperature, self.time_s, edge_order=1)
+        return CoolingRate(
+            time_s=self.time_s,
+            rate_k_per_s=_read_only(rate),
+            smoothing_window=smoothing_window,
+        )
+
+
+def moving_average(values: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Centered moving average over ``window`` points (odd).
+
+    Near the ends the window shrinks symmetrically, so every average stays centered on its
+    point and the first and last values are kept as they are.
+
+    Raises:
+        ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``.
+    """
+    data = np.asarray(values, dtype=np.float64)
+    if isinstance(window, bool) or not isinstance(window, int):
+        raise ValueError("the smoothing window must be an integer number of points")
+    if window < 3 or window % 2 == 0:
+        raise ValueError(f"the smoothing window must be an odd number of at least 3, not {window}")
+    if window > data.size:
+        raise ValueError(f"the smoothing window ({window}) is longer than the curve ({data.size})")
+    half = window // 2
+    cumulative = np.concatenate(([0.0], np.cumsum(data)))
+    index = np.arange(data.size)
+    reach = np.minimum(np.minimum(index, data.size - 1 - index), half)
+    sums = cumulative[index + reach + 1] - cumulative[index - reach]
+    result: NDArray[np.float64] = sums / (2 * reach + 1)
+    return result
+
+
+def _column_index(header: Sequence[str], column: str | int, role: str) -> int:
+    if isinstance(column, int) and not isinstance(column, bool):
+        if not 0 <= column < len(header):
+            raise CsvFormatError(
+                f"{role} column {column} does not exist (header has {len(header)})"
+            )
+        return column
+    names = [name.strip() for name in header]
+    if column not in names:
+        raise CsvFormatError(f"{role} column {column!r} is not in the header {names}")
+    if names.count(column) > 1:
+        raise CsvFormatError(f"{role} column {column!r} appears more than once in the header")
+    return names.index(column)
+
+
+def _header_unit(
+    name: str, hints: tuple[tuple[str, re.Pattern[str]], ...], suffixes: dict[str, str]
+) -> str | None:
+    found = {unit for unit, pattern in hints if pattern.search(name)}
+    words = [word.casefold() for word in _HEADER_WORD.findall(name)]
+    if len(words) >= 2 and words[-1] in suffixes and words[-2] not in _THERMOCOUPLE_WORDS:
+        found.add(suffixes[words[-1]])
+    return found.pop() if len(found) == 1 else None
+
+
+def _parse_number(text: str, *, decimal_mark: DecimalMark, line: int, column: str) -> float:
+    cell = text.strip()
+    other = "." if decimal_mark == "," else ","
+    if other in cell:
+        raise CsvFormatError(
+            f"line {line}: {column} {cell!r} contains {other!r}, but decimal_mark is "
+            f"{decimal_mark!r} (digit-group separators are not accepted)"
+        )
+    cell = cell.replace(",", ".")
+    if _NON_FINITE.fullmatch(cell):
+        raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a finite number")
+    if _NUMBER.fullmatch(cell) is None:
+        raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a number")
+    value = float(cell)
+    if not math.isfinite(value):
+        raise CsvFormatError(f"line {line}: {column} {text.strip()!r} is not a finite number")
+    return value
+
+
+def _check_header(
+    header: Sequence[str],
+    *,
+    line: int,
+    time_index: int,
+    temperature_index: int,
+    time_unit: TimeUnit,
+    temperature_unit: TemperatureUnit,
+) -> None:
+    for index in (time_index, temperature_index):
+        cell = header[index].strip().replace(",", ".")
+        if _NUMBER.fullmatch(cell):
+            raise CsvFormatError(
+                f"line {line}: the header cell {header[index].strip()!r} is a number; the CSV "
+                "must start with a header row (a first data row would otherwise be lost)"
+            )
+    checks = (
+        ("time", header[time_index], _TIME_HEADER_HINTS, _TIME_HEADER_SUFFIXES, time_unit),
+        (
+            "temperature",
+            header[temperature_index],
+            _TEMPERATURE_HEADER_HINTS,
+            _TEMPERATURE_HEADER_SUFFIXES,
+            temperature_unit,
+        ),
+    )
+    for role, name, hints, suffixes, unit in checks:
+        hinted = _header_unit(name, hints, suffixes)
+        if hinted is not None and hinted != unit:
+            raise CsvFormatError(
+                f"line {line}: the {role} header {name.strip()!r} says {hinted}, "
+                f"but {role}_unit is {unit!r}"
+            )
+
+
+def _check_plausible_range(plausible_temperature_k: tuple[float, float] | None) -> None:
+    if plausible_temperature_k is None:
+        return
+    low_k, high_k = plausible_temperature_k
+    if math.isnan(low_k) or math.isnan(high_k) or not low_k < high_k:
+        raise CsvFormatError(
+            f"plausible_temperature_k must be (low, high) with low < high, "
+            f"not {plausible_temperature_k!r}"
+        )
+
+
+def parse_cooling_curve_csv(
+    text: str,
+    *,
+    separator: Separator,
+    decimal_mark: DecimalMark,
+    temperature_unit: TemperatureUnit,
+    time_column: str | int,
+    temperature_column: str | int,
+    time_unit: TimeUnit = "s",
+    metadata: CurveMetadata | None = None,
+    plausible_temperature_k: tuple[float, float] | None = None,
+) -> CoolingCurve:
+    """Parse cooling-curve CSV text with a header row into a :class:`CoolingCurve` in SI.
+
+    Args:
+        text: the CSV content. The first non-blank row is the header; every data row must
+            have exactly as many cells as the header. Line endings may be LF, CRLF or CR.
+        separator: ``";"`` or ``","``.
+        decimal_mark: ``"."`` or ``","``, the decimal mark of every number in the file. A
+            decimal comma needs ``separator=";"``. A cell that contains the other mark is an
+            error, so a digit-group separator (``1.250`` meaning 1250 in a decimal-comma file)
+            is never read as a decimal point.
+        temperature_unit: unit of the temperature column, ``"degC"`` or ``"K"``. Converted to K.
+        time_column: header name or zero-based index of the time column.
+        temperature_column: header name or zero-based index of the temperature column.
+        time_unit: unit of the time column, ``"s"`` or ``"ms"``. Converted to s.
+        metadata: what is known about the sample and instrument.
+        plausible_temperature_k: optional closed interval ``(low, high)`` in K that every
+            temperature must lie in, e.g. the range of the thermocouple and the alloy. It is
+            chosen by the caller: there is no default bound, because none has a source yet.
+
+    Raises:
+        CsvFormatError: if the text has no header or data, a selected header cell is a number
+            (a file without a header row), a column is missing, a data row has a different
+            number of cells than the header, a cell is not a finite number, the time or
+            temperature header states a unit that contradicts ``time_unit`` or
+            ``temperature_unit``, a temperature is below absolute zero or outside
+            ``plausible_temperature_k``, the time is not strictly increasing (a repeated
+            time is an error, not dropped), or the CSV itself is malformed (e.g. a field
+            longer than the ``csv`` module's field size limit).
+
+    Not detected: a file that is well formed but means something else. For example, a
+    decimal-comma file with two columns read with ``separator=","`` under a header of four
+    cells splits into four valid columns. Only ``plausible_temperature_k`` guards against
+    such a misread; there is no default bound until one has a source.
+    """
+    if separator not in (";", ","):
+        raise CsvFormatError(f"separator must be ';' or ',', not {separator!r}")
+    if decimal_mark not in (".", ","):
+        raise CsvFormatError(f"decimal_mark must be '.' or ',', not {decimal_mark!r}")
+    if decimal_mark == separator:
+        raise CsvFormatError("a decimal comma needs separator=';'")
+    if temperature_unit not in ("degC", "K"):
+        raise CsvFormatError(f"temperature_unit must be 'degC' or 'K', not {temperature_unit!r}")
+    if time_unit not in _TIME_FACTORS_S:
+        raise CsvFormatError(f"time_unit must be one of {sorted(_TIME_FACTORS_S)}")
+    _check_plausible_range(plausible_temperature_k)
+    # newline="" lets the csv module split LF, CRLF and bare CR line endings itself.
+    rows = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
+    header: list[str] | None = None
+    header_line = 0
+    times: list[float] = []
+    temperatures: list[float] = []
+    line_of_point: list[int] = []
+    time_index = temperature_index = 0
+    while True:
+        try:
+            row = next(rows)
+        except StopIteration:
+            break
+        except csv.Error as error:
+            raise CsvFormatError(f"line {rows.line_num}: {error}") from None
+        line = rows.line_num
+        if not any(cell.strip() for cell in row):
+            continue
+        if header is None:
+            header = row
+            header_line = line
+            time_index = _column_index(header, time_column, "time")
+            temperature_index = _column_index(header, temperature_column, "temperature")
+            if time_index == temperature_index:
+                raise CsvFormatError("the time and temperature columns are the same column")
+            _check_header(
+                header,
+                line=header_line,
+                time_index=time_index,
+                temperature_index=temperature_index,
+                time_unit=time_unit,
+                temperature_unit=temperature_unit,
+            )
+            continue
+        if len(row) != len(header):
+            hint = (
+                "; a decimal comma needs separator=';' and decimal_mark=','"
+                if separator == "," and len(row) > len(header)
+                else ""
+            )
+            raise CsvFormatError(
+                f"line {line}: {len(row)} cell(s), but the header on line {header_line} "
+                f"has {len(header)}{hint}"
+            )
+        times.append(
+            _parse_number(row[time_index], decimal_mark=decimal_mark, line=line, column="time")
+        )
+        temperatures.append(
+            _parse_number(
+                row[temperature_index],
+                decimal_mark=decimal_mark,
+                line=line,
+                column="temperature",
+            )
+        )
+        line_of_point.append(line)
+    if header is None:
+        raise CsvFormatError("the CSV is empty")
+    if len(times) < _MIN_POINTS:
+        raise CsvFormatError(f"the CSV has {len(times)} data row(s), at least {_MIN_POINTS} needed")
+
+    factor = _TIME_FACTORS_S[time_unit]
+    time_s = np.array(times, dtype=np.float64) * factor
+    for index in range(1, len(times)):
+        if times[index] == times[index - 1]:
+            raise CsvFormatError(f"line {line_of_point[index]}: time {times[index]} repeats")
+        if times[index] < times[index - 1]:
+            raise CsvFormatError(
+                f"line {line_of_point[index]}: time {times[index]} goes back from "
+                f"{times[index - 1]}; the time must be strictly increasing"
+            )
+    try:
+        if temperature_unit == "degC":
+            temperature_k = np.array([degc_to_k(t) for t in temperatures], dtype=np.float64)
+        else:
+            temperature_k = np.array(temperatures, dtype=np.float64)
+            negative = np.flatnonzero(temperature_k < 0.0)
+            if negative.size:
+                raise ValueError(
+                    f"temperature {temperatures[negative[0]]} K is below absolute zero"
+                )
+    except ValueError as error:
+        raise CsvFormatError(str(error)) from None
+    if plausible_temperature_k is not None:
+        low_k, high_k = plausible_temperature_k
+        outside = np.flatnonzero((temperature_k < low_k) | (temperature_k > high_k))
+        if outside.size:
+            first = int(outside[0])
+            raise CsvFormatError(
+                f"line {line_of_point[first]}: temperature {temperatures[first]} "
+                f"{temperature_unit} ({temperature_k[first]:.2f} K) is outside the plausible "
+                f"range {low_k} K to {high_k} K"
+            )
+    return CoolingCurve(time_s, temperature_k, metadata or CurveMetadata())
+
+
+def read_cooling_curve_csv(
+    path: Path,
+    *,
+    separator: Separator,
+    decimal_mark: DecimalMark,
+    temperature_unit: TemperatureUnit,
+    time_column: str | int,
+    temperature_column: str | int,
+    time_unit: TimeUnit = "s",
+    metadata: CurveMetadata | None = None,
+    plausible_temperature_k: tuple[float, float] | None = None,
+    encoding: str = "utf-8-sig",
+) -> CoolingCurve:
+    """Read a cooling-curve CSV file; see :func:`parse_cooling_curve_csv` for the arguments.
+
+    The file name and the SHA-256 of its bytes are recorded in the metadata.
+
+    Raises:
+        CsvFormatError: if the file cannot be read or decoded, or its content is invalid.
+    """
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise CsvFormatError(f"{path}: cannot read file: {error}") from error
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError as error:
+        raise CsvFormatError(
+            f"{path}: not valid {encoding} ({error.reason} at byte {error.start}); "
+            "pass the file's encoding, e.g. encoding='cp1250'"
+        ) from None
+    base = metadata or CurveMetadata()
+    recorded = CurveMetadata(
+        **{
+            **base.__dict__,
+            "source_file": path.name,
+            "source_sha256": hashlib.sha256(raw).hexdigest(),
+        }
+    )
+    try:
+        return parse_cooling_curve_csv(
+            text,
+            separator=separator,
+            decimal_mark=decimal_mark,
+            temperature_unit=temperature_unit,
+            time_column=time_column,
+            temperature_column=temperature_column,
+            time_unit=time_unit,
+            metadata=recorded,
+            plausible_temperature_k=plausible_temperature_k,
+        )
+    except CsvFormatError as error:
+        raise CsvFormatError(f"{path}: {error}") from None
