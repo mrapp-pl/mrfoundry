@@ -299,7 +299,9 @@ status bar and in the project list.
   not cooling surface in the modulus. An inverted body that shares edges with another body, and
   two overlapping bodies that share an edge, are still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; no voxel center lies inside the solid; the
+  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
+  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
+  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
   thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
   volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
   voxel spacing helps); too much of the surface lies on sections with too few voxels across
