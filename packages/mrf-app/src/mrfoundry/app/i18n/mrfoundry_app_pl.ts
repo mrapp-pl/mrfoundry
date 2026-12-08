@@ -1435,7 +1435,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>Not tracked</source>
-        <translation>Nie śledzone</translation>
+        <translation>Nieśledzone</translation>
     </message>
     <message>
         <source>No alloy is set in the project.</source>
@@ -1443,7 +1443,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>The program does not size risers yet.</source>
-        <translation>Program nie dobiera jeszcze nadlewów.</translation>
+        <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
     </message>
     <message>
         <source>The program does not design the gating system yet.</source>

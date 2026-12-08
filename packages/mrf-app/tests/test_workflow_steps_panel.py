@@ -180,17 +180,27 @@ def test_panel_follows_changes_without_reopening(window: "MainWindow", tmp_path:
     assert _done(panel) == {1, 2}
     assert panel.row_texts(WorkflowStep.PARTING)[1] == "Not set"
 
+    # An analysis stored by the command while the window is open shows after File > Save,
+    # which merges it into the open project.
+    _mrf("analyze", str(project))
+    assert _done(panel) == {1, 2}
     window.save_project_action.trigger()
     _finish_job(window)
     assert not window.is_modified
-    assert _done(panel) == {1, 2}
+    assert _done(panel) == {1, 2, 5}
+    assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1] == "Done"
+
+
+def test_analysis_in_the_window_makes_step_5_done(window: "MainWindow", tmp_path: Path) -> None:
+    panel = _open(window, _block_project(tmp_path))
+    assert _done(panel) == {1}
 
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
     assert window.start_analysis()
     _finish_job(window)
     assert finished == [True]
-    assert _done(panel) == {1, 2, 5}
+    assert _done(panel) == {1, 5}
     assert panel.row_texts(WorkflowStep.MODULUS_ANALYSIS)[1] == "Done"
 
 
