@@ -11,7 +11,9 @@ into a failure, and the marker has to go. Each reason names the code that holds 
 ``raises=AssertionError`` together with :func:`_require` keeps a failed setup step in such a
 test (a broken import, project creation, mold top or parting plane) from counting as the
 expected failure: those steps fail through ``pytest.fail``, which is not an AssertionError, so
-only the final check of the missing feature can be the expected failure.
+only the final check of the missing feature can be the expected failure. An error dialog
+during setup is recorded by ``errors_shown`` instead of raising the AssertionError of the
+root ``conftest.py`` guard, and ``_require`` turns it into a failure as well.
 
 The other GUI tests check these steps one at a time (``test_app_projects.py``,
 ``test_app_step_cad.py``); ``test_step_report_end_to_end.py`` walks a similar path through
@@ -267,7 +269,7 @@ def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
     reason=(
         "no riser action: the window only computes feeding routes for riser zones the user "
         "selects (packages/mrf-app/src/mrfoundry/app/main_window.py:333-415, "
-        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py:437-440)"
+        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py:437-442)"
     ),
 )
 def test_window_offers_a_riser_action(window: "MainWindow") -> None:
