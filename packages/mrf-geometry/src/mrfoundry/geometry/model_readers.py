@@ -15,6 +15,10 @@ import that import-linter checks.
 
 from __future__ import annotations
 
+import codecs
+import io
+import re
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -171,6 +175,12 @@ class StlReader:
     point are then removed, and bodies that touch along shared edges get their own
     vertices again, so that each body is checked for watertightness on its own (see
     :mod:`mrfoundry.geometry.mesh_cleanup`).
+
+    The file's structure is checked before it is parsed, so that a cut-off file is refused
+    instead of imported in part: a binary file must hold as many triangle records as its
+    header declares, and an ASCII file must close every solid it opens. Padding after the
+    last record of a binary file is ignored when it cannot hold a triangle; the number of
+    bytes ignored is recorded in the reader parameters.
     """
 
     name = "stl"
@@ -182,7 +192,9 @@ class StlReader:
 
         Raises:
             ModelImportError: ``source_unit`` is missing or unknown, or the file holds no
-                triangles or cannot be parsed.
+                triangles, cannot be parsed, or is truncated (a binary file shorter than
+                its triangle count needs, an ASCII file whose ``solid`` and ``endsolid``
+                lines do not pair up or whose facets were not all read).
         """
         if source_unit is None:
             raise ModelImportError(
@@ -194,10 +206,28 @@ class StlReader:
         except ValueError as exc:
             raise ModelImportError(str(exc)) from exc
         try:
-            loaded = trimesh.load(path, file_type="stl", force="mesh", process=False)
+            data = path.read_bytes()
+        except OSError as exc:
+            raise ModelImportError(f"cannot read STL file {path}: {exc}") from exc
+        ascii_facets: int | None = None
+        trailing_bytes = 0
+        if _is_binary_stl_of_exact_size(data) or not _looks_like_ascii_stl(data):
+            data, trailing_bytes = _binary_stl_records(path, data)
+        else:
+            ascii_facets = _count_ascii_stl_facets(path, data)
+        try:
+            loaded = trimesh.load(
+                file_obj=io.BytesIO(data), file_type="stl", force="mesh", process=False
+            )
         except Exception as exc:  # trimesh raises many exception types on bad input
             raise ModelImportError(f"cannot parse STL file {path}: {exc}") from exc
-        if not isinstance(loaded, trimesh.Trimesh) or len(loaded.faces) == 0:
+        triangles = len(loaded.faces) if isinstance(loaded, trimesh.Trimesh) else 0
+        if ascii_facets is not None and ascii_facets != triangles:
+            raise ModelImportError(
+                f"{path} is malformed: it has {ascii_facets} 'facet' lines but {triangles} "
+                "triangles were read"
+            )
+        if not isinstance(loaded, trimesh.Trimesh) or triangles == 0:
             raise ModelImportError(f"{path} contains no triangles")
         try:
             mesh = SurfaceMesh.from_arrays(
@@ -218,5 +248,98 @@ class StlReader:
             parameters={
                 "collapsed_triangles_removed": collapsed,
                 "touching_body_edges_separated": separated,
+                "trailing_bytes_ignored": trailing_bytes,
             },
         )
+
+
+# Layout of a binary STL: an 80-byte free-text header, a little-endian uint32 triangle
+# count, then one 50-byte record per triangle (normal and three corners as 12 float32,
+# and a 2-byte attribute). These are sizes of the file format, not physical constants.
+_BINARY_HEADER_BYTES = 84
+_BINARY_COUNT_OFFSET = 80
+_BINARY_TRIANGLE_BYTES = 50
+
+# Lines of an ASCII STL that open or close a solid, or open a facet.
+_ASCII_KEYWORD_LINE = re.compile(rb"^[ \t]*(solid|endsolid|facet)\b", re.MULTILINE | re.IGNORECASE)
+
+
+def _is_binary_stl_of_exact_size(data: bytes) -> bool:
+    """Whether ``data`` has exactly the size its binary STL header declares."""
+    if len(data) < _BINARY_HEADER_BYTES:
+        return False
+    count = int.from_bytes(data[_BINARY_COUNT_OFFSET:_BINARY_HEADER_BYTES], "little")
+    return len(data) == _BINARY_HEADER_BYTES + _BINARY_TRIANGLE_BYTES * count
+
+
+def _looks_like_ascii_stl(data: bytes) -> bool:
+    """Whether ``data`` is text that starts with the ``solid`` keyword.
+
+    A binary STL may also start with ``solid`` (its header is free text), but its float
+    records and attribute bytes almost always contain zero bytes, which text does not.
+    """
+    start = data.removeprefix(codecs.BOM_UTF8).lstrip()
+    return start[:5].lower() == b"solid" and b"\x00" not in data
+
+
+def _binary_stl_records(path: Path, data: bytes) -> tuple[bytes, int]:
+    """Check the size of a binary STL and return its header and records without padding.
+
+    The triangle count in the header is the only structure a binary STL has. When fewer
+    bytes follow the header than the count needs, the file was cut off or the count is
+    wrong, and the reader refuses it. Bytes after the last declared record are ignored
+    only when they cannot hold a lost triangle: fewer than one record, or all zero (some
+    writers pad files to a block size; a zero record would be a triangle collapsed to the
+    origin, which the reader removes anyway). Other extra bytes mean the count is wrong or
+    the file holds more than one model, and reading only the declared triangles would drop
+    geometry without notice, so the reader refuses the file.
+
+    Returns:
+        The header and the declared records, and the number of padding bytes ignored.
+
+    Raises:
+        ModelImportError: The file is too short, truncated, or has extra data.
+    """
+    if len(data) < _BINARY_HEADER_BYTES:
+        raise ModelImportError(
+            f"{path} is too short to be an STL file: {len(data)} bytes, less than the "
+            f"{_BINARY_HEADER_BYTES}-byte header of a binary STL, and it is not an ASCII STL"
+        )
+    count = int.from_bytes(data[_BINARY_COUNT_OFFSET:_BINARY_HEADER_BYTES], "little")
+    needed = _BINARY_TRIANGLE_BYTES * count
+    present = len(data) - _BINARY_HEADER_BYTES
+    declared = (
+        f"its binary STL header declares {count} triangles ({needed} bytes), but "
+        f"{present} bytes follow the {_BINARY_HEADER_BYTES}-byte header"
+    )
+    if present < needed:
+        raise ModelImportError(
+            f"{path} is truncated or its triangle count is wrong: {declared}; export the "
+            "model again"
+        )
+    end = _BINARY_HEADER_BYTES + needed
+    padding = data[end:]
+    if len(padding) >= _BINARY_TRIANGLE_BYTES and padding.count(0) != len(padding):
+        raise ModelImportError(
+            f"{path} has a wrong triangle count or extra data: {declared}; export the model again"
+        )
+    return data[:end], len(padding)
+
+
+def _count_ascii_stl_facets(path: Path, data: bytes) -> int:
+    """Return the number of facets of an ASCII STL after checking that no solid is cut off.
+
+    trimesh reads solids up to the last ``endsolid`` and drops the rest without notice, so
+    a file cut off after its first solid would import as that solid alone.
+
+    Raises:
+        ModelImportError: The ``solid`` and ``endsolid`` lines do not pair up.
+    """
+    counts = Counter(match.lower() for match in _ASCII_KEYWORD_LINE.findall(data))
+    opened, closed = counts[b"solid"], counts[b"endsolid"]
+    if opened != closed:
+        raise ModelImportError(
+            f"{path} is truncated or malformed: it has {opened} 'solid' lines but {closed} "
+            "'endsolid' lines; export the model again"
+        )
+    return counts[b"facet"]

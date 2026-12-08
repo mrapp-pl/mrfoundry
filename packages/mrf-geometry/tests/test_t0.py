@@ -116,3 +116,38 @@ def test_boxes_union_rejects_empty_and_degenerate_boxes() -> None:
         t0.boxes_union_mesh([])
     with pytest.raises(ValueError, match="max_corner"):
         t0.boxes_union_mesh([((0.0, 0.0, 0.0), (1.0, 0.0, 1.0))])
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_boxes_union_rejects_non_finite_corners(bad: float) -> None:
+    # Issue #242, finding 9: NaN slipped through the max_corner > min_corner check.
+    with pytest.raises(ValueError, match="finite"):
+        t0.boxes_union_mesh([((0.0, 0.0, 0.0), (bad, 1.0, 1.0))])
+    with pytest.raises(ValueError, match="finite"):
+        t0.boxes_union_mesh([((bad, 0.0, 0.0), (1.0, 1.0, 1.0))])
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: t0.cube(1e-9),
+        lambda: t0.plate(1e-9, 0.1, 0.1),
+        lambda: t0.l_junction(0.02, 0.02 + 1e-9, 0.1),
+        lambda: t0.boxes_union_mesh(
+            [((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), ((1.0 + 5e-9, 0.0, 0.0), (2.0, 1.0, 1.0))]
+        ),
+    ],
+    ids=["tiny-cube", "tiny-plate", "tiny-leg-step", "tiny-gap"],
+)
+def test_boxes_union_rejects_features_below_the_merge_tolerance(
+    make: Callable[[], object],
+) -> None:
+    # Issue #242, finding 9: features below trimesh's vertex merge tolerance used to end in
+    # RuntimeError("box union mesh is not watertight").
+    with pytest.raises(ValueError, match="merge tolerance"):
+        make()
+
+
+def test_boxes_union_accepts_features_just_above_the_merge_tolerance() -> None:
+    solid = t0.cube(1e-7)
+    assert solid.mesh.is_watertight
