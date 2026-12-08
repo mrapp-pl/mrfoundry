@@ -10,6 +10,7 @@ Commands::
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf profile show|check <profile-dir> [...]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -51,6 +52,10 @@ model origin along the mold top, as the panel shows it, within the range of the 
 along the mold top (the range of the panel's controls); ``--no-parting-plane`` removes the
 plane.
 
+``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
+(ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
+No other command takes a profile yet.
+
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
@@ -82,6 +87,8 @@ from typing import Final, TextIO
 import numpy as np
 
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
+from mrfoundry.app.cli_profile import register as add_profile_parser
+from mrfoundry.app.cli_profile import run_profile
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
@@ -176,6 +183,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
+        if args.command == "profile":
+            return run_profile(args, sys.stdout, sys.stderr)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -327,6 +336,8 @@ def _parser() -> argparse.ArgumentParser:
     export_step.add_argument(
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
+
+    add_profile_parser(commands)
     return parser
 
 
