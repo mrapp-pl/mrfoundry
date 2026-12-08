@@ -123,6 +123,7 @@ def test_same_block_in_another_unit_gives_the_same_si_numbers(
     assert got.max_distance_m == pytest.approx(reference.max_distance_m, rel=FLOAT32_RTOL)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(("unit", "k"), [("mm", 2.0), ("cm", 2.5), ("in", 0.5)])
 def test_model_and_spacing_scaled_by_k_scale_the_numbers(
     tmp_path: Path, reference: _Numbers, unit: LengthUnit, k: float
