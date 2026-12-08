@@ -513,6 +513,14 @@
         <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
     <message>
+        <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
+        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
+        <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
+    </message>
+    <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
         <translation>Limit liczby komórek wymusza większy rozmiar woksela: {spacing} mm.</translation>
     </message>
