@@ -143,3 +143,27 @@ All 16 checks passed (the casting_with_riser rows come from the later run 478856
 
 Later runs write the same table to the job summary and keep the STEP files and `report.json`
 as the artifact `step-interop`.
+
+## Run with the PLACEHOLDER T1 and T4 solids (2026-12-08)
+
+Run [47963950219](https://github.com/mrapp-pl/mrfoundry/actions/runs/47963950219) (job
+147133055279, workflow "STEP interop", pull request #338, branch `test/j2-placeholder-freecad`):
+green. FreeCAD 26.3.0, build 20261203. Tolerance 1e-6. All 28 checks of the run passed (the 20 of
+the first run plus the 8 below). `t1_placeholder` and `t4_placeholder` are PLACEHOLDER solids
+(`make_placeholder_solid`), not real T1/T4 geometry: only the envelope comes from PLAN.md. Values
+from the run log:
+
+| check | file | solids | faces | volume (m3) | relative difference |
+|---|---|---|---|---|---|
+| ours -> FreeCAD | t1_placeholder.AP214 | 1 | 5 | 0.003298672286 | 6.71e-15 |
+| ours -> FreeCAD | t1_placeholder.AP242 | 1 | 5 | 0.003298672286 | 6.71e-15 |
+| ours -> FreeCAD | t4_placeholder.AP214 | 1 | 52 | 0.009024 | 1.54e-15 |
+| ours -> FreeCAD | t4_placeholder.AP242 | 1 | 52 | 0.009024 | 1.54e-15 |
+| FreeCAD -> ours | t1_placeholder.AP214 | 1 | 5 | 0.003298672286 | 6.44e-15 |
+| FreeCAD -> ours | t1_placeholder.AP242 | 1 | 5 | 0.003298672286 | 6.44e-15 |
+| FreeCAD -> ours | t4_placeholder.AP214 | 1 | 52 | 0.009024 | 9.61e-16 |
+| FreeCAD -> ours | t4_placeholder.AP242 | 1 | 52 | 0.009024 | 9.61e-16 |
+
+Timing from the log timestamps: the forward `mrf import` of `t4_placeholder.step` started at
+01:37:43 and the FreeCAD step started at about 01:37:47, so `mrf import` plus two `mrf export-step`
+runs of the T4 placeholder took about 4 s on the runner.
