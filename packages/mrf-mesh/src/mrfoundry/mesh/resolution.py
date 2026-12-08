@@ -119,17 +119,20 @@ from mrfoundry.mesh.voxel_grid import VoxelGrid
 __all__ = [
     "DISTANCE_FIELD_RTOL",
     "EXPLICIT_INPUT_ADVICE",
+    "GIVEN_WALL_ABOVE_EXTENT_QUANTITY",
     "HIDDEN_RIDGE_MIN_VOXELS",
     "HIDDEN_SECTION_QUANTITY",
     "MIN_VOXELS_ACROSS_WALL",
     "RIDGE_TOLERANCE_VOXELS",
     "RIDGE_WINDOW_MARGIN_VOXELS",
+    "VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY",
     "VOXELS_ACROSS_WALL_QUANTITY",
     "WALL_ESTIMATE_BOUNDED_MIN_VOXELS",
     "WALL_ESTIMATE_UNCERTAINTY_VOXELS",
     "WallEstimate",
     "estimate_thinnest_wall",
     "hidden_section_warnings",
+    "model_extent_warnings",
     "thinner_section_warning",
     "voxels_across_wall",
     "voxels_across_wall_range",
@@ -144,6 +147,14 @@ constant."""
 
 VOXELS_ACROSS_WALL_QUANTITY = "voxels_across_thinnest_wall"
 """Quantity name used in resolution warnings."""
+
+VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY = "voxels_across_smallest_extent"
+"""Quantity of the warning that the grid has too few voxels across the whole model (its
+smallest bounding-box extent), see :func:`model_extent_warnings`."""
+
+GIVEN_WALL_ABOVE_EXTENT_QUANTITY = "given_thinnest_wall_m"
+"""Quantity of the warning that the given thinnest wall exceeds the smallest bounding-box
+extent of the model, see :func:`model_extent_warnings`."""
 
 RIDGE_WINDOW_MARGIN_VOXELS = 3.0
 """Window reach beyond ``D``, in voxels, of the ridge test (see the module docstring). A
@@ -276,6 +287,111 @@ def voxels_across_wall(
         ),
     )
     return Result[float](value=count, unit="1", warnings=(warning,))
+
+
+def model_extent_warnings(
+    min_extent_m: float,
+    spacing_m: float | tuple[float, float, float],
+    *,
+    given_wall_m: float | None = None,
+    min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    band_voxels: float = 0.0,
+) -> list[RuleWarning]:
+    """Warning that the grid is too coarse for the model as a whole (rule 11, issue #327).
+
+    The thinnest-wall check counts voxels across the thinnest wall only. A thinnest wall
+    given larger than the model itself passes that check on a grid built for it and gives
+    a grid of one or two voxels across the model, on which the distance field is wrong.
+    Two conditions are reported, in one warning:
+
+    (a) the given thinnest wall exceeds the smallest bounding-box extent of the model;
+    (b) the grid has fewer than ``min_voxels`` voxels (the requirement across the thinnest
+        wall, :data:`MIN_VOXELS_ACROSS_WALL` by default) across that extent.
+
+    No wall of the model is thicker than that extent, so on a grid with enough voxels
+    across the true thinnest wall (b) does not hold; it holds with a wall check that
+    passes when the thinnest wall is taken thicker than the model, which (a) names for a
+    given one. As in :func:`voxels_across_wall`, the largest voxel edge is used (the worst case)
+    and rounding alone is not reported: (b) allows ``COUNT_RTOL`` and ``band_voxels``,
+    and (a) allows the same relative tolerance plus the coordinate band in meters, so that
+    a plate given as exactly as thick as it is, stored as float32 (an STL file), passes.
+
+    Args:
+        min_extent_m: Smallest extent of the axis-aligned bounding box of the model.
+        spacing_m: Voxel edge length, one value or one per axis (the largest is used).
+        given_wall_m: The thinnest wall given by the user, or ``None`` for an estimated
+            one (condition (a) then does not apply).
+        min_voxels: Required minimum number of voxels across the extent.
+        band_voxels: Rounding allowance of the grid in voxels (zero, or the value of
+            :func:`wall_count_band_voxels`).
+
+    Returns:
+        No warning, or one: with quantity :data:`VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY`
+        (the number of voxels across the extent) when (b) holds, else with quantity
+        :data:`GIVEN_WALL_ABOVE_EXTENT_QUANTITY` (the given wall, valid up to the extent)
+        when (a) holds. The message carries the given wall, the smallest extent and the
+        number of voxels across it.
+    """
+    _positive(min_extent_m, "min_extent_m")
+    _positive(min_voxels, "min_voxels")
+    if given_wall_m is not None:
+        _positive(given_wall_m, "given_wall_m")
+    if not (math.isfinite(band_voxels) and band_voxels >= 0.0):
+        raise ValueError(f"band_voxels must be non-negative and finite, got {band_voxels!r}")
+    edges = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
+    if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
+        raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
+    largest = float(edges.max())
+    count = min_extent_m / largest
+    too_few = count < min_voxels * (1.0 - COUNT_RTOL) - band_voxels
+    wall_above = given_wall_m is not None and given_wall_m > (
+        min_extent_m * (1.0 + COUNT_RTOL) + band_voxels * largest
+    )
+    if not (too_few or wall_above):
+        return []
+    only = "only " if too_few else ""
+    details = [
+        f"{only}{count:.2f} voxels across the model, whose smallest bounding-box extent is "
+        f"{min_extent_m:.6g} m (voxel {largest:.6g} m)"
+    ]
+    if wall_above:
+        details.append(
+            f"the given thinnest wall of {given_wall_m:.6g} m is thicker than the model, so "
+            "it cannot be its thinnest wall"
+        )
+    elif given_wall_m is not None:
+        details.append(f"the given thinnest wall is {given_wall_m:.6g} m")
+    if too_few:
+        details.append(
+            f"at least {min_voxels:g} voxels are needed across the model, so the distance "
+            "field is unreliable"
+        )
+    remedies = []
+    if wall_above:
+        remedies.append("give the thinnest wall of the model itself")
+    if too_few:
+        remedies.append("a finer voxel spacing" if wall_above else "give a finer voxel spacing")
+    message = "; ".join(details) + "; " + ", or ".join(remedies)
+    if too_few:
+        return [
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+                value=count,
+                valid_range=voxels_across_wall_range(min_voxels),
+                message=message,
+            )
+        ]
+    assert given_wall_m is not None  # wall_above implies a given wall
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+            value=given_wall_m,
+            valid_range=ValidityRange(min=0.0, max=min_extent_m, unit="m"),
+            message=message,
+        )
+    ]
 
 
 @dataclass(frozen=True)

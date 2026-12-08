@@ -15,6 +15,10 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+)
 from mrfoundry.project import AnalysisRecord, load_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
@@ -142,6 +146,34 @@ def test_analyze_prints_the_analysis_in_mm_and_stores_it(
     loaded = load_project(project)
     assert len(loaded.project.analyses) == 1
     assert loaded.project.analyses[0].thinnest_wall_m == pytest.approx(0.040)
+
+
+def test_a_given_wall_thicker_than_the_model_is_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #327: a 400 mm wall on the 120 x 80 x 40 mm block gave a 4 x 3 x 3 grid, a wrong
+    # distance field (max 40 mm on a 40 mm thick block) and "warnings: 0".
+    block = trimesh.creation.box(extents=BLOCK_M * 1e3)
+    vertices = np.asarray(block.vertices) + BLOCK_M * 1e3 / 2
+    stl = tmp_path / "block.stl"
+    trimesh.Trimesh(vertices, block.faces, process=False).export(stl, file_type="stl")
+    project = tmp_path / "b.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
+    capsys.readouterr()
+
+    code = cli.main(["analyze", str(project), "--thinnest-wall-mm", "400", "--no-field"])
+
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK
+    count_line = next(ln for ln in captured.out.splitlines() if ln.startswith("warnings: "))
+    assert int(count_line.removeprefix("warnings: ")) >= 1
+    assert "thicker than the model" in captured.err
+    record = load_project(project).project.analyses[0]
+    quantities = {w.quantity for w in record.warnings}
+    assert quantities & {
+        VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+        GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    }
 
 
 @pytest.mark.parametrize("command", ["analyze", "run"])
