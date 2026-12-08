@@ -8,8 +8,10 @@ distance-field analysis, the hot spots, the STEP export and the report export.
 Every step the window does not offer yet is a separate test marked
 ``xfail(strict=True)``: when the step is built, its test passes, the strict xfail turns that
 into a failure, and the marker has to go. Each reason names the code that holds the gap.
-``raises=AssertionError`` keeps an error elsewhere in such a test (a broken import, a failed
-project creation) from counting as the expected failure.
+``raises=AssertionError`` together with :func:`_require` keeps a failed setup step in such a
+test (a broken import, project creation, mold top or parting plane) from counting as the
+expected failure: those steps fail through ``pytest.fail``, which is not an AssertionError, so
+only the final check of the missing feature can be the expected failure.
 
 The other GUI tests check these steps one at a time (``test_app_projects.py``,
 ``test_app_step_cad.py``); ``test_step_report_end_to_end.py`` walks a similar path through
@@ -89,13 +91,19 @@ def errors_shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
     return shown
 
 
+def _require(condition: bool, what: str) -> None:
+    """Fail the test, not as an AssertionError, when a setup step did not work."""
+    if not condition:
+        pytest.fail(f"setup step failed: {what}")
+
+
 def _finish_job(window: "MainWindow") -> None:
-    """Process events until the window's background job has ended."""
+    """Process events until the window's background job (and any job it chains) has ended."""
     from PySide6.QtWidgets import QApplication
 
     deadline = time.monotonic() + _WAIT_TIMEOUT_S
     while window.is_busy:
-        assert time.monotonic() < deadline, "the background job did not finish"
+        _require(time.monotonic() < deadline, "the background job did not finish")
         QApplication.processEvents()
         time.sleep(_POLL_INTERVAL_S)
 
@@ -111,9 +119,9 @@ def _step_model(tmp_path: Path) -> Path:
 def _new_project(window: "MainWindow", tmp_path: Path) -> Path:
     """Workflow step 1: a new project from a STEP model."""
     project = tmp_path / "housing.mrcast"
-    assert window.create_project(_step_model(tmp_path), None, project)
+    _require(window.create_project(_step_model(tmp_path), None, project), "create_project")
     _finish_job(window)
-    assert window.project_path == project
+    _require(window.project_path == project, "the new project is open")
     return project
 
 
@@ -163,8 +171,9 @@ def test_walk_through_the_implemented_steps(
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
     assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
-    _finish_job(window)  # the save
-    _finish_job(window)  # the analysis it starts afterwards
+    # The save job starts the analysis job from its end handler, so is_busy stays True from
+    # one to the other and a single wait covers both.
+    _finish_job(window)
     assert finished == [True]
     assert not window.is_modified
     assert window.shown_analysis is not None
@@ -176,6 +185,7 @@ def test_walk_through_the_implemented_steps(
     _finish_job(window)
     zones = window.feeding_zone_panel.analysis
     assert zones is not None
+    assert len(zones.zones) >= 1
     assert not window.feeding_zone_panel.isHidden()
 
     # STEP export of the stored solid.
@@ -191,7 +201,11 @@ def test_walk_through_the_implemented_steps(
     assert window.export_report(report)
     _finish_job(window)
     assert report.is_file()
-    assert "Parting plane" in report.read_text(encoding="utf-8")
+    page = report.read_text(encoding="utf-8")
+    assert "Parting plane" in page
+    # The row label is always there; the value shows that the plane reached the project.
+    assert "flat, " in page
+    assert "from the model origin along the mold top direction" in page
 
     assert errors_shown == []
 
@@ -229,10 +243,11 @@ def test_orientation_menu_proposes_orientations(window: "MainWindow", tmp_path: 
 )
 def test_parting_plane_is_checked_for_undercuts(window: "MainWindow", tmp_path: Path) -> None:
     _new_project(window, tmp_path)
-    assert window.set_mold_top("+z")
+    _require(window.set_mold_top("+z"), "set_mold_top")
     plane_range = window.parting_plane_range_m()
-    assert plane_range is not None
-    assert window.set_parting_plane(sum(plane_range) / 2)
+    _require(plane_range is not None, "parting_plane_range_m")
+    assert plane_range is not None  # for mypy; _require has checked it
+    _require(window.set_parting_plane(sum(plane_range) / 2), "set_parting_plane")
     assert window.parting_plane_panel.hint_text() != _NOT_CHECKED_YET
 
 
@@ -242,7 +257,7 @@ def test_parting_plane_is_checked_for_undercuts(window: "MainWindow", tmp_path: 
     reason=(
         "no alloy selection: the menu bar holds File, Analysis, Orientation, Language and "
         "Help, and none has an alloy action "
-        "(packages/mrf-app/src/mrfoundry/app/main_window.py:334-406)"
+        "(packages/mrf-app/src/mrfoundry/app/main_window.py:333-415)"
     ),
 )
 def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
@@ -254,8 +269,8 @@ def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
     raises=AssertionError,
     reason=(
         "no riser action: the window only computes feeding routes for riser zones the user "
-        "selects (packages/mrf-app/src/mrfoundry/app/main_window.py:334-406, "
-        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py:176)"
+        "selects (packages/mrf-app/src/mrfoundry/app/main_window.py:333-415, "
+        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py:437-440)"
     ),
 )
 def test_window_offers_a_riser_action(window: "MainWindow") -> None:
