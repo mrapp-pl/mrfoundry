@@ -17,6 +17,7 @@ import math
 import os
 import re
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -30,6 +31,7 @@ from OCP.gp import gp_Pnt, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
+from OCP.Message import Message, Message_Gravity
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.StepGeom import (
@@ -125,6 +127,52 @@ each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` time
 diagonal squared. The repository has no separate bound for these quantities."""
 
 
+@contextlib.contextmanager
+def _occt_messages_silenced() -> Iterator[None]:
+    """Keep OCCT's transfer statistics and warnings off stdout while the block runs.
+
+    The default OCCT messenger (``Message::DefaultMessenger``) has a stream printer that
+    writes to the C++ standard output with its own ANSI colors and the path of the file; the
+    CLI would print it in the middle of its own output. ``Message_Printer.SetTraceLevel``
+    (OCCT "Message" module) sets the lowest gravity a printer prints; ``Message_Fail`` is the
+    highest, so the printers stay quiet and the trace levels are restored afterwards. Errors
+    are reported by the return statuses of the reader and writer, which this module checks.
+    """
+    printers = list(Message.DefaultMessenger_s().Printers())
+    saved = [printer.GetTraceLevel() for printer in printers]
+    try:
+        for printer in printers:
+            printer.SetTraceLevel(Message_Gravity.Message_Fail)
+        yield
+    finally:
+        for printer, level in zip(printers, saved, strict=True):
+            printer.SetTraceLevel(level)
+
+
+_BS = "\\"  # one backslash, the Part 21 escape character
+
+
+def _part21_ascii(text: str) -> str:
+    r"""Encode ``text`` as ASCII with the ISO 10303-21 escapes for other characters.
+
+    Part 21 strings are ASCII; a character outside it is written as ``\X2\`` plus four
+    hex digits (UTF-16 code unit) per character plus ``\X0\``, or ``\X4\`` plus eight hex
+    digits (ISO 10646 code point) for characters above U+FFFF. OCCT writes such escapes
+    through unchanged and decodes them when it reads the header (checked with OCCT 8.0).
+    Backslashes and apostrophes in ``text`` are escaped by OCCT itself.
+    """
+    out: list[str] = []
+    for char in text:
+        code = ord(char)
+        if code < 0x80:
+            out.append(char)
+        elif code <= 0xFFFF:
+            out.append(f"{_BS}X2{_BS}{code:04X}{_BS}X0{_BS}")
+        else:
+            out.append(f"{_BS}X4{_BS}{code:08X}{_BS}X0{_BS}")
+    return "".join(out)
+
+
 # The OCCT writer is configured through process-wide parameters; one writer at a time.
 _WRITER_LOCK = threading.Lock()
 
@@ -177,12 +225,16 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
         raise FileNotFoundError(f"STEP file not found: {file_path}")
 
     reader = STEPControl_Reader()
-    if reader.ReadFile(str(file_path)) != IFSelect_RetDone:
+    with _occt_messages_silenced():
+        read_status = reader.ReadFile(str(file_path))
+    if read_status != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
     unit = _declared_length_unit(reader)
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
-    if reader.TransferRoots() == 0 or reader.NbShapes() == 0:
+    with _occt_messages_silenced():
+        transferred = reader.TransferRoots()
+    if transferred == 0 or reader.NbShapes() == 0:
         raise StepError(f"STEP file contains no transferable shape: {file_path}")
     shape = reader.OneShape()
     if shape.IsNull():
@@ -485,11 +537,12 @@ def _set_writer_parameter(name: str, value: str) -> None:
 def _set_header(writer: STEPControl_Writer, timestamp: str, file_name: str) -> None:
     """Set the FILE_NAME time stamp and name (``APIHeaderSection_MakeHeader``).
 
-    OCCT otherwise writes the current time and, as name, ``Open CASCADE Shape Model``.
+    OCCT otherwise writes the current time and, as name, ``Open CASCADE Shape Model``. A name
+    with characters outside ASCII is written with Part 21 escapes (:func:`_part21_ascii`).
     """
     header = APIHeaderSection_MakeHeader(writer.Model())
     header.SetTimeStamp(TCollection_HAsciiString(timestamp))
-    header.SetName(TCollection_HAsciiString(file_name))
+    header.SetName(TCollection_HAsciiString(_part21_ascii(file_name)))
 
 
 def _renumber_products(text: str, base: str) -> str:
@@ -537,10 +590,14 @@ def _write_step_file(
             _set_writer_parameter("write.step.unit", _FILE_LENGTH_UNIT)
             # The shape is in meters; the writer converts it to the file unit.
             writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
-            if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
+            with _occt_messages_silenced():
+                transfer_status = writer.Transfer(shape, STEPControl_AsIs)
+            if transfer_status != IFSelect_RetDone:
                 raise StepError(f"cannot translate shape to STEP {schema}")
             _set_header(writer, timestamp, file_name)
-            if writer.Write(str(file_path)) != IFSelect_RetDone:
+            with _occt_messages_silenced():
+                write_status = writer.Write(str(file_path))
+            if write_status != IFSelect_RetDone:
                 raise StepError(f"cannot write STEP file: {file_path}")
             _normalize_product_index(file_path)
         finally:
