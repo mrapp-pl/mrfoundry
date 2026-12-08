@@ -17,6 +17,7 @@ import io
 import json
 import lzma
 import os
+import struct
 import zipfile
 import zlib
 from collections.abc import Mapping
@@ -196,6 +197,7 @@ def _load(
 ) -> LoadedProject:
     try:
         with zipfile.ZipFile(archive_file) as archive:
+            _check_entry_count(archive, source)
             entries = _read_entries(archive, source, max_uncompressed_bytes)
     except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
         # The stdlib raises NotImplementedError for a ZIP version it does not know and
@@ -228,6 +230,43 @@ def _load(
         )
         raise CorruptedProjectError(msg)
     return LoadedProject(project=project, provenance=provenance, files=files)
+
+
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_EOCD_SIZE = 22
+_EOCD_MAX_COMMENT_BYTES = 0xFFFF
+_EOCD_TOTAL_ENTRIES_OFFSET = 10
+_ZIP64_ENTRY_COUNT_MARKER = 0xFFFF
+
+
+def _check_entry_count(archive: zipfile.ZipFile, source: Path) -> None:
+    """Raise if the stdlib read fewer central directory entries than the archive declares.
+
+    A damaged length field in one entry (e.g. the file comment length) makes the stdlib
+    stop reading the directory early and drop the later entries without an error. The
+    end-of-central-directory record stores the real entry count, so a mismatch exposes it.
+    """
+    stream = archive.fp
+    if stream is None:
+        return
+    stream.seek(0, io.SEEK_END)
+    size = stream.tell()
+    tail_size = min(size, _EOCD_SIZE + _EOCD_MAX_COMMENT_BYTES)
+    stream.seek(size - tail_size)
+    tail = stream.read(tail_size)
+    position = tail.rfind(_EOCD_SIGNATURE)
+    if position < 0 or position + _EOCD_SIZE > len(tail):
+        return  # the stdlib already accepted the record; nothing to compare with
+    (declared,) = struct.unpack_from("<H", tail, position + _EOCD_TOTAL_ENTRIES_OFFSET)
+    if declared == _ZIP64_ENTRY_COUNT_MARKER:
+        return  # ZIP64: the real count is in another record (mrFOUNDRY never writes it)
+    found = len(archive.infolist())
+    if declared != found:
+        msg = (
+            f"{source} is damaged: the end record declares {declared} archive entries, "
+            f"but only {found} could be read from the central directory"
+        )
+        raise CorruptedProjectError(msg)
 
 
 def _missing_results_files(project: Project, files: Mapping[str, bytes]) -> list[str]:
@@ -314,7 +353,15 @@ def _read_entry(
     """Read one entry without trusting its declared size; return content and budget left."""
     chunks: list[bytes] = []
     try:
-        with archive.open(info) as stream:
+        try:
+            stream = archive.open(info)
+        except ValueError as exc:
+            # BytesIO raises ValueError (a file raises OSError) when a damaged header offset
+            # makes the stdlib seek to a negative position. Only the open call is covered,
+            # so an unrelated ValueError further down is not turned into this error.
+            msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
+            raise CorruptedProjectError(msg) from exc
+        with stream:
             while chunk := stream.read(_READ_CHUNK_BYTES):
                 budget -= len(chunk)
                 if budget < 0:
