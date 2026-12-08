@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 
+from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.report import render_html, render_project_file
@@ -85,7 +86,9 @@ def render_report_html(
     :func:`write_project_report` raises before it writes anything.
     """
     kind = check_report_arguments(project, output, overwrite=overwrite, fmt=fmt)
-    return render_project_file(project, for_print=kind == "pdf")
+    return render_project_file(
+        project, for_print=kind == "pdf", current_modulus_version=current_modulus_version()
+    )
 
 
 def check_report_arguments(
@@ -120,7 +123,12 @@ def read_project_once(project: Path) -> tuple[LoadedProject, str]:
 
 def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: str) -> str:
     """Return the report HTML of an already loaded project (the bytes of ``render_report_html``)."""
-    return render_html(loaded, project_sha256=project_sha256, for_print=fmt == "pdf")
+    return render_html(
+        loaded,
+        project_sha256=project_sha256,
+        for_print=fmt == "pdf",
+        current_modulus_version=current_modulus_version(),
+    )
 
 
 def write_report_bytes(output: Path, content: bytes) -> None:
