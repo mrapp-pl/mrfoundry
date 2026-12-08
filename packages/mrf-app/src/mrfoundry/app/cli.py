@@ -108,6 +108,7 @@ from mrfoundry.core.units import (
     mm_to_m,
 )
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
@@ -355,6 +356,7 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     model, output = Path(args.model), Path(args.output)
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
+    _require_output_folder(output)
     if output.exists() and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
@@ -430,15 +432,37 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
         raise FileNotFoundError(f"project file not found: {project}")
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm
-    run = run_distance_analysis(
-        project,
-        None if spacing_mm is None else mm_to_m(spacing_mm),
-        store_field=not args.no_field,
-        registry=build_registry(),
-        thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
-        parallel=os.cpu_count() or 1,
-    )
+    try:
+        run = run_distance_analysis(
+            project,
+            None if spacing_mm is None else mm_to_m(spacing_mm),
+            store_field=not args.no_field,
+            registry=build_registry(),
+            thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
+            parallel=os.cpu_count() or 1,
+        )
+    except CellLimitError as exc:
+        raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
     return project, run.record
+
+
+def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
+    """The cell-limit error with a hint for the command line.
+
+    The grid generator's text ends in a hint about its ``max_cells`` argument, which
+    ``mrf analyze`` and ``mrf run`` do not have; only the part before it is kept.
+    """
+    reason = str(error).split(";", 1)[0]
+    if spacing_given:
+        return f"{reason}; use a coarser --spacing-mm"
+    return f"{reason}; try giving the voxel spacing with --spacing-mm"
+
+
+def _require_output_folder(output: Path) -> None:
+    """Raise a clear error when the folder of an output file does not exist."""
+    folder = output.parent
+    if not folder.is_dir():
+        raise FileNotFoundError(f"output folder not found: {folder}")
 
 
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -681,6 +705,7 @@ def _check_parting_range(
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
+    _require_output_folder(output)
     try:
         write_project_report(project, output, overwrite=args.force, fmt=args.format)
     except PdfFontsMissingError as exc:
@@ -712,6 +737,7 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     from mrfoundry.app.step_export import StepError, export_project_solid
 
     output = Path(args.output)
+    _require_output_folder(output)
     try:
         exported = export_project_solid(
             Path(args.project), output, args.schema, args.solid, overwrite=args.force
