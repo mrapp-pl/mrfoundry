@@ -7,8 +7,9 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app import cli
-from mrfoundry.app.cli_hot_spots import run_hot_spots
+from mrfoundry.app.cli_hot_spots import _print_convergence_cost, run_hot_spots
 from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, zone_rows
+from mrfoundry.app.hot_spot_cost import convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.project import load_project
@@ -164,13 +165,33 @@ def test_convergence_prints_h_and_half_h(
         "convergence: spacing h = 4 mm, h/2 = 2 mm",
         "hot spots: 2 at h, 2 at h/2, 2 matched",
         "match: zone 1 at h = zone 1 at h/2: position (18, 18, 18) mm -> (21, 19, 19) mm, "
-        "shift 3.317 mm, r = 20 -> 20 mm",
+        "shift 3.317 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm",
         "match: zone 2 at h = zone 2 at h/2: position (102, 18, 18) mm -> (99, 19, 19) mm, "
-        "shift 3.317 mm, r = 20 -> 20 mm",
+        "shift 3.317 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm",
+        "largest shift 3.317 mm, largest offset 1.732 mm, limit 5.196 mm",
+        "result: converged: every hot spot has a counterpart on the other grid and its "
+        "position is within its offset limit (the shift can exceed the limit where the "
+        "geometry does not fix one position)",
     ]
     assert "zones: 2" in out
     assert not any(line.startswith("feeding routes") for line in out)
     assert dumbbell.read_bytes() == before  # nothing is stored
+
+
+def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
+    """Same threshold as the window's question (625 000 inside voxels at h)."""
+    small = io.StringIO()
+    _print_convergence_cost(convergence_check_cost(624_999), small)
+    assert small.getvalue() == ""
+    large = io.StringIO()
+    _print_convergence_cost(convergence_check_cost(700_000), large)
+    assert large.getvalue() == (
+        "note: the convergence check at h/2 runs on about 5 600 000 inside voxels "
+        "(700 000 at h times 8); the whole check took about 4.4 to 20.4 s on the measurement "
+        "computer for grids of this size; memory estimate about 0.7 GiB (the highest "
+        "measured use per voxel); the figures come from one computer only and are a rough "
+        "guide\n"
+    )
 
 
 def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
