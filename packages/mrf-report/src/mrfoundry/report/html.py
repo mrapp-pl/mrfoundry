@@ -230,7 +230,11 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
     return "\n".join(parts)
 
 
-_WARNINGS_FRAME = "border:3px solid #b00020;background-color:#fdecea"
+# The inline style is for Qt rich text (the PDF renderer) and has the frame only, no
+# background: when Qt breaks a table, or a cell, across pages it paints a background down to
+# the foot of the page, over the margin and the page number. The browser gets the pink
+# background from the class rule in the stylesheet.
+_WARNINGS_FRAME = "border:3px solid #b00020"
 _WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
 
 
