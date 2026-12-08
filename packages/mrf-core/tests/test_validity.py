@@ -118,3 +118,20 @@ def test_result_json_round_trip() -> None:
     result = check_range(2.0, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
     restored = Result[float].model_validate_json(result.model_dump_json())
     assert restored == result
+
+
+@pytest.mark.parametrize(
+    ("code", "value"),
+    [
+        (WarningCode.INGATE_VELOCITY_EXCEEDED, "ingate_velocity_exceeded"),
+        (WarningCode.UNVERIFIED_THRESHOLD, "unverified_threshold"),
+        (WarningCode.NO_VELOCITY_REDUCER, "no_velocity_reducer"),
+        (WarningCode.FILTER_FREE_FALL, "filter_free_fall"),
+        (WarningCode.FILTER_REQUIRES_SPRUE_CHOKE, "filter_requires_sprue_choke"),
+        (WarningCode.SERIES_RUNNER_SPLIT, "series_runner_split"),
+    ],
+)
+def test_gating_warning_codes_keep_their_adr_0016_names(code: WarningCode, value: str) -> None:
+    # ADR 0016 names these codes; results and reports will carry the strings unchanged.
+    assert code.value == value
+    assert WarningCode(value) is code

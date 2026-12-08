@@ -34,6 +34,18 @@ class WarningCode(StrEnum):
     """The value depends on a constant whose source is still ``TODO(source)``."""
     LOW_CONFIDENCE = "low_confidence"
     """The value depends on data of low confidence or on a default value (ADR 0010)."""
+    INGATE_VELOCITY_EXCEEDED = "ingate_velocity_exceeded"
+    """The metal velocity at an ingate is above the velocity limit (ADR 0016)."""
+    UNVERIFIED_THRESHOLD = "unverified_threshold"
+    """The result uses a limit with no verified source for this alloy family (ADR 0016)."""
+    NO_VELOCITY_REDUCER = "no_velocity_reducer"
+    """A naturally pressurized gating system has no filter, vortex element or trap."""
+    FILTER_FREE_FALL = "filter_free_fall"
+    """A filter in a top-gated system, with the metal falling freely behind it."""
+    FILTER_REQUIRES_SPRUE_CHOKE = "filter_requires_sprue_choke"
+    """A filter in a gating system whose choke is not at the sprue bottom."""
+    SERIES_RUNNER_SPLIT = "series_runner_split"
+    """Several ingates on a one-side series runner: the even flow split may be optimistic."""
 
 
 class ValidityRange(BaseModel):

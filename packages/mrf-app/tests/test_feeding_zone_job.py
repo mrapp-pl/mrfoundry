@@ -117,7 +117,9 @@ def test_stored_field_gives_the_zones_of_the_field_in_memory(tmp_path: Path) -> 
     registry = ReaderRegistryProvider()
     opened = create_project(stl, "m", tmp_path / "d.mrcast", registry, _Stages())
     # The same analysis the window stores: automatic resolution, field stored as float32.
-    stored = analysis_worker.analyze_project(opened.path, registry, AUTOMATIC, _Stages())
+    stored = analysis_worker.analyze_project(
+        opened.path, opened.loaded, registry, AUTOMATIC, _Stages()
+    )
     record = stored.loaded.project.analyses[0]
     opened_stored = type(opened)(path=opened.path, loaded=stored.loaded, result=opened.result)
 
