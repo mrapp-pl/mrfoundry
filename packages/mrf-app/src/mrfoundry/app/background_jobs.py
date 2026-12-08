@@ -113,12 +113,22 @@ class OpenedProject:
     solid_not_stored: SolidNotStored | None = None
 
 
+def _with_mesh_properties(result: ImportResult) -> ImportResult:
+    """Compute the mesh properties the model panel shows, here on the worker thread.
+
+    Watertightness, area and volume cost seconds for hundreds of thousands of triangles;
+    the surface keeps them, so the GUI thread that shows the result only reads numbers.
+    """
+    result.mesh.precompute_properties()
+    return result
+
+
 def import_model(
     path: Path, source_unit: str | None, registry: RegistrySource, report_stage: StageReporter
 ) -> ImportResult:
     """Import a casting model through ``mrfoundry.workflow.import_casting_model``."""
     report_stage(STAGE_MODEL_IMPORT)
-    return import_casting_model(path, source_unit, registry=registry())
+    return _with_mesh_properties(import_casting_model(path, source_unit, registry=registry()))
 
 
 def create_project(
@@ -143,7 +153,7 @@ def create_project(
     is still created and the reason is returned in :attr:`OpenedProject.solid_not_stored`.
     """
     report_stage(STAGE_MODEL_IMPORT)
-    result = import_casting_model(model, source_unit, registry=registry())
+    result = _with_mesh_properties(import_casting_model(model, source_unit, registry=registry()))
     report_stage(STAGE_PROJECT_FILE)
     create_project_from_import(result, project, overwrite=overwrite)
     not_stored = _store_solid(project) if result.reader == "step" else None
@@ -174,7 +184,9 @@ def open_project(
     report_stage(STAGE_PROJECT_FILE)
     loaded = load_project(path)
     return OpenedProject(
-        path=path, loaded=loaded, result=import_casting_model_from_project(loaded, registry())
+        path=path,
+        loaded=loaded,
+        result=_with_mesh_properties(import_casting_model_from_project(loaded, registry())),
     )
 
 

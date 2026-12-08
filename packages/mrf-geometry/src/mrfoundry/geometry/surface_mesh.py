@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+from functools import cached_property
 from typing import Final
 
 import numpy as np
@@ -171,23 +172,44 @@ class SurfaceMesh:
         """Length of the bounding-box diagonal."""
         return float(np.linalg.norm(self.extent_m))
 
-    @property
+    @cached_property
     def is_watertight(self) -> bool:
-        """Whether every edge is shared by exactly two triangles."""
+        """Whether every edge is shared by exactly two triangles.
+
+        Computed once (the surface is immutable); :meth:`precompute_properties` fills it
+        ahead of time, for example on a worker thread.
+        """
         return bool(self.to_trimesh().is_watertight)
 
-    @property
+    @cached_property
     def area_m2(self) -> float:
-        """Total surface area."""
+        """Total surface area (computed once, like :attr:`is_watertight`)."""
         return float(self.to_trimesh().area)
 
-    @property
+    @cached_property
     def volume_m3(self) -> float:
         """Enclosed volume, signed: negative for an inverted closed surface.
 
-        Only meaningful when :attr:`is_watertight` is true.
+        Only meaningful when :attr:`is_watertight` is true. Computed once, like
+        :attr:`is_watertight`.
         """
         return float(self.to_trimesh().volume)
+
+    def precompute_properties(self) -> None:
+        """Compute and keep :attr:`is_watertight`, :attr:`area_m2` and :attr:`volume_m3`.
+
+        The values are the ones the properties return anyway; this only moves their cost
+        (seconds for a few hundred thousand triangles) to the caller's thread, so that a GUI
+        thread that later reads them only reads numbers. The volume is computed only for a
+        watertight surface (it is meaningless otherwise and stays lazy). One trimesh copy
+        serves all three values.
+        """
+        tri = self.to_trimesh()
+        cache = self.__dict__
+        cache["is_watertight"] = watertight = bool(tri.is_watertight)
+        cache["area_m2"] = float(tri.area)
+        if watertight:
+            cache["volume_m3"] = float(tri.volume)
 
 
 def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWarning]:

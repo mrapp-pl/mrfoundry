@@ -123,6 +123,26 @@ def test_open_project_rejects_a_damaged_file(
         open_project(broken, registry_source, _Stages())
 
 
+_PROPERTIES = ("is_watertight", "area_m2", "volume_m3")
+
+
+def test_import_and_open_jobs_compute_the_mesh_properties_on_the_worker(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    """The panel reads watertightness, area and volume; the jobs have them ready (G11)."""
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "block.mrcast"
+    imported = import_model(stl, "m", registry_source, _Stages())
+    created = create_project(stl, "m", project, registry_source, _Stages())
+    opened = open_project(project, registry_source, _Stages())
+    for mesh in (imported.mesh, created.result.mesh, opened.result.mesh):
+        assert all(name in mesh.__dict__ for name in _PROPERTIES)
+        fresh = type(mesh)(mesh.vertices_m.copy(), mesh.faces.copy())
+        assert mesh.is_watertight is fresh.is_watertight is True
+        assert mesh.area_m2 == fresh.area_m2
+        assert mesh.volume_m3 == fresh.volume_m3
+
+
 def test_save_project_writes_a_new_file_and_merges_into_an_existing_one(
     tmp_path: Path, registry_source: ReaderRegistryProvider
 ) -> None:
