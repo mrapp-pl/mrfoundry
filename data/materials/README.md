@@ -103,10 +103,13 @@ Every number (`value`, `valid_range` bounds, table points, `at_temperature_k`, `
 | `calphad` | CALPHAD or Scheil calculation from the composition | `software`, `software_version`, `database`, `database_version`, `license`, `composition_reference` | medium; low for `gray_iron` and `ductile_iron` |
 | `literature` | peer-reviewed literature or a handbook | `source` | high |
 | `default` | a default value | `source`, `reason` | low |
+| `vendor_document` | a manufacturer catalog, leaflet or data sheet; only for `mold` materials (sleeves and chills, ADR 0017) | `manufacturer`, `document_title`, `source`, and `document_version` or `date` | medium |
+
+The origins `foundry_calibration` and `foundry_practice` (ADR 0017) are for foundry profile process data and are rejected in material files.
 
 Optional fields: `cup_type`, `notes`, and any of the above. `date` is an ISO 8601 calendar date, `YYYY-MM-DD`: a string (`date = "2026-01-31"`) or a TOML date (`date = 2026-01-31`). Other forms (a date and time, week dates, `20260131`, `31.01.2026`) are rejected.
 
-Measurements (`foundry_measurement`, `lab_measurement`) belong to a foundry and are accepted only in a user layer (rule 7).
+Measurements (`foundry_measurement`, `lab_measurement`) and vendor documents (`vendor_document`) belong to a foundry and are accepted only in a user layer (rule 7).
 
 A result that uses a value of `low` confidence or of `default` origin carries a `low_confidence` warning; a value whose source is still `TODO(source)` carries `missing_source`. The confidence of a result is the lowest confidence of its inputs.
 
