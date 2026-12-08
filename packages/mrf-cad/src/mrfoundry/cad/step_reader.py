@@ -106,22 +106,24 @@ class StepReader:
                     f"{path.name} declares no length unit; millimeters were assumed",
                 )
             )
-        elif unit.partly_declared:
-            found.append(
-                ImportWarning(
-                    ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares a length unit for some parts only; parts "
-                    f"without one were read as millimeters, '{unit.name}' is reported",
+        else:
+            if unit.partly_declared:
+                found.append(
+                    ImportWarning(
+                        ImportWarningCode.UNIT_UNKNOWN,
+                        f"{path.name} declares a length unit for some parts only; the parts "
+                        "without one were not converted (their numbers were read as meters, "
+                        f"so they may be 1000 times too large), '{unit.name}' is reported",
+                    )
                 )
-            )
-        elif not unit.consistent:
-            found.append(
-                ImportWarning(
-                    ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares different length units in different parts; "
-                    f"each part was converted with its own unit, '{unit.name}' is reported",
+            if not unit.consistent:
+                found.append(
+                    ImportWarning(
+                        ImportWarningCode.UNIT_UNKNOWN,
+                        f"{path.name} declares different length units in different parts; "
+                        f"each part was converted with its own unit, '{unit.name}' is reported",
+                    )
                 )
-            )
         if source_unit is not None and not _same_unit(source_unit, unit.scale_to_m):
             found.append(
                 ImportWarning(

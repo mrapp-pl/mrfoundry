@@ -21,9 +21,14 @@ from pathlib import Path
 
 import pytest
 from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
 from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.TopoDS import TopoDS_Shape
+from OCP.gp import gp_Trsf, gp_Vec
+from OCP.TopAbs import TopAbs_ShapeEnum
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import StepReader, read_step_with_unit, write_step
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
@@ -220,3 +225,158 @@ def test_step_reader_warns_when_only_some_shapes_declare_a_unit(tmp_path: Path) 
 def test_a_fully_declared_file_is_not_partly_declared(tmp_path: Path) -> None:
     _, unit = read_step_with_unit(_edited_box(tmp_path, "full.step"))
     assert not unit.partly_declared
+
+
+# Two bodies in one file, each in its own representation and context (OCCT writes it so for a
+# compound): a 10 mm cube and a 20 mm cube. The context of the second can then be edited.
+_MASS_UNIT = "#3001 = ( MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.) );\n"
+_BODY_CONTEXT_RE = re.compile(
+    r"#(?P<ctx>\d+) = \( GEOMETRIC_REPRESENTATION_CONTEXT\(3\)[^;]*?GLOBAL_UNIT_ASSIGNED_CONTEXT"
+    r"\s*\(\s*\(#(?P<length>\d+),#\d+,#\d+\)\)[^;]*;\n"
+)
+BODY_RTOL = 1e-3  # the cubes are small: the tolerance enlargement is 2e-5 relative
+_SECOND_BODY_MM = 20.0
+
+
+def _two_bodies(
+    tmp_path: Path, name: str, *, no_unit: bool = False, mass: bool = False, centi: bool = False
+) -> Path:
+    """Write two cubes and edit the context of the second one (the last 3D context)."""
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, BRepPrimAPI_MakeBox(0.01, 0.01, 0.01).Shape())
+    moved = BRepBuilderAPI_Transform(BRepPrimAPI_MakeBox(0.02, 0.02, 0.02).Shape(), _shift_m(0.5))
+    builder.Add(compound, moved.Shape())
+    source = tmp_path / "two_source.step"
+    write_step(compound, source)
+    text = source.read_text(encoding="latin-1")
+    last = list(_BODY_CONTEXT_RE.finditer(text))[-1]
+    context = last.group(0)
+    if no_unit:
+        # The context keeps its angle units and loses the length unit.
+        context, count = re.subn(r"\(\(#\d+,(#\d+,#\d+)\)\)", r"((\1))", context)
+        assert count == 1
+    if mass:
+        context = re.sub(r"\(\(#(\d+),#(\d+),#(\d+)\)\)", r"((#\1,#\2,#\3,#3001))", context)
+        text = text.replace("ENDSEC;\nEND-ISO", _MASS_UNIT + "ENDSEC;\nEND-ISO")
+    text = text[: last.start()] + context + text[last.end() :]
+    if centi:
+        unit_re = re.compile(
+            rf"(#{last['length']} = \( LENGTH_UNIT\(\) NAMED_UNIT\(\*\) SI_UNIT\()\.MILLI\."
+        )
+        text, count = unit_re.subn(r"\1.CENTI.", text)
+        assert count == 1
+    path = tmp_path / name
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+def _shift_m(x_mm: float) -> gp_Trsf:
+    trsf = gp_Trsf()
+    trsf.SetTranslation(gp_Vec(x_mm, 0.0, 0.0))
+    return trsf
+
+
+def _body_sizes(shape: TopoDS_Shape) -> list[float]:
+    """The largest bounding-box edge of every solid, smallest first (meters)."""
+    sizes = []
+    explorer = TopExp_Explorer(shape, TopAbs_ShapeEnum.TopAbs_SOLID)
+    while explorer.More():
+        sizes.append(max(_extent(explorer.Current())))
+        explorer.Next()
+    return sorted(sizes)
+
+
+def test_the_two_bodies_control_file_is_read_in_millimeters(tmp_path: Path) -> None:
+    shape, unit = read_step_with_unit(_two_bodies(tmp_path, "control.step"))
+    assert (unit.declared, unit.consistent, unit.partly_declared) == (True, True, False)
+    assert _body_sizes(shape) == pytest.approx([0.01, 0.02], rel=BODY_RTOL)
+
+
+def test_a_body_without_a_unit_is_read_as_meters_not_millimeters(tmp_path: Path) -> None:
+    # The warning says "read as meters"; this measures it on real geometry: the 20 mm cube
+    # of the unit-less context is 20 m long, the other body keeps its 10 mm.
+    shape, unit = read_step_with_unit(_two_bodies(tmp_path, "no_unit.step", no_unit=True))
+    assert unit.partly_declared
+    assert _body_sizes(shape) == pytest.approx([0.01, _SECOND_BODY_MM], rel=BODY_RTOL)
+
+
+def test_step_reader_message_for_parts_without_a_unit_says_meters(tmp_path: Path) -> None:
+    result = StepReader().read(_two_bodies(tmp_path, "no_unit.step", no_unit=True), None)
+    (message,) = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
+    assert "some parts only" in message
+    assert "read as meters" in message
+    assert "millimeters" not in message
+
+
+def test_an_extra_unit_in_one_context_is_not_an_undeclared_context(tmp_path: Path) -> None:
+    # A mass unit makes ComputeFactors return a non-zero status, but the length is applied.
+    path = _two_bodies(tmp_path, "mm_mass.step", mass=True)
+    shape, unit = read_step_with_unit(path)
+    assert (unit.name, unit.declared, unit.consistent, unit.partly_declared) == (
+        "mm",
+        True,
+        True,
+        False,
+    )
+    assert _body_sizes(shape) == pytest.approx([0.01, 0.02], rel=BODY_RTOL)
+    result = StepReader().read(path, None)
+    assert ImportWarningCode.UNIT_UNKNOWN not in {w.code for w in result.warnings}
+
+
+def test_a_centimeter_context_with_a_mass_unit_is_reported_as_a_different_unit(
+    tmp_path: Path,
+) -> None:
+    path = _two_bodies(tmp_path, "cm_mass.step", mass=True, centi=True)
+    shape, unit = read_step_with_unit(path)
+    assert unit.declared
+    assert not unit.consistent
+    assert not unit.partly_declared
+    assert _body_sizes(shape) == pytest.approx([0.01, 0.2], rel=BODY_RTOL)
+    result = StepReader().read(path, None)
+    messages = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
+    assert len(messages) == 1
+    assert "different length units" in messages[0]
+
+
+def test_step_reader_reports_both_problems_when_units_are_partly_declared_and_differ(
+    tmp_path: Path,
+) -> None:
+    # Three bodies: mm, cm and no unit.
+    path = _two_bodies(tmp_path, "cm_only.step", centi=True)
+    text = path.read_text(encoding="latin-1")
+    text = text.replace("ENDSEC;\nEND-ISO", _SECOND_SHAPE_WITHOUT_UNIT + "ENDSEC;\nEND-ISO")
+    path.write_text(text, encoding="latin-1", newline="")
+    result = StepReader().read(path, None)
+    messages = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
+    assert len(messages) == 2
+    assert any("some parts only" in m for m in messages)
+    assert any("different length units" in m for m in messages)
+
+
+def test_a_single_context_in_centimeters_with_a_mass_unit_keeps_its_scale(tmp_path: Path) -> None:
+    # Before the fix the unit was taken as undeclared and the shape was scaled twice (0.0005 m
+    # instead of 0.5 m for a 50 cm part).
+    centi = "#346 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.) );"
+    with_mass = (
+        "#345 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT"
+        "((#346,#347,#348,#3001)) REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT') );\n"
+    )
+    path = _edited_box(
+        tmp_path, "cm_mass_single.step", context=with_mass, unit=centi, extra=_MASS_UNIT
+    )
+    shape, unit = read_step_with_unit(path)
+    assert (unit.name, unit.declared, unit.consistent, unit.partly_declared) == (
+        "cm",
+        True,
+        True,
+        False,
+    )
+    assert unit.scale_to_m == pytest.approx(0.01)
+    _assert_extent(shape, 10.0)
+    result = StepReader().read(path, None)
+    assert ImportWarningCode.UNIT_UNKNOWN not in {w.code for w in result.warnings}
+    assert tuple(result.mesh.extent_m) == pytest.approx(
+        tuple(size * 10.0 for size in BOX_M), rel=EXTENT_RTOL
+    )

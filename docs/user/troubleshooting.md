@@ -110,9 +110,10 @@ column):
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP)
-  Millimeters were assumed. Check "Size" in the Casting model panel. The same message appears when
-  only some parts of a STEP file declare a length unit; the parts without one were read as
-  millimeters.
+  Millimeters were assumed. Check "Size" in the Casting model panel.
+- "The file declares a length unit for some parts only; the parts without one were not converted."
+  (STEP) The numbers of the parts without a unit were read as meters, so those parts may be 1000
+  times too large if the author meant millimeters. Check their size in CAD.
 
 ## Opening and saving a project
 

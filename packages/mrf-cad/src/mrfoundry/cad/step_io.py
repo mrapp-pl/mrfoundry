@@ -267,9 +267,11 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
             undeclared += 1
             continue
         context = STEPConstruct_UnitContext()
-        status = context.ComputeFactors(entity.GlobalUnitAssignedContext())
+        # The status is ignored on purpose: it is not 0 when the context also assigns a unit
+        # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
+        context.ComputeFactors(entity.GlobalUnitAssignedContext())
         factor_mm = context.LengthFactor()
-        if status == 0 and context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
+        if context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
             factors_mm.append(factor_mm)
         else:
             undeclared += 1
