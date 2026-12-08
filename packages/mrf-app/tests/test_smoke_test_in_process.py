@@ -254,6 +254,8 @@ def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> 
         smoke_test._check_qt_catalog(_Log(io.StringIO()))
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("pdf_fonts")
 def test_report_check_logs_the_html_and_pdf_sizes() -> None:
     stream = io.StringIO()
     smoke_test._check_report(_Log(stream))

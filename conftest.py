@@ -136,6 +136,24 @@ def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None
         yield
 
 
+@pytest.fixture
+def pdf_fonts(qapp: "QApplication") -> None:
+    """Skip a test that renders a PDF when this Qt platform has no fonts.
+
+    The PDF report refuses to render without fonts (``PdfFontsMissingError``). Qt's
+    ``offscreen`` platform on Windows has none, so those runs skip with this reason; the
+    native CI (Windows without ``QT_QPA_PLATFORM``, and Linux with its installed fonts) runs
+    the tests. Use it with ``@pytest.mark.usefixtures("pdf_fonts")``.
+    """
+    from PySide6.QtGui import QFontDatabase
+
+    if not QFontDatabase.families():
+        pytest.skip(
+            "no fonts on this Qt platform: the PDF report needs fonts "
+            "(QT_QPA_PLATFORM=offscreen on Windows has none); runs on native CI"
+        )
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     reason = _gui_skip_reason()
     if reason is None:
