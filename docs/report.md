@@ -244,7 +244,10 @@ HTML report; the look is plainer. Known limitations:
   report. The warning block was checked on a project with an analysis warning
   (`test_report_pdf.py`): the PDF text contains the "Warnings (N)" heading, the code, the
   message and the stored values with their valid range. Visually, the heading is red and the
-  block has a light red background, but the 3 px red frame of the HTML is not drawn.
+  block has the 3 px red frame of the HTML, drawn around the block. The light red background
+  of the HTML is not drawn: Qt paints a background of a table or cell that is cut by a page
+  break down to the foot of the page, over the margin and the page number, so the PDF has the
+  frame only (a test renders the block across a page break and checks this).
 - Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
   `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
   writing a PDF that shows boxes.
