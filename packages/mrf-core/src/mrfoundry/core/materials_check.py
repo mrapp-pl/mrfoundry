@@ -18,8 +18,9 @@ The check fails (exit code 1) when:
   without its enthalpy table, ...), or an interface names an alloy or mold that is not loaded,
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
-- in the public layer: an entry has no source, is a foundry or laboratory measurement, or
-  declares a data license. Measurements belong to a foundry and stay in its user layer (rule 7).
+- in the public layer: an entry has no source, is a foundry or laboratory measurement or comes
+  from a vendor document, or declares a data license. Measurements and vendor documents belong
+  to a foundry and stay in its user layer or foundry profile (rule 7).
   Values derived from licensed databases (for example ODbL) stay out of the public repo until
   the license question is settled (ADR 0002, ADR 0010).
 
@@ -63,7 +64,12 @@ PUBLIC_LAYER_LICENSES: frozenset[str] = frozenset()
 PUBLIC_LAYER_ORIGINS: frozenset[Origin] = frozenset(
     {Origin.CALPHAD, Origin.LITERATURE, Origin.DEFAULT}
 )
-"""Origins accepted in the public layer: measurements belong to a foundry's user layer."""
+"""Origins accepted in the public layer: measurements and vendor documents belong to a foundry's
+user layer."""
+
+_MEASUREMENT_ORIGINS: frozenset[Origin] = frozenset(
+    {Origin.FOUNDRY_MEASUREMENT, Origin.LAB_MEASUREMENT}
+)
 
 
 @dataclass
@@ -89,6 +95,7 @@ def check_materials(
     allow_todo: bool = False,
     public_layer: bool = True,
     public_dir: Path | None = None,
+    extra_bibtex_keys: frozenset[str] = frozenset(),
 ) -> CheckReport:
     """Check every ``*.toml`` file in ``materials_dir``; all files are checked, all errors listed.
 
@@ -100,6 +107,8 @@ def check_materials(
             no data license).
         public_dir: for a user layer, the public layer it is merged with when checking
             the layering and the interface pairs. Without it, a user layer is checked alone.
+        extra_bibtex_keys: further keys a source may cite, e.g. those of a foundry profile's
+            own ``refs.bib`` (ADR 0017).
     """
     report = CheckReport()
     if not materials_dir.is_dir():
@@ -142,13 +151,14 @@ def check_materials(
             elif entry.source is None and public_layer:
                 report.errors.append(f"{where}: the public layer needs a source on every entry")
             if public_layer and entry.origin not in PUBLIC_LAYER_ORIGINS:
+                what = "a measurement" if entry.origin in _MEASUREMENT_ORIGINS else "foundry data"
                 report.errors.append(
-                    f"{where}: origin {entry.origin.value!r} is a measurement; it belongs in a "
+                    f"{where}: origin {entry.origin.value!r} is {what}; it belongs in a "
                     "user layer, not the public layer"
                 )
             if bibtex_keys is not None:
                 for key in entry.source_keys:
-                    if key not in bibtex_keys:
+                    if key not in bibtex_keys and key not in extra_bibtex_keys:
                         report.errors.append(f"{where}: bibtex_key {key!r} is not in {bibtex_path}")
             if (
                 public_layer

@@ -26,6 +26,11 @@ its computation stack works there, and how long that takes.
   fonts at all: there the PDF is skipped, the log says so in one line and the HTML report is
   still checked. The log has the sizes of both files and the PDF header.
 
+* Versions: the project of the report step goes through the distance analysis (the app's own
+  analysis path, which also records its tools), then ``provenance.tool_versions`` must hold
+  every distribution the workflow tracks for that import. A missing one (a bundle without its
+  ``*.dist-info``) fails the run. The log line starts with ``versions:``.
+
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
   passes: that is the app's normal behavior on such a computer.
@@ -80,6 +85,16 @@ _PDF_MAGIC = b"%PDF-"
 
 _STEP_VOLUME_REL_TOL = 1e-6
 """Accepted relative volume change of the STEP round trip (numerical tolerance)."""
+
+_STEP_READER_NAME = "step"
+"""Name of the STEP reader in ``ImportResult.reader``."""
+
+_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ()
+"""Distributions recorded only when the model was imported from a STEP file (none yet).
+
+:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`; the
+STEP reader change (PR #365) extends this tuple (``mrf-cad``, ``cadquery-ocp-novtk``).
+"""
 
 
 class _DemoAnalysis(NamedTuple):
@@ -346,6 +361,36 @@ def _qt_platform_name() -> str:
     return os.environ.get("QT_QPA_PLATFORM", "")
 
 
+def _expected_distributions(reader: str) -> tuple[str, ...]:
+    """Return the distributions a project made by ``reader`` and then analyzed must record.
+
+    The names come from the workflow modules that record them, so the list cannot drift from
+    the code (the frozen bundle has no ``tools/`` folder, but it has these modules); the
+    STEP-only names count only when the model was read by the STEP reader.
+    """
+    from mrfoundry.workflow import distance_analysis, model_import
+
+    names = [*model_import._TRACKED_DISTRIBUTIONS, *distance_analysis._TRACKED_DISTRIBUTIONS]
+    if reader == _STEP_READER_NAME:
+        names.extend(_STEP_ONLY_DISTRIBUTIONS)
+    return tuple(dict.fromkeys(names))
+
+
+def _check_tool_versions(project: Path, reader: str, log: _Log) -> None:
+    """Check the project's recorded tool versions have every expected name; log them."""
+    from mrfoundry.project import load_project
+
+    recorded = load_project(project).provenance.tool_versions
+    expected = _expected_distributions(reader)
+    missing = [name for name in expected if name not in recorded]
+    if missing:
+        raise RuntimeError(
+            f"provenance.tool_versions lacks {', '.join(missing)} "
+            "(no *.dist-info for them in the bundle?)"
+        )
+    log("versions: " + ", ".join(f"{name}={recorded[name]}" for name in expected))
+
+
 def _check_report(log: _Log) -> None:
     """Create a project from a STEP solid and render its HTML and PDF report; raise on failure.
 
@@ -359,7 +404,11 @@ def _check_report(log: _Log) -> None:
 
     # Allowed edge to mrfoundry.cad (ignore_imports in pyproject.toml, ADR 0008).
     from mrfoundry.cad import make_box_with_cylinder, write_step
-    from mrfoundry.workflow import create_project_from_import, import_casting_model
+    from mrfoundry.workflow import (
+        create_project_from_import,
+        import_casting_model,
+        run_distance_analysis,
+    )
 
     start_s = time.perf_counter()
     with tempfile.TemporaryDirectory() as report_dir:
@@ -369,6 +418,8 @@ def _check_report(log: _Log) -> None:
         imported = import_casting_model(model, registry=build_reader_registry())
         project = folder / "smoke-test.mrcast"
         create_project_from_import(imported, project)
+        run_distance_analysis(project, store_field=False, registry=build_reader_registry())
+        _check_tool_versions(project, imported.reader, log)
         html_path, pdf_path = folder / "report.html", folder / "report.pdf"
         write_project_report(project, html_path, overwrite=False)
         html_bytes = html_path.read_bytes()
