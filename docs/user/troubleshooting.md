@@ -60,8 +60,12 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 
 ## Opening a model
 
-A dialog "Cannot open model" says "The file <name> could not be opened as a casting model:
-<reason>". The command line prints the same reasons after `error:`. The reason is one of:
+The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
+then a short general sentence, for example "The file is damaged or is not a valid casting model."
+It does not show the English reason from the table below. That reason is under **Show Details...**
+in the dialog (as `ModelImportError: <reason>`) and in the log file. This holds for every reason
+in the table, including the messages about truncated STL files. The command line prints the reason
+itself after `error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
@@ -99,6 +103,12 @@ A dialog "Cannot open model" says "The file <name> could not be opened as a cast
   with "voxelization needs a watertight surface mesh; repair the model in CAD first"
   (`mrf-mesh/src/mrfoundry/mesh/voxelize.py`, `require_watertight`).
 
+Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
+riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
+one among them gives the "closed but its normals point inwards" warning below. Two cases are
+still reported only as not watertight: an inverted body that shares edges with another body, and
+two overlapping bodies that share an edge. See [Warnings](../desktop-app.md#warnings).
+
 ### Other import warnings
 
 The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
@@ -107,7 +117,9 @@ column):
 
 - "Neighboring triangles have opposite orientation; the volume is unreliable." Fix the triangle
   orientation in CAD.
-- "The surface is closed but its normals point inwards." Flip the normals in CAD.
+- "The surface, or one of the separate bodies of the model, is closed but its normals point
+  inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
+  in CAD.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
@@ -235,6 +247,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give a finer spacing or the thinnest wall.
+- "Only N voxels across the smallest dimension of the model (at least M are needed); the
+  distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel
+  spacing." Enter a thinnest wall that is not thicker than the model, or a finer spacing, in
+  "Analysis resolution".
+- "The given thinnest wall of W mm is thicker than the model (E mm at its smallest dimension), so
+  it cannot be its thinnest wall. Give the thinnest wall of the model itself." The thinnest wall
+  entered in "Analysis resolution" is larger than the smallest dimension of the model.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.

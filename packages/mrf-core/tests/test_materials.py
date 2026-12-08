@@ -12,7 +12,9 @@ import pytest
 from mrfoundry.core.constants import Confidence
 from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
+    MATERIAL_ORIGINS,
     PROPERTY_CATALOG,
+    REQUIRED_METADATA,
     Layer,
     MaterialLoadError,
     Origin,
@@ -20,6 +22,7 @@ from mrfoundry.core.materials import (
     load_materials,
     lowest_confidence,
     material_file_name,
+    missing_metadata,
 )
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import WarningCode
@@ -951,3 +954,86 @@ def test_user_layer_may_not_switch_the_thermal_model(tmp_path: Path) -> None:
     assert "thermal_model = 'enthalpy' differs from the public layer ('cp_latent'" in message
     assert "leave thermal_model out to keep the public one" in message
     assert "<ThermalModel" not in message
+
+
+# ---------------------------------------------------------------------------
+# ADR 0017 origins in material data
+# ---------------------------------------------------------------------------
+
+VENDOR_FIELDS = (
+    'origin = "vendor_document"\nmanufacturer = "Fictitious Sleeves Ltd"\n'
+    'document_title = "Fictitious catalog"\ndocument_version = "edition 0"\n'
+    'source = { bibtex_key = "Fixture2000", page = "8" }'
+)
+VENDOR_MOLD = replace(
+    mold(description="Fictitious sleeve material.", binder=None),
+    'origin = "default"\nreason = "fictitious"\n'
+    'source = { bibtex_key = "Fixture2000", page = "7" }',
+    VENDOR_FIELDS,
+)
+
+
+def test_vendor_document_is_accepted_for_a_mold_material(tmp_path: Path) -> None:
+    sleeve = load_material_file(write(tmp_path, MOLD_FILE, VENDOR_MOLD))
+    entry = sleeve.properties[0]
+    assert entry.origin is Origin.VENDOR_DOCUMENT
+    assert entry.manufacturer == "Fictitious Sleeves Ltd"
+    dated = replace(VENDOR_MOLD, 'document_version = "edition 0"', 'date = "2026-01-01"')
+    assert load_material_file(write(tmp_path, MOLD_FILE, dated)).properties[0].date == (
+        "2026-01-01"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('manufacturer = "Fictitious Sleeves Ltd"\n', "", "needs 'manufacturer'"),
+        ('document_title = "Fictitious catalog"\n', "", "needs 'document_title'"),
+        ('document_version = "edition 0"\n', "", "needs 'document_version or date'"),
+        ('source = { bibtex_key = "Fixture2000", page = "8" }', "", "needs 'source'"),
+        ('confidence = "low"', 'confidence = "high"', "above the ceiling 'medium'"),
+        ('manufacturer = "Fictitious Sleeves Ltd"', 'manufacturer = " "', "must not be blank"),
+    ],
+)
+def test_vendor_document_needs_its_metadata(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    with pytest.raises(MaterialLoadError, match=re.escape(message)):
+        load_material_file(write(tmp_path, MOLD_FILE, replace(VENDOR_MOLD, old, new)))
+
+
+def test_vendor_document_is_only_for_mold_materials(tmp_path: Path) -> None:
+    text = replace(
+        ALLOY,
+        'origin = "literature"\nsource = { bibtex_key = "Fixture2000", page = "1" }',
+        VENDOR_FIELDS,
+    )
+    with pytest.raises(MaterialLoadError, match="only for mold materials"):
+        load_material_file(write(tmp_path, ALLOY_FILE, text))
+
+
+@pytest.mark.parametrize("origin", ["foundry_calibration", "foundry_practice"])
+def test_profile_only_origins_are_rejected_in_material_data(tmp_path: Path, origin: str) -> None:
+    text = replace(VENDOR_MOLD, 'origin = "vendor_document"', f'origin = "{origin}"')
+    with pytest.raises(MaterialLoadError, match="foundry profile process data"):
+        load_material_file(write(tmp_path, MOLD_FILE, text))
+
+
+def test_new_origins_have_their_ceilings_and_metadata() -> None:
+    assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_CALIBRATION] is Confidence.HIGH
+    assert CONFIDENCE_CEILINGS[Origin.VENDOR_DOCUMENT] is Confidence.MEDIUM
+    assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_PRACTICE] is Confidence.MEDIUM
+    assert set(REQUIRED_METADATA) == set(Origin)
+    assert missing_metadata(Origin.FOUNDRY_PRACTICE, lambda name: name == "author") == (
+        "date",
+        "reason",
+    )
+    assert missing_metadata(Origin.VENDOR_DOCUMENT, lambda name: name != "date") == ()
+    assert (
+        set(Origin)
+        - {
+            Origin.FOUNDRY_CALIBRATION,
+            Origin.FOUNDRY_PRACTICE,
+        }
+        == MATERIAL_ORIGINS
+    )
