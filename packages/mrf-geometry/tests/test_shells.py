@@ -228,6 +228,47 @@ def test_inverted_shell_outside_every_body_is_a_body() -> None:
     weights = structure.face_weights
     assert weights is not None
     np.testing.assert_array_equal(np.unique(weights[structure.face_shell == 1]), [-1])
+    # Issue #242, finding 2: the import warns. Here the whole surface encloses no volume
+    # (0.001 - 0.001 m3); the next test has an inverted body and a positive total.
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
+
+
+def test_smaller_inverted_body_next_to_a_body_is_reported() -> None:
+    # Issue #242, finding 2: the signed volume of the surface is 0.001 - 0.000512 m3 > 0,
+    # so the check of the whole surface alone saw nothing.
+    mesh = _mesh(_box_100mm(), _box([0.2, 0.0, 0.0], [0.28, 0.08, 0.08], inward=True))
+    assert mesh.volume_m3 == pytest.approx(0.000488, rel=1e-9)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "1 of the 2 bodies (closed shells) of the surface has normals" in warning.message
+    assert "(0.000488 m3)" in warning.message
+    assert "enclose 0.001512 m3" in warning.message
+
+
+def test_several_inverted_bodies_are_counted() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+        _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
+
+
+def test_void_is_not_an_inverted_body() -> None:
+    # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
+    mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
+    assert [shell.role for shell in find_shells(mesh).shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert _codes(mesh) == set()
+
+
+def test_double_sided_triangle_next_to_a_body_is_reported() -> None:
+    # A closed shell of two opposite triangles encloses no volume; next to a real body the
+    # whole surface still has a positive volume.
+    corners = np.array([[0.2, 0.0, 0.0], [0.3, 0.0, 0.0], [0.2, 0.1, 0.0]])
+    mesh = _mesh(_box_100mm(), (corners, np.array([[0, 1, 2], [0, 2, 1]])))
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
 
 
 def test_inconsistent_orientation_gives_no_weights() -> None:

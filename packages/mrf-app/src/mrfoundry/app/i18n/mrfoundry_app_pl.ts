@@ -1187,8 +1187,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
     </message>
     <message>
-        <source>The surface is closed but its normals point inwards.</source>
-        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+        <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
+        <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>

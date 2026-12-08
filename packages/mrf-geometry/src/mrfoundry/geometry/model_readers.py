@@ -24,6 +24,7 @@ import numpy as np
 import trimesh
 
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
+from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh, check_surface_mesh
 
 __all__ = [
@@ -165,6 +166,11 @@ class StlReader:
     STL stores bare numbers without a length unit, so the caller must say which unit the
     file was drawn in. The surface is checked for a plausible size (a wrong unit shows up
     as a model that is a thousand times too large or too small) and for watertightness.
+
+    Equal vertices are merged across the whole file. Facets that collapse to a line or a
+    point are then removed, and bodies that touch along shared edges get their own
+    vertices again, so that each body is checked for watertightness on its own (see
+    :mod:`mrfoundry.geometry.mesh_cleanup`).
     """
 
     name = "stl"
@@ -201,10 +207,16 @@ class StlReader:
             )
         except ValueError as exc:
             raise ModelImportError(f"{path}: {exc}") from exc
+        mesh, collapsed = drop_collapsed_triangles(mesh)
+        mesh, separated = separate_touching_bodies(mesh)
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=source_unit,
             scale_to_m=scale_to_m,
             reader=self.name,
             warnings=tuple(check_surface_mesh(mesh, source_unit=source_unit)),
+            parameters={
+                "collapsed_triangles_removed": collapsed,
+                "touching_body_edges_separated": separated,
+            },
         )

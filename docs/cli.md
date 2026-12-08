@@ -98,6 +98,10 @@ volume: 0.000384 m3
 ```
 
 The size and volume are printed in meters and cubic meters, the units the project stores.
+There is no volume line when the surface is not watertight, and the line reads
+`volume: not available (see the warnings)` when an import warning says that the volume
+enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
+of one of its bodies, or overlapping bodies.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
 ### `mrf analyze`
