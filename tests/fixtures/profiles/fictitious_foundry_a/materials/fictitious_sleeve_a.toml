@@ -1,0 +1,18 @@
+# FICTITIOUS sleeve material of a test fixture profile.
+id = "fictitious_sleeve_a"
+kind = "mold"
+description = "FICTITIOUS sleeve material A, not a real material."
+
+[[properties]]
+property = "density_solid_kg_per_m3"
+at_temperature_k = 300.0
+value = 555.0
+unit = "kg/m3"
+description = "FICTITIOUS."
+confidence = "medium"
+origin = "vendor_document"
+manufacturer = "Fictitious Vendor A"
+document_title = "Fictitious Sleeve and Filter Catalog A"
+document_version = "FICTITIOUS edition 1"
+source = { bibtex_key = "FictitiousVendorA2026", page = "3" }
+valid_range = { min = 500.0, max = 600.0, unit = "kg/m3" }

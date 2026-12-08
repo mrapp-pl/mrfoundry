@@ -1,0 +1,359 @@
+"""Tests for the foundry profile checker (mrfoundry.core.profile_check, tools/check_profile.py).
+
+The profiles are the fictitious fixtures of ``tests/fixtures/profiles/`` and copies of them
+changed here; every value, name and key is made up for the tests.
+"""
+
+import shutil
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.core.profile import load_profile, profile_content_hash
+from mrfoundry.core.profile_check import check_profile, main, release_profile
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
+PROFILE_A = FIXTURES / "fictitious_foundry_a"
+PROFILE_B = FIXTURES / "fictitious_foundry_b"
+PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
+PUBLIC_BIB = REPO_ROOT / "docs" / "theory" / "refs.bib"
+
+FIXTURE_BIB = "@book{Fixture2000,\n  title = {Fixture},\n}\n"
+
+
+def check(profile: Path, **options: object) -> list[str]:
+    report = check_profile(
+        profile,
+        PUBLIC_BIB,
+        public_materials_dir=PUBLIC_MATERIALS,
+        **options,  # type: ignore[arg-type]
+    )
+    return report.errors
+
+
+def copy_profile(source: Path, target: Path, *, draft: bool = True) -> Path:
+    shutil.copytree(source, target)
+    if draft:
+        edit(target / "profile.toml", 'status = "released"', 'status = "draft"', must=False)
+    return target
+
+
+def edit(path: Path, old: str, new: str, *, must: bool = True) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert old in text or not must, old
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_fixture_profiles_pass() -> None:
+    report = check_profile(
+        PROFILE_A,
+        PUBLIC_BIB,
+        public_materials_dir=PUBLIC_MATERIALS,
+        constants_dir=REPO_ROOT / "data" / "constants",
+    )
+    assert report.errors == []
+    assert report.warnings == []
+    assert report.manifest is not None
+    assert report.manifest.status == "released"
+    assert report.file_count == 14
+    draft = check_profile(PROFILE_B, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert draft.ok
+    assert any("is a draft" in warning for warning in draft.warnings)
+
+
+LOSS = Path("process") / "loss_coefficient.toml"
+POURS = Path("measurements") / "a_pours_fictitious.toml"
+EQUIPMENT = Path("process") / "equipment.toml"
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new", "message"),
+    [
+        (POURS, "55.0", "56.0", "has canonical hash"),
+        (LOSS, "measurements/a_pours", "process/a_pours", "must be a path in measurements/"),
+        (LOSS, "measurements/a_pours", "measurements/missing", "does not exist"),
+        (LOSS, "a_sqrt_mass_stopper_to_riser", "a_ladle_1", "is not a pour_time_method record"),
+        (LOSS, 'mold_type = "a_green_sand"', 'mold_type = "a_ladle_1"', "is not a mold record"),
+        (
+            LOSS,
+            'mold_type = "a_green_sand"',
+            'mold_type = "a_green_sand", mold = "permanent"',
+            "is a sand mold, but applies_to says permanent",
+        ),
+        (
+            Path("process") / "pouring_temperature.toml",
+            'alloy_id = "fictitious_steel_a"',
+            'alloy_id = "fictitious_steel_a", alloy_family = "aluminum"',
+            "is cast_steel, but applies_to says aluminum",
+        ),
+        (
+            Path("process") / "pouring_temperature.toml",
+            'alloy_id = "fictitious_steel_a"',
+            'alloy_id = "fictitious_green_sand_a"',
+            "is of kind 'mold', not alloy",
+        ),
+        (EQUIPMENT, '"fictitious_green_sand_a"', '"fictitious_steel_a"', "not mold"),
+        (EQUIPMENT, '"fictitious_green_sand_a"', '"unknown_sand"', "'unknown_sand' is not loaded"),
+        (
+            Path("catalogs") / "sleeves" / "fictitious_vendor_a.toml",
+            '"fictitious_sleeve_a"',
+            '"fictitious_steel_a"',
+            "is of kind 'alloy', not mold",
+        ),
+        (POURS, 'ladle = "a_ladle_1"', 'ladle = "a_basin_1"', "ladle 'a_basin_1' is not a ladle"),
+        (POURS, 'basin = "a_basin_1"', 'basin = "missing"', "basin 'missing' is not a basin"),
+        (POURS, 'filter = "a_filter_1"', 'filter = "a_ladle_1"', "is not a filter record"),
+        (POURS, 'alloy_id = "fictitious_steel_a"', 'alloy_id = "nobody"', "is not loaded"),
+        (
+            Path("process") / "pour_time.toml",
+            'table = "mass_time_chart"',
+            'table = "missing_chart"',
+            "is not a table of this profile",
+        ),
+        (
+            Path("process") / "pour_time.toml",
+            'x_quantity = "mass_kg"',
+            'x_quantity = "h_eff_m"',
+            "must be a table over mass_kg",
+        ),
+        (
+            LOSS,
+            'entry_id = "a_loss_coefficient_steel"\n',
+            'entry_id = "a_loss_coefficient_steel"\nsource = "TODO(source)"\n',
+            "source is TODO(source)",
+        ),
+        (
+            Path("catalogs") / "filters" / "fictitious_vendor_a.toml",
+            "FictitiousVendorA2026",
+            "Fixture2000",
+            "of a vendor document is not in the profile's refs.bib",
+        ),
+        (
+            Path("process") / "riser_practice.toml",
+            'reason = "FICTITIOUS test fixture value."\n',
+            'reason = "FICTITIOUS test fixture value."\n'
+            'source = { bibtex_key = "UnknownKey1999", page = "1" }\n',
+            "'UnknownKey1999' is neither in the public refs.bib",
+        ),
+        (
+            Path("process") / "riser_practice.toml",
+            "min = 100.0, max = inf",
+            "min = 90.0, max = inf",
+            "overlapping mass_range_kg within one key set",
+        ),
+        (
+            LOSS,
+            'applies_to = { alloy_family = "cast_steel", system',
+            'applies_to = { alloy_family = "cast_steel", '
+            "mass_range_kg = { min = 0.0, max = 1.0 } }\n"
+            'xapplies_to = { alloy_family = "cast_steel", system',
+            "xapplies_to",
+        ),
+        (
+            Path("process") / "pouring_temperature.toml",
+            'entry_id = "a_pouring_temperature_steel_a"',
+            'entry_id = "a_ladle_1"',
+            "entry id is already used",
+        ),
+        (
+            Path("process") / "pouring_temperature.toml",
+            'id = "pouring_temperature_target_k"',
+            'id = "loss_coefficient"',
+            "is in 'K' here but in '1'",
+        ),
+        (
+            Path("materials") / "fictitious_sleeve_a.toml",
+            "FictitiousVendorA2026",
+            "UnknownVendor",
+            "'UnknownVendor' is not in",
+        ),
+    ],
+)
+def test_broken_profiles_fail(tmp_path: Path, file: Path, old: str, new: str, message: str) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / file, old, new)
+    errors = check(profile)
+    assert any(message in error for error in errors), errors
+
+
+def test_ambiguous_entries_are_errors(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    edit(
+        profile / LOSS,
+        'applies_to = { alloy_family = "cast_steel" }',
+        'applies_to = { system = "unpressurized" }',
+    )
+    edit(
+        profile / LOSS,
+        'entry_id = "b_loss_coefficient_any"',
+        'entry_id = "b_loss_coefficient_any"\napplies_to = { filter = "none" }',
+    )
+    errors = check(profile)
+    assert any(
+        "entries 'b_loss_coefficient_steel' and 'b_loss_coefficient_any': a query can match both"
+        in error
+        for error in errors
+    ), errors
+
+
+def test_todo_source_may_be_allowed(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    edit(
+        profile / Path("process") / "riser_practice.toml",
+        'entry_id = "b_riser_margin"\n',
+        'entry_id = "b_riser_margin"\nsource = "TODO(source)"\n',
+    )
+    assert any("TODO(source)" in error for error in check(profile))
+    report = check_profile(
+        profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS, allow_todo=True
+    )
+    assert report.ok
+    assert any("TODO(source)" in warning for warning in report.warnings)
+
+
+def test_released_profile_must_match_its_hash(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    edit(profile / "process" / "equipment.toml", "111.0", "112.0")
+    assert any("does not match its content_hash" in error for error in check(profile))
+
+
+def test_stale_hash_of_a_draft_is_a_warning(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / "process" / "equipment.toml", "111.0", "112.0")
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.ok
+    assert any("content_hash is stale" in warning for warning in report.warnings)
+
+
+def test_public_constant_unit_must_match(tmp_path: Path) -> None:
+    constants = tmp_path / "constants"
+    constants.mkdir()
+    (constants / "fictitious.toml").write_text(
+        '[[constants]]\nid = "loss_coefficient"\nvalue = 1.0\nunit = "m"\n'
+        'description = "FICTITIOUS."\nconfidence = "low"\n'
+        'source = { bibtex_key = "Fixture2000", page = "1" }\n'
+        'valid_range = { min = 0.0, max = 2.0, unit = "m" }\n',
+        encoding="utf-8",
+    )
+    errors = check(PROFILE_B, constants_dir=constants)
+    assert any("the public constant of that id is in 'm'" in error for error in errors), errors
+    (constants / "broken.toml").write_text("not toml [", encoding="utf-8")
+    assert any("invalid TOML" in error for error in check(PROFILE_B, constants_dir=constants))
+
+
+def test_unloadable_parts_are_all_reported(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    (profile / "stray.toml").write_text("x = 1\n", encoding="utf-8")
+    edit(profile / "process" / "equipment.toml", "333.0", "-1.0")
+    edit(profile / "profile.toml", "schema_version = 1", "schema_version = 9")
+    edit(profile / "materials" / "fictitious_steel_b.toml", 'kind = "alloy"', 'kind = "metal"')
+    errors = check(profile)
+    for message in (
+        "stray.toml: looks like profile data",
+        "must be above 0",
+        "unknown schema_version 9",
+        "kind",
+    ):
+        assert any(message in error for error in errors), (message, errors)
+
+
+def test_missing_directory_and_bib(tmp_path: Path) -> None:
+    assert check(tmp_path / "missing") == [
+        f"{tmp_path / 'missing'}: profile directory does not exist"
+    ]
+    report = check_profile(
+        PROFILE_B, tmp_path / "missing.bib", public_materials_dir=PUBLIC_MATERIALS
+    )
+    assert any("cannot read BibTeX file" in error for error in report.errors)
+
+
+# ---------------------------------------------------------------------------
+# Release
+# ---------------------------------------------------------------------------
+
+
+def release(profile: Path) -> list[str]:
+    report = release_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    return report.errors
+
+
+def test_release_writes_the_hash_and_status(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / "process" / "equipment.toml", "111.0", "112.0")
+    manifest = profile / "profile.toml"
+    edit(manifest, "revision = 2\n", "revision = 3\n")
+    assert any("changelog has no entry for revision 3" in error for error in release(profile))
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + '\n[[changelog]]\nrevision = 3\ndate = "2026-12-09"\nauthor = "FX"\n'
+        'summary = "FICTITIOUS third revision."\n',
+        encoding="utf-8",
+    )
+    report = release_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == []
+    assert report.warnings == []
+    loaded = load_profile(profile, public_materials_dir=PUBLIC_MATERIALS)
+    assert not loaded.is_draft
+    assert loaded.manifest.content_hash == profile_content_hash(profile)
+    text = manifest.read_text(encoding="utf-8")
+    assert text.startswith("# FICTITIOUS foundry profile")
+    assert text.count("content_hash =") == 1
+    assert release(profile) == []
+    assert manifest.read_text(encoding="utf-8") == text
+
+
+def test_release_inserts_a_missing_hash_line(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    manifest = profile / "profile.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + '\n[[changelog]]\nrevision = 1\ndate = "2026-12-09"\nauthor = "FX"\n'
+        'summary = "FICTITIOUS."\n',
+        encoding="utf-8",
+    )
+    assert release(profile) == []
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    status = lines.index('status = "released"')
+    assert lines[status + 1].startswith('content_hash = "')
+    assert not load_profile(profile, public_materials_dir=PUBLIC_MATERIALS).is_draft
+
+
+def test_failing_profile_is_not_released(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / POURS, "55.0", "56.0")
+    before = (profile / "profile.toml").read_text(encoding="utf-8")
+    assert any("not released: the check failed" in error for error in release(profile))
+    assert (profile / "profile.toml").read_text(encoding="utf-8") == before
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+
+def make_root(root: Path) -> None:
+    (root / "data" / "materials").mkdir(parents=True)
+    (root / "data" / "constants").mkdir(parents=True)
+    (root / "docs" / "theory").mkdir(parents=True)
+    (root / "docs" / "theory" / "refs.bib").write_text(FIXTURE_BIB, encoding="utf-8")
+
+
+def test_main_checks_and_releases(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = tmp_path / "repo"
+    make_root(root)
+    assert main(["--path", str(PROFILE_A)], root=root) == 0
+    assert "check_profile: OK: profile 'fictitious_foundry_a' r2 (released)" in (
+        capsys.readouterr().out
+    )
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    assert main(["--path", str(profile), "--release"], root=root) == 0
+    assert "(released), released," in capsys.readouterr().out
+    edit(profile / POURS, "55.0", "56.0")
+    assert main(["--path", str(profile)], root=root) == 1
+    assert "check_profile: FAILED" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--path", str(profile), "--release", "--allow-todo"], root=root)
+    assert excinfo.value.code == 2
+    with pytest.raises(SystemExit):
+        main([], root=root)

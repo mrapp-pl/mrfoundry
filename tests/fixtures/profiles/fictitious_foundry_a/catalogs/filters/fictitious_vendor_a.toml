@@ -1,0 +1,19 @@
+# FICTITIOUS filter catalog.
+[[records]]
+kind = "filter"
+id = "a_filter_1"
+product = "FICTITIOUS FILTER 1"
+grade = "FICTITIOUS 10 ppi"
+shape = "rectangular"
+length_m = 0.111
+width_m = 0.111
+thickness_m = 0.0222
+capacity_kg_per_m2 = 1111.0
+min_area_ratio_to_choke = 3.33
+description = "FICTITIOUS filter."
+confidence = "medium"
+origin = "vendor_document"
+manufacturer = "Fictitious Vendor A"
+document_title = "Fictitious Sleeve and Filter Catalog A"
+document_version = "FICTITIOUS edition 1"
+source = { bibtex_key = "FictitiousVendorA2026", page = "2" }

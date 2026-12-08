@@ -1,0 +1,33 @@
+# FICTITIOUS loss coefficients of the choke formula.
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "a_loss_coefficient_steel"
+value = 0.111
+unit = "1"
+valid_range = { min = 0.1, max = 0.2, unit = "1" }
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS loss coefficient for any cast steel pour of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "a_loss_coefficient_steel_green_sand_filtered"
+value = 0.122
+unit = "1"
+valid_range = { min = 0.1, max = 0.2, unit = "1" }
+applies_to = { alloy_family = "cast_steel", system = "unpressurized", filter = "required", mold_type = "a_green_sand" }
+input_domain = { mass_kg = { min = 50.0, max = 80.0 }, h_eff_m = { min = 0.2, max = 0.3 } }
+description = "FICTITIOUS calibrated loss coefficient, unpressurized with filter, green sand."
+confidence = "medium"
+origin = "foundry_calibration"
+method = "choke_inverse_mean"
+dataset = { file = "measurements/a_pours_fictitious.toml", hash = "cb868f43900f9107dba9e973cd98f4922af450c12f9e8aea723f7eb4161767fb" }
+sample_count = 2
+spread = { std = 0.01, min = 0.115, max = 0.129 }
+pour_time_definition = "a_sqrt_mass_stopper_to_riser"
+date = "2026-12-05"
+author = "FA"

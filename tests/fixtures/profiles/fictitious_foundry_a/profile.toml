@@ -1,0 +1,21 @@
+# FICTITIOUS foundry profile for tests (ADR 0017). Not a real foundry; every value is made up.
+id = "fictitious_foundry_a"
+name = "Fictitious Foundry A (test fixture)"
+schema_version = 1
+revision = 2
+status = "released"
+content_hash = "1962e2f0b8e9e29dbbcad847f51baab1b937928b0487bf206565d1f32992e8b5"
+date = "2026-12-08"
+authors = ["Fixture Author A"]
+
+[[changelog]]
+revision = 1
+date = "2026-12-01"
+author = "Fixture Author A"
+summary = "FICTITIOUS first revision."
+
+[[changelog]]
+revision = 2
+date = "2026-12-08"
+author = "Fixture Author A"
+summary = "FICTITIOUS second revision: calibrated loss coefficient."

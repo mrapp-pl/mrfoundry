@@ -1,0 +1,615 @@
+"""Checker for a foundry profile directory (``uv run python tools/check_profile.py --path DIR``).
+
+The check fails (exit code 1) when:
+
+- the profile directory, its ``profile.toml`` or the public BibTeX file is missing, or the
+  manifest fails its schema (unknown ``schema_version``, a released profile without
+  ``content_hash``, ...),
+- a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
+  not be loaded (rule 11),
+- a data file is not valid TOML, fails the schema of :mod:`mrfoundry.core.profile` (units,
+  ranges, origin metadata and confidence ceilings, preset ratio against its system type, ...)
+  or holds an entry kind that does not belong in its section,
+- an entry id repeats, or one parameter id is given in two units (or in another unit than the
+  public constant of that id),
+- the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
+- a ``bibtex_key`` is neither in the public ``refs.bib`` nor in the profile's ``refs.bib``
+  (a ``vendor_document`` must cite the profile's own ``refs.bib``),
+- an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
+- a reference does not resolve: material ids, mold types, pour time methods and their chart
+  tables, ladles, basins, filters, and calibration datasets with their canonical hash,
+- two entries of one id make resolution depend on file order (``applies_to`` conflicts and
+  overlapping ``mass_range_kg``, ADR 0017 section 4),
+- a released profile does not match its ``content_hash``.
+
+A draft profile passes with a warning. ``--release`` checks the profile, requires a changelog
+entry for its revision, then writes ``content_hash`` and sets ``status = "released"`` in
+``profile.toml``.
+
+Exit code 0 means the profile passed (and, with ``--release``, was released). Exit code 2 means
+wrong command-line arguments.
+"""
+
+import argparse
+import re
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TextIO
+
+from mrfoundry.core.bibtex import load_bibtex_keys, parse_bibtex_keys
+from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants
+from mrfoundry.core.materials import (
+    AlloyFamily,
+    MaterialKind,
+    MaterialLoadError,
+    MaterialRegistry,
+    Origin,
+    load_materials,
+)
+from mrfoundry.core.materials_check import check_materials
+from mrfoundry.core.profile import (
+    MANIFEST_FILE,
+    MATERIALS_DIR,
+    REFS_FILE,
+    AppliesTo,
+    ChillRecord,
+    Manifest,
+    MoldClass,
+    MoldRecord,
+    Parameter,
+    PourRecord,
+    PourTimeMethodRecord,
+    Preset,
+    ProfileFile,
+    ProfileLoadError,
+    ProfileTable,
+    SleeveRecord,
+    applies_to_conflicts,
+    canonical_file_hash,
+    load_manifest,
+    profile_content_hash,
+    profile_data_files,
+    read_profile_file,
+    unexpected_profile_paths,
+)
+
+__all__ = ["CheckReport", "check_profile", "main", "release_profile"]
+
+BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
+MATERIALS_DIR_RELATIVE = Path("data") / "materials"
+CONSTANTS_DIR_RELATIVE = Path("data") / "constants"
+
+
+@dataclass
+class CheckReport:
+    """Outcome of :func:`check_profile`."""
+
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    file_count: int = 0
+    entry_count: int = 0
+    manifest: Manifest | None = None
+
+    @property
+    def ok(self) -> bool:
+        """Whether no errors were found (warnings are allowed)."""
+        return not self.errors
+
+
+@dataclass
+class _Context:
+    directory: Path
+    report: CheckReport
+    public_keys: frozenset[str]
+    profile_keys: frozenset[str]
+    materials: MaterialRegistry | None
+    files: list[tuple[Path, ProfileFile]]
+    allow_todo: bool
+
+    def records(self) -> dict[str, object]:
+        return {record.id: record for _, parsed in self.files for record in parsed.records}
+
+    def where(self, path: Path, entry_key: str) -> str:
+        return f"{path}: {entry_key}"
+
+
+def check_profile(
+    profile_dir: Path,
+    bibtex_path: Path,
+    *,
+    public_materials_dir: Path,
+    constants_dir: Path | None = None,
+    allow_todo: bool = False,
+) -> CheckReport:
+    """Check a profile directory; every file is checked and every problem listed.
+
+    Args:
+        profile_dir: the profile directory.
+        bibtex_path: the public ``docs/theory/refs.bib``.
+        public_materials_dir: the public ``data/materials`` the profile's materials go on.
+        constants_dir: the public ``data/constants``; a profile parameter with the id of a
+            public constant must use its unit. ``None`` skips that check.
+        allow_todo: report ``TODO(source)`` as a warning instead of an error.
+    """
+    report = CheckReport()
+    if not profile_dir.is_dir():
+        report.errors.append(f"{profile_dir}: profile directory does not exist")
+        return report
+    try:
+        report.manifest = load_manifest(profile_dir)
+    except ProfileLoadError as error:
+        report.errors.append(str(error))
+    public_keys: frozenset[str] = frozenset()
+    try:
+        public_keys = load_bibtex_keys(bibtex_path)
+    except OSError as error:
+        report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+    refs = profile_dir / REFS_FILE
+    profile_keys = (
+        parse_bibtex_keys(refs.read_text(encoding="utf-8")) if refs.is_file() else frozenset()
+    )
+    for path in unexpected_profile_paths(profile_dir):
+        report.errors.append(f"{path}: looks like profile data but is not in a profile section")
+
+    files: list[tuple[Path, ProfileFile]] = []
+    for section, path in profile_data_files(profile_dir):
+        report.file_count += 1
+        try:
+            files.append((path, read_profile_file(path, section)))
+        except ProfileLoadError as error:
+            report.errors.append(str(error))
+
+    materials = _check_materials(
+        report, profile_dir, bibtex_path, public_materials_dir, profile_keys, allow_todo
+    )
+    context = _Context(profile_dir, report, public_keys, profile_keys, materials, files, allow_todo)
+    _check_entries(context)
+    _check_units(context, constants_dir)
+    _check_references(context)
+    _check_conflicts(context)
+    _check_manifest(context)
+    return report
+
+
+def _check_materials(
+    report: CheckReport,
+    profile_dir: Path,
+    bibtex_path: Path,
+    public_materials_dir: Path,
+    profile_keys: frozenset[str],
+    allow_todo: bool,
+) -> MaterialRegistry | None:
+    materials_dir = profile_dir / MATERIALS_DIR
+    if materials_dir.is_dir():
+        materials_report = check_materials(
+            materials_dir,
+            bibtex_path,
+            allow_todo=allow_todo,
+            public_layer=False,
+            public_dir=public_materials_dir,
+            extra_bibtex_keys=profile_keys,
+        )
+        report.errors.extend(materials_report.errors)
+        report.warnings.extend(materials_report.warnings)
+        report.file_count += materials_report.file_count
+        report.entry_count += materials_report.entry_count
+    try:
+        if materials_dir.is_dir():
+            return load_materials(public_materials_dir, materials_dir)
+        return load_materials(public_materials_dir)
+    except MaterialLoadError as error:
+        message = str(error)
+        if message not in report.errors:
+            report.errors.append(message)
+        return None
+
+
+def _check_entries(context: _Context) -> None:
+    report = context.report
+    seen: dict[str, Path] = {}
+    for path, parsed in context.files:
+        for entry in parsed.entries:
+            report.entry_count += 1
+            where = context.where(path, entry.entry_key)
+            if entry.entry_key in seen:
+                report.errors.append(
+                    f"{where}: entry id is already used in {seen[entry.entry_key]} (give each "
+                    "entry a unique id, entry_id for parameters and tables)"
+                )
+            else:
+                seen[entry.entry_key] = path
+            if entry.needs_source:
+                message = f"{where}: source is {TODO_SOURCE}"
+                (report.warnings if context.allow_todo else report.errors).append(message)
+            for key in entry.source_keys:
+                if entry.origin is Origin.VENDOR_DOCUMENT:
+                    if key not in context.profile_keys:
+                        report.errors.append(
+                            f"{where}: bibtex_key {key!r} of a vendor document is not in the "
+                            f"profile's {REFS_FILE}"
+                        )
+                elif key not in context.public_keys and key not in context.profile_keys:
+                    report.errors.append(
+                        f"{where}: bibtex_key {key!r} is neither in the public refs.bib nor in "
+                        f"the profile's {REFS_FILE}"
+                    )
+
+
+def _check_units(context: _Context, constants_dir: Path | None) -> None:
+    report = context.report
+    units: dict[str, tuple[str, str]] = {}
+    public: dict[str, str] = {}
+    if constants_dir is not None and constants_dir.is_dir():
+        try:
+            public = {key: constant.unit for key, constant in load_constants(constants_dir).items()}
+        except ConstantsLoadError as error:
+            report.errors.append(str(error))
+    for path, parsed in context.files:
+        for parameter in parsed.parameters:
+            where = context.where(path, parameter.entry_key)
+            first = units.setdefault(parameter.id, (parameter.unit, parameter.entry_key))
+            if first[0] != parameter.unit:
+                report.errors.append(
+                    f"{where}: {parameter.id} is in {parameter.unit!r} here but in {first[0]!r} "
+                    f"in {first[1]!r}"
+                )
+            if parameter.id in public and public[parameter.id] != parameter.unit:
+                report.errors.append(
+                    f"{where}: {parameter.id} is in {parameter.unit!r} but the public constant "
+                    f"of that id is in {public[parameter.id]!r}"
+                )
+
+
+def _material_kind(context: _Context, material_id: str) -> MaterialKind | None:
+    if context.materials is None:
+        return None
+    material = context.materials.get(material_id)
+    return material.material.kind if material is not None else None
+
+
+def _check_material(
+    context: _Context, where: str, material_id: str, kinds: frozenset[MaterialKind]
+) -> None:
+    if context.materials is None:
+        return  # the materials did not load; that error is already reported
+    kind = _material_kind(context, material_id)
+    if kind is None:
+        context.report.errors.append(f"{where}: material {material_id!r} is not loaded")
+    elif kind not in kinds:
+        allowed = " or ".join(sorted(item.value for item in kinds))
+        context.report.errors.append(
+            f"{where}: material {material_id!r} is of kind {kind.value!r}, not {allowed}"
+        )
+
+
+def _check_record_ref(
+    context: _Context, where: str, name: str, record_id: str | None, kind: str
+) -> None:
+    if record_id is None:
+        return
+    record = context.records().get(record_id)
+    if getattr(record, "kind", None) != kind:
+        context.report.errors.append(
+            f"{where}: {name} {record_id!r} is not a {kind} record of this profile"
+        )
+
+
+def _check_applies_to(context: _Context, where: str, applies_to: AppliesTo) -> None:
+    if applies_to.alloy_id is not None:
+        _check_material(context, where, applies_to.alloy_id, frozenset({MaterialKind.ALLOY}))
+        family = _alloy_family(context, applies_to.alloy_id)
+        if applies_to.alloy_family is not None and family not in (None, applies_to.alloy_family):
+            context.report.errors.append(
+                f"{where}: alloy {applies_to.alloy_id!r} is {family}, but applies_to says "
+                f"{applies_to.alloy_family.value}"
+            )
+    if applies_to.mold_type is not None:
+        _check_record_ref(context, where, "mold_type", applies_to.mold_type, "mold")
+        mold_class = _mold_class(context, applies_to.mold_type)
+        if applies_to.mold is not None and mold_class not in (None, applies_to.mold):
+            context.report.errors.append(
+                f"{where}: mold type {applies_to.mold_type!r} is a {mold_class} mold, but "
+                f"applies_to says {applies_to.mold}"
+            )
+
+
+def _alloy_family(context: _Context, alloy_id: str) -> AlloyFamily | None:
+    if context.materials is None:
+        return None
+    material = context.materials.get(alloy_id)
+    if material is None or material.material.kind is not MaterialKind.ALLOY:
+        return None
+    return material.material.family
+
+
+def _mold_class(context: _Context, mold_type: str) -> MoldClass | None:
+    record = context.records().get(mold_type)
+    return record.mold_class if isinstance(record, MoldRecord) else None
+
+
+def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
+    dataset = parameter.dataset
+    if dataset is None:
+        return
+    relative = Path(dataset.file)
+    if relative.is_absolute() or ".." in relative.parts or relative.parts[:1] != ("measurements",):
+        context.report.errors.append(
+            f"{where}: dataset file {dataset.file!r} must be a path in measurements/"
+        )
+        return
+    path = context.directory / relative
+    if not path.is_file():
+        context.report.errors.append(f"{where}: dataset file {dataset.file!r} does not exist")
+        return
+    try:
+        actual = canonical_file_hash(path)
+    except ProfileLoadError as error:
+        context.report.errors.append(f"{where}: dataset: {error}")
+        return
+    if actual != dataset.hash:
+        context.report.errors.append(
+            f"{where}: dataset {dataset.file!r} has canonical hash {actual}, not {dataset.hash} "
+            "(measurement files referenced by an entry are immutable; put new pours in a new file)"
+        )
+
+
+_ALLOY: frozenset[MaterialKind] = frozenset({MaterialKind.ALLOY})
+_MOLD: frozenset[MaterialKind] = frozenset({MaterialKind.MOLD})
+_NOT_INTERFACE: frozenset[MaterialKind] = frozenset({MaterialKind.ALLOY, MaterialKind.MOLD})
+
+
+def _check_references(context: _Context) -> None:
+    tables = {table.id for _, parsed in context.files for table in parsed.tables}
+    mass_tables = {
+        table.id
+        for _, parsed in context.files
+        for table in parsed.tables
+        if table.x_quantity == "mass_kg"
+    }
+    for path, parsed in context.files:
+        for entry in parsed.entries:
+            where = context.where(path, entry.entry_key)
+            if isinstance(entry, Parameter | Preset | ProfileTable):
+                _check_applies_to(context, where, entry.applies_to)
+            if isinstance(entry, Parameter):
+                _check_record_ref(
+                    context,
+                    where,
+                    "pour_time_definition",
+                    entry.pour_time_definition,
+                    "pour_time_method",
+                )
+                _check_dataset(context, where, entry)
+            elif isinstance(entry, MoldRecord | SleeveRecord):
+                _check_material(context, where, entry.material_id, _MOLD)
+            elif isinstance(entry, ChillRecord):
+                _check_material(context, where, entry.material_id, _NOT_INTERFACE)
+            elif isinstance(entry, PourTimeMethodRecord) and entry.table is not None:
+                if entry.table not in tables:
+                    context.report.errors.append(
+                        f"{where}: table {entry.table!r} is not a table of this profile"
+                    )
+                elif entry.table not in mass_tables:
+                    context.report.errors.append(
+                        f"{where}: chart table {entry.table!r} must be a table over mass_kg"
+                    )
+            elif isinstance(entry, PourRecord):
+                _check_material(context, where, entry.alloy_id, _ALLOY)
+                refs = (
+                    ("pour_time_definition", entry.pour_time_definition, "pour_time_method"),
+                    ("mold_type", entry.mold_type, "mold"),
+                    ("ladle", entry.ladle, "ladle"),
+                    ("basin", entry.basin, "basin"),
+                    ("filter", entry.filter, "filter"),
+                )
+                for name, record_id, kind in refs:
+                    _check_record_ref(context, where, name, record_id, kind)
+
+
+def _check_conflicts(context: _Context) -> None:
+    entries: list[Parameter | ProfileTable] = [
+        parameter for _, parsed in context.files for parameter in parsed.parameters
+    ]
+    entries.extend(table for _, parsed in context.files for table in parsed.tables)
+    implications = (
+        lambda alloy_id: _alloy_family(context, alloy_id),
+        lambda mold_type: _mold_class(context, mold_type),
+    )
+    for conflict in applies_to_conflicts(entries, implications):
+        context.report.errors.append(
+            f"{context.directory}: {conflict.entry_id}: entries {conflict.first!r} and "
+            f"{conflict.second!r}: {conflict.message}"
+        )
+
+
+def _check_manifest(context: _Context) -> None:
+    manifest = context.report.manifest
+    if manifest is None:
+        return
+    where = context.directory / MANIFEST_FILE
+    try:
+        actual = profile_content_hash(context.directory)
+    except ProfileLoadError as error:
+        context.report.errors.append(str(error))
+        return
+    if manifest.status == "released":
+        if manifest.content_hash != actual:
+            context.report.errors.append(
+                f"{where}: released profile r{manifest.revision} does not match its content_hash "
+                f'(content changed after release: increase the revision, set status = "draft", '
+                "then release again)"
+            )
+        return
+    context.report.warnings.append(
+        f"{where}: profile {manifest.id!r} r{manifest.revision} is a draft; every result that "
+        "uses it carries a warning"
+    )
+    if manifest.content_hash is not None and manifest.content_hash != actual:
+        context.report.warnings.append(f"{where}: content_hash is stale (draft)")
+
+
+# ---------------------------------------------------------------------------
+# Release
+# ---------------------------------------------------------------------------
+
+_HEADER_RE = re.compile(r"^\s*\[")
+_STATUS_RE = re.compile(r"^\s*status\s*=")
+_HASH_RE = re.compile(r"^\s*content_hash\s*=")
+
+
+def _released_manifest_text(text: str, content_hash: str) -> str:
+    """``profile.toml`` with ``status = "released"`` and the new ``content_hash``.
+
+    Only the two top-level lines are replaced (or ``content_hash`` inserted after ``status``);
+    comments, order and every other line stay as they are.
+    """
+    lines = text.splitlines(keepends=True)
+    head = next((i for i, line in enumerate(lines) if _HEADER_RE.match(line)), len(lines))
+    status_at = next((i for i in range(head) if _STATUS_RE.match(lines[i])), None)
+    if status_at is None:
+        raise ValueError("profile.toml has no top-level status line")
+    lines[status_at] = 'status = "released"\n'
+    hash_line = f'content_hash = "{content_hash}"\n'
+    hash_at = next((i for i in range(head) if _HASH_RE.match(lines[i])), None)
+    if hash_at is None:
+        lines.insert(status_at + 1, hash_line)
+    else:
+        lines[hash_at] = hash_line
+    return "".join(lines)
+
+
+def release_profile(
+    profile_dir: Path,
+    bibtex_path: Path,
+    *,
+    public_materials_dir: Path,
+    constants_dir: Path | None = None,
+) -> CheckReport:
+    """Check the profile and, if it passes, write its content hash and set it released.
+
+    A released profile whose hash still matches is left as it is. The changelog must have an
+    entry for the profile's revision. ``TODO(source)`` entries block a release.
+    """
+    report = check_profile(
+        profile_dir,
+        bibtex_path,
+        public_materials_dir=public_materials_dir,
+        constants_dir=constants_dir,
+    )
+    manifest = report.manifest
+    if not report.ok or manifest is None:
+        report.errors.append(f"{profile_dir}: not released: the check failed")
+        return report
+    if not any(entry.revision == manifest.revision for entry in manifest.changelog):
+        report.errors.append(
+            f"{profile_dir / MANIFEST_FILE}: not released: the changelog has no entry for "
+            f"revision {manifest.revision}"
+        )
+        return report
+    content_hash = profile_content_hash(profile_dir)
+    path = profile_dir / MANIFEST_FILE
+    text = path.read_text(encoding="utf-8")
+    try:
+        released = _released_manifest_text(text, content_hash)
+    except ValueError as error:
+        report.errors.append(f"{path}: not released: {error}")
+        return report
+    path.write_text(released, encoding="utf-8")
+    report.manifest = load_manifest(profile_dir)
+    report.warnings = [item for item in report.warnings if "is a draft" not in item]
+    report.warnings = [item for item in report.warnings if "content_hash is stale" not in item]
+    return report
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+
+def _print_report(report: CheckReport, out: TextIO, *, released: bool) -> None:
+    for warning in report.warnings:
+        print(f"warning: {warning}", file=out)
+    for error in report.errors:
+        print(f"error: {error}", file=out)
+    status = "OK" if report.ok else "FAILED"
+    manifest = report.manifest
+    profile = (
+        f"profile {manifest.id!r} r{manifest.revision} ({manifest.status})"
+        if manifest is not None
+        else "profile"
+    )
+    action = ", released" if released and report.ok else ""
+    print(
+        f"check_profile: {status}: {profile}{action}, {report.entry_count} "
+        f"entr{'y' if report.entry_count == 1 else 'ies'} in {report.file_count} file(s), "
+        f"{len(report.errors)} error(s), {len(report.warnings)} warning(s)",
+        file=out,
+    )
+
+
+def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
+    """Command-line entry point. Returns the process exit code.
+
+    Args:
+        argv: arguments without the program name (default: ``sys.argv[1:]``).
+        root: repository root used for the default paths (default: the current directory).
+    """
+    base = Path.cwd() if root is None else root
+    parser = argparse.ArgumentParser(
+        prog="check_profile",
+        description=(
+            "Check a foundry profile directory (ADR 0017): schema, units, origins, sources, "
+            "references, applies_to conflicts and the content hash."
+        ),
+    )
+    parser.add_argument("--path", type=Path, required=True, help="the profile directory")
+    parser.add_argument(
+        "--bib",
+        type=Path,
+        default=base / BIBTEX_FILE_RELATIVE,
+        help="public BibTeX file (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--public-materials",
+        type=Path,
+        default=base / MATERIALS_DIR_RELATIVE,
+        help="public materials layer under the profile's materials/ (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--constants-dir",
+        type=Path,
+        default=base / CONSTANTS_DIR_RELATIVE,
+        help="public constants, for parameter units (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--allow-todo",
+        action="store_true",
+        help=f"report {TODO_SOURCE} sources as warnings instead of errors",
+    )
+    parser.add_argument(
+        "--release",
+        action="store_true",
+        help='write content_hash and set status = "released" when the check passes',
+    )
+    args = parser.parse_args(argv)
+    if args.release and args.allow_todo:
+        parser.error(f"--release does not take --allow-todo: {TODO_SOURCE} blocks a release")
+    if args.release:
+        report = release_profile(
+            args.path,
+            args.bib,
+            public_materials_dir=args.public_materials,
+            constants_dir=args.constants_dir,
+        )
+    else:
+        report = check_profile(
+            args.path,
+            args.bib,
+            public_materials_dir=args.public_materials,
+            constants_dir=args.constants_dir,
+            allow_todo=args.allow_todo,
+        )
+    _print_report(report, sys.stdout if report.ok else sys.stderr, released=args.release)
+    return 0 if report.ok else 1
