@@ -51,9 +51,9 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
     """Return the quantity names of all ``RuleWarning`` calls, and the calls it cannot read.
 
     Direct ``RuleWarning(quantity=...)`` calls are the only way these packages build a
-    warning (checked when this test was written): none of them calls
-    ``ValidityRange.check``, ``check_range`` or ``Constant.as_result``, which build
-    warnings in ``mrfoundry.core``. If one starts to, extend this scan.
+    warning: ``test_the_scanned_packages_do_not_build_warnings_in_core`` asserts that none
+    of them calls ``ValidityRange.check``, ``check_range`` or ``Constant.as_result``, which
+    build warnings in ``mrfoundry.core``. If one starts to, extend this scan.
     """
     names: set[str] = set()
     unresolved: list[str] = []
@@ -90,6 +90,54 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
             else:
                 unresolved.append(f"{source.name}:{node.lineno}")
     return names, unresolved
+
+
+def _core_warning_calls(tree: ast.Module) -> list[int]:
+    """Return the lines of calls that build a warning in ``mrfoundry.core``.
+
+    ``check_range`` and ``as_result`` are recognised by name. ``ValidityRange.check`` is
+    recognised by its signature, ``check(value, *, quantity=...)``: the keyword-only
+    ``quantity`` is required, so a call without it cannot be one. This tells it from
+    ``_FillSource.check(filled, thin_section_m)`` in ``mesh/generate.py``, which checks a
+    mesh fill and has no ``quantity`` parameter.
+    """
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        if called in {"check_range", "as_result"} or (
+            isinstance(func, ast.Attribute)
+            and called == "check"
+            and any(k.arg in {"quantity", None} for k in node.keywords)
+        ):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_the_core_call_detector_tells_validity_checks_from_fill_checks() -> None:
+    source = "\n".join(
+        [
+            "rng.check(1.0, quantity='x')",
+            "check_range(1.0, rng, quantity='x')",
+            "mod.check_range(1.0)",
+            "constant.as_result()",
+            "fill_source.check(filled, 0.5)",
+        ]
+    )
+    assert _core_warning_calls(ast.parse(source)) == [1, 2, 3, 4]
+
+
+def test_the_scanned_packages_do_not_build_warnings_in_core() -> None:
+    """Turns the claim in ``_emitted_quantities`` into an assertion."""
+    found = [
+        f"{source.name}:{line}"
+        for package in _PACKAGES
+        for source in _package_sources(package)
+        for line in _core_warning_calls(ast.parse(source.read_text(encoding="utf-8")))
+    ]
+    assert not found, f"warnings built in mrfoundry.core, not read by the scan: {found}"
 
 
 def _panel() -> "FieldPanel":
