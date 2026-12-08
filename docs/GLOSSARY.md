@@ -120,7 +120,16 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | wlew doprowadzający | ingate | `ingate` | |
 | zwężka | choke | `choke` | |
 | przełożenie układu | gating ratio | `gating_ratio` | |
-| układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | — | |
+| układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | `SystemType` | Values `pressurized`, `unpressurized`, `naturally_pressurized` (`mrfoundry.rules.gating`). |
+| układ naturalnie ciśnieniowy | naturally pressurized system | `naturally_pressurized` | Runs full without a downstream restriction; the sprue bottom is the choke. |
+| wysokość ciśnienia metalostatycznego | metal head | `head_m` | Metal level above the reference gate level, H. |
+| efektywna wysokość ciśnienia metalostatycznego | effective head | `effective_head_m` | H_eff = H − P²/(2·C) (ADR 0016). |
+| współczynnik wydatku (strat) | loss coefficient | `loss_coefficient` | μ in the choke formula, in (0, 1]. |
+| zbieżność wlewu głównego | sprue taper | `sprue_top_area_m2` | Sprue shaped like the falling stream. |
+| prędkość w wlewie doprowadzającym | ingate velocity | `ingate_velocity_m_per_s` | Mean velocity Q_i/A_i at one ingate. |
+| filtr piankowy | foam filter | `filter` | |
+| wydajność filtra | filter capacity | `capacity_kg_per_m2` | Mass of metal one square meter of filter face passes. |
+| forma piaskowa / trwała | sand / permanent mold | `MoldClass` | Mold class for the applicability of the choke formula. |
 | czas zalewania | pour time | `pour_time_s` | |
 | wydajność zalewania | pour rate | `pour_rate_kg_per_s` | |
 | masa zalewana (brutto) | (gross) poured mass | `poured_mass_kg` | |
