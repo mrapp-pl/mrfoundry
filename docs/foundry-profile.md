@@ -1,6 +1,6 @@
 # Foundry profile format
 
-> Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`). The decisions behind it, ADR 0016 (gating system rules) and ADR 0017 (foundry profile), are both **Proposed**, not Accepted, so the format may still change. This page documents only what the code does. Examples come from the fictitious fixture `tests/fixtures/profiles/fictitious_foundry_a` (every value there is made up; real profiles never go into this repository).
+> Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`). The decisions behind it, ADR 0016 (gating system calculation) and ADR 0017 (foundry profile), are both **Proposed**, not Accepted, so the format may still change. This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
 
 A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1359`). It is never found on a search path.
 
@@ -13,7 +13,7 @@ Module docstring, `profile.py:1-27`; the file names are `MANIFEST_FILE`, `REFS_F
 - `materials/*.toml`: the ADR 0010 material layer, loaded by `mrfoundry.core.materials` on top of the public one.
 - The section directories below, each holding `*.toml` data files directly in it.
 
-A `*.toml` file anywhere else (or with a non-lowercase suffix) is an error, never skipped (`unexpected_profile_paths`, `profile.py:1160`; `load_profile`, `profile.py:1359`).
+A `*.toml` file anywhere else (or with a non-lowercase suffix) is an error, never skipped; `materials/` is checked by the materials loader instead (`unexpected_profile_paths`, `profile.py:1160`; `load_profile`, `profile.py:1359`).
 
 ## Sections
 
@@ -35,14 +35,14 @@ An array or record kind in the wrong section fails to load (`read_profile_file`,
 `Manifest`, `profile.py:1003`. Fields: `id`, `name`, `schema_version`, `revision` (at least 1), `status`, `date`, `authors` (at least one), `content_hash`, `changelog`.
 
 - `schema_version`: only the values in `PROFILE_SCHEMA_VERSIONS` (`profile.py:149`) are accepted; today that is `1`.
-- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:143`). Every result computed from a draft profile carries a warning (`Profile.is_draft`, `profile.py:1313`; `ProfileResolver._draft_warnings`, `profile.py:1758`).
+- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:143`). Every parameter, preset and table value resolved from a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1313`; `ProfileResolver._draft_warnings`, `profile.py:1758`).
 - A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1025`). `load_profile` also rejects a released profile whose content no longer matches the hash.
 - `changelog` entries have `revision`, `date`, `author`, `summary` and an optional `content_hash` (`ChangelogEntry`, `profile.py:989`). A changelog revision may not exceed the profile revision or repeat.
 - The content hash is SHA-256 over the canonical form of the manifest (without `content_hash`, `status`, `changelog`), `refs.bib`, all section files and `materials/*.toml` (`profile_content_hash`, `profile.py:1236`). Formatting does not change it.
 
 ## Entry kinds and origin
 
-Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a BibTeX key or `TODO(source)`), plus the metadata its origin requires (`_Entry`, `profile.py:451`).
+Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:62`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:451`).
 
 The `Origin` enum is defined in `materials.py:88`. The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:189`):
 
@@ -68,7 +68,7 @@ Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checke
 
 - `source = "TODO(source)"` counts as given here; the checker then fails unless `--allow-todo` is given.
 - `sample_count` is at least 2. `dataset`, `sample_count` and `spread` are accepted only with `foundry_calibration` (`Parameter._check_parameter`, `profile.py:583`).
-- The checker requires the `source` key of a `vendor_document` entry to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:236`).
+- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:236`).
 
 An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:508`).
 
