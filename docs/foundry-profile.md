@@ -1,12 +1,12 @@
 # Foundry profile format
 
-> Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`). The decisions behind it, ADR 0016 (gating system calculation) and ADR 0017 (foundry profile), are both **Proposed**, not Accepted, so the format may still change. This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
+> Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`). The decisions behind it are ADR 0016 (gating system calculation) and ADR 0017 (foundry profile). This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
 
 A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1359`). It is never found on a search path.
 
 ## Directory layout
 
-Module docstring, `profile.py:1-27`; the file names are `MANIFEST_FILE`, `REFS_FILE` and `MATERIALS_DIR` (`profile.py:152-154`).
+Module docstring, `profile.py:1-28`; the file names are `MANIFEST_FILE`, `REFS_FILE` and `MATERIALS_DIR` (`profile.py:152-154`).
 
 - `profile.toml`: the manifest.
 - `refs.bib`: optional, the profile's own references.
@@ -44,7 +44,7 @@ An array or record kind in the wrong section fails to load (`read_profile_file`,
 
 Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:62`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:451`).
 
-The `Origin` enum is defined in `materials.py:88`. The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:189`):
+The enum of origins is `Origin` (`materials.py:88`). The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:189`):
 
 - `foundry_measurement`
 - `literature`
@@ -85,7 +85,7 @@ Entry specifics (all in `profile.py`):
 
 ## Resolution order
 
-`ProfileResolver.parameter` (`profile.py:1806`; the class is at `profile.py:1613`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1448`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:1735`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1468`). Presets: the profile's, else the public one. Tables: the profile only.
+`ProfileResolver.parameter` (`profile.py:1806`; `ProfileResolver`, `profile.py:1613`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1448`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:1735`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1468`). Presets: the profile's, else the public one. Tables: the profile only.
 
 ## Source key
 
@@ -97,7 +97,7 @@ A profile value reaches a rule with the source key `profile:<id>@r<revision>#<en
 uv run python tools/check_profile.py --path DIR [--bib FILE] [--public-materials DIR] [--constants-dir DIR] [--allow-todo] [--release]
 ```
 
-Documented in `profile_check.py:1-34`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
+Documented in its module docstring, `profile_check.py:1-34`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
 
 ## Not implemented (as of this page)
 

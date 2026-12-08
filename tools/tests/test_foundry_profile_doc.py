@@ -73,22 +73,79 @@ def test_doc_source_key_format_matches_code(doc_text: str) -> None:
 _CODE_DIR = (
     Path(__file__).resolve().parents[2] / "packages" / "mrf-core" / "src" / "mrfoundry" / "core"
 )
-_SHORT_CITE = re.compile(r"`(\w+)` \(`:(\d+)")
-_CITE = re.compile(r"`([\w.]+)`(?: \(|, |; )`(\w+\.py):(\d+)`")
+# Every code cite in the page: `file.py:N`, `file.py:N-M`, or `:N` / `:N-M` for profile.py.
+_ANY_CITE = re.compile(r"`(?P<file>\w+\.py)?:(?P<first>\d+)(?:-(?P<last>\d+))?`")
+# The names a cite points at, right before it: "`A`, `B` and `C` (" or "`A`, " or "`A` in ".
+_NAMES_BEFORE = re.compile(r"((?:`[\w.]+`(?:, | and ))*`[\w.]+`)(?: \(|, |; | in )$")
+_DOCSTRING_BEFORE = "module docstring, "  # compared in lower case
+# "Records (`:679-912`): `ladle`, `basin`, ...": the record kinds follow the cite.
+_RECORDS_BEFORE = "Records ("
+
+
+def _check_cite(line: str, cite: re.Match[str]) -> str | None:
+    """Why ``cite`` in ``line`` is stale or unchecked, or ``None`` if it points at its names."""
+    file = cite["file"] or "profile.py"  # "Entry specifics (all in `profile.py`)"
+    first = int(cite["first"])
+    last = int(cite["last"] or first)
+    code = (_CODE_DIR / file).read_text(encoding="utf-8").splitlines()
+    where = f"{file}:{cite['first']}" + (f"-{cite['last']}" if cite["last"] else "")
+    if not 1 <= first <= last <= len(code):
+        return f"{where} is not a line range of the file"
+    span = "\n".join(code[first - 1 : last])
+    before = line[: cite.start()]
+    if before.lower().endswith(_DOCSTRING_BEFORE):
+        closing = [n for n in range(first + 1, last + 1) if '"""' in code[n - 1]]
+        if not code[first - 1].startswith('"""') or closing != [last]:
+            return f"{where} is not the module docstring"
+        return None
+    if before.endswith(_RECORDS_BEFORE):
+        kinds = re.findall(r"`(\w+)`", line[cite.end() :])
+        missing = [kind for kind in kinds if f'Literal["{kind}"]' not in span]
+        return f"record kinds {missing} not in {where}" if not kinds or missing else None
+    names_before = _NAMES_BEFORE.search(before)
+    if names_before is None:
+        return f"{where} has no name the test can check"
+    names = re.findall(r"`([\w.]+)`", names_before[1])
+    missing = [name for name in names if name.rsplit(".", 1)[-1] not in span]
+    return f"{missing} not at {where}" if missing else None
+
+
+def _cites(doc_text: str) -> list[tuple[str, re.Match[str]]]:
+    return [(line, cite) for line in doc_text.splitlines() for cite in _ANY_CITE.finditer(line)]
 
 
 def test_doc_cites_point_at_the_named_code(doc_text: str) -> None:
-    """Each ``name``, ``file.py:N`` cite lands on a line that names it (line numbers go stale)."""
-    cites = _CITE.findall(doc_text)
-    # "Entry specifics (all in `profile.py`)": `Parameter` (`:553`) and the like
-    cites += [(name, "profile.py", line) for name, line in _SHORT_CITE.findall(doc_text)]
-    assert len(cites) > 20
-    stale = []
-    for name, file, line in cites:
-        text = (_CODE_DIR / file).read_text(encoding="utf-8").splitlines()[int(line) - 1]
-        if name.rsplit(".", 1)[-1] not in text:
-            stale.append(f"{name} at {file}:{line}")
-    assert not stale, "stale cites in docs/foundry-profile.md: " + ", ".join(stale)
+    """Every ``file.py:N`` cite in the page lands on the code it names (line numbers go stale).
+
+    A single line must contain the name; a range must exist and contain every name.
+    """
+    cites = _cites(doc_text)
+    assert len(cites) >= 40
+    problems = [problem for line, cite in cites if (problem := _check_cite(line, cite))]
+    assert not problems, "stale or unchecked cites in docs/foundry-profile.md: " + "; ".join(
+        problems
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "problem"),
+    [
+        ("`load_profile` (`profile.py:1`)", "['load_profile'] not at profile.py:1"),
+        ("`Origin` in `materials.py:1`", "['Origin'] not at materials.py:1"),
+        (
+            "`MANIFEST_FILE`, `REFS_FILE` and `Origin` (`profile.py:152-154`)",
+            "['Origin'] not at profile.py:152-154",
+        ),
+        ("`SECTIONS` (`profile.py:999999`)", "profile.py:999999 is not a line range of the file"),
+        ("`SECTIONS` (`profile.py:5-2`)", "profile.py:5-2 is not a line range of the file"),
+        ("Module docstring, `profile.py:1-5`", "profile.py:1-5 is not the module docstring"),
+        ("Records (`:1-2`): `ladle`", "record kinds ['ladle'] not in profile.py:1-2"),
+        ("the class is at `profile.py:1`", "profile.py:1 has no name the test can check"),
+    ],
+)
+def test_cite_check_catches_bad_cites(line: str, problem: str) -> None:
+    ((_, cite),) = _cites(line)
+    assert _check_cite(line, cite) == problem
 
 
 @pytest.mark.parametrize("key", APPLIES_TO_KEYS)
