@@ -131,6 +131,7 @@ __all__ = [
     "WALL_ESTIMATE_UNCERTAINTY_VOXELS",
     "WallEstimate",
     "estimate_thinnest_wall",
+    "given_wall_exceeds_extent",
     "hidden_section_warnings",
     "model_extent_warnings",
     "thinner_section_warning",
@@ -289,6 +290,32 @@ def voxels_across_wall(
     return Result[float](value=count, unit="1", warnings=(warning,))
 
 
+def given_wall_exceeds_extent(
+    given_wall_m: float,
+    min_extent_m: float,
+    spacing_m: float | tuple[float, float, float],
+    *,
+    band_voxels: float = 0.0,
+) -> bool:
+    """Whether a given thinnest wall is thicker than the model (condition (a) of
+    :func:`model_extent_warnings`).
+
+    Rounding alone does not count: the extent is allowed ``COUNT_RTOL`` and
+    ``band_voxels`` times the largest voxel edge, as in :func:`model_extent_warnings`.
+
+    Args:
+        given_wall_m: The thinnest wall given by the user.
+        min_extent_m: Smallest extent of the axis-aligned bounding box of the model.
+        spacing_m: Voxel edge length, one value or one per axis (the largest is used).
+        band_voxels: Rounding allowance of the grid in voxels.
+
+    Returns:
+        ``True`` when the given wall exceeds the extent beyond that allowance.
+    """
+    largest = float(np.max(np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))))
+    return given_wall_m > min_extent_m * (1.0 + COUNT_RTOL) + band_voxels * largest
+
+
 def model_extent_warnings(
     min_extent_m: float,
     spacing_m: float | tuple[float, float, float],
@@ -344,8 +371,8 @@ def model_extent_warnings(
     largest = float(edges.max())
     count = min_extent_m / largest
     too_few = count < min_voxels * (1.0 - COUNT_RTOL) - band_voxels
-    wall_above = given_wall_m is not None and given_wall_m > (
-        min_extent_m * (1.0 + COUNT_RTOL) + band_voxels * largest
+    wall_above = given_wall_m is not None and given_wall_exceeds_extent(
+        given_wall_m, min_extent_m, spacing_m, band_voxels=band_voxels
     )
     if not (too_few or wall_above):
         return []
