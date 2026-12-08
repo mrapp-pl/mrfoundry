@@ -109,6 +109,84 @@ def test_inverted_surface_warns() -> None:
     assert codes == {ImportWarningCode.INVERTED}
 
 
+def _stacked_bodies_mm() -> list[trimesh.Trimesh]:
+    """A 100 mm cube and a 100 x 100 x 50 mm riser of the same footprint on top of it."""
+    casting = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    riser = trimesh.creation.box(bounds=[[0.0, 0.0, 100.0], [100.0, 100.0, 150.0]])
+    return [casting, riser]
+
+
+@pytest.mark.parametrize("encoding", ["binary", "ascii-two-solids"])
+def test_stl_of_touching_bodies_is_watertight(tmp_path: Path, encoding: str) -> None:
+    # Issue #242, finding 1: the bodies share the rim of the riser's bottom face.
+    bodies = _stacked_bodies_mm()
+    path = tmp_path / "stack.stl"
+    if encoding == "binary":
+        path.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate(bodies)))
+    else:
+        path.write_text(
+            "".join(trimesh.exchange.stl.export_stl_ascii(body) for body in bodies),
+            encoding="ascii",
+        )
+
+    result = StlReader().read(path, "mm")
+
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    assert result.mesh.volume_m3 == pytest.approx(1.5e-3, rel=STL_RTOL)
+    assert result.parameters["touching_body_edges_separated"] == 4
+    assert result.parameters["collapsed_triangles_removed"] == 0
+
+
+@pytest.mark.parametrize(
+    "corners",
+    [(0, 0, 1), (0, 0, 0)],
+    ids=["two-equal-corners", "three-equal-corners"],
+)
+def test_stl_with_collapsed_facets_is_watertight(
+    tmp_path: Path, corners: tuple[int, int, int]
+) -> None:
+    # Issue #242, finding 3: a facet along an existing edge, or one shrunk to a point.
+    block = _block_m()
+    edge = block.faces[0, :2]
+    extra = np.asarray(block.vertices)[edge[list(corners)]][None]
+    soup = np.concatenate([np.asarray(block.triangles), extra])
+    path = tmp_path / "collapsed.stl"
+    path.write_bytes(
+        trimesh.exchange.stl.export_stl(
+            trimesh.Trimesh(
+                soup.reshape(-1, 3), np.arange(3 * len(soup)).reshape(-1, 3), process=False
+            )
+        )
+    )
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert result.mesh.is_watertight
+    assert len(result.mesh.faces) == 12
+    assert result.parameters["collapsed_triangles_removed"] == 1
+    assert result.mesh.volume_m3 == pytest.approx(float(np.prod(EXTENT_M)), rel=1e-5)
+
+
+def test_stl_with_a_separate_inverted_body_warns(tmp_path: Path) -> None:
+    # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals.
+    # The signed volume of the surface is 1e-3 - 0.512e-3 m3; the bodies hold 1.512e-3 m3.
+    cube = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    inverted = trimesh.creation.box(bounds=[[200.0, 0.0, 0.0], [280.0, 80.0, 80.0]])
+    inverted = trimesh.Trimesh(inverted.vertices, inverted.faces[:, ::-1], process=False)
+    path = tmp_path / "mixed.stl"
+    path.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate([cube, inverted])))
+
+    result = StlReader().read(path, "mm")
+
+    assert _codes(result) == {ImportWarningCode.INVERTED}
+    message = result.warnings[0].message
+    assert "1 of the 2 bodies" in message
+    assert "0.000488 m3" in message
+    assert "0.001512 m3" in message
+
+
 def test_stl_without_unit_is_rejected(tmp_path: Path) -> None:
     path = _write_stl(_block_m(), tmp_path / "block.stl")
     with pytest.raises(ModelImportError, match="carry no length unit"):

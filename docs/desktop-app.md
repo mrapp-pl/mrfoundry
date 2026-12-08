@@ -290,9 +290,11 @@ status bar and in the project list.
 
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
   the length unit); the surface is not watertight; neighboring triangles have opposite
-  orientation; the surface is closed but its normals point inwards; separate bodies overlap; the
-  file declares its own unit and the chosen one was ignored; the file declares no unit or
-  inconsistent units, so an assumption was made.
+  orientation; the surface, or one of its separate bodies, is closed but its normals point
+  inwards; separate bodies overlap; the file declares its own unit and the chosen one was
+  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
+  are checked for watertightness one by one and give no warning.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
   cell limit forces a coarser voxel spacing; no voxel center lies inside the solid; the
   thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the

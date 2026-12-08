@@ -194,7 +194,9 @@ class ModelPanel(QDockWidget):
                 "Neighboring triangles have opposite orientation; the volume is unreliable."
             ),
             ImportWarningCode.INVERTED: self.tr(
-                "The surface is closed but its normals point inwards."
+                "The surface, or one of the separate bodies of the model, is closed but its "
+                "normals point inwards, so the volume of the surface is wrong. Fix the "
+                "orientation in CAD."
             ),
             ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
                 "Separate bodies of the model overlap; the analysis uses their union, but the "
