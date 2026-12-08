@@ -10,3 +10,6 @@
 # The same false positive in squash commit ad859a3 on main (PR #391): 80e35ea above is not in
 # main's history, so its entry does not match. The value is a fictitious BibTeX key of a test.
 ad859a3f9870855767f77572bf2e4ef1e5d2d52b:packages/mrf-core/tests/test_materials_check.py:generic-api-key:277
+# The same fictitious key in the squash merge of PR #391 on main (commit ad859a3).
+# The key was renamed to fixvend afterwards; the commit stays in main's history.
+ad859a3f9870855767f77572bf2e4ef1e5d2d52b:packages/mrf-core/tests/test_materials_check.py:generic-api-key:277

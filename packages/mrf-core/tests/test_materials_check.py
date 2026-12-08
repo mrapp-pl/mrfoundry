@@ -274,7 +274,7 @@ VENDOR_MOLD = MOLD.replace("example_fictitious_sand", "example_fictitious_sleeve
     'origin = "default"\nreason = "fictitious"\n'
     'source = { bibtex_key = "Fixture2000", page = "7" }',
     'origin = "vendor_document"\nmanufacturer = "fictitious"\ndocument_title = "fictitious"\n'
-    'date = "2026-01-01"\nsource = { bibtex_key = "fixture_vendor", page = "2" }',
+    'date = "2026-01-01"\nsource = { bibtex_key = "fixvend", page = "2" }',
 )
 
 
@@ -282,9 +282,9 @@ def test_vendor_documents_are_not_public_and_may_cite_extra_keys(tmp_path: Path)
     materials, bib = make_repo(tmp_path, named(VENDOR_MOLD))
     report = check_materials(materials, bib)
     assert any("origin 'vendor_document' is foundry data" in error for error in report.errors)
-    assert any("'fixture_vendor' is not in" in error for error in report.errors)
+    assert any("'fixvend' is not in" in error for error in report.errors)
 
     report = check_materials(
-        materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"fixture_vendor"})
+        materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"fixvend"})
     )
     assert report.errors == []
