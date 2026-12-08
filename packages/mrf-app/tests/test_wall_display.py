@@ -219,9 +219,11 @@ def test_the_new_wall_texts_are_translated(qapp: "QApplication", polish: None) -
 
 
 def test_the_report_mirrors_the_unresolved_quantities() -> None:
-    from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
     from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES
 
-    assert _UNRESOLVED_SOLID_QUANTITIES == UNRESOLVED_SOLID_QUANTITIES
-    assert UNRESOLVED_GAP_QUANTITY in UNRESOLVED_SOLID_QUANTITIES
+    assert {
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    } == _UNRESOLVED_SOLID_QUANTITIES

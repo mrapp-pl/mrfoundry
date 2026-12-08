@@ -254,8 +254,9 @@ def _warning_values(warning: AnalysisWarning) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
-# Mirrors mrfoundry.mesh.fill_check.UNRESOLVED_SOLID_QUANTITIES (the report does not depend on
-# mrf-mesh); a test in mrf-app keeps the two equal.
+# Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
+# report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
+# quantity constants.
 _UNRESOLVED_SOLID_QUANTITIES = frozenset(
     {"voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"}
 )
