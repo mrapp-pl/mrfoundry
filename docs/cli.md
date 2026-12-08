@@ -62,6 +62,9 @@ options:
   --force              overwrite the project file if it exists
 ```
 
+`--name` must be a non-blank, single-line text (a usage error otherwise). The `-o` file must differ
+from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
+
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
 length unit is read as millimeters, and a `warning:` on stderr reads
@@ -124,7 +127,8 @@ options:
   --no-field            store only the provenance, not the distance field
 ```
 
-`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers.
+`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers, not smaller than the
+smallest normal float (about 2.2e-308); a smaller value is a usage error.
 
 ```text
 $ mrf analyze block.mrcast
