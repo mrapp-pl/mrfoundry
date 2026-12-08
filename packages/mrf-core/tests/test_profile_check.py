@@ -137,7 +137,7 @@ EQUIPMENT = Path("process") / "equipment.toml"
         ),
         (
             Path("catalogs") / "filters" / "fictitious_vendor_a.toml",
-            "FictitiousVendorA2026",
+            "Fixture2026a",
             "Fixture2000",
             "of a vendor document is not in the profile's refs.bib",
         ),
@@ -176,7 +176,7 @@ EQUIPMENT = Path("process") / "equipment.toml"
         ),
         (
             Path("materials") / "fictitious_sleeve_a.toml",
-            "FictitiousVendorA2026",
+            "Fixture2026a",
             "UnknownVendor",
             "'UnknownVendor' is not in",
         ),
@@ -224,7 +224,7 @@ def test_vendor_documents_in_materials_cite_the_profile_refs(tmp_path: Path) -> 
     bib = tmp_path / "public.bib"
     bib.write_text(FIXTURE_BIB, encoding="utf-8")
     profile = copy_profile(PROFILE_A, tmp_path / "a")
-    edit(profile / "materials" / "fictitious_sleeve_a.toml", "FictitiousVendorA2026", "Fixture2000")
+    edit(profile / "materials" / "fictitious_sleeve_a.toml", "Fixture2026a", "Fixture2000")
     report = check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS)
     assert any(
         "fictitious_sleeve_a: density_solid_kg_per_m3" in error

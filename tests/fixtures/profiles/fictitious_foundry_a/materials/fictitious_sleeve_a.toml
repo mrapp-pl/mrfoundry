@@ -14,5 +14,5 @@ origin = "vendor_document"
 manufacturer = "Fictitious Vendor A"
 document_title = "Fictitious Sleeve and Filter Catalog A"
 document_version = "FICTITIOUS edition 1"
-source = { bibtex_key = "FictitiousVendorA2026", page = "3" }
+source = { bibtex_key = "Fixture2026a", page = "3" }
 valid_range = { min = 500.0, max = 600.0, unit = "kg/m3" }

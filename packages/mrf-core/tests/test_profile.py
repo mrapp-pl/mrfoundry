@@ -127,7 +127,7 @@ def test_fixture_profiles_load(profile_a: Profile, profile_b: Profile) -> None:
     assert profile_a.alloy_family(STEEL_A) is AlloyFamily.CAST_STEEL
     assert profile_a.mold_class("a_green_sand") == "sand"
     assert profile_a.materials["fictitious_sleeve_a"].material.kind is MaterialKind.MOLD
-    assert profile_a.bibtex_keys == {"FictitiousVendorA2026"}
+    assert profile_a.bibtex_keys == {"Fixture2026a"}
     assert profile_a.paths[CALIBRATED].name == "loss_coefficient.toml"
     assert profile_b.is_draft
     assert profile_b.manifest.content_hash is None
@@ -193,7 +193,7 @@ def test_content_hash_ignores_number_notation_and_bib_layout(tmp_path: Path) -> 
     )
     edit(riser, "min = 100.0, max = inf", "min = 100, max = inf")
     refs = profile / "refs.bib"
-    edit(refs, "@manual{FictitiousVendorA2026,\n  title", "@manual{FictitiousVendorA2026,\n\ttitle")
+    edit(refs, "@manual{Fixture2026a,\n  title", "@manual{Fixture2026a,\n\ttitle")
     edit(refs, "  year = {2026},", "  % a comment\n      year   =   {2026},")
     assert profile_content_hash(profile) == before
     assert not load(profile).is_draft
