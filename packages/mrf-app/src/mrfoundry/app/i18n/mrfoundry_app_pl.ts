@@ -1359,4 +1359,103 @@ wall [mm]</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
     </message>
 </context>
+<context>
+    <name>WorkflowStepsPanel</name>
+    <message>
+        <source>Workflow steps</source>
+        <translation>Kroki pracy</translation>
+    </message>
+    <message>
+        <source>The state of each step as stored in the project file (read only).</source>
+        <translation>Stan każdego kroku zapisany w pliku projektu (tylko do odczytu).</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Krok</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Stan</translation>
+    </message>
+    <message>
+        <source>Reason</source>
+        <translation>Powód</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>Orientacja</translation>
+    </message>
+    <message>
+        <source>Parting</source>
+        <translation>Podział formy</translation>
+    </message>
+    <message>
+        <source>Alloy and mold</source>
+        <translation>Stop i forma</translation>
+    </message>
+    <message>
+        <source>Modulus analysis</source>
+        <translation>Analiza modułu krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>STEP</source>
+        <translation>STEP</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Raport</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Zrobione</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>Nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Not available yet</source>
+        <translation>Jeszcze niedostępne</translation>
+    </message>
+    <message>
+        <source>Not tracked</source>
+        <translation>Nie śledzone</translation>
+    </message>
+    <message>
+        <source>No alloy is set in the project.</source>
+        <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>The program does not size risers yet.</source>
+        <translation>Program nie dobiera jeszcze nadlewów.</translation>
+    </message>
+    <message>
+        <source>The program does not design the gating system yet.</source>
+        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The yield needs the risers and the gating system.</source>
+        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>A report is not saved in the project file, so its state is unknown.</source>
+        <translation>Raport nie jest zapisywany w pliku projektu, więc jego stan jest nieznany.</translation>
+    </message>
+</context>
 </TS>
