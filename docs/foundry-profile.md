@@ -6,7 +6,7 @@ A foundry profile is a directory that the caller passes explicitly (`load_profil
 
 ## Directory layout
 
-Module docstring, `profile.py:1-20`; the file names are `MANIFEST_FILE`, `REFS_FILE` and `MATERIALS_DIR` (`profile.py:152-154`).
+Module docstring, `profile.py:1-27`; the file names are `MANIFEST_FILE`, `REFS_FILE` and `MATERIALS_DIR` (`profile.py:152-154`).
 
 - `profile.toml`: the manifest.
 - `refs.bib`: optional, the profile's own references.
@@ -35,8 +35,8 @@ An array or record kind in the wrong section fails to load (`read_profile_file`,
 `Manifest`, `profile.py:1003`. Fields: `id`, `name`, `schema_version`, `revision` (at least 1), `status`, `date`, `authors` (at least one), `content_hash`, `changelog`.
 
 - `schema_version`: only the values in `PROFILE_SCHEMA_VERSIONS` (`profile.py:149`) are accepted; today that is `1`.
-- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:143`). Every result computed from a draft profile carries a warning (`Profile.is_draft`, `ProfileResolver._draft_warnings`).
-- A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1030`). `load_profile` also rejects a released profile whose content no longer matches the hash.
+- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:143`). Every result computed from a draft profile carries a warning (`Profile.is_draft`, `profile.py:1313`; `ProfileResolver._draft_warnings`, `profile.py:1758`).
+- A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1025`). `load_profile` also rejects a released profile whose content no longer matches the hash.
 - `changelog` entries have `revision`, `date`, `author`, `summary` and an optional `content_hash` (`ChangelogEntry`, `profile.py:989`). A changelog revision may not exceed the profile revision or repeat.
 - The content hash is SHA-256 over the canonical form of the manifest (without `content_hash`, `status`, `changelog`), `refs.bib`, all section files and `materials/*.toml` (`profile_content_hash`, `profile.py:1236`). Formatting does not change it.
 
@@ -49,21 +49,34 @@ The `Origin` enum is defined in `materials.py:88`. The origins a profile entry m
 - `foundry_measurement`
 - `literature`
 - `default`
-- `foundry_calibration` (parameters only, `_Entry._check_provenance`, `profile.py:451`)
+- `foundry_calibration` (parameters only, `_Entry._check_provenance`, `profile.py:473`)
 - `vendor_document`
 - `foundry_practice`
 
-`lab_measurement` and `calphad` describe material properties and belong in `materials/`; a profile entry with them is rejected (`_Entry._check_provenance`).
+`lab_measurement` and `calphad` describe material properties and belong in `materials/`; a profile entry with them is rejected (`_Entry._check_provenance`, `profile.py:473`).
 
-Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checked by `missing_metadata` (`materials.py:289`); for example `foundry_measurement` needs `method`, `instrument`, `date` and `sample_reference`, `literature` needs `source`, and `default` needs `source` and `reason`. `foundry_calibration` needs `method`, `date`, `author`, `dataset`, `sample_count` (at least 2), `spread`, `input_domain` and `pour_time_definition`; `dataset`, `sample_count` and `spread` are accepted only for that origin (`Parameter`, `profile.py:553`). Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:304`; for example `default` is capped at `low`).
+Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checked by `missing_metadata` (`materials.py:289`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:304`). For the profile origins:
 
-An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:451`).
+| Origin | Required metadata | Highest `confidence` |
+|---|---|---|
+| `foundry_measurement` | `method`, `instrument`, `date`, `sample_reference` | `high` |
+| `literature` | `source` | `high` |
+| `default` | `source`, `reason` | `low` |
+| `foundry_calibration` | `method`, `date`, `author`, `dataset`, `sample_count`, `spread`, `input_domain`, `pour_time_definition` | `high` |
+| `vendor_document` | `manufacturer`, `document_title`, `source`, and `document_version` or `date` | `medium` |
+| `foundry_practice` | `author`, `date`, `reason` | `medium` |
+
+- `source = "TODO(source)"` counts as given here; the checker then fails unless `--allow-todo` is given.
+- `sample_count` is at least 2. `dataset`, `sample_count` and `spread` are accepted only with `foundry_calibration` (`Parameter._check_parameter`, `profile.py:583`).
+- The checker requires the `source` key of a `vendor_document` entry to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:236`).
+
+An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:508`).
 
 Entry specifics (all in `profile.py`):
 
-- `Parameter` (`:553`): `id`, optional `entry_id`, `value`, `unit`, `valid_range`, `applies_to`, `input_domain`. A parameter in `s/kg^0.5` needs `mass_basis` (`casting` or `gross_poured`).
+- `Parameter` (`:553`): `id`, optional `entry_id`, `value`, `unit`, `valid_range`, `applies_to`, `input_domain`, and the `foundry_calibration` fields above. A parameter in `s/kg^0.5` needs `mass_basis` (`casting` or `gross_poured`).
 - `Preset` (`:640`): `ratio = [sprue_bottom, runner, ingate]` and `system_type`; the choke of the ratio must agree with the system type; no `system` key in its `applies_to`.
-- Records (`:679-920`): `ladle`, `basin`, `mold`, `pour_time_method`, `pour`, `sleeve`, `filter`, `chill`, with closed, unit-suffixed fields.
+- Records (`:679-912`): `ladle`, `basin`, `mold`, `pour_time_method`, `pour`, `sleeve`, `filter`, `chill`, with closed, unit-suffixed fields.
 - `ProfileTable` (`:920`): piecewise-linear `x` and `y`, `x_quantity` one of `INPUT_QUANTITIES` (`:177`: `mass_kg`, `h_eff_m`, `pouring_temperature_k`); never extrapolated.
 
 ## `applies_to` keys
@@ -72,7 +85,7 @@ Entry specifics (all in `profile.py`):
 
 ## Resolution order
 
-`ProfileResolver.parameter` (`profile.py:1613` class): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1448`); if none is more specific the resolver raises `ProfileResolutionError`. Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1468`). Presets: the profile's, else the public one. Tables: the profile only.
+`ProfileResolver.parameter` (`profile.py:1806`; the class is at `profile.py:1613`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1448`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:1735`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1468`). Presets: the profile's, else the public one. Tables: the profile only.
 
 ## Source key
 
@@ -84,7 +97,7 @@ A profile value reaches a rule with the source key `profile:<id>@r<revision>#<en
 uv run python tools/check_profile.py --path DIR [--bib FILE] [--public-materials DIR] [--constants-dir DIR] [--allow-todo] [--release]
 ```
 
-Documented in `profile_check.py:1-34`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed; 2 means wrong arguments.
+Documented in `profile_check.py:1-34`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
 
 ## Not implemented (as of this page)
 
