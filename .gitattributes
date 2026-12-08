@@ -5,6 +5,9 @@
 # Compiled Qt translations
 *.qm binary
 
+# Stored project files (zip archives) in test data
+*.mrcast binary
+
 # Test geometries in Git LFS
 tests/fixtures/**/*.stl filter=lfs diff=lfs merge=lfs -text
 tests/fixtures/**/*.step filter=lfs diff=lfs merge=lfs -text
