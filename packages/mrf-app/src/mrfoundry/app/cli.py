@@ -107,7 +107,7 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
-from mrfoundry.geometry import ImportWarningCode
+from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
@@ -143,15 +143,6 @@ _ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
     {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
 )
 """Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
-
-_VOLUME_UNRELIABLE_CODES: Final = frozenset(
-    {
-        ImportWarningCode.INCONSISTENT_WINDING,
-        ImportWarningCode.INVERTED,
-        ImportWarningCode.OVERLAPPING_SHELLS,
-    }
-)
-"""Import warnings after which the signed volume of the surface is wrong (as in the GUI)."""
 
 _log = logging.getLogger(__name__)
 
@@ -814,7 +805,7 @@ def _print_model(result: ImportResult, out: TextIO) -> None:
     print(f"watertight: {'yes' if watertight else 'no'}", file=out)
     if not watertight:
         return
-    if any(warning.code in _VOLUME_UNRELIABLE_CODES for warning in result.warnings):
+    if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in result.warnings):
         # The signed volume of the surface would be wrong (inverted bodies subtract, overlaps
         # count twice); the warnings say why. The model panel of the GUI withholds it too.
         print("volume: not available (see the warnings)", file=out)

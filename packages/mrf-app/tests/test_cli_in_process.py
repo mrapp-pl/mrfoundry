@@ -79,7 +79,7 @@ def test_import_withholds_the_volume_of_a_model_with_an_inverted_body(
     captured = capsys.readouterr()
 
     assert code == cli.EXIT_OK
-    assert "warning: 1 of the 2 bodies" in captured.err
+    assert "warning: 1 of the 2 bodies (closed shells) of the surface has normals" in captured.err
     assert "watertight: yes" in captured.out
     assert "volume: not available (see the warnings)" in captured.out
     assert "0.000488" not in captured.out

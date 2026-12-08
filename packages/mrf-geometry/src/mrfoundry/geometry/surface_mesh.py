@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PLAUSIBLE_DIAGONAL_RANGE_M",
+    "VOLUME_UNRELIABLE_CODES",
     "ImportWarning",
     "ImportWarningCode",
     "SurfaceMesh",
@@ -62,6 +63,18 @@ class ImportWarningCode(StrEnum):
     """The caller passed a length unit, but the file declares its own unit."""
     UNIT_UNKNOWN = "unit_unknown"
     """The file declares no length unit or an inconsistent one; an assumption was made."""
+
+
+VOLUME_UNRELIABLE_CODES: Final = frozenset(
+    {
+        ImportWarningCode.INCONSISTENT_WINDING,
+        ImportWarningCode.INVERTED,
+        ImportWarningCode.OVERLAPPING_SHELLS,
+    }
+)
+"""Import warnings after which :attr:`SurfaceMesh.volume_m3`, the signed volume enclosed by
+the surface, is not the volume of the casting (inverted bodies subtract, overlaps count
+twice). The CLI and the GUI withhold the volume after them."""
 
 
 @dataclass(frozen=True)
@@ -272,9 +285,10 @@ def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> Impo
     if not inverted:
         return None
     bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
+    verb = "has" if len(inverted) == 1 else "have"
     return ImportWarning(
         ImportWarningCode.INVERTED,
-        f"{len(inverted)} of the {bodies} bodies (closed shells) of the surface have normals "
+        f"{len(inverted)} of the {bodies} bodies (closed shells) of the surface {verb} normals "
         "pointing inwards (volume is not positive); the volume enclosed by the surface "
         f"({mesh.volume_m3:.6g} m3) subtracts them instead of adding them, the bodies "
         f"enclose {structure.material_volume_m3:.6g} m3; fix the orientation in CAD",

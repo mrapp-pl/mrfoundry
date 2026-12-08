@@ -6,10 +6,17 @@ the reader registry of :mod:`mrfoundry.geometry.model_readers`, which callers pa
 """
 
 from mrfoundry.geometry.surface_mesh import (
+    VOLUME_UNRELIABLE_CODES,
     ImportWarning,
     ImportWarningCode,
     SurfaceMesh,
     check_surface_mesh,
 )
 
-__all__ = ["ImportWarning", "ImportWarningCode", "SurfaceMesh", "check_surface_mesh"]
+__all__ = [
+    "VOLUME_UNRELIABLE_CODES",
+    "ImportWarning",
+    "ImportWarningCode",
+    "SurfaceMesh",
+    "check_surface_mesh",
+]

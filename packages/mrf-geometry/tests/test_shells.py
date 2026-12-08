@@ -240,9 +240,20 @@ def test_smaller_inverted_body_next_to_a_body_is_reported() -> None:
     assert mesh.volume_m3 == pytest.approx(0.000488, rel=1e-9)
     (warning,) = check_surface_mesh(mesh, source_unit="m")
     assert warning.code is ImportWarningCode.INVERTED
-    assert "1 of the 2 bodies" in warning.message
+    assert "1 of the 2 bodies (closed shells) of the surface has normals" in warning.message
     assert "(0.000488 m3)" in warning.message
     assert "enclose 0.001512 m3" in warning.message
+
+
+def test_several_inverted_bodies_are_counted() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+        _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
 
 
 def test_void_is_not_an_inverted_body() -> None:
