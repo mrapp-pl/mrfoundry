@@ -15,7 +15,14 @@ from PySide6.QtPdf import QPdfDocument
 
 from mrfoundry.app import cli
 from mrfoundry.app.report_export import report_format
-from mrfoundry.project import CastingModelRef, Project, save_project
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
+    CastingModelRef,
+    Project,
+    save_project,
+)
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 
@@ -147,6 +154,62 @@ def test_pdf_renders_a_project_with_a_cad_solid(tmp_path: Path) -> None:
         assert "cad/part.step" in text
         # The 64-hex digest may wrap in the PDF: compare without whitespace.
         assert hashlib.sha256(cad).hexdigest() in text.replace(" ", "")
+    buffer.close()
+
+
+def test_pdf_prints_the_warning_block_of_an_analysis_with_a_warning(tmp_path: Path) -> None:
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message="the voxel spacing is outside the validity range",
+        quantity="spacing_m",
+        value=0.0125,
+        valid_min=0.0005,
+        valid_max=0.01,
+        unit="m",
+    )
+    record = AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="2",
+        created_at=now,
+        input_model=AnalysisInputRef(
+            path="input/part.stl", sha256="a" * 64, source_unit="mm", scale_to_m=0.001
+        ),
+        grid={"shape": [3, 2, 1]},
+        spacing_m=(0.0125, 0.0125, 0.0125),
+        max_distance_m=0.02,
+        thinnest_wall_m=0.04,
+        thinnest_wall_source="estimated",
+        voxels_across_thinnest_wall=3.2,
+        min_voxels_across_wall=4.0,
+        timings_s={"distance_field": 0.5},
+        warnings=[warning],
+    )
+    stored = Project(
+        name="Warned PDF",
+        casting_model=reference,
+        created_at=now,
+        modified_at=now,
+        analyses=[record],
+    )
+    source = tmp_path / "warned.mrcast"
+    save_project(stored, source, {"input/part.stl": b"solid x\nendsolid x\n"})
+    output = tmp_path / "warned.pdf"
+    assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    if QFontDatabase.families():
+        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+        text = " ".join(" ".join(pages).split())
+        # The heading with the count, the code, the message and the stored values (SI).
+        assert "Warnings (1)" in text
+        assert "out_of_range" in text
+        assert "the voxel spacing is outside the validity range" in text
+        assert "quantity spacing_m" in text
+        assert "value 0.0125 m" in text
+        assert "valid range [0.0005, 0.01] m" in text
+        assert "No warnings." not in text
     buffer.close()
 
 
