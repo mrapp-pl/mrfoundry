@@ -15,17 +15,22 @@ page and puts it in one of four classes:
 ``c`` (identifier)
     A number that is not a quantity: a SHA-256 hash, a timestamp, a version, a file name or
     path (anything in ``<code>``), a row or column label, an analysis number, or a number
-    in a heading or the page title (other than a count in parentheses).
+    in a heading or the page title (other than a count in parentheses in a section heading),
+the project name, or a file name in a workflow step parameter (``source_file``,
+``input_model``), or a version in a workflow step parameter or the grid provenance.
 ``d`` (unclassified)
     Every other number. These are the numbers that have neither a ``data-si`` value nor a
     source row, e.g. counts, timings, the scale to meters, workflow step parameters, warning
     values and the stored grid provenance (JSON). The detail says where the number stands.
 
-A number is a maximal run of digits with an optional sign, decimal part and exponent that
-is not part of a word (``cm3``, ``SHA-256`` and ``distance_field_001`` hold none). The
-attributes of a tag (``data-si``, ``title``, ``id``) and the ``<style>`` block are not shown
-text, so their numbers are not counted. Only the default HTML is audited, not the print
-variant (``for_print=True``) that the PDF uses.
+A number is a maximal run of digits with an optional sign, decimal part and exponent that is
+not part of a word (``cm3``, ``SHA-256`` and ``distance_field_001`` hold none). Digits that
+stand right after a hyphen or run into letters are part of a word and not counted:
+``rev-2``, ``10mm`` and ``2.0rc1`` hold no number, and ``10-20`` only ``10``. The report
+itself prints a unit after a space and has no such forms; free text (a project or file name,
+a warning message) can have them. The attributes of a tag (``data-si``, ``title``, ``id``)
+and the ``<style>`` block are not shown text, so their numbers are not counted. Only the
+default HTML is audited, not the print variant (``for_print=True``) that the PDF uses.
 
 The tool also reports the bibliography: the number of entries in ``docs/theory/refs.bib``
 and of :data:`mrfoundry.report.html.SOURCE_KEYS`. With no entry, no number of the report can
@@ -37,7 +42,7 @@ Usage (from the repository root)::
     uv run python tools/report_number_audit.py REPORT.html ...
 
 The Markdown table is printed when neither output is given. Exit code 0 on success, 1 when
-the input cannot be read. Nothing in the report code changes.
+the input cannot be read, 2 on an invalid command line. Nothing in the report code changes.
 """
 
 from __future__ import annotations
@@ -80,6 +85,9 @@ _JSON_KEY_RE = re.compile(r'"(\w+)"\s*:')
 _PARAMETER_RE = re.compile(r"(\w+)=")
 _ANALYSIS_ROW_KEY_RE = re.compile(r"^(?:Analysis\s+)?(\d+)$")
 _ANALYSIS_ID_RE = re.compile(r"^analysis-(\d+)$")
+_NAME_HEADINGS = frozenset({"title", "h1"})
+_NAME_ROWS = frozenset({"Project name"})
+_FILE_PARAMETERS = frozenset({"source_file", "input_model"})
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "title", "summary"})
 _VOID = frozenset({"br", "hr", "img", "meta", "link", "input", "col", "wbr"})
 
@@ -280,8 +288,8 @@ def _classify(token: _Token, sources: dict[tuple[int, str], str]) -> tuple[Numbe
     if token.in_code:
         return "c", "inside <code> (file name, path, key or hash)"
     if token.heading is not None:
-        before = token.before.rstrip()
-        if not before.endswith("("):
+        # The page title and <h1> hold the project name; a "(N)" in a section heading is a count.
+        if token.heading in _NAME_HEADINGS or not token.before.rstrip().endswith("("):
             return "c", "heading or title"
         return "d", "count in a heading"
     if token.cell_kind == "th":
@@ -290,9 +298,18 @@ def _classify(token: _Token, sources: dict[tuple[int, str], str]) -> tuple[Numbe
         return "c", "row key (analysis number or step)"
     if token.section == VERSIONS_SECTION or "version" in (token.row_label or "").lower():
         return "c", "version"
+    if token.row_label in _NAME_ROWS:
+        return "c", "name"
+    if token.in_pre:
+        keys = _JSON_KEY_RE.findall(token.before)
+        if keys and "version" in keys[-1]:
+            return "c", "version"
     parameters = _PARAMETER_RE.findall(token.before)
-    if parameters and "version" in parameters[-1] and not token.data_si:
-        return "c", "version"
+    if parameters and not token.data_si:
+        if "version" in parameters[-1]:
+            return "c", "version"
+        if parameters[-1] in _FILE_PARAMETERS:
+            return "c", "file name"
     if token.data_si is not None:
         analysis = _token_analysis(token)
         quantity = _quantity(token)

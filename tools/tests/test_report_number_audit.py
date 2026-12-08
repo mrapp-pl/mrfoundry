@@ -96,9 +96,12 @@ def test_method_results_with_a_source_row_are_class_b(block_project: Path) -> No
     modulus = _by_context(numbers, "Analysis 1", "Solidification modulus")
     assert [(n.number_class, n.text) for n in largest] == [("b", "10")]
     assert [n.number_class for n in modulus] == ["b"]
-    # refs.bib has no entry, so the report records TODO(source) for both.
-    assert "TODO(source)" in largest[0].detail
-    assert "TODO(source)" in modulus[0].detail
+    # Without a key in SOURCE_KEYS the report records TODO(source); with one, the key.
+    from mrfoundry.report.html import SOURCE_KEYS
+
+    for found in (largest[0], modulus[0]):
+        keys = [key for key in SOURCE_KEYS.values() if key in found.detail]
+        assert keys or "TODO(source)" in found.detail
 
 
 def test_estimated_wall_and_its_uncertainty_are_own_method_results(block_project: Path) -> None:
@@ -292,3 +295,28 @@ def test_main_fails_on_a_missing_or_invalid_input(
     broken.write_bytes(b"not a zip")
     assert tool.main([str(broken)]) == 1
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_names_file_names_and_json_versions_are_identifiers() -> None:
+    html = (
+        "<title>Part 2024 (3)</title><h1>Part 2024 (3)</h1>"
+        "<table><tr><th>Project name</th><td>Part 2024</td></tr></table>"
+        "<table><tr><td>import</td><td>t</td><td>source_file='cast 2.stl', n=5</td></tr></table>"
+        '<pre>{"generator": {"version": "7"}, "inside_cells": 12}</pre>'
+    )
+    assert _texts(html) == [
+        ("2024", "c"),
+        ("3", "c"),
+        ("2024", "c"),
+        ("3", "c"),
+        ("2024", "c"),
+        ("2", "c"),
+        ("5", "d"),
+        ("7", "c"),
+        ("12", "d"),
+    ]
+
+
+def test_digits_after_a_hyphen_or_before_letters_are_part_of_a_word() -> None:
+    html = "<table><tr><th>X</th><td>rev-2, 10-20, 10mm, 2.0rc1, 7</td></tr></table>"
+    assert _texts(html) == [("10", "d"), ("7", "d")]
