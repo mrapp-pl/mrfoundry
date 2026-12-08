@@ -38,10 +38,11 @@ Public Suffix List and libpsl (Qt Network), and the Wayland, testlib and build-t
 the one third-party statement of qtsvg (src/svg/REUSE.toml, for qsvghandler.cpp) has an entry.
 
 Qt's own translation files (``PySide6/translations/*.qm``) are listed by the "Qt translations"
-unit. They are not in the native-binaries inventory; the unit's ``basis`` text says where the
-license expression comes from (qttranslations v6.12.1 licenseRule.json, the .ts files have no
-header). The spec keeps only the app's languages; PyInstaller's PySide6 hook collected 99
-files (``qt_*.qm``, ``qt_help_*.qm``, ``qtbase_*.qm``) before that.
+unit. They are in the native-binaries inventory (``tools/native_binaries_inventory.py`` lists
+them next to the binaries); the unit's ``basis`` text says where the license expression comes
+from (qttranslations v6.12.1 licenseRule.json, the .ts files have no header). The spec keeps
+only the app's languages; PyInstaller's PySide6 hook collected 99 files (``qt_*.qm``,
+``qt_help_*.qm``, ``qtbase_*.qm``) before that.
 """
 
 from __future__ import annotations
@@ -251,7 +252,7 @@ UNITS: tuple[Unit, ...] = (
             "Compiled Qt message catalogs (.qm) of the languages the app supports "
             "(without_unused_qt_translations in installer/mrfoundry.spec), from the "
             "PySide6_Essentials "
-            "6.12.1 wheel. They are not in the native-binaries inventory. The qttranslations "
+            "6.12.1 wheel. They are listed in the native-binaries inventory. The qttranslations "
             "sources (tag v6.12.1) carry no license header: qtbase_pl.ts (blob "
             "e74661e0e8c9fea8fc4a8fa1ee6f08610b5506f1), qt_pl.ts (blob "
             "6aa54f385401acbacc5dc8d8c8532251c6cc46d0) and qt_help_pl.ts (blob "

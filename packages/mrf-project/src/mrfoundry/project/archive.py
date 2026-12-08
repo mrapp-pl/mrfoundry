@@ -13,6 +13,7 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import io
 import json
 import lzma
 import os
@@ -133,13 +134,17 @@ def save_project(
     target = Path(path)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
-            for name, content in entries.items():
-                info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
-                info.create_system = _ZIP_CREATE_SYSTEM_UNIX
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o644 << 16
-                archive.writestr(info, content)
+        with os.fdopen(fd, "wb") as handle:
+            with zipfile.ZipFile(handle, "w") as archive:
+                for name, content in entries.items():
+                    info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
+                    info.create_system = _ZIP_CREATE_SYSTEM_UNIX
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = 0o644 << 16
+                    archive.writestr(info, content)
+            # The bytes must be on disk before the rename makes them the project file.
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp_name, target)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
@@ -165,8 +170,32 @@ def load_project(
             mrFOUNDRY supports.
     """
     source = Path(path)
+    return _load(source, source, migrations, max_uncompressed_bytes)
+
+
+def load_project_bytes(
+    content: bytes,
+    *,
+    name: str | os.PathLike[str],
+    migrations: MigrationRegistry = DEFAULT_MIGRATIONS,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> LoadedProject:
+    """Read a ``.mrcast`` archive that is already in memory (see :func:`load_project`).
+
+    ``name`` stands for the file in error messages. Lets a caller hash and load the same
+    bytes of a file that another program may replace at any time.
+    """
+    return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _load(
+    archive_file: Path | io.BytesIO,
+    source: Path,
+    migrations: MigrationRegistry,
+    max_uncompressed_bytes: int,
+) -> LoadedProject:
     try:
-        with zipfile.ZipFile(source) as archive:
+        with zipfile.ZipFile(archive_file) as archive:
             entries = _read_entries(archive, source, max_uncompressed_bytes)
     except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
         # The stdlib raises NotImplementedError for a ZIP version it does not know and
@@ -307,7 +336,14 @@ def _read_entry(
         # (EINVAL); bz2 and LZMA entries raise OSError and LZMAError on bad data.
         msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
         raise CorruptedProjectError(msg) from exc
-    return b"".join(chunks), budget
+    content = b"".join(chunks)
+    if len(content) != info.file_size:
+        msg = (
+            f"{source} is damaged: archive entry {info.filename!r} has {len(content)} bytes, "
+            f"but its header declares {info.file_size}"
+        )
+        raise CorruptedProjectError(msg)
+    return content, budget
 
 
 def _is_known_entry(name: str) -> bool:
@@ -326,7 +362,9 @@ def _parse_json_object(entries: Mapping[str, bytes], name: str, source: Path) ->
     except UnicodeDecodeError as exc:
         msg = f"{source} is damaged: {name} is not valid UTF-8 ({exc})"
         raise CorruptedProjectError(msg) from exc
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # JSONDecodeError is a ValueError, and so is an integer with too many digits.
+        # RecursionError: deeply nested arrays or objects.
         msg = f"{source} is damaged: {name} is not valid JSON ({exc})"
         raise CorruptedProjectError(msg) from exc
     if not isinstance(data, dict):

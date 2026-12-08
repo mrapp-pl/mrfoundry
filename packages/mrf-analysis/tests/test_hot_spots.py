@@ -26,10 +26,16 @@ from mrfoundry.analysis.hot_spots import (
     find_hot_spots,
     zone_moduli,
 )
+from mrfoundry.analysis.modulus import (
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_DEVIATION_RTOL,
+    casting_modulus,
+)
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 H = 0.0025
 """Grid spacing of most tests, in meters."""
@@ -722,6 +728,142 @@ def test_exactly_resolved_hot_spot_does_not_warn() -> None:
     # 20 mm plate, 5 mm voxels: the inscribed diameter is exactly 4 voxels.
     analysis = _analyze(T0_SOLIDS["plate"].mesh, 0.005)
     assert not analysis.has_warnings
+
+
+WALL_VOXEL_H = 0.005
+"""Voxel edge of the wall tests, in meters: the faces of the plates lie on voxel faces."""
+
+
+@pytest.mark.parametrize("voxels", [3, 4, 5])
+def test_voxels_across_a_wall_count_like_the_thinnest_wall_estimate(voxels: int) -> None:
+    # Review #241 finding 6: the field is the distance to the nearest outside voxel center,
+    # so a wall of 3 voxels has 2 d_peak = 4 h and gave no warning, while the thinnest-wall
+    # check of the grid warned for the same wall.
+    plate = t0.plate(voxels * WALL_VOXEL_H, 0.1, 0.1)
+    generated = generate_voxel_grid(plate.mesh, WALL_VOXEL_H)
+    analysis = find_hot_spots(distance_field_m(generated.grid))
+
+    (spot,) = analysis.hot_spots
+    # The stored radius is the field value, not corrected: ceil(n / 2) voxels.
+    assert spot.inscribed_radius_m == pytest.approx(math.ceil(voxels / 2) * WALL_VOXEL_H)
+    grid_warns = VOXELS_ACROSS_WALL_QUANTITY in {w.quantity for w in generated.warnings}
+    if voxels < 4:
+        (warning,) = spot.warnings
+        assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
+        assert warning.value == pytest.approx(voxels)
+    else:
+        assert not spot.warnings
+    assert grid_warns == bool(spot.warnings)
+
+
+def test_voxels_across_use_the_largest_edge() -> None:
+    # 3 voxels of 5 mm across the plate, along the finest axis of an anisotropic grid
+    # whose largest edge is 7.5 mm: 2 voxels of the largest edge.
+    plate = t0.plate(3 * WALL_VOXEL_H, 0.15, 0.15)
+    spacing = (1.5 * WALL_VOXEL_H, 1.5 * WALL_VOXEL_H, WALL_VOXEL_H)
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(plate.mesh, spacing).grid))
+    (warning,) = analysis.warnings
+    assert warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY
+    assert warning.value == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -1e-3])
+def test_invalid_field_values_are_rejected(bad: float) -> None:
+    # Review #241 finding 10: NaN crashed deep inside, inf gave an infinite radius and a
+    # provenance that is not JSON, a negative value a negative radius.
+    grid = VoxelGrid(
+        mask=np.ones((4, 4, 4), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)
+    )
+    values = np.full(grid.shape, H)
+    values[1, 1, 1] = bad
+    with pytest.raises(ValueError, match="finite and >= 0"):
+        find_hot_spots(DistanceField(grid=grid, values_m=values))
+    # A value outside the solid is not read.
+    mask = np.ones(grid.shape, dtype=bool)
+    mask[1, 1, 1] = False
+    outside = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
+    assert find_hot_spots(DistanceField(grid=outside, values_m=values)).hot_spots
+
+
+SPHERE_COARSE_H = 0.1 / 6
+"""Voxel edge of the coarse sphere: 6 voxels across the 100 mm sphere, the review case of
+``modulus.py`` (voxel volume +20.5 %)."""
+
+
+def test_zone_moduli_warn_about_the_voxel_volume() -> None:
+    # Review #241 finding 4: the zone modulus of the sphere at 6 voxels across was 20.5 %
+    # too large without a warning, while casting_modulus warned for the same grid.
+    sphere = T0_SOLIDS["sphere"]
+    grid = generate_voxel_grid(sphere.mesh, SPHERE_COARSE_H).grid
+    analysis = find_hot_spots(distance_field_m(grid))
+    casting = casting_modulus(
+        grid, sphere.mesh.triangles_m, reference_volume_m3=sphere.mesh.volume_m3
+    )
+    expected = casting.volume_deviation
+    assert expected is not None
+    assert expected > MODULUS_VOLUME_DEVIATION_RTOL
+
+    (zone,) = zone_moduli(
+        analysis, sphere.mesh.triangles_m, reference_volume_m3=sphere.mesh.volume_m3
+    )
+    assert zone.modulus_m == pytest.approx(casting.modulus_m)
+    (warning,) = zone.warnings
+    assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    assert warning.value == pytest.approx(expected, rel=1e-12)
+    assert warning.valid_range is not None
+    assert (warning.valid_range.min, warning.valid_range.max) == (
+        -MODULUS_VOLUME_DEVIATION_RTOL,
+        MODULUS_VOLUME_DEVIATION_RTOL,
+    )
+    assert "zone moduli are unreliable" in warning.message
+    # The reference is the whole casting, not the zone.
+    assert zone.reference_volume_m3 is None
+    record = json.loads(json.dumps(zone.to_provenance(), allow_nan=False))
+    assert [w["quantity"] for w in record["warnings"]] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
+    # Without a reference volume nothing is checked.
+    (unchecked,) = zone_moduli(analysis, sphere.mesh.triangles_m)
+    assert not unchecked.warnings
+    for bad in (0.0, -1.0, math.nan, math.inf):
+        with pytest.raises(ValueError, match="reference volume"):
+            zone_moduli(analysis, sphere.mesh.triangles_m, reference_volume_m3=bad)
+
+
+def test_every_zone_gets_the_voxel_volume_warning() -> None:
+    # The dumbbell at 12 mm voxels: the voxel volume of the zones together is 9.2 % too
+    # small; on a fine grid no zone warns.
+    coarse = _analyze(DUMBBELL, 0.012)
+    moduli = zone_moduli(coarse, DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3)
+    assert len(moduli) == 2
+    total = sum(m.volume_m3 for m in moduli)
+    deviation = total / DUMBBELL.volume_m3 - 1.0
+    assert abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL
+    warnings = {w for m in moduli for w in m.warnings}
+    (warning,) = warnings
+    assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
+    assert warning.value == pytest.approx(deviation)
+
+    fine = zone_moduli(
+        _analyze(DUMBBELL), DUMBBELL.triangles_m, reference_volume_m3=DUMBBELL.volume_m3
+    )
+    assert not any(m.warnings for m in fine)
+
+
+def test_provenance_records_the_warnings() -> None:
+    # Review #241 finding 9: the provenance dropped the rule-11 warnings.
+    analysis = _analyze(T0_SOLIDS["plate"].mesh, 0.008)
+    (warning,) = analysis.warnings
+    expected = {
+        "code": warning.code.value,
+        "quantity": warning.quantity,
+        "value": warning.value,
+        "message": warning.message,
+    }
+    record = json.loads(json.dumps(analysis.to_provenance(), allow_nan=False))
+    assert record["warnings"] == [expected]
+    assert record["hot_spots"][0]["warnings"] == [expected]
+    clean = _analyze(T0_SOLIDS["plate"].mesh, H).to_provenance()
+    assert clean["warnings"] == []
+    assert clean["hot_spots"][0]["warnings"] == []
 
 
 def test_provenance_is_json() -> None:

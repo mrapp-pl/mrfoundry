@@ -25,6 +25,7 @@ from mrfoundry.project import (
     UnsafeArchiveError,
     UnsupportedSchemaVersionError,
     load_project,
+    load_project_bytes,
     save_project,
     validate_cad_file_name,
 )
@@ -111,6 +112,20 @@ def test_round_trip_preserves_everything(
     assert loaded.project == project
     assert loaded.provenance == provenance
     assert dict(loaded.files) == files
+
+
+def test_load_project_bytes_reads_the_same_as_load_project(
+    tmp_path: Path, project: Project, provenance: Provenance, files: dict[str, bytes]
+) -> None:
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files, provenance=provenance)
+
+    assert load_project_bytes(path.read_bytes(), name=path) == load_project(path)
+
+
+def test_load_project_bytes_names_the_file_in_errors(tmp_path: Path) -> None:
+    with pytest.raises(CorruptedProjectError, match=r"gone.mrcast"):
+        load_project_bytes(b"not a zip", name=tmp_path / "gone.mrcast")
 
 
 def test_saved_archive_has_the_documented_layout(

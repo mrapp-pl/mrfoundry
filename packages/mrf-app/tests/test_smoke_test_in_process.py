@@ -51,7 +51,13 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
 
         return check
 
-    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
+    for name in (
+        "_check_app",
+        "_check_analysis",
+        "_check_hot_spots",
+        "_check_step",
+        "_check_report",
+    ):
         monkeypatch.setattr(smoke_test, name, make(name))
     return ran
 
@@ -69,7 +75,13 @@ def test_success_exits_zero_and_writes_the_log_file(
     ran = _stub_checks(monkeypatch)
     log_path = tmp_path / "nested" / "smoke.log"
     assert run_smoke_test(["mrf-app"], log_path) == 0
-    assert ran == ["_check_app", "_check_analysis", "_check_hot_spots", "_check_step"]
+    assert ran == [
+        "_check_app",
+        "_check_analysis",
+        "_check_hot_spots",
+        "_check_step",
+        "_check_report",
+    ]
     text = log_path.read_text(encoding="utf-8")
     assert "frozen bundle: False" in text
     assert text.rstrip().endswith("PASSED")
@@ -240,3 +252,57 @@ def test_qt_catalog_check_fails_when_the_qt_catalog_is_missing(
 def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> None:
     with pytest.raises(RuntimeError, match="did not load"):
         smoke_test._check_qt_catalog(_Log(io.StringIO()))
+
+
+def test_report_check_logs_the_html_and_pdf_sizes() -> None:
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    assert re.search(
+        r"report: HTML \d+ bytes, PDF \d+ bytes \(starts with %PDF-\), \d+\.\d{3} s",
+        stream.getvalue(),
+    )
+
+
+def _run_report_check_without_fonts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+) -> tuple[int, str]:
+    from PySide6.QtGui import QFontDatabase, QGuiApplication
+
+    _Watchdog(monkeypatch)
+    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
+        monkeypatch.setattr(smoke_test, name, lambda *_a: None)
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a: []))
+    monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: platform_name))
+    log_path = tmp_path / "smoke.log"
+    code = run_smoke_test(["mrf-app"], log_path)
+    return code, log_path.read_text(encoding="utf-8")
+
+
+def test_report_check_fails_the_run_without_fonts_on_a_native_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``PdfFontsMissingError`` is not swallowed: exit code 1 and the error in the log."""
+    code, log = _run_report_check_without_fonts(monkeypatch, tmp_path, "windows")
+    assert code == 1
+    assert "FAILED: PdfFontsMissingError" in log
+
+
+@pytest.mark.parametrize("platform_name", ["offscreen", "minimal"])
+def test_report_check_skips_the_pdf_without_fonts_on_a_windowless_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+) -> None:
+    code, log = _run_report_check_without_fonts(monkeypatch, tmp_path, platform_name)
+    assert code == 0
+    assert re.search(
+        rf"report: HTML \d+ bytes, PDF skipped \(no fonts on the {platform_name} platform\)\n",
+        log,
+    )
+    assert "FAILED" not in log
+
+
+def test_report_check_rejects_a_file_that_is_not_a_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mrfoundry.app.report_pdf as report_pdf
+
+    monkeypatch.setattr(report_pdf, "html_to_pdf_bytes", lambda *_a, **_k: b"not a pdf")
+    with pytest.raises(RuntimeError, match="does not start with"):
+        smoke_test._check_report(_Log(io.StringIO()))

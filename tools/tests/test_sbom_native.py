@@ -186,7 +186,7 @@ def test_cli_writes_the_file_and_warns(
     sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     inventory = tmp_path / "native-binaries.json"
-    # With the carriers present only warnings remain (absent DLLs, the permanent .qm files).
+    # With the carriers present only warnings remain (absent DLLs).
     _write_inventory(inventory, _inventory(sbom) + _carrier_entries(sbom))
     out = tmp_path / "sbom.cdx.json"
     assert sbom.main([str(inventory), str(out)]) == 0
@@ -282,6 +282,22 @@ def test_cli_fails_when_a_carrier_is_missing_but_still_writes_the_file(
         assert f"error: compiled-into file not in the inventory: {name}:" in err
 
 
+def test_qt_translations_in_the_inventory_are_found(sbom: ModuleType) -> None:
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    assert qm
+    bom, missing = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm)
+    assert not [m for m in missing if "translations" in m]
+    unit = next(c for c in bom["components"] if c["name"].startswith("Qt 6 - Qt translations"))
+    assert len(unit["components"]) == len(qm)
+    # Absent from the inventory: still one warning per catalog.
+    _, absent = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom))
+    assert len([m for m in absent if "translations" in m]) == len(qm)
+
+
 def test_cli_missing_dll_stays_a_warning(
     sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -297,3 +313,24 @@ def test_is_missing_carrier_only_matches_carrier_entries(sbom: ModuleType) -> No
     assert sbom.is_missing_carrier(f"X: OCP.pyd{sbom.CARRIER_SUFFIX}")
     assert not sbom.is_missing_carrier("Qt 6 - Qt translations: qt_en.qm")
     assert not sbom.is_missing_carrier("X: TKDEGLTF-<hash>.dll")
+
+
+def test_cli_summary_counts_nested_files_not_only_dlls(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The summary label counts every file nested in a library, Qt .qm catalogs included.
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(
+        inventory, _inventory(sbom) + _qt_inventory(sbom) + qm + _carrier_entries(sbom)
+    )
+    assert sbom.main([str(inventory), str(tmp_path / "sbom.cdx.json")]) == 0
+    out = capsys.readouterr().out
+    bom, _ = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm + _carrier_entries(sbom))
+    nested = sum(len(c.get("components", [])) for c in bom["components"] if c["type"] == "library")
+    assert f"({nested} files nested)" in out
+    assert "DLL files nested" not in out

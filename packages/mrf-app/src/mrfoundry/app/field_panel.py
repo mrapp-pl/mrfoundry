@@ -49,8 +49,13 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import format_significant
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
+from mrfoundry.mesh.fill_check import (
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
@@ -104,12 +109,33 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
     return text
 
 
+def _voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count in fixed-point notation, with two decimals at least.
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum``.
+    """
+    text = f"{value:.2f}"
+    if minimum is None or not value < minimum:
+        return text
+    for decimals in range(3, 10):
+        if float(text) < minimum:
+            break
+        text = f"{value:.{decimals}f}"
+    return text
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
-    ``decimal_point`` is the decimal separator of the UI language (a dot by default).
+    ``decimal_point`` is the decimal separator of the UI language (a dot by default). A float
+    residue (below :data:`~mrfoundry.core.units.LENGTH_ZERO_BELOW_M`, e.g. the ``-6.9e-18`` m
+    of a layer in the middle of a centered model) and negative zero are shown as ``0``, as the
+    command line does.
     """
-    return localize_number(format_length_mm(length_m), decimal_point)
+    shown_m = display_zero(length_m, LENGTH_ZERO_BELOW_M)
+    return localize_number(format_length_mm(shown_m), decimal_point)
 
 
 def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -258,7 +284,7 @@ class FieldPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Distance field"))
-        self.axis_label.setText(self.tr("Slice &axis:"))
+        self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
         self._update_position()
         self.info_label.setText(self.info_text())
@@ -416,7 +442,7 @@ class FieldPanel(QDockWidget):
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
@@ -442,6 +468,19 @@ class FieldPanel(QDockWidget):
                 "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
                 "has no voxel inside the solid nearby, so walls thinner than a voxel are "
                 "missing. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
+                "closed and the distance field next to them is too large. Give a finer voxel "
+                "spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "{share} % of the surface lies on sections with fewer voxels across them than "
+                "required, so the distance field there and the thinnest-wall estimate are "
+                "unreliable. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
@@ -484,7 +523,7 @@ class FieldPanel(QDockWidget):
                 "{minimum} are needed); its position and its existence depend on the grid. "
                 "Give a finer voxel spacing."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if (

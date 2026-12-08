@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli
-from mrfoundry.project import PartingPlane, load_project
+from mrfoundry.project import PartingPlane, load_project, save_project
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 
@@ -26,7 +27,16 @@ def project(tmp_path: Path) -> Path:
 
 
 def test_sets_top_and_parting_plane(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    loaded = load_project(project)
+    old = datetime(2000, 1, 1, tzinfo=UTC)
+    save_project(
+        loaded.project.model_copy(update={"modified_at": old}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
     before = load_project(project)
+    assert before.project.modified_at == old
     code = cli.main(["set-mold", str(project), "--top", "+z", "--parting-height", "20"])
     captured = capsys.readouterr()
     assert code == cli.EXIT_OK
@@ -40,7 +50,7 @@ def test_sets_top_and_parting_plane(project: Path, capsys: pytest.CaptureFixture
     assert reference.parting_plane == PartingPlane(offset_m=0.02)
     assert after.provenance == before.provenance
     assert after.files == before.files
-    assert after.project.modified_at >= before.project.modified_at
+    assert after.project.modified_at > before.project.modified_at
     assert after.project.analyses == before.project.analyses
 
 
@@ -89,6 +99,60 @@ def test_negative_axis_range_is_measured_along_the_mold_top(project: Path) -> No
     reference = load_project(project).project.casting_model
     assert reference is not None
     assert reference.parting_plane == PartingPlane(offset_m=-0.02)
+
+
+@pytest.mark.parametrize(
+    ("top", "height_mm", "edge_m"),
+    [
+        ("+x", "120", 0.12),
+        ("+y", "80", 0.08),
+        ("+z", "40", 0.04),
+        ("+z", "0", 0.0),
+        ("-z", "-40", -0.04),
+        ("-x", "-120", -0.12),
+    ],
+)
+def test_the_exact_model_edge_is_accepted_and_stored_as_the_true_edge(
+    project: Path, top: str, height_mm: str, edge_m: float
+) -> None:
+    # The STL holds float32 vertices: 0.12 m is stored as 0.11999999731..., so a plain
+    # comparison refuses 120 mm. The panel's spin box rounds its range and takes it.
+    assert float(np.float32(0.12)) < 0.12
+    args = ["set-mold", str(project), f"--top={top}", f"--parting-height={height_mm}"]
+    assert cli.main(args) == cli.EXIT_OK
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane is not None
+    stored = reference.parting_plane.offset_m
+    assert stored == pytest.approx(edge_m, abs=1e-6)
+    # Clamped to the true range, never beyond the model.
+    assert float(np.float32(min(edge_m, 0.0))) <= stored <= float(np.float32(max(edge_m, 0.0)))
+
+
+def test_a_height_rounded_to_the_model_edge_gets_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["set-mold", str(project), "--top", "+x", "--parting-height", "120.004"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note: the parting height 120.004 mm was adjusted to the model edge, 120 mm" in (
+        captured.err
+    )
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane is not None
+    assert reference.parting_plane.offset_m == pytest.approx(0.12, abs=1e-6)
+
+
+def test_an_exact_height_gets_no_note(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["set-mold", str(project), "--top", "+x", "--parting-height", "120"]) == 0
+    assert "note:" not in capsys.readouterr().err
+    assert cli.main(["set-mold", str(project), "--top", "+x", "--parting-height", "50"]) == 0
+    assert "note:" not in capsys.readouterr().err
+
+
+def test_a_height_beyond_the_displayed_precision_is_still_refused(project: Path) -> None:
+    assert cli.main(["set-mold", str(project), "--top", "+x", "--parting-height", "120.02"]) == 1
 
 
 def test_no_parting_plane_removes_it(project: Path) -> None:

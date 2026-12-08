@@ -69,6 +69,7 @@ A dialog "Cannot open model" says "The file <name> could not be opened as a cast
 | `cannot parse STL file <path>: ...` | The STL file is damaged. Export it again from CAD. | `model_readers.py` (`StlReader.read`) |
 | `<path> contains no triangles` | The STL file is empty. | `model_readers.py` |
 | `cannot parse STEP file: <path>` or `STEP file produced an empty shape: <path>` | OCCT cannot read the file, or it holds no geometry. | `mrf-cad/src/mrfoundry/cad/step_io.py` |
+| `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | An entity in the file is damaged, for example a coordinate written as `NaN`. The message gives the line. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_syntax_errors`) |
 | `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 
@@ -110,6 +111,9 @@ column):
   unit of the file was used.
 - "The file declares no length unit or inconsistent units; an assumption was made." (STEP)
   Millimeters were assumed. Check "Size" in the Casting model panel.
+- "The file declares a length unit for some parts only; the parts without one were not converted."
+  (STEP) The numbers of the parts without a unit were read as meters, so those parts may be 1000
+  times too large if the author meant millimeters. Check their size in CAD.
 
 ## Opening and saving a project
 
@@ -216,6 +220,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution".
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
+- "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside
+  the solid nearby ..." (gap check) A gap narrower than a voxel is closed, so the distance field
+  next to it is too large and an estimated thinnest wall reads "not determined". Only a finer voxel
+  spacing helps; giving the thinnest wall does not.
+- "N % of the surface lies on sections with fewer voxels across them than required ..."
+  (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
+  Give a finer spacing or the thinnest wall.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.
@@ -332,8 +343,8 @@ Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong com
 code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
-The STEP export is not in the desktop app on `main`; use `mrf export-step`
-([cli.md](../cli.md#mrf-export-step)).
+The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
+([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command; the app shows the same text.
 
 | `mrf` text | Cause and what to do | Code |
 | --- | --- | --- |
@@ -342,11 +353,11 @@ The STEP export is not in the desktop app on `main`; use `mrf export-step`
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
 | `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
-| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by the desktop app, which does not store a solid yet. Run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
+| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: ... the STEP model is not a closed solid` (during `mrf import`) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py`, `mrf-cad/src/mrfoundry/cad/project_solids.py` |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
-| `error: the STEP file written cannot be read back: ...` or a message that centre of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
+| `error: the STEP file written cannot be read back: ...` or a message that center of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
 
 ## Hot spots in the desktop app

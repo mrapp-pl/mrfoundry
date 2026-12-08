@@ -17,6 +17,7 @@ From the repository root, on Windows (PowerShell):
 
 ```powershell
 uv sync --all-packages --locked --no-dev --group installer
+uv run --no-sync python -m mrfoundry.app.translation_build
 uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
 dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
@@ -57,9 +58,12 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
 
 - The app and its dependencies found by PyInstaller's import analysis, with the hooks of
   `pyinstaller-hooks-contrib` for PySide6, VTK and pyvista.
-- `mrfoundry/app/i18n/*.qm`: the app's compiled UI translations. They are committed, and CI
-  checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
-  (`tools/check_translations.py`), so the bundle never needs a translation build step.
+- `mrfoundry/app/i18n/*.qm`: the app's compiled UI translations. They are not committed:
+  `pyside6-lrelease` builds them from the `.ts` sources. `uv sync` compiles them (the build
+  hook of `mrf-app`, `packages/mrf-app/hatch_build.py`), and the CI builds compile them once
+  more with the locked PySide6 before PyInstaller
+  (`uv run --no-sync python -m mrfoundry.app.translation_build`). The spec stops when a
+  `.qm` file is missing or older than its `.ts` file. The bundle holds no `.ts` file.
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
 - `mrfoundry/app/resources/mrfoundry-<size>.png`: the window icon images. The same images in
   `mrfoundry.ico` are the icon of `mrfoundry.exe` and `mrf.exe` (`icon=` in the spec, which
@@ -115,8 +119,10 @@ list.
 ## Upgrade, file association and command line
 
 - **Upgrade:** `[InstallDelete]` removes `{app}\_internal` and `{app}\licenses` as the first
-  step of every installation, so files of a previous version do not stay behind. Nothing else
-  in the install folder is deleted.
+  step of an installation into a folder that already holds mrFOUNDRY (`Check: IsPreviousInstall`:
+  `mrfoundry.exe` is there), so files of a previous version do not stay behind. In any other
+  folder, e.g. one of another program, nothing is deleted (CI checks that a foreign
+  `_internal\keep.txt` survives). Nothing else in the install folder is deleted.
 - **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
   default per-user install (no administrator rights), `HKLM` when the user picks an all-users
   install (CI installs with `/ALLUSERS` into a temp folder and checks the `HKLM` entries and
@@ -233,6 +239,11 @@ Windows built-in OpenGL 1.1) the app starts without the 3D view and says why in 
 smoke test then logs `3D view SKIPPED` with the reason and still passes. The same happens on
 request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
 graphics driver).
+
+The smoke test also renders the HTML and PDF report. A Qt platform without native windows
+(`QT_QPA_PLATFORM=offscreen` or `minimal`) may have no fonts; there the PDF is skipped and the
+log says `report: HTML N bytes, PDF skipped (no fonts on the <platform> platform)` while the
+HTML report is still checked. On a native platform missing fonts fail the run.
 
 CI runs the smoke test on the bundle four ways: with the runner's own OpenGL (no GPU
 driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has it), with
@@ -352,7 +363,8 @@ first run on this branch is in the pull request description.
 
 The `Build Windows` workflow runs `tools/native_binaries_inventory.py` on the bundle
 `dist\mrfoundry` and uploads the artifact `native-binaries-inventory`: `native-binaries.json`
-and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) is listed with
+and `native-binaries.md`. Every native file (`.dll`, `.pyd`, `.so`, `.dylib`) and every Qt message catalog (`.qm` under
+`PySide6/translations/`) is listed with
 its path, size, SHA-256 and the Python distribution that ships it (from the `RECORD` files),
 or as unowned when none matches (CPython, the MSVC runtime, and similar). The first lines of
 the Markdown report go to the job summary. The workflow also runs on pushes to `main`

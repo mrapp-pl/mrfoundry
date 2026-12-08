@@ -437,11 +437,11 @@ def main(argv: list[str] | None = None) -> int:
     files = [c for c in bom["components"] if c["type"] == "file"]
     nested = sum(len(c.get("components", [])) for c in libs)
     print(
-        f"{len(libs)} libraries ({nested} DLL files nested), {len(files)} unattributed files, "
+        f"{len(libs)} libraries ({nested} files nested), {len(files)} unattributed files, "
         f"written to {args.output}"
     )
     # A missing carrier means the SBOM claims a component that the bundle no longer holds: an
-    # error (exit 1). Other missing entries (the permanent .qm files, absent DLLs) stay warnings.
+    # error (exit 1). Other missing entries (an absent DLL or Qt .qm catalog) stay warnings.
     carriers = [item for item in missing if is_missing_carrier(item)]
     for item in missing:
         if not is_missing_carrier(item):

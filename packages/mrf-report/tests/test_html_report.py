@@ -281,6 +281,28 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
     assert "e-" not in orientation
 
 
+# SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
+# version of mrf-report and the project file hash are masked; everything else is pinned.
+# Re-taken after merging main's sources table (#134) and Assumptions section (#184): main's
+# own html.py renders the same fixture to this hash, so for_print still changes nothing here.
+# Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
+# main's html.py at 4b4d8f1 renders the fixture to this hash too.
+_DEFAULT_REPORT_SHA256 = "afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa"
+
+
+def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
+    from mrfoundry.report.html import _own_version
+
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
+    masked = report.replace(_own_version(), "VERSION")
+    # The project schema version changes with the project format (2 when the hash was taken);
+    # with it set back to 2 the report hashed to the value below, so only it is masked.
+    masked = re.sub(r"(schema version</t[hd]><td>)\d+", r"\g<1>SCHEMA", masked, flags=re.I)
+    assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
+
+
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:
     cad = b"ISO-10303-21; fake solid"
     reference = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=0.001)
@@ -308,3 +330,35 @@ def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
     row = _row(render_project_file(path), "Mold top direction")
     assert "unit vector (0, 0, 1)" in row
     assert "e-" not in row
+
+
+def _wall_row(report: str) -> str:
+    match = re.search(r"Thinnest wall</th>\s*<td[^>]*>(.*?)</td>", report, re.S)
+    assert match, "no thinnest wall row"
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    ["voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"],
+)
+def test_an_estimate_lost_on_an_unresolved_grid_reads_not_determined(
+    tmp_path: Path, quantity: str
+) -> None:
+    lost = AnalysisWarning(code="out_of_range", message="x", quantity=quantity, value=0.5)
+    record = _record(wall_m=None, warnings=(lost,)).model_copy(
+        update={"thinnest_wall_source": "estimated"}
+    )
+    row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
+    assert "not determined" in row
+    assert "not found" not in row
+
+
+def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
+    other = AnalysisWarning(code="out_of_range", message="x", quantity="spacing_m", value=0.5)
+    record = _record(wall_m=None, warnings=(other,)).model_copy(
+        update={"thinnest_wall_source": "estimated"}
+    )
+    row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
+    assert "not found" in row
+    assert "not determined" not in row

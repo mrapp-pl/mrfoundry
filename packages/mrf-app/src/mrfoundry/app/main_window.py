@@ -29,17 +29,13 @@ the window stays responsive; the actions that would conflict are disabled meanwh
 
 import logging
 from collections.abc import Callable
-from dataclasses import replace
-from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
 from zipfile import BadZipFile
 
-import numpy as np
 import pyvista as pv
-from numpy.typing import NDArray
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
@@ -57,7 +53,7 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app import background_jobs
+from mrfoundry.app import background_jobs, main_window_mold, main_window_report, main_window_step
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -69,7 +65,7 @@ from mrfoundry.app.analysis_worker import (
     analyze_model,
     analyze_project,
 )
-from mrfoundry.app.background_jobs import Job, JobWorker
+from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -78,11 +74,7 @@ from mrfoundry.app.feeding_zone_extras_job import (
     run_hot_spot_convergence,
 )
 from mrfoundry.app.feeding_zone_job import analyze_shown_feeding_zones
-from mrfoundry.app.feeding_zone_panel import (
-    NO_ZONE,
-    FeedingZonePanel,
-    convergence_voxel_estimate,
-)
+from mrfoundry.app.feeding_zone_panel import NO_ZONE, FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
@@ -92,7 +84,7 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
-from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 from mrfoundry.app.hot_spot_markers import hot_spot_markers
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
@@ -110,6 +102,14 @@ from mrfoundry.app.legend_labels import (
     legend_tick_actors_fitted,
 )
 from mrfoundry.app.logging_setup import current_log_file
+from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
+from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REPORT
+from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
+from mrfoundry.app.main_window_report import REPORT_PDF_SUFFIX as REPORT_PDF_SUFFIX
+from mrfoundry.app.main_window_report import REPORT_SUFFIX as REPORT_SUFFIX
+from mrfoundry.app.main_window_step import JOB_EXPORT_STEP as JOB_EXPORT_STEP
+from mrfoundry.app.main_window_step import STEP_EXPORT_NAME_SUFFIX as STEP_EXPORT_NAME_SUFFIX
+from mrfoundry.app.main_window_step import STEP_EXPORT_SUFFIX as STEP_EXPORT_SUFFIX
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
@@ -121,7 +121,6 @@ from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import (
-    CastingModelRef,
     LoadedProject,
     MoldOrientation,
     MoldUpAxis,
@@ -156,8 +155,6 @@ preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
-REPORT_SUFFIX: Final = ".html"
-"""File name suffix of a report."""
 
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
@@ -176,8 +173,6 @@ JOB_OPEN_PROJECT: Final = "open_project"
 """File > Open project."""
 JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
-JOB_EXPORT_REPORT: Final = "export_report"
-"""File > Export report."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -193,30 +188,6 @@ _MODEL_OPACITY_WITH_FIELD = 0.25
 
 _FIELD_COLORMAP: Final = "viridis"
 _PROGRESS_BAR_WIDTH_PX = 160
-
-# Mold-top arrow (pure display geometry): it starts on the bounding box of the model.
-_MOLD_TOP_ARROW_COLOR = "orangered"
-_MOLD_TOP_ARROW_LENGTH_PER_DIAGONAL = 0.3
-
-# Parting plane (pure display geometry): a square centered over the model.
-_PARTING_PLANE_COLOR = "royalblue"
-_PARTING_PLANE_OPACITY = 0.35
-_PARTING_PLANE_SIZE_PER_DIAGONAL = 1.2
-
-
-def oblique_view_vector(up: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Return a camera direction (from the focal point) for an oblique view with ``up`` up.
-
-    The direction is the isometric one, ``(1, 1, 1)``, of a right-handed frame whose third
-    axis is ``up`` and whose first axis is the model axis least aligned with ``up``. For
-    ``up = +z`` it is the usual isometric view.
-    """
-    first = np.zeros(3)
-    first[int(np.argmin(np.abs(up)))] = 1.0
-    first -= float(first @ up) * up
-    first /= np.linalg.norm(first)
-    view: NDArray[np.float64] = first + np.cross(up, first) + up
-    return view
 
 
 def app_version() -> str:
@@ -286,6 +257,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
         self._job_succeeded = False
+        self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
         self._job_failure_handler: Callable[[BaseException], None] | None = None
         # A success message the status bar shows when the job has ended (Save, Export).
@@ -382,6 +354,9 @@ class MainWindow(QMainWindow):
         self.export_report_action = QAction(self)
         self.export_report_action.triggered.connect(self.export_report_dialog)
         self.file_menu.addAction(self.export_report_action)
+        self.export_step_action = QAction(self)
+        self.export_step_action.triggered.connect(self.export_step_dialog)
+        self.file_menu.addAction(self.export_step_action)
         self.file_menu.addSeparator()
         self.open_model_action = QAction(self)
         self.open_model_action.triggered.connect(self.open_model_dialog)
@@ -492,7 +467,14 @@ class MainWindow(QMainWindow):
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
         self.export_report_action.setText(self.tr("&Export report..."))
         self.export_report_action.setStatusTip(
-            self.tr("Write an HTML report of the open project as saved in its file")
+            self.tr("Write an HTML or PDF report of the open project as saved in its file")
+        )
+        self.export_step_action.setText(self.tr("Export S&TEP..."))
+        self.export_step_action.setStatusTip(
+            self.tr(
+                "Write the solid stored in the open project to a STEP file "
+                "(available when the project holds a solid)"
+            )
         )
         self.open_model_action.setText(self.tr("Open &model..."))
         self.open_model_action.setStatusTip(
@@ -572,6 +554,7 @@ class MainWindow(QMainWindow):
             JOB_OPEN_PROJECT: self.tr("Opening the project..."),
             JOB_SAVE_PROJECT: self.tr("Saving the project..."),
             JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
+            JOB_EXPORT_STEP: self.tr("Exporting the STEP file..."),
         }
         return texts.get(kind, self.tr("Working..."))
 
@@ -735,36 +718,29 @@ class MainWindow(QMainWindow):
         target = self.ask_project_target(model)
         if target is None:
             return
-        # The dialog confirmed an overwrite only for the name it returned. With the default
-        # suffix that name already ends in ``.mrcast``; a name that still lacks it (a dialog
-        # that ignored the default suffix) was not confirmed in its final form.
-        overwrite = target.suffix.lower() == PROJECT_SUFFIX
-        self.maybe_save_changes(
-            partial(self.create_project, model, unit, target, overwrite=overwrite)
-        )
+        # An existing file was confirmed: by the dialog for the name it returned, or by
+        # ``_ask_save_path`` when the suffix ``.mrcast`` was added to that name.
+        self.maybe_save_changes(partial(self.create_project, model, unit, target, overwrite=True))
 
     def ask_project_target(self, model: Path) -> Path | None:
         """Ask where to save the new project of ``model``; return the path or ``None``.
 
-        A non-static :class:`~PySide6.QtWidgets.QFileDialog` in save mode is used with
-        ``defaultSuffix`` ``mrcast``, so Qt appends the suffix before its own overwrite
-        confirmation and the question is about the file that will really be written.
+        ``.mrcast`` is added to a name without it (:meth:`project_output_path`), and the user
+        is asked before an existing file is replaced.
         """
-        dialog = QFileDialog(self, self.tr("Save the new project"))
-        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
-        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
-        dialog.setDefaultSuffix(PROJECT_SUFFIX.removeprefix("."))
-        dialog.setNameFilters(self.project_file_filters())
-        dialog.selectFile(str(model.with_suffix(PROJECT_SUFFIX)))
-        try:
-            if not dialog.exec():
-                return None
-            files = dialog.selectedFiles()
-            return Path(files[0]) if files else None
-        finally:
-            # The dialog is parented to the window; release it instead of keeping one
-            # dialog per call alive until the window is closed.
-            dialog.deleteLater()
+        return self._ask_save_path(
+            self.tr("Save the new project"),
+            model.with_suffix(PROJECT_SUFFIX),
+            self.project_file_filters(),
+            lambda chosen, _selected_filter: self.project_output_path(chosen),
+        )
+
+    @staticmethod
+    def project_output_path(target: Path) -> Path:
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
+        if target.suffix.lower() == PROJECT_SUFFIX:
+            return target
+        return target.with_name(target.name + PROJECT_SUFFIX)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -901,9 +877,26 @@ class MainWindow(QMainWindow):
                 self._reader_registry,
                 overwrite=overwrite,
             ),
-            on_success=self._on_project_opened,
+            on_success=self._on_project_created,
             on_failure=partial(self._on_create_project_failed, model, project),
         )
+
+    def _on_project_created(self, opened: object) -> None:
+        assert isinstance(opened, background_jobs.OpenedProject)
+        self._on_project_opened(opened)
+        not_stored = opened.solid_not_stored
+        if not_stored is not None:
+            # The project is usable; only STEP export is missing. Tell the user, as
+            # ``mrf import`` prints a warning.
+            QMessageBox.warning(
+                self,
+                self.tr("Solid not stored"),
+                self.tr(
+                    "The project {name} was created, but the solid of the STEP model could "
+                    "not be stored in it, so the project cannot be exported to a STEP "
+                    "file:\n{reason}"
+                ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
+            )
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
         # The last stage the job reported tells which step failed: writing the new project
@@ -1026,208 +1019,118 @@ class MainWindow(QMainWindow):
         self._modified = modified
         self.setWindowTitle(self.window_title())
 
-    # -- mold orientation --------------------------------------------------------------
-
     @property
     def mold_orientation(self) -> MoldOrientation | None:
         """The mold orientation of the open project's casting model, or ``None`` if not set."""
-        loaded = self._loaded_project
-        if loaded is None or loaded.project.casting_model is None:
-            return None
-        return loaded.project.casting_model.mold_orientation
+        return main_window_mold.mold_orientation(self)
 
     def set_mold_top(self, axis: MoldUpAxis) -> bool:
-        """Set the mold top of the open project's casting model to the model axis ``axis``.
-
-        The change is kept in the open project and marks it as modified until it is saved.
-        The 3D view turns so that the mold top is up and shows an arrow pointing to it.
-        Another mold top removes the parting plane, whose offset is measured along it.
-        Returns ``False`` without a project or casting model and while a background job runs
-        (a running save would otherwise mark the change as saved).
-        """
-        loaded = self._loaded_project
-        if loaded is None or loaded.project.casting_model is None or self.is_busy:
-            return False
-        reference = loaded.project.casting_model
-        orientation = MoldOrientation.from_axis(axis)
-        if reference.mold_orientation != orientation:
-            had_plane = reference.parting_plane is not None
-            self._store_casting_model(mold_orientation=orientation, parting_plane=None)
-            if had_plane:
-                self.statusBar().showMessage(
-                    self.tr("The parting plane was removed: place it again for the new mold top.")
-                )
-        self._update_actions()
-        self._show_mold_top(turn_view=True)
-        self._show_parting_plane()
-        return True
-
-    def _store_casting_model(self, **update: object) -> None:
-        """Change fields of the open project's casting model and mark the project modified.
-
-        The new casting model is validated, so its fields stay consistent (a parting plane
-        needs a mold orientation).
-        """
-        loaded = self._loaded_project
-        if loaded is None or loaded.project.casting_model is None:
-            msg = "the open project has no casting model to change"
-            raise RuntimeError(msg)
-        reference = CastingModelRef.model_validate(
-            {**loaded.project.casting_model.model_dump(), **update}
-        )
-        project = loaded.project.model_copy(
-            update={"casting_model": reference, "modified_at": datetime.now(UTC)}
-        )
-        self._loaded_project = replace(loaded, project=project)
-        selected = self.project_panel.selected_index
-        self.project_panel.set_project(project, self._project_path)
-        self.project_panel.select(selected, notify=False)
-        self._set_modified(True)
-
-    # -- parting plane -----------------------------------------------------------------
+        """Set the mold top of the open project's casting model to the model axis ``axis``."""
+        return main_window_mold.set_mold_top(self, axis)
 
     @property
     def parting_plane(self) -> PartingPlane | None:
         """The parting plane of the open project's casting model, or ``None`` if not set."""
-        loaded = self._loaded_project
-        if loaded is None or loaded.project.casting_model is None:
-            return None
-        return loaded.project.casting_model.parting_plane
+        return main_window_mold.parting_plane(self)
 
     def parting_plane_range_m(self) -> tuple[float, float] | None:
-        """Return the lowest and highest offset of the model along the mold top, in meters.
-
-        These are the offsets of the parting planes that touch the shown model from below
-        and from above. ``None`` without a mold top or a shown model.
-        """
-        orientation, surface = self.mold_orientation, self._surface_mesh
-        if orientation is None or surface is None:
-            return None
-        heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
-        return float(heights.min()), float(heights.max())
+        """Return the lowest and highest offset of the model along the mold top, in meters."""
+        return main_window_mold.parting_plane_range_m(self)
 
     def set_parting_plane(self, offset_m: float | None) -> bool:
-        """Place the flat parting plane at ``offset_m`` along the mold top, or remove it.
-
-        The change is kept in the open project and marks it as modified until it is saved;
-        the plane is drawn semi-transparent in the 3D view. Returns ``False`` without a
-        project, casting model or mold top and while a background job runs.
-        """
-        # TODO(undercut-check, A): workflow step 3 has the program check the chosen parting
-        # plane for undercuts. That geometry analysis belongs to partner A; run it here.
-        loaded = self._loaded_project
-        if loaded is None or self.mold_orientation is None or self.is_busy:
-            return False
-        plane = PartingPlane(offset_m=offset_m) if offset_m is not None else None
-        if self.parting_plane != plane:
-            self._store_casting_model(parting_plane=plane)
-        self._update_actions()
-        self._show_parting_plane()
-        return True
-
-    def _show_parting_plane(self) -> None:
-        """Draw the parting plane as a semi-transparent square over the model."""
-        if self.plotter is None:
-            return
-        if self._parting_plane_actor is not None:
-            self.plotter.remove_actor(self._parting_plane_actor, render=False)
-            self._parting_plane_actor = None
-        orientation, plane, surface = self.mold_orientation, self.parting_plane, self._surface_mesh
-        if orientation is not None and plane is not None and surface is not None:
-            up = np.asarray(orientation.up, dtype=np.float64)
-            center = surface.bounds_m.mean(axis=0)
-            center += (plane.offset_m - float(center @ up)) * up  # onto the plane
-            size_m = _PARTING_PLANE_SIZE_PER_DIAGONAL * surface.diagonal_m
-            square = pv.Plane(center=center, direction=up, i_size=size_m, j_size=size_m)
-            self._parting_plane_actor = self.plotter.add_mesh(
-                square,
-                color=_PARTING_PLANE_COLOR,
-                opacity=_PARTING_PLANE_OPACITY,
-                render=False,
-                reset_camera=False,
-            )
-        self.plotter.render()
-
-    def _show_mold_top(self, *, turn_view: bool) -> None:
-        """Draw the mold-top arrow above the model; with ``turn_view``, turn the camera."""
-        if self.plotter is None:
-            return
-        if self._mold_top_actor is not None:
-            self.plotter.remove_actor(self._mold_top_actor, render=False)
-            self._mold_top_actor = None
-        orientation, surface = self.mold_orientation, self._surface_mesh
-        if orientation is None or surface is None:
-            return
-        up = np.asarray(orientation.up, dtype=np.float64)
-        center = surface.bounds_m.mean(axis=0)
-        # Distance from the center to the face of the bounding box that the arrow leaves.
-        half_height_m = 0.5 * float(np.abs(up) @ surface.extent_m)
-        arrow = pv.Arrow(
-            start=center + half_height_m * up,
-            direction=up,
-            scale=_MOLD_TOP_ARROW_LENGTH_PER_DIAGONAL * surface.diagonal_m,
-        )
-        self._mold_top_actor = self.plotter.add_mesh(
-            arrow, color=_MOLD_TOP_ARROW_COLOR, render=False, reset_camera=False
-        )
-        if turn_view:
-            self.plotter.renderer.view_vector(oblique_view_vector(up), viewup=up, render=False)
-        self.plotter.render()
+        """Place the flat parting plane at ``offset_m`` along the mold top, or remove it."""
+        return main_window_mold.set_parting_plane(self, offset_m)
 
     def report_file_filters(self) -> list[str]:
         """Return the file dialog filters of report files."""
-        return [self.tr("HTML reports (*.html)")]
+        return main_window_report.report_file_filters(self)
+
+    def report_output_path(
+        self, target: Path, selected_filter: str, suggested_name: str | None = None
+    ) -> Path:
+        """Return the path to write for ``target`` and the filter the user selected."""
+        return main_window_report.report_output_path(self, target, selected_filter, suggested_name)
 
     def export_report_dialog(self) -> bool:
-        """Ask for an HTML file and write the report of the open project to it.
+        """Ask for an HTML or PDF file and write the report of the open project to it."""
+        return main_window_report.export_report_dialog(self)
 
-        The report is rendered from the project file as saved (analyses are stored when they
-        finish, so the file matches the window). Returns whether the export job started.
+    def _ask_save_path(
+        self,
+        title: str,
+        start: Path,
+        filters: list[str],
+        finalize: Callable[[Path, str], Path],
+    ) -> Path | None:
+        """Ask for a file to write and return the path that will really be written.
+
+        This is the one save dialog of the window (new project, report and STEP export).
+        ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
+        final path, adding a suffix when the name has none. Returns ``None`` when the dialog
+        is cancelled or the user declines to replace an existing file that the added suffix
+        led to (see :meth:`_confirm_added_suffix_overwrite`).
         """
-        path = self._project_path
-        if path is None or self._loaded_project is None or self.is_busy:
-            return False
-        target, _selected_filter = QFileDialog.getSaveFileName(
-            self,
-            self.tr("Export report"),
-            str(path.with_suffix(REPORT_SUFFIX)),
-            ";;".join(self.report_file_filters()),
+        target, selected_filter = QFileDialog.getSaveFileName(
+            self, title, str(start), ";;".join(filters)
         )
         if not target:
-            return False
-        return self.export_report(Path(target))
+            return None
+        chosen = Path(target)
+        final = finalize(chosen, selected_filter)
+        return final if self._confirm_added_suffix_overwrite(chosen, final) else None
+
+    def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
+        """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
+
+        The dialog confirms overwriting only the name the user typed. When a suffix was added
+        afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
+        here; a name that was not changed needs no second question.
+        """
+        if final == chosen or not final.exists():
+            return True
+        answer = QMessageBox.question(
+            self,
+            self.tr("Replace file"),
+            self.tr("{name} already exists. Do you want to replace it?").format(name=final.name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def export_report(self, output: Path) -> bool:
-        """Write the report of the open project to ``output`` in a background job.
+        """Write the report of the open project to ``output`` in a background job."""
+        return main_window_report.export_report(self, output)
 
-        The file dialog has already confirmed overwriting an existing file. Errors are shown
-        in a message box. Returns whether the job started: ``False`` without a project or
-        while another job runs.
-        """
-        path = self._project_path
-        if path is None or self._loaded_project is None or self.is_busy:
-            return False
-        return self._start_job(
-            JOB_EXPORT_REPORT,
-            partial(background_jobs.export_report, path, output),
-            on_success=self._on_report_written,
-            on_failure=partial(self._show_export_error, output),
-        )
+    def step_file_filters(self) -> list[str]:
+        """Return the file dialog filters of exported STEP files: AP214 (the default), AP242."""
+        return main_window_step.step_file_filters(self)
 
-    def _on_report_written(self, output: object) -> None:
-        assert isinstance(output, Path)
-        self._job_done_message = self.tr("Report written: {file}").format(file=output.name)
+    def step_schema_for_filter(self, selected_filter: str) -> StepSchema:
+        """Return the STEP schema of the selected file dialog filter (AP214 when unknown)."""
+        return main_window_step.step_schema_for_filter(self, selected_filter)
 
-    def _show_export_error(self, output: Path, error: BaseException) -> None:
-        log_error(_log, f"report {output.name}", error)
-        show_error_dialog(
-            self,
-            self.tr("Cannot export report"),
-            self.tr("The report {name} could not be written:\n{reason}").format(
-                name=output.name, reason=describe_error(error)
-            ),
-            error,
-        )
+    @property
+    def has_step_solid(self) -> bool:
+        """Whether the open project holds a STEP solid in its ``cad/`` folder."""
+        return main_window_step.has_step_solid(self)
+
+    def export_step_dialog(self) -> bool:
+        """Ask for a STEP file and write the solid of the open project to it."""
+        return main_window_step.export_step_dialog(self)
+
+    @staticmethod
+    def step_suggested_path(project: Path) -> Path:
+        """Return the suggested STEP file for ``project``: ``<project>-export.step``."""
+        return main_window_step.step_suggested_path(project)
+
+    @staticmethod
+    def step_output_path(target: Path) -> Path:
+        """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
+        return main_window_step.step_output_path(target)
+
+    def export_step(self, output: Path, schema: StepSchema = "AP214") -> bool:
+        """Write the solid of the open project to the STEP file ``output`` in a background job."""
+        return main_window_step.export_step(self, output, schema)
 
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
@@ -1245,8 +1148,8 @@ class MainWindow(QMainWindow):
         self.model_panel.set_result(result)
         self.model_panel.show()
         self._update_actions()
-        self._show_mold_top(turn_view=True)
-        self._show_parting_plane()
+        main_window_mold.show_mold_top(self, turn_view=True)
+        main_window_mold.show_parting_plane(self)
         self.statusBar().showMessage(self.status_text())
 
     def _show_project_error(
@@ -1456,10 +1359,10 @@ class MainWindow(QMainWindow):
     def check_hot_spot_convergence(self) -> bool:
         """Compare the hot spots of the zones shown with those at h/2, in the background.
 
-        Asks first when the indicative cost of finding the hot spots at h/2 is large; the
-        voxel count at h/2 is estimated from the count at h
-        (:func:`~mrfoundry.app.feeding_zone_panel.convergence_voxel_estimate`). Nothing is
-        stored. Returns ``False`` when there are no zones, a job runs or the user declines.
+        Asks first when the indicative cost of the whole check is large
+        (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
+        itself from the count at h). Nothing is stored. Returns ``False`` when there are no
+        zones, a job runs or the user declines.
         """
         shown, mesh = self._shown, self._surface_mesh
         analysis = self.feeding_zone_panel.analysis
@@ -1467,12 +1370,12 @@ class MainWindow(QMainWindow):
             return False
         panel = self.feeding_zone_panel
         coarse_voxels = shown.inside_count
-        cost = hot_spot_step_cost(convergence_voxel_estimate(coarse_voxels))
+        cost = convergence_check_cost(coarse_voxels)
         if cost.warn:
             answer = QMessageBox.question(
                 self,
                 panel.convergence_cost_title(),
-                panel.convergence_cost_text(cost, coarse_voxels),
+                panel.convergence_cost_text(cost),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1596,6 +1499,7 @@ class MainWindow(QMainWindow):
         self._job_status_kind = kind
         self._job_stage = first_stage
         self._job_succeeded = False
+        self._job_handler_failed = False
         self._job_done_message = None
         self._finish_pending = False
         self._job_success_handler = on_success
@@ -1629,7 +1533,7 @@ class MainWindow(QMainWindow):
         try:
             if handler is not None:
                 handler(result)
-            self._job_succeeded = True
+            self._job_succeeded = not self._job_handler_failed
         finally:
             self._after_job_handler()
 
@@ -1808,6 +1712,7 @@ class MainWindow(QMainWindow):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
+        self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

@@ -3,12 +3,28 @@
 Usage::
 
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
+                  [--convergence] [--riser-zone N ...]
 
 The command reads the distance field stored in the project (``mrf analyze`` without
 ``--no-field``), imports the casting model of the project again for the cooling surface and
 runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). It prints the
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
 project: the ``.mrcast`` schema has no place for zones yet.
+
+Two checks run only on request, as in the feeding-zone panel of the window. They print to stdout
+after the zones and store nothing either:
+
+* ``--convergence`` runs :func:`~mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence`:
+  the hot spots at the spacing h of the chosen analysis and at h/2, and their comparison. The
+  grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
+  offset and its limit, and a last ``result:`` line gives the verdict of the panel
+  (``HotSpotComparison.agrees``; the shift alone does not decide). From the size where the
+  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
+* ``--riser-zone N`` (repeatable, no default) runs
+  :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
+  other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
+  of the analysis (1 to the number of zones) is an invalid command line: exit code 2, before any
+  output.
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
@@ -26,6 +42,10 @@ import math
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import (
     MISSING_ASCII,
     ZoneRow,
@@ -33,8 +53,11 @@ from mrfoundry.app.feeding_zone_rows import (
     neck_rows,
     zone_rows,
 )
+from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.hot_spot_cost import HotSpotCost, convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import mm_to_m
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.workflow import (
     analyze_hot_spots,
@@ -43,6 +66,12 @@ from mrfoundry.workflow import (
 )
 
 __all__ = ["add_hot_spots_parser", "run_hot_spots"]
+
+EXIT_OK: Final = 0
+EXIT_USAGE: Final = 2
+"""Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
+
+_BYTES_PER_GIB: Final = 1024**3
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
@@ -76,6 +105,24 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
         metavar="X",
         help="prominence a maximum needs to be a hot spot, in mm (default: one voxel diagonal)",
     )
+    parser.add_argument(
+        "--convergence",
+        action="store_true",
+        help=(
+            "also compare the hot spots at the spacing of the analysis (h) with those at h/2 "
+            "(about 8 times as many voxels: slower, needs more memory)"
+        ),
+    )
+    parser.add_argument(
+        "--riser-zone",
+        type=_zone_number,
+        action="append",
+        metavar="N",
+        help=(
+            "also print the feeding routes and the Heuvers check for a riser at zone N, as "
+            "numbered in the zone list; repeat for several risers (no default)"
+        ),
+    )
 
 
 def _non_negative_length(text: str) -> float:
@@ -98,6 +145,18 @@ def _analysis_number(text: str) -> int:
     return value
 
 
+def _zone_number(text: str) -> int:
+    """A whole number; whether it is a zone of the analysis is checked by the routes job."""
+    try:
+        return int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+
+
+def _no_stage(_stage: str) -> None:
+    """Stage reporter of the jobs: the command prints no progress."""
+
+
 def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports."""
     path = Path(args.project)
@@ -111,6 +170,28 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     result = analyze_hot_spots(
         field, mesh, min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm)
     )
+    riser_zones: list[int] = args.riser_zone or []
+    routes: FeedingAnalysis | None = None
+    if riser_zones:
+        count = len(result.hot_spots.hot_spots)
+        for zone in riser_zones:  # range check: before any output and before the slow convergence
+            if not 1 <= zone <= count:
+                print(
+                    f"error: riser zone {zone} is not a zone label of the analysis (1 to {count})",
+                    file=err,
+                )
+                return EXIT_USAGE
+        routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
+    convergence: HotSpotConvergence | None = None
+    if args.convergence:
+        shown = ShownAnalysis.from_record(record, field)
+        _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
+        convergence = run_hot_spot_convergence(
+            shown,
+            mesh,
+            result.requested_min_prominence_m,
+            _no_stage,
+        )
 
     print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
     print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
@@ -124,7 +205,146 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"total time: {result.total_time_s:.3f} s", file=out)
     for warning in result.warnings:
         print(f"warning: {warning.message}", file=err)
-    return 0
+    if convergence is not None:
+        _print_convergence(convergence, out, err)
+    if routes is not None:
+        _print_routes(routes, out, err)
+    return EXIT_OK
+
+
+def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
+    """The note before a slow check: what the window asks from the same size on."""
+    if not cost.warn:
+        return
+    factor = REFINEMENT_FACTOR**3
+    estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
+    coarse = f"{cost.inside_voxels:,}".replace(",", " ")
+    parts = [
+        f"note: the convergence check at h/2 runs on about {estimate} inside voxels "
+        f"({coarse} at h times {factor:g})"
+    ]
+    if cost.time_range_s is not None:
+        low_s, high_s = cost.time_range_s
+        parts.append(
+            f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
+            f"computer for grids of this size"
+        )
+    parts.append(
+        f"memory estimate about {cost.memory_estimate_bytes / _BYTES_PER_GIB:.1f} GiB "
+        f"(the highest measured use per voxel)"
+    )
+    if cost.only_block_measured:
+        parts.append(
+            "sizes like this were measured only on a plain block; shapes with many maxima "
+            "need more time and memory"
+        )
+    elif cost.outside_measured_range:
+        parts.append(
+            "the size is outside the measured sizes, so these figures are an extrapolation"
+        )
+    parts.append("the figures come from one computer only and are a rough guide")
+    print("; ".join(parts), file=err)
+
+
+def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> None:
+    comparison = result.comparison
+    coarse_spacing = result.study.coarse.field.grid.spacing_m
+    fine_spacing = result.study.fine.field.grid.spacing_m
+    print(
+        f"convergence: spacing h = {_spacing(coarse_spacing)} mm, "
+        f"h/2 = {_spacing(fine_spacing)} mm",
+        file=out,
+    )
+    print(
+        f"hot spots: {comparison.coarse_count} at h, {comparison.fine_count} at h/2, "
+        f"{len(comparison.matches)} matched",
+        file=out,
+    )
+    for match in comparison.matches:
+        print(
+            f"match: zone {match.coarse_zone} at h = zone {match.fine_zone} at h/2: "
+            f"position ({_position(match.coarse_position_m)}) mm -> "
+            f"({_position(match.fine_position_m)}) mm, shift {_mm(match.shift_m)} mm, "
+            f"offset {_mm(match.offset_m)} mm (limit {_mm(match.offset_limit_m)} mm), "
+            f"r = {_mm(match.coarse_inscribed_radius_m)} -> "
+            f"{_mm(match.fine_inscribed_radius_m)} mm",
+            file=out,
+        )
+    for spot in (*comparison.unmatched_coarse, *comparison.unmatched_fine):
+        grid = "h" if spot.grid == "coarse" else "h/2"
+        print(
+            f"unmatched: zone {spot.zone} at {grid}: position ({_position(spot.position_m)}) mm, "
+            f"r = {_mm(spot.inscribed_radius_m)} mm",
+            file=out,
+        )
+    # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
+    offset = max((m.offset_m for m in comparison.matches), default=None)
+    limit = max((m.offset_limit_m for m in comparison.matches), default=None)
+    print(
+        f"largest shift {_mm(comparison.max_shift_m)} mm, largest offset {_mm(offset)} mm, "
+        f"limit {_mm(limit)} mm",
+        file=out,
+    )
+    if comparison.agrees:
+        print(
+            "result: converged: every hot spot has a counterpart on the other grid and its "
+            "position is within its offset limit (the shift can exceed the limit where the "
+            "geometry does not fix one position)",
+            file=out,
+        )
+    else:
+        print("result: not converged: the hot spots depend on the grid", file=out)
+    _print_warnings(result.warnings, err)
+
+
+def _print_routes(result: FeedingAnalysis, out: TextIO, err: TextIO) -> None:
+    risers = ", ".join(str(zone) for zone in result.riser_zones)
+    print(f"feeding routes: riser zones {risers}", file=out)
+    for route in result.routes:
+        print(_route_line(route), file=out)
+        for neck in route.necks:
+            print(
+                f"neck: zones {neck.near_zone}-{neck.far_zone}, "
+                f"radius {_mm(neck.neck_radius_m)} mm, "
+                f"far peak zone {neck.far_peak_zone} r = {_mm(neck.far_peak_radius_m)} mm, "
+                f"deficit {_mm(neck.deficit_m)} mm",
+                file=out,
+            )
+    unfed = ", ".join(str(zone) for zone in result.unfed_zones) or "none"
+    print(f"unfed zones: {unfed}", file=out)
+    _print_warnings(result.warnings, err)
+
+
+def _route_line(route: FeedingRoute) -> str:
+    if route.riser_zone is None:
+        return f"route: zone {route.zone} unfed"
+    path = " -> ".join(str(zone) for zone in route.zones)
+    line = (
+        f"route: zone {route.zone} to riser zone {route.riser_zone} via {path}, "
+        f"bottleneck radius {_mm(route.bottleneck_radius_m)} mm, "
+        f"max deficit {_mm(route.max_deficit_m)} mm"
+    )
+    if route.inversion is not None:
+        farther, nearer = route.inversion
+        line += (
+            f", radius inversion: zone {farther} is {_mm(route.inversion_m)} mm larger "
+            f"than zone {nearer} nearer the riser"
+        )
+    return line
+
+
+def _print_warnings(warnings: tuple[RuleWarning, ...], err: TextIO) -> None:
+    for warning in warnings:
+        print(f"warning: {warning.message}", file=err)
+
+
+def _position(position_m: tuple[float, float, float]) -> str:
+    return _POSITION_SEPARATOR.join(_mm(coordinate) for coordinate in position_m)
+
+
+def _spacing(spacing_m: tuple[float, float, float]) -> str:
+    """One number for a cubic voxel, otherwise the three edges."""
+    return _mm(spacing_m[0]) if len(set(spacing_m)) == 1 else _position(spacing_m)
 
 
 def _select_analysis(
@@ -167,5 +387,5 @@ def _with_unit(text: str, unit: str) -> str:
     return text if text == MISSING_ASCII else f"{text} {unit}"
 
 
-def _mm(length_m: float) -> str:
+def _mm(length_m: float | None) -> str:
     return length_mm_text(length_m, missing=MISSING_ASCII)

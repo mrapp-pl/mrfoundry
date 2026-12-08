@@ -1,64 +1,124 @@
-"""Check that every committed ``.qm`` file is exactly what ``pyside6-lrelease`` builds.
+"""Check that the app's Qt translation sources (``.ts``) are complete.
 
-The compiled Qt translation files of the app (``.qm``) are committed next to their ``.ts``
-sources, so the app runs from a checkout and the installer bundles them as they are. This
-check, run in CI, recompiles every ``.ts`` file and fails when a committed ``.qm`` file
-differs byte for byte, is missing, or has no ``.ts`` source.
+Only the ``.ts`` files are committed; the compiled ``.qm`` files are built from them (see
+``mrfoundry.app.translation_build``). This check, run in CI, fails when a ``.ts`` file:
+
+* misses a ``tr()`` source text of the code (``pyside6-lupdate`` would add it),
+* still holds a message whose source text is gone from the code (``vanished``/``obsolete``),
+* has a message that is not translated (``unfinished``, or an empty translation),
+* is not valid for ``pyside6-lrelease``.
+
+The ``tr()`` texts are read from every ``*.py`` module in the directory above the ``i18n``
+directory, as in ``packages/mrf-app/tests/test_translations.py``.
 
 Usage (from the repository root)::
 
     uv run python tools/check_translations.py [I18N_DIR ...]
 
 Without arguments it checks ``packages/mrf-app/src/mrfoundry/app/i18n``. Exit code 0 when
-everything matches, 1 otherwise. ``pyside6-lrelease`` output is deterministic for a given
-PySide6 version (the one pinned in ``uv.lock``).
+every ``.ts`` file is complete, 1 otherwise.
 """
 
 import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_I18N_DIRS = (REPO_ROOT / "packages/mrf-app/src/mrfoundry/app/i18n",)
+_DEFAULT_SOURCE_LANGUAGE = "en"
+_GONE = ("vanished", "obsolete")
 
 
-def _lrelease() -> str:
-    """Return the path of ``pyside6-lrelease`` (next to the running Python, or on PATH)."""
-    for name in ("pyside6-lrelease", "pyside6-lrelease.exe"):
-        candidate = Path(sys.executable).parent / name
+def _qt_tool(name: str) -> str:
+    """Return the path of a PySide6 tool (next to the running Python, or on PATH)."""
+    for candidate_name in (name, f"{name}.exe"):
+        candidate = Path(sys.executable).parent / candidate_name
         if candidate.exists():
             return str(candidate)
-    found = shutil.which("pyside6-lrelease")
+    found = shutil.which(name)
     if found is None:
-        raise FileNotFoundError("pyside6-lrelease not found; run `uv sync` first")
+        raise FileNotFoundError(f"{name} not found; run `uv sync` first")
     return found
 
 
-def check_directory(i18n_dir: Path) -> list[str]:
-    """Return one message per problem found in ``i18n_dir`` (empty when all is in sync)."""
+def _messages(ts_path: Path) -> list[tuple[str, str, ET.Element]]:
+    """Return ``(context, source, translation element)`` for every message of a ``.ts`` file."""
+    result = []
+    for context in ET.parse(ts_path).getroot().iter("context"):
+        name = context.findtext("name", default="")
+        for message in context.iter("message"):
+            translation = message.find("translation")
+            if translation is None:
+                translation = ET.Element("translation", {"type": "unfinished"})
+            result.append((name, message.findtext("source", default=""), translation))
+    return result
+
+
+def _code_sources(i18n_dir: Path) -> list[Path]:
+    return sorted(i18n_dir.parent.glob("*.py"))
+
+
+def _updated_copy(source: Path, code: list[Path], tmp_dir: Path) -> Path:
+    """Run ``pyside6-lupdate`` on a copy of ``source``; return the copy.
+
+    No ``-no-obsolete``: a message whose text left the code stays, marked ``vanished``, and
+    a text missing from the file is added as ``unfinished``.
+    """
+    root = ET.parse(source).getroot()
+    language = root.get("language", "")
+    source_language = root.get("sourcelanguage", _DEFAULT_SOURCE_LANGUAGE)
+    updated = tmp_dir / source.name
+    shutil.copyfile(source, updated)
+    command = [_qt_tool("pyside6-lupdate"), *(str(path) for path in code)]
+    command += ["-source-language", source_language, "-locations", "none"]
+    if language:
+        command += ["-target-language", language]
+    subprocess.run([*command, "-ts", str(updated)], check=True, capture_output=True)
+    return updated
+
+
+def check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
+    """Return one message per problem of one ``.ts`` file (empty when it is complete)."""
     problems: list[str] = []
+    for context, text, translation in _messages(source):
+        kind = translation.get("type")
+        if kind in _GONE:
+            problems.append(f"{source}: {context}: {text!r} is no longer in the code ({kind})")
+        elif kind is not None:
+            problems.append(f"{source}: {context}: {text!r} is not finished ({kind})")
+        elif not translation.text:
+            problems.append(f"{source}: {context}: {text!r} has an empty translation")
+    known = {(context, text): tr.get("type") for context, text, tr in _messages(source)}
+    if code:
+        for context, text, translation in _messages(_updated_copy(source, code, tmp_dir)):
+            if (context, text) not in known:
+                problems.append(f"{source}: {context}: {text!r} is in the code but not in the file")
+            elif translation.get("type") in _GONE and known[(context, text)] not in _GONE:
+                problems.append(f"{source}: {context}: {text!r} is no longer in the code")
+    built = tmp_dir / source.with_suffix(".qm").name
+    result = subprocess.run(
+        [_qt_tool("pyside6-lrelease"), str(source), "-qm", str(built)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 or not built.exists():
+        problems.append(f"{source}: pyside6-lrelease failed: {result.stderr.strip()}")
+    return problems
+
+
+def check_directory(i18n_dir: Path) -> list[str]:
+    """Return one message per problem found in ``i18n_dir`` (empty when all is complete)."""
     sources = sorted(i18n_dir.glob("*.ts"))
     if not sources:
-        problems.append(f"{i18n_dir}: no .ts files")
-    lrelease = _lrelease()
+        return [f"{i18n_dir}: no .ts files"]
+    code = _code_sources(i18n_dir)
+    problems: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         for source in sources:
-            committed = source.with_suffix(".qm")
-            built = Path(tmp) / committed.name
-            subprocess.run(
-                [lrelease, str(source), "-qm", str(built)], check=True, capture_output=True
-            )
-            if not committed.exists():
-                problems.append(f"{committed}: missing (build it from {source.name})")
-            elif committed.read_bytes() != built.read_bytes():
-                problems.append(
-                    f"{committed}: differs from pyside6-lrelease output of {source.name}"
-                )
-    for compiled in sorted(i18n_dir.glob("*.qm")):
-        if not compiled.with_suffix(".ts").exists():
-            problems.append(f"{compiled}: no .ts source")
+            problems += check_file(source, code, Path(tmp))
     return problems
 
 
@@ -70,11 +130,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {problem}", file=sys.stderr)
     if problems:
         print(
-            "Rebuild the .qm files with pyside6-lrelease (see mrfoundry.app.languages).",
+            "Update the .ts files with pyside6-lupdate and translate every entry "
+            "(see mrfoundry.app.languages).",
             file=sys.stderr,
         )
         return 1
-    print(f"OK: the .qm files in {len(dirs)} directory(ies) match their .ts sources")
+    print(f"OK: the .ts files in {len(dirs)} directory(ies) are complete")
     return 0
 
 

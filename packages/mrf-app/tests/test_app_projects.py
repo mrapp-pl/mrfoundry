@@ -10,6 +10,7 @@ import io
 import re
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -19,7 +20,7 @@ import numpy as np
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication, QFileDialog, QWidget
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -354,36 +355,64 @@ def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
     assert loaded.project.analyses == []
 
 
-def _answer_save_dialog(monkeypatch: pytest.MonkeyPatch, answer: str | None) -> "list[QFileDialog]":
-    """Make the next save dialogs return ``answer`` (``None`` cancels); return the dialogs."""
+def _answer_save_dialog(
+    monkeypatch: pytest.MonkeyPatch, answer: str | None
+) -> list[tuple[str, str, str]]:
+    """Make the next save dialogs return ``answer`` (``None`` cancels).
+
+    Returns the ``(title, start, filters)`` the dialogs were opened with.
+    """
     from PySide6.QtWidgets import QFileDialog
 
-    seen: list[QFileDialog] = []
+    seen: list[tuple[str, str, str]] = []
 
-    def fake_exec(self: QFileDialog) -> int:
-        seen.append(self)
-        return 0 if answer is None else 1
+    def fake_save(_parent: object, title: str, start: str, filters: str) -> tuple[str, str]:
+        seen.append((title, start, filters))
+        return ("" if answer is None else answer), ""
 
-    monkeypatch.setattr(QFileDialog, "exec", fake_exec)
-    monkeypatch.setattr(
-        QFileDialog, "selectedFiles", lambda _self: [] if answer is None else [answer]
-    )
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fake_save)
     return seen
 
 
-def test_save_dialog_is_a_save_dialog_with_the_project_suffix(
+def test_save_dialog_starts_at_the_model_with_the_project_suffix(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog
-
     seen = _answer_save_dialog(monkeypatch, None)
     assert window.ask_project_target(tmp_path / "block.stl") is None
-    (dialog,) = seen
-    assert dialog.acceptMode() == QFileDialog.AcceptMode.AcceptSave
-    assert dialog.defaultSuffix() == "mrcast"
-    assert dialog.nameFilters() == window.project_file_filters()
-    # Qt asks before replacing the file only unless this option is set.
-    assert not dialog.testOption(QFileDialog.Option.DontConfirmOverwrite)
+    assert seen == [
+        (
+            "Save the new project",
+            str(tmp_path / "block.mrcast"),
+            ";;".join(window.project_file_filters()),
+        )
+    ]
+
+
+def test_save_dialog_adds_the_project_suffix_and_asks_before_replacing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[str] = []
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    (tmp_path / "x.mrcast").write_bytes(b"old")
+    _answer_save_dialog(monkeypatch, str(tmp_path / "x"))
+    model = tmp_path / "block.stl"
+
+    assert window.ask_project_target(model) is None
+    assert window.ask_project_target(model) == tmp_path / "x.mrcast"
+    assert asked == ["x.mrcast already exists. Do you want to replace it?"] * 2
+
+    # A name that already has the suffix was confirmed by the dialog: no second question.
+    _answer_save_dialog(monkeypatch, str(tmp_path / "x.mrcast"))
+    assert window.ask_project_target(model) == tmp_path / "x.mrcast"
+    assert len(asked) == 2
 
 
 def test_create_project_does_not_replace_an_unconfirmed_existing_file(
@@ -417,7 +446,8 @@ def test_create_project_replaces_a_confirmed_existing_file(
     existing.write_bytes(b"old")
     assert window.create_project(step_file, None, existing, overwrite=True)
     _finish_job(window)
-    assert existing.read_bytes() != b"old"
+    with zipfile.ZipFile(existing) as archive:
+        assert "project.json" in archive.namelist()
     assert window.project_path == existing
 
 
@@ -1537,6 +1567,41 @@ def test_parting_plane_is_refused_while_a_job_runs(window: "MainWindow", tmp_pat
     assert plane is not None
     assert plane.offset_m == pytest.approx(0.0)
     assert not window.is_modified
+
+
+# -- keyboard mnemonics ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
+    window: "MainWindow", language: str
+) -> None:
+    """Docked panels share the Alt+letter scope of the menu bar, so no letter may repeat."""
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QDockWidget, QGroupBox, QLabel
+
+    window.language_actions[language].trigger()
+    owners: dict[str, list[str]] = {}
+
+    def add(text: str) -> None:
+        for match in re.finditer(r"&(?!&)(.)", text):
+            owners.setdefault(match.group(1).casefold(), []).append(text)
+
+    for action in window.menuBar().actions():
+        add(action.text())
+    for dock in window.findChildren(QDockWidget):
+        widget = dock.widget()
+        assert widget is not None
+        for label in widget.findChildren(QLabel):
+            add(label.text())
+        for button in widget.findChildren(QAbstractButton):
+            add(button.text())
+        for group in widget.findChildren(QGroupBox):
+            add(group.title())
+    assert len(owners) >= 9  # menu bar titles plus the panel labels were found
+    duplicates = {letter: texts for letter, texts in owners.items() if len(texts) > 1}
+    assert not duplicates
 
 
 # -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------

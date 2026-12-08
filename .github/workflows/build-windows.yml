@@ -17,7 +17,9 @@ on:
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
       - "tools/check_bundle_packages.py"
+      - "tools/check_bundle_tool_versions.py"
       - "tools/tests/test_check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_tool_versions.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
@@ -156,6 +158,12 @@ jobs:
       - name: Install the workspace and PyInstaller
         run: uv sync --all-packages --locked --no-dev --group installer
 
+      # The .qm files are not committed: compile them from the .ts sources with the locked
+      # PySide6 before PyInstaller, which bundles them (installer/mrfoundry.spec fails when
+      # one is missing). Keep in step with build-reproducibility.yml.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run --no-sync python -m mrfoundry.app.translation_build
+
       - name: Build the onedir bundle (PyInstaller)
         run: |
           $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -289,6 +297,8 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
+          if (-not $report) { throw "$Name smoke test: no report line in the log" }
           "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           exit 0
@@ -456,6 +466,15 @@ jobs:
           # names is in tools/check_bundle_packages.py; it reads the executables with
           # PyInstaller's archive reader, so it runs in the build environment.
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that the bundle can report the tool versions of a project
+        run: |
+          # tool_versions (mrf-workflow) leaves out a distribution with no *.dist-info in the
+          # bundle and says nothing, so the provenance and the report lose its version (run
+          # 47970751142 had 3 of 11 workspace packages, no edt, no scipy). The names are in
+          # tools/check_bundle_tool_versions.py; the spec collects their metadata from it.
+          uv run --no-sync python tools/check_bundle_tool_versions.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test the bundle package check against real PyInstaller archives
@@ -815,6 +834,29 @@ jobs:
           if ($unin) { throw "/ALLUSERS uninstall left the HKLM Uninstall key" }
           if ($lnkLeft) { throw "/ALLUSERS uninstall left the common Start-menu shortcut" }
           Write-Host "/ALLUSERS check passed"
+
+      - name: "[installer checks] install into a foreign folder keeps its _internal and licenses"
+        run: |
+          # A folder of another program with its own _internal and licenses must not be wiped by
+          # [InstallDelete] (Check: IsPreviousInstall in installer/mrfoundry.iss).
+          $dir = "$env:RUNNER_TEMP\foreign-app"
+          New-Item -ItemType Directory -Force "$dir\_internal", "$dir\licenses" | Out-Null
+          "foreign" | Set-Content "$dir\_internal\keep.txt"
+          "foreign" | Set-Content "$dir\licenses\keep.txt"
+          Write-Host "before install: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal\keep.txt=$(Test-Path "$dir\_internal\keep.txt") licenses\keep.txt=$(Test-Path "$dir\licenses\keep.txt")"
+          $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+          if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          $int = Test-Path "$dir\_internal\keep.txt"; $lic = Test-Path "$dir\licenses\keep.txt"
+          Write-Host "after install into a foreign folder: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal\keep.txt=$int licenses\keep.txt=$lic"
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "install into the foreign folder did not install mrfoundry.exe" }
+          if (-not $int) { throw "install into a foreign folder deleted _internal\keep.txt" }
+          if (-not $lic) { throw "install into a foreign folder deleted licenses\keep.txt" }
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          Write-Host "foreign folder check passed: keep.txt in _internal and licenses survived the install"
 
       # ---- end of the installer checks ----------------------------------------------
 
