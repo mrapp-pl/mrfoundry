@@ -98,6 +98,7 @@ __all__ = [
     "SAMPLES_PER_VOXEL_FACE",
     "THIN_SECTION_QUANTITY",
     "UNRESOLVED_GAP_QUANTITY",
+    "UNRESOLVED_SOLID_QUANTITIES",
     "UNRESOLVED_SURFACE_QUANTITY",
     "UNRESOLVED_SURFACE_TOLERANCE",
     "VOLUME_DEVIATION_QUANTITY",
@@ -142,6 +143,14 @@ UNRESOLVED_SURFACE_QUANTITY = "unresolved_surface_fraction"
 UNRESOLVED_GAP_QUANTITY = "unresolved_gap_fraction"
 """Quantity of the warning that part of the surface has no outside voxel near it (a gap
 closed on the grid)."""
+
+UNRESOLVED_SOLID_QUANTITIES = frozenset(
+    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY, UNRESOLVED_GAP_QUANTITY}
+)
+"""Warning quantities saying that part of the solid is not resolved by the voxel grid.
+
+The gap quantity belongs here although it is not a missing wall: a closed gap makes the
+distance field next to it too large, so the thinnest wall is not determined either."""
 
 THIN_SECTION_QUANTITY = "thin_section_fraction"
 """Quantity of the warning that part of the surface lies on a section with fewer voxels
