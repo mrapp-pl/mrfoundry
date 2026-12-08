@@ -33,10 +33,9 @@ from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
-from zipfile import BadZipFile
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -53,6 +52,7 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import (
     background_jobs,
+    main_window_analysis,
     main_window_mold,
     main_window_report,
     main_window_step,
@@ -61,15 +61,10 @@ from mrfoundry.app import (
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
-    AnalysisResolutionDialog,
-    last_resolution,
-)
-from mrfoundry.app.analysis_worker import (
-    ProjectAnalysis,
-    analyze_model,
-    analyze_project,
 )
 from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
+from mrfoundry.app.demo_model import DEMO_COLOR
+from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -78,9 +73,7 @@ from mrfoundry.app.feeding_zone_extras_job import (
 from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
-    DISTANCE_MM_ARRAY,
     ShownAnalysis,
-    distance_slice,
     polydata_from_surface_mesh,
     surface_mesh_from_polydata,
 )
@@ -92,15 +85,8 @@ from mrfoundry.app.languages import (
     language_decimal_point,
     save_language,
 )
-from mrfoundry.app.legend_labels import (
-    LEGEND_LABEL_COUNT,
-    LEGEND_LABEL_COUNTS,
-    LEGEND_LABEL_FORMAT,
-    LEGEND_POSITION,
-    LEGEND_SIZE,
-    legend_tick_actors_fitted,
-)
 from mrfoundry.app.logging_setup import current_log_file
+from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
@@ -115,11 +101,10 @@ from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS as JOB_HOT_SPOTS
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
-from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
-from mrfoundry.core.units import LENGTH_UNITS, m_to_mm
+from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import (
@@ -136,11 +121,7 @@ from mrfoundry.workflow import (
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
     STAGE_ZONE_MODULI,
-    AnalysisTooLargeToStoreError,
-    CastingModelAnalysis,
     ImportResult,
-    format_megabytes,
-    load_distance_field,
 )
 
 _log = logging.getLogger(__name__)
@@ -157,8 +138,6 @@ preselected."""
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
 
-# Kinds of background jobs (see MainWindow.job_finished).
-JOB_ANALYSIS: Final = "analysis"
 """Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
@@ -169,19 +148,7 @@ JOB_OPEN_PROJECT: Final = "open_project"
 JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
 
-# Demo solid shown at startup (pure display geometry, in meters).
-_DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
-_DEMO_CYLINDER_RADIUS_M = 0.02
-_DEMO_CYLINDER_HEIGHT_M = 0.05
-_DEMO_CYLINDER_RESOLUTION = 64
-_DEMO_COLOR = "lightsteelblue"
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
-
-# Distance-field display.
-_MM_PER_M = m_to_mm(1.0)
-_MODEL_OPACITY_WITH_FIELD = 0.25
-
-_FIELD_COLORMAP: Final = "viridis"
 _PROGRESS_BAR_WIDTH_PX = 160
 
 
@@ -191,21 +158,6 @@ def app_version() -> str:
         return version("mrf-app")
     except PackageNotFoundError:
         return "0.0.0"
-
-
-def demo_solid() -> pv.PolyData:
-    """Return a demo solid: a box with a cylinder standing on its top face."""
-    box_x_m, box_y_m, box_z_m = _DEMO_BOX_SIZE_M
-    box = pv.Box(bounds=(-box_x_m / 2, box_x_m / 2, -box_y_m / 2, box_y_m / 2, 0.0, box_z_m))
-    cylinder = pv.Cylinder(
-        center=(0.0, 0.0, box_z_m + _DEMO_CYLINDER_HEIGHT_M / 2),
-        direction=(0.0, 0.0, 1.0),
-        radius=_DEMO_CYLINDER_RADIUS_M,
-        height=_DEMO_CYLINDER_HEIGHT_M,
-        resolution=_DEMO_CYLINDER_RESOLUTION,
-    )
-    merged: pv.PolyData = box.triangulate().merge(cylinder.triangulate())
-    return merged
 
 
 class MainWindow(QMainWindow):
@@ -1190,7 +1142,7 @@ class MainWindow(QMainWindow):
         self.plotter.clear_actors()
         self._model_actor = self.plotter.add_mesh(
             polydata_from_surface_mesh(surface),
-            color=_DEMO_COLOR,
+            color=DEMO_COLOR,
             show_edges=False,
             smooth_shading=True,
             split_sharp_edges=True,
@@ -1231,58 +1183,17 @@ class MainWindow(QMainWindow):
 
     def _ask_analysis_resolution(self) -> AnalysisResolution | None:
         """Ask for the analysis resolution; ``None`` when the user cancels."""
-        loaded = self._loaded_project
-        initial = AUTOMATIC if loaded is None else last_resolution(loaded.provenance)
-        dialog = AnalysisResolutionDialog(self, initial, self.decimal_point())
-        if dialog.exec() != AnalysisResolutionDialog.DialogCode.Accepted:
-            return None
-        return dialog.resolution
+        return main_window_analysis.ask_analysis_resolution(self)
 
     def _analyze_with_chosen_resolution(self) -> None:
-        resolution = self._ask_analysis_resolution()
-        if resolution is not None:
-            self.start_analysis(resolution)
+        main_window_analysis.analyze_with_chosen_resolution(self)
 
     def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
         """Start the distance-field analysis of the shown model in a background thread.
 
-        ``resolution`` is the technologist's choice (the Analyze action asks for it): the
-        default is automatic spacing; a given thinnest wall or an explicit spacing is passed
-        to the same workflow call as ``mrf analyze --thinnest-wall-mm`` / ``--spacing-mm``.
-
-        With a project open, ``mrfoundry.workflow.run_distance_analysis`` (as ``mrf
-        analyze``) analyzes the project's casting model and stores the entry and the
-        distance field in the project. Without a project,
-        ``mrfoundry.workflow.analyze_casting_model`` analyzes the shown surface mesh and
-        nothing is stored. :attr:`analysis_finished` is
-        emitted at the end. Returns ``False`` when a background job is already running.
-
-        The project analysis reads and writes the project file, so unsaved changes of the
-        project are saved first (:meth:`save_current_project`), and the analysis starts when
-        the save has succeeded; when it fails, no analysis starts.
+        See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """
-        self.parting_plane_panel.commit_pending_input()
-        if self.is_busy or self._surface_mesh is None:
-            return False
-        if self._modified:
-            return self.save_current_project(then=partial(self.start_analysis, resolution))
-        job: Job
-        if self._project_path is not None:
-            job = partial(analyze_project, self._project_path, self._reader_registry, resolution)
-            first_stage = STAGE_MODEL_IMPORT
-        else:
-            job = partial(analyze_model, self._surface_mesh, resolution)
-            first_stage = STAGE_GRID_GENERATION
-        self._analysis_failed = False
-        return self._start_job(
-            JOB_ANALYSIS,
-            job,
-            on_success=self._on_analysis_succeeded,
-            on_failure=partial(
-                self._on_analysis_failed, automatic_spacing=resolution.spacing_mm is None
-            ),
-            first_stage=first_stage,
-        )
+        return main_window_analysis.start_analysis(self, resolution)
 
     # -- hot spots and feeding zones ---------------------------------------------------
 
@@ -1441,12 +1352,7 @@ class MainWindow(QMainWindow):
     # -- analysis results --------------------------------------------------------------
 
     def _on_analysis_succeeded(self, result: object) -> None:
-        if isinstance(result, ProjectAnalysis):
-            shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
-            self._show_analysis(shown, stored=False)
-            self._refresh_project(result.loaded)
-        elif isinstance(result, CastingModelAnalysis):
-            self._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+        main_window_analysis.on_analysis_succeeded(self, result)
 
     def show_stored_analysis(self, index: int) -> bool:
         """Show the stored analysis ``index`` of the open project, read from its results file.
@@ -1455,98 +1361,16 @@ class MainWindow(QMainWindow):
         ``mrfoundry.workflow.load_distance_field``. Returns ``False`` (after a dialog) when
         the entry has no readable distance field, and while a background job is running.
         """
-        loaded = self._loaded_project
-        if loaded is None or self.is_busy:
-            return False
-        if not 0 <= index < len(loaded.project.analyses):
-            return False
-        record = loaded.project.analyses[index]
-        if record.results_file is None:
-            QMessageBox.information(
-                self,
-                self.tr("No distance field"),
-                self.tr("This analysis was stored without its distance field."),
-            )
-            return False
-        try:
-            field = load_distance_field(loaded, record)
-        except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
-            log_error(_log, "reading the stored distance field", error)
-            show_error_dialog(
-                self,
-                self.tr("Cannot show analysis"),
-                self.tr("The stored distance field could not be read:\n{reason}").format(
-                    reason=describe_error(error)
-                ),
-                error,
-            )
-            return False
-        self._show_analysis(ShownAnalysis.from_record(record, field), stored=True)
-        self.project_panel.select(index, notify=False)
-        return True
+        return main_window_analysis.show_stored_analysis(self, index)
 
     def _show_analysis(self, shown: ShownAnalysis, *, stored: bool) -> None:
-        self._analysis_failed = False
-        self._clear_feeding_zones()
-        self._shown = shown
-        self._shown_is_stored = stored
-        newly_shown = self.field_panel.isHidden()
-        self.field_panel.set_result(shown)
-        self.field_panel.show()
-        if newly_shown:
-            self._fit_field_panel_height()
-        self._show_slice()
-        self._update_hot_spot_action()
-        self.statusBar().showMessage(self.status_text())
+        main_window_analysis.show_analysis(self, shown, stored=stored)
 
     def _fit_field_panel_height(self) -> None:
-        """Give the field panel the height of its wrapped lines; the model panel gives way.
-
-        Both panels are resized together: the dock layout keeps their sum and splits it as
-        asked (a scroll bar still reaches what does not fit in a low window).
-        """
-        field_height = self.field_panel.sizeHint().height()
-        if self.model_panel.isHidden() or self.dockWidgetArea(
-            self.model_panel
-        ) != self.dockWidgetArea(self.field_panel):
-            self.resizeDocks([self.field_panel], [field_height], Qt.Orientation.Vertical)
-            return
-        total = self.model_panel.height() + self.field_panel.height()
-        self.resizeDocks(
-            [self.model_panel, self.field_panel],
-            [max(total - field_height, 0), field_height],
-            Qt.Orientation.Vertical,
-        )
+        main_window_analysis.fit_field_panel_height(self)
 
     def _on_analysis_failed(self, error: BaseException, *, automatic_spacing: bool) -> None:
-        log_error(_log, "analysis", error)
-        self._analysis_failed = True
-        self.statusBar().showMessage(self.status_text())
-        if isinstance(error, AnalysisTooLargeToStoreError):
-            size_text, limit_text = (
-                localize_number(text, self.decimal_point())
-                for text in format_megabytes(error.size_bytes, error.limit_bytes)
-            )
-            QMessageBox.warning(
-                self,
-                self.tr("Analysis could not be stored"),
-                self.tr(
-                    "The analysis finished, but its result is too large to store in the "
-                    "project file: the project would hold {size} MB, over the limit of "
-                    "{limit} MB. The project file is unchanged and the result is lost.\n"
-                    "Run the analysis again with a coarser analysis resolution (a larger "
-                    "voxel spacing)."
-                ).format(size=size_text, limit=limit_text),
-            )
-            return
-        show_error_dialog(
-            self,
-            self.tr("Analysis failed"),
-            self.tr("The distance field could not be computed:\n{reason}").format(
-                reason=describe_error(error, automatic_spacing=automatic_spacing)
-            ),
-            error,
-        )
+        main_window_analysis.on_analysis_failed(self, error, automatic_spacing=automatic_spacing)
 
     def _update_actions(self) -> None:
         """Enable the actions that fit the state: nothing that changes it while a job runs."""
@@ -1584,138 +1408,36 @@ class MainWindow(QMainWindow):
         )
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
-        self._show_slice()
+        main_window_analysis.on_slice_changed(self, _axis, _index)
 
     def _clear_field(self) -> None:
-        self._analysis_failed = False
-        self._clear_feeding_zones()
-        self._shown = None
-        self._shown_is_stored = False
-        self.project_panel.select(None, notify=False)
-        self._remove_slice()
-        self.field_panel.set_result(None)
-        self.field_panel.hide()
-        self._update_hot_spot_action()
+        main_window_analysis.clear_field(self)
 
     def _remove_slice(self) -> None:
-        if self.plotter is None:
-            return
-        if self._slice_actor is not None:
-            self.plotter.remove_actor(self._slice_actor, render=False)
-            self._slice_actor = None
-        for label in self._legend_label_actors:
-            self.plotter.renderer.remove_actor(label, render=False)
-        self._legend_label_actors = []
-        for title in list(self.plotter.scalar_bars.keys()):
-            self.plotter.remove_scalar_bar(title, render=False)
+        main_window_analysis.remove_slice(self)
 
     def _show_slice(self) -> None:
         """Draw the slice chosen in the field panel, with a color legend in millimeters."""
-        result = self._shown
-        if result is None or self.plotter is None:
-            return
-        self._remove_slice()
-        image = distance_slice(result.field, self.field_panel.axis, self.field_panel.index)
-        max_mm = result.max_distance_m * _MM_PER_M
-        self._slice_actor = self.plotter.add_mesh(
-            image,
-            scalars=DISTANCE_MM_ARRAY,
-            cmap=_FIELD_COLORMAP,
-            clim=(0.0, max_mm) if max_mm > 0.0 else None,
-            nan_opacity=0.0,
-            lighting=False,
-            render=False,
-            reset_camera=False,
-            scalar_bar_args={
-                "title": self.legend_title(),
-                "n_labels": LEGEND_LABEL_COUNT,
-                "fmt": LEGEND_LABEL_FORMAT,
-                "vertical": False,
-                "position_x": LEGEND_POSITION[0],
-                "position_y": LEGEND_POSITION[1],
-                "width": LEGEND_SIZE[0],
-                "height": LEGEND_SIZE[1],
-            },
-        )
-        self._add_legend_labels()
-        if self._model_actor is not None:
-            self._model_actor.prop.opacity = _MODEL_OPACITY_WITH_FIELD
-        self.plotter.render()
+        main_window_analysis.show_slice(self)
 
     def _add_legend_labels(self) -> None:
-        """Label the legend's ticks with the decimal separator of the UI language.
-
-        VTK would print them with a dot (its label format is printf-style), so its own
-        tick labels are replaced by text actors with the same values and rounding.
-        """
-        if self.plotter is None:
-            return
-        for label in self._legend_label_actors:
-            self.plotter.renderer.remove_actor(label, render=False)
-        self._legend_label_actors = []
-        # The label sizes are measured in the render window, which only learns the size
-        # of the widget at its first render or resize: give it the current one. A view
-        # that is not shown has no size yet; it gets all labels and is refitted when it
-        # is shown (a resize event).
-        counts: tuple[int, ...] = (LEGEND_LABEL_COUNT,)
-        render_window = self.plotter.render_window
-        if render_window is not None and self.plotter.isVisible() and not self._closed:
-            counts = LEGEND_LABEL_COUNTS
-            ratio = self.plotter.devicePixelRatioF()
-            size = (round(self.plotter.width() * ratio), round(self.plotter.height() * ratio))
-            if tuple(render_window.GetSize()) != size:
-                render_window.SetSize(*size)
-        for bar in self.plotter.scalar_bars.values():
-            low, high = bar.GetLookupTable().GetRange()
-            # In a narrow view fewer ticks are labeled, so the labels never touch.
-            labels = legend_tick_actors_fitted(
-                bar,
-                low,
-                high,
-                LEGEND_LABEL_FORMAT,
-                self.decimal_point(),
-                LEGEND_POSITION,
-                LEGEND_SIZE,
-                self.plotter.renderer,
-                counts,
-            )
-            for label in labels:
-                self.plotter.renderer.add_actor(
-                    label, reset_camera=False, pickable=False, render=False
-                )
-                self._legend_label_actors.append(label)
+        main_window_analysis.add_legend_labels(self)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Refit the legend labels once the 3D view has been resized."""
-        if (
-            watched is self.plotter
-            and event.type() == QEvent.Type.Resize
-            and self._legend_label_actors
-            and not self._legend_refit_pending
-        ):
-            self._legend_refit_pending = True
-            # After the view has handled the resize itself, so the render window has its
-            # new size; several resize events in a row cost one refit.
-            QTimer.singleShot(0, self._refit_legend_labels)
+        main_window_analysis.schedule_legend_refit(self, watched, event)
         return super().eventFilter(watched, event)
 
     def _refit_legend_labels(self) -> None:
-        self._legend_refit_pending = False
-        if self._closed or self.plotter is None or not self._legend_label_actors:
-            return
-        self._add_legend_labels()
-        self.plotter.render()
+        main_window_analysis.refit_legend_labels(self)
 
     def shown_legend_labels(self) -> list[str]:
         """Return the tick labels drawn on the color legend (empty without a legend)."""
-        return [str(label.GetInput()) for label in self._legend_label_actors]
+        return main_window_analysis.shown_legend_labels(self)
 
     def shown_legend_title(self) -> str | None:
         """Return the title drawn on the color legend, or ``None`` without a legend."""
-        if self.plotter is None:
-            return None
-        bars = list(self.plotter.scalar_bars.values())
-        return str(bars[0].GetTitle()) if bars else None
+        return main_window_analysis.shown_legend_title(self)
 
     def close_refused_text(self) -> str:
         """Return the status bar message when the window cannot close while a job runs."""
