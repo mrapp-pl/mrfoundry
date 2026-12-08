@@ -16,13 +16,16 @@ from pathlib import Path
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
+from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
     CastingModelAnalysis,
     DistanceAnalysisRun,
+    ProjectMismatchError,
     StageReporter,
     analyze_casting_model,
+    check_same_model,
     run_distance_analysis,
 )
 
@@ -58,8 +61,20 @@ def _threads() -> int:
     return os.cpu_count() or 1
 
 
+def _require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
+    """Raise :class:`ProjectReplacedError` when ``loaded`` holds another model than ``held``.
+
+    Analyses another program added to the same model are not a mismatch.
+    """
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+
+
 def analyze_project(
     project: Path,
+    held: LoadedProject,
     registry: RegistrySource,
     resolution: AnalysisResolution,
     report_stage: StageReporter,
@@ -69,7 +84,12 @@ def analyze_project(
     ``resolution`` carries ``--spacing-mm`` and ``--thinnest-wall-mm`` of ``mrf analyze``;
     :data:`~mrfoundry.app.analysis_resolution.AUTOMATIC` is the call without options. The
     distance field is stored. ``registry`` is called here, in the background thread.
+
+    ``held`` is the project the window shows; the file must hold the same casting model
+    (:class:`~mrfoundry.app.report_export.ProjectReplacedError` otherwise), checked before
+    the analysis starts and again on the project read back, as for save and exports.
     """
+    _require_same_model(read_project_once(project)[0], held)
     run = run_distance_analysis(
         project,
         resolution.spacing_m,
@@ -78,7 +98,9 @@ def analyze_project(
         parallel=_threads(),
         report_stage=report_stage,
     )
-    return ProjectAnalysis(run=run, loaded=load_project(project))
+    loaded = load_project(project)
+    _require_same_model(loaded, held)
+    return ProjectAnalysis(run=run, loaded=loaded)
 
 
 def analyze_model(
