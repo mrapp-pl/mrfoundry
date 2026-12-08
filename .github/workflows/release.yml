@@ -56,10 +56,10 @@ jobs:
       contents: read
     uses: ./.github/workflows/build-windows.yml
     # Signing is asked for only here, and only for a push of a v* tag (the pull request dry run
-    # and every other caller stay unsigned). The secrets are optional and unset today, so the
-    # release build stays unsigned until a certificate is configured (installer/README.md,
-    # Signing). build-windows.yml enters the protected environment "windows-signing" for a signed
-    # build.
+    # and every other caller stay unsigned). The secrets are unset today, so a v* tag push fails
+    # the build (no unsigned release is published) until a certificate is configured
+    # (installer/README.md, Signing). build-windows.yml enters the protected environment
+    # "windows-signing" for a signed build.
     with:
       sign: ${{ startsWith(github.ref, 'refs/tags/v') }}
     secrets:
