@@ -63,6 +63,8 @@ from mrfoundry.app.analysis_resolution import (
     AnalysisResolution,
 )
 from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
+from mrfoundry.app.demo_model import DEMO_COLOR
+from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
@@ -146,12 +148,6 @@ JOB_OPEN_PROJECT: Final = "open_project"
 JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
 
-# Demo solid shown at startup (pure display geometry, in meters).
-_DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
-_DEMO_CYLINDER_RADIUS_M = 0.02
-_DEMO_CYLINDER_HEIGHT_M = 0.05
-_DEMO_CYLINDER_RESOLUTION = 64
-_DEMO_COLOR = "lightsteelblue"
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
 
@@ -162,21 +158,6 @@ def app_version() -> str:
         return version("mrf-app")
     except PackageNotFoundError:
         return "0.0.0"
-
-
-def demo_solid() -> pv.PolyData:
-    """Return a demo solid: a box with a cylinder standing on its top face."""
-    box_x_m, box_y_m, box_z_m = _DEMO_BOX_SIZE_M
-    box = pv.Box(bounds=(-box_x_m / 2, box_x_m / 2, -box_y_m / 2, box_y_m / 2, 0.0, box_z_m))
-    cylinder = pv.Cylinder(
-        center=(0.0, 0.0, box_z_m + _DEMO_CYLINDER_HEIGHT_M / 2),
-        direction=(0.0, 0.0, 1.0),
-        radius=_DEMO_CYLINDER_RADIUS_M,
-        height=_DEMO_CYLINDER_HEIGHT_M,
-        resolution=_DEMO_CYLINDER_RESOLUTION,
-    )
-    merged: pv.PolyData = box.triangulate().merge(cylinder.triangulate())
-    return merged
 
 
 class MainWindow(QMainWindow):
@@ -1161,7 +1142,7 @@ class MainWindow(QMainWindow):
         self.plotter.clear_actors()
         self._model_actor = self.plotter.add_mesh(
             polydata_from_surface_mesh(surface),
-            color=_DEMO_COLOR,
+            color=DEMO_COLOR,
             show_edges=False,
             smooth_shading=True,
             split_sharp_edges=True,
