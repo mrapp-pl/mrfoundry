@@ -302,7 +302,9 @@ place for zones yet (schema 4 is pending).
 
 ```text
 $ mrf hot-spots --help
-usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X]
+                     [--convergence] [--riser-zone N]
+                     project
 
 Find the hot spots and feeding zones in the distance field stored in the
 project and print them with their moduli (geometric method, ADR 0011:
@@ -319,6 +321,12 @@ options:
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
                         (default: one voxel diagonal)
+  --convergence         also compare the hot spots at the spacing of the
+                        analysis (h) with those at h/2 (about 8 times as many
+                        voxels: slower, needs more memory)
+  --riser-zone N        also print the feeding routes and the Heuvers check
+                        for a riser at zone N, as numbered in the zone list;
+                        repeat for several risers (no default)
 ```
 
 `--analysis N` is 1-based, as `mrf info` lists the analyses (`analysis 1:`, ...). Without it,
@@ -344,6 +352,29 @@ necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
+```
+
+`--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
+and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2
+has about eight times as many voxels, so the check runs only when asked. `--riser-zone N` may be
+given more than once and has no default: it prints the feeding route of every other zone to the
+riser zones, with the Heuvers check at each neck (the radius of the neck, the largest hot spot
+behind it and the padding the neck would need, the deficit). A number outside the zone list (1 to
+the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. Both
+parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
+For the dumbbell above:
+
+```text
+$ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
+...
+convergence: spacing h = 4 mm, h/2 = 2 mm
+hot spots: 2 at h, 2 at h/2, 2 matched
+match: zone 1 at h = zone 1 at h/2: position (18, 18, 18) mm -> (21, 19, 19) mm, shift 3.317 mm, r = 20 -> 20 mm
+match: zone 2 at h = zone 2 at h/2: position (102, 18, 18) mm -> (99, 19, 19) mm, shift 3.317 mm, r = 20 -> 20 mm
+feeding routes: riser zones 1
+route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm
+neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
+unfed zones: none
 ```
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per

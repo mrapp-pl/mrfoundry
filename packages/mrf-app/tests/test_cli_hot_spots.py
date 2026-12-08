@@ -72,7 +72,13 @@ def test_dumbbell_lists_two_zones_in_mm(dumbbell: Path, capsys: pytest.CaptureFi
 def test_numbers_are_the_ones_of_the_zone_table(dumbbell: Path) -> None:
     """The CLI prints the text of ``feeding_zone_rows`` (four significant digits)."""
     out = io.StringIO()
-    args = argparse.Namespace(project=str(dumbbell), analysis=None, min_prominence_mm=None)
+    args = argparse.Namespace(
+        project=str(dumbbell),
+        analysis=None,
+        min_prominence_mm=None,
+        convergence=False,
+        riser_zone=None,
+    )
     assert run_hot_spots(args, out, io.StringIO()) == 0
     loaded = load_project(dumbbell)
     field = load_distance_field(loaded, loaded.project.analyses[-1])
@@ -144,3 +150,69 @@ def test_large_prominence_leaves_one_zone(
 ) -> None:
     assert cli.main(["hot-spots", str(dumbbell), "--min-prominence-mm", "1000"]) == cli.EXIT_OK
     assert "zones: 1" in capsys.readouterr().out
+
+
+def test_convergence_prints_h_and_half_h(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = dumbbell.read_bytes()
+    assert cli.main(["hot-spots", str(dumbbell), "--convergence"]) == cli.EXIT_OK
+    out = capsys.readouterr().out.splitlines()
+    start = out.index("convergence: spacing h = 4 mm, h/2 = 2 mm")
+    # values of an actual run on the dumbbell at 4 mm (the zone table above is unchanged)
+    assert out[start:] == [
+        "convergence: spacing h = 4 mm, h/2 = 2 mm",
+        "hot spots: 2 at h, 2 at h/2, 2 matched",
+        "match: zone 1 at h = zone 1 at h/2: position (18, 18, 18) mm -> (21, 19, 19) mm, "
+        "shift 3.317 mm, r = 20 -> 20 mm",
+        "match: zone 2 at h = zone 2 at h/2: position (102, 18, 18) mm -> (99, 19, 19) mm, "
+        "shift 3.317 mm, r = 20 -> 20 mm",
+    ]
+    assert "zones: 2" in out
+    assert not any(line.startswith("feeding routes") for line in out)
+    assert dumbbell.read_bytes() == before  # nothing is stored
+
+
+def test_riser_zone_prints_routes(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["hot-spots", str(dumbbell), "--riser-zone", "1"]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    out = captured.out.splitlines()
+    start = out.index("feeding routes: riser zones 1")
+    assert out[start:] == [
+        "feeding routes: riser zones 1",
+        "route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm",
+        "neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm",
+        "unfed zones: none",
+    ]
+    assert not any(line.startswith("convergence") for line in out)
+    assert "Heuvers criterion" in captured.err  # the warning of the route goes to stderr
+    assert captured.out.isascii()
+
+
+def test_both_riser_zones_leave_no_route(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = cli.main(["hot-spots", str(dumbbell), "--riser-zone", "1", "--riser-zone", "2"])
+    out = capsys.readouterr().out.splitlines()
+    assert code == cli.EXIT_OK
+    assert out[out.index("feeding routes: riser zones 1, 2") + 1] == "unfed zones: none"
+
+
+@pytest.mark.parametrize("zone", ["0", "3", "-1"])
+def test_riser_zone_outside_the_zones_is_a_usage_error(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str], zone: str
+) -> None:
+    code = cli.main(["hot-spots", str(dumbbell), "--riser-zone", zone, "--convergence"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_USAGE
+    assert f"riser zone {zone} is not a zone label of the analysis (1 to 2)" in captured.err
+    assert captured.out == ""  # checked before any output and before the convergence run
+
+
+def test_riser_zone_must_be_a_whole_number(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["hot-spots", str(dumbbell), "--riser-zone", "x"])
+    assert raised.value.code == cli.EXIT_USAGE
+    assert "not a whole number" in capsys.readouterr().err
