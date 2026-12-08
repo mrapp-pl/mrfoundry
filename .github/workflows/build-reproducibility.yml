@@ -125,13 +125,19 @@ jobs:
           $setup = Get-ChildItem dist\installer -Filter '*.exe' | Select-Object -First 1
           if (-not $setup) { throw "no setup .exe in dist\installer" }
           $target = "$env:RUNNER_TEMP\installed-${{ matrix.variant }}"
-          & $setup.FullName /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- "/DIR=$target"
+          $log = "$env:RUNNER_TEMP\install-${{ matrix.variant }}.log"
+          & $setup.FullName /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- "/DIR=$target" "/LOG=$log"
+          Write-Host "setup exit code: $LASTEXITCODE"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Get-ChildItem $target -Recurse -File | Select-Object -First 12 | ForEach-Object {
-            "{0} | LastWriteTimeUtc {1:o} | {2} bytes" -f $_.FullName.Substring($target.Length), $_.LastWriteTimeUtc, $_.Length
+          Write-Host "install folder exists: $(Test-Path $target)"
+          $files = @(Get-ChildItem $target -Recurse -File -ErrorAction SilentlyContinue)
+          Write-Host "files installed: $($files.Count)"
+          $files | Select-Object -First 12 | ForEach-Object {
+            Write-Host ("{0} | LastWriteTimeUtc {1:o} | {2} bytes" -f $_.FullName.Substring($target.Length), $_.LastWriteTimeUtc, $_.Length)
           }
           $exe = Get-Item (Join-Path $target 'mrfoundry.exe')
-          "mrfoundry.exe | LastWriteTimeUtc {0:o} | {1} bytes" -f $exe.LastWriteTimeUtc, $exe.Length
+          Write-Host ("mrfoundry.exe | LastWriteTimeUtc {0:o} | {1} bytes" -f $exe.LastWriteTimeUtc, $exe.Length)
+          Write-Host "installer log: $log ($((Get-Item $log -ErrorAction SilentlyContinue).Length) bytes)"
 
       - name: Record the build environment
         run: |
