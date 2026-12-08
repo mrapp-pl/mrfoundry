@@ -119,8 +119,10 @@ list.
 ## Upgrade, file association and command line
 
 - **Upgrade:** `[InstallDelete]` removes `{app}\_internal` and `{app}\licenses` as the first
-  step of every installation, so files of a previous version do not stay behind. Nothing else
-  in the install folder is deleted.
+  step of an installation into a folder that already holds mrFOUNDRY (`Check: IsPreviousInstall`:
+  `mrfoundry.exe` is there), so files of a previous version do not stay behind. In any other
+  folder, e.g. one of another program, nothing is deleted (CI checks that a foreign
+  `_internal\keep.txt` survives). Nothing else in the install folder is deleted.
 - **`.mrcast` association:** written under `Software\Classes` with root `HKA`: `HKCU` in the
   default per-user install (no administrator rights), `HKLM` when the user picks an all-users
   install (CI installs with `/ALLUSERS` into a temp folder and checks the `HKLM` entries and

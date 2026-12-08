@@ -362,6 +362,14 @@ given more than once and has no default: it prints the feeding route of every ot
 riser zones, with the Heuvers check at each neck (the radius of the neck, the largest hot spot
 behind it and the padding the neck would need, the deficit). A number outside the zone list (1 to
 the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. The
+verdict is the one of the feeding zone panel (`HotSpotComparison.agrees`): every hot spot has a
+counterpart on the other grid and, for every match, the offset (the distance from the position at
+h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
+glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
+largest of each and `result: converged` or `result: not converged: the hot spots depend on the
+grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
+stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
+memory, and says the figures come from one computer only. The
 convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
@@ -372,8 +380,10 @@ $ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
 ...
 convergence: spacing h = 4 mm, h/2 = 2 mm
 hot spots: 2 at h, 2 at h/2, 2 matched
-match: zone 1 at h = zone 1 at h/2: position (18, 18, 18) mm -> (21, 19, 19) mm, shift 3.317 mm, r = 20 -> 20 mm
-match: zone 2 at h = zone 2 at h/2: position (102, 18, 18) mm -> (99, 19, 19) mm, shift 3.317 mm, r = 20 -> 20 mm
+match: zone 1 at h = zone 1 at h/2: position (18, 18, 18) mm -> (21, 19, 19) mm, shift 3.317 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+match: zone 2 at h = zone 2 at h/2: position (102, 18, 18) mm -> (99, 19, 19) mm, shift 3.317 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+largest shift 3.317 mm, largest offset 1.732 mm, limit 5.196 mm
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
 feeding routes: riser zones 1
 route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm
 neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm

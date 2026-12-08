@@ -19,9 +19,10 @@ def validate_member_name(name: str) -> None:
     """Reject archive entry names that could escape the extraction directory.
 
     Raises:
-        UnsafeArchiveError: The name is empty, absolute, has a drive letter, uses
-            backslashes, contains a NUL character, or contains an empty, ``.`` or
-            ``..`` path component.
+        UnsafeArchiveError: The name is empty, absolute, uses backslashes, contains a
+            NUL character or a colon (a drive letter such as ``input/D:evil.stl``, or an
+            NTFS alternate data stream such as ``cad/a.step:stream``), or contains an
+            empty, ``.`` or ``..`` path component.
     """
     if not name:
         raise UnsafeArchiveError("empty archive entry name")
@@ -31,6 +32,10 @@ def validate_member_name(name: str) -> None:
         raise UnsafeArchiveError(f"archive entry {name!r} has an absolute path")
     if "\x00" in name:
         raise UnsafeArchiveError(f"archive entry {name!r} contains a NUL character")
+    if ":" in name:
+        # On Windows ``D:evil.stl`` is a drive-relative path and ``a:b`` an NTFS stream, so a
+        # colon is unsafe in any component, not only at the start of the name.
+        raise UnsafeArchiveError(f"archive entry {name!r} contains a colon")
     parts = name.removesuffix("/").split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise UnsafeArchiveError(

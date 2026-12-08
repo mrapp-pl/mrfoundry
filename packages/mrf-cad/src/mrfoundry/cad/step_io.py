@@ -32,7 +32,11 @@ from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
+from OCP.StepGeom import (
+    StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
+)
+from OCP.StepShape import StepShape_ShapeRepresentation
 from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
 
@@ -84,6 +88,17 @@ _FILE_LENGTH_UNIT = "MM"
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
 
+# The OCCT classes of a geometric context that assigns units: with an uncertainty block
+# (``GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT``, as OCCT itself writes) and without one.
+type _UnitContext = (
+    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
+    | StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext
+)
+_UNIT_CONTEXT_TYPES = (
+    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
+    StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+)
+
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
@@ -122,8 +137,8 @@ class StepLengthUnit:
         name: ``"mm"``, ``"cm"``, ``"m"`` or ``"in"`` when the unit is one of those,
             otherwise the lower-case name from the file, e.g. ``"foot"``.
         scale_to_m: Length of one file unit in meters.
-        declared: ``False`` when the file declares no usable length unit; OCCT then
-            assumes millimeters, and so does this record.
+        declared: ``False`` when no context used by a shape representation declares a
+            usable length unit; OCCT then assumes millimeters, and so does this record.
         consistent: ``False`` when representations in the file declare different units.
             OCCT converts each representation with its own unit; ``name`` and
             ``scale_to_m`` describe the first one.
@@ -143,7 +158,8 @@ def read_step(path: str | Path) -> TopoDS_Shape:
 
     Raises:
         FileNotFoundError: the file does not exist.
-        StepError: the file cannot be parsed or contains no transferable shape.
+        StepError: the file cannot be parsed, has syntax errors in an entity, or contains
+            no transferable shape.
     """
     return read_step_with_unit(path)[0]
 
@@ -153,7 +169,8 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
 
     Raises:
         FileNotFoundError: the file does not exist.
-        StepError: the file cannot be parsed or contains no transferable shape.
+        StepError: the file cannot be parsed, has syntax errors in an entity, or contains
+            no transferable shape.
     """
     file_path = Path(path)
     if not file_path.is_file():
@@ -170,6 +187,8 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
     shape = reader.OneShape()
     if shape.IsNull():
         raise StepError(f"STEP file produced an empty shape: {file_path}")
+    # After the checks above, so a file with no geometry at all keeps its own message.
+    _reject_syntax_errors(reader, file_path)
     if not unit.declared:
         # OCCT scales only declared units, so the coordinates come back unchanged: they are
         # millimeters (the assumed unit) and must be converted to meters here.
@@ -184,18 +203,59 @@ def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
     return BRepBuilderAPI_Transform(shape, transformation, True).Shape()
 
 
-def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
-    """Find the length unit of the geometric contexts in a parsed STEP file.
+def _reject_syntax_errors(reader: STEPControl_Reader, file_path: Path) -> None:
+    """Reject a file in which the OCCT parser reported syntax errors.
 
-    OCCT computes the conversion factor of each context's unit (SI units with a prefix and
-    conversion-based units such as the inch) as millimeters per file unit.
+    ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
+    example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
+    wrong without a warning (#240). The parser records such errors as fails in the model's
+    global check (``Interface_InterfaceModel::GlobalCheck``), each with the line number.
+    Entity-level fails (``IsErrorEntity``) are not used: OCCT also sets them for entities
+    that parse correctly but are incomplete in meaning (observed for a unit without
+    ``LENGTH_UNIT()``, which the reader handles by reporting the unit as undeclared).
+    """
+    check = reader.StepModel().GlobalCheck()
+    messages = [check.CFail(number, True) for number in range(1, check.NbFails() + 1)]
+    if messages:
+        raise StepError(
+            f"STEP file has syntax errors ({len(messages)} reported by the parser, "
+            f"first: {messages[0]}); the geometry would be incomplete: {file_path}"
+        )
+
+
+def _shape_contexts(reader: STEPControl_Reader) -> list[_UnitContext]:
+    """Distinct geometric contexts referenced by the shape representations of the file.
+
+    OCCT converts the coordinates of each shape representation with the unit of the context
+    it references; a context no shape representation references does not affect the shape.
     """
     model = reader.StepModel()
-    factors_mm: list[float] = []
+    contexts: list[_UnitContext] = []
     for index in range(1, model.NbEntities() + 1):
         entity = model.Value(index)
-        if not isinstance(entity, StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx):
+        if not isinstance(entity, StepShape_ShapeRepresentation):
             continue
+        context = entity.ContextOfItems()
+        # OCP returns the same Python object for the same OCCT entity while it is alive (the
+        # list keeps it alive). ``model.Number`` cannot be used: it returned 0 for every
+        # entity with the OCP build in uv.lock.
+        if isinstance(context, _UNIT_CONTEXT_TYPES) and not any(
+            context is seen for seen in contexts
+        ):
+            contexts.append(context)
+    return contexts
+
+
+def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
+    """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
+
+    A context assigns a unit with or without an uncertainty block; OCCT parses the two forms
+    as different classes (:data:`_UNIT_CONTEXT_TYPES`) and applies the unit in both. OCCT
+    computes the conversion factor of each context's unit (SI units with a prefix and
+    conversion-based units such as the inch) as millimeters per file unit.
+    """
+    factors_mm: list[float] = []
+    for entity in _shape_contexts(reader):
         context = STEPConstruct_UnitContext()
         status = context.ComputeFactors(entity.GlobalUnitAssignedContext())
         factor_mm = context.LengthFactor()

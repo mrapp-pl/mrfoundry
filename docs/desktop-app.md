@@ -268,8 +268,13 @@ Two buttons work on the zones shown; both are disabled without zones and while t
 
 - **Check convergence (h/2)** finds the hot spots again on a grid with half the voxel spacing
   and compares them with the zones shown. The text below the buttons gives the two spacings,
-  the numbers of hot spots, the matched pairs, the largest shift and a result line. When the
-  estimated voxel count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
+  the numbers of hot spots, the matched pairs, the largest shift of a matched hot spot, the
+  largest offset of a hot spot from its position region at h/2 with that region's limit, and
+  a result line. The result is either that every hot spot has a counterpart on the other grid
+  and its position converged (the offset is within its limit; the shift may still exceed the
+  limit where the geometry does not fix one position, for example on the mid-plane of a plate),
+  or that the hot spots depend on the grid. When the estimated voxel count at h/2 reaches
+  5 x 10^6, a question "Check convergence (h/2)" asks first.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
