@@ -10,6 +10,7 @@ reader of ``mrfoundry.geometry`` and the STEP reader of ``mrfoundry.cad``.
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 import tempfile
@@ -19,7 +20,7 @@ from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
-from mrfoundry.geometry.model_readers import ReaderRegistry
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.project import (
     CastingModelRef,
@@ -46,6 +47,10 @@ _HASH_CHUNK_BYTES = 1024**2
 _UNSAFE_FILE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 # Distributions whose versions are recorded in the provenance of an import.
 _TRACKED_DISTRIBUTIONS = ("mrf-core", "mrf-geometry", "mrf-project", "mrf-workflow", "trimesh")
+# Added when the reader is STEP: its geometry comes from OCCT through mrf-cad (not for STL).
+_STEP_READER_NAME = "step"
+_STEP_DISTRIBUTIONS = ("mrf-cad", "cadquery-ocp-novtk")
+_SCALE_RTOL = 1e-9
 
 
 @dataclass(frozen=True)
@@ -182,7 +187,7 @@ def create_project_from_import(
     )
     import_step = result.provenance.model_copy(update={"outputs": [member]})
     provenance = Provenance(
-        tool_versions=tool_versions(_TRACKED_DISTRIBUTIONS), steps=[import_step]
+        tool_versions=tool_versions(_import_distributions(result.reader)), steps=[import_step]
     )
     save_project(project, target, {member: content}, provenance=provenance)
     return project
@@ -206,7 +211,9 @@ def import_casting_model_from_project(
     Raises:
         ValueError: The project has no casting model.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be
-            imported (for STEP, the registry needs the STEP reader).
+            imported (for STEP, the registry needs the STEP reader), or the unit or scale
+            the import gives differs from the ``original_units`` and ``scale_to_m`` stored
+            in the project.
     """
     reference = loaded.project.casting_model
     if reference is None:
@@ -217,7 +224,29 @@ def import_casting_model_from_project(
     with tempfile.TemporaryDirectory(prefix="mrfoundry-model-") as directory:
         model_path = Path(directory) / file_name
         model_path.write_bytes(loaded.files[reference.path])
-        return import_casting_model(model_path, unit, registry=registry, now=now)
+        result = import_casting_model(model_path, unit, registry=registry, now=now)
+    _check_stored_scale(reference, result)
+    return result
+
+
+def _check_stored_scale(reference: CastingModelRef, result: ImportResult) -> None:
+    """Refuse a re-import whose unit or scale differs from what the project stored."""
+    if result.source_unit == reference.original_units and math.isclose(
+        result.scale_to_m, reference.scale_to_m, rel_tol=_SCALE_RTOL
+    ):
+        return
+    raise ModelImportError(
+        f"the project stores the casting model as {reference.original_units!r} "
+        f"(scale to meters {reference.scale_to_m!r}), but importing it again gives "
+        f"{result.source_unit!r} (scale to meters {result.scale_to_m!r}); the project file "
+        "is inconsistent or the model was changed, so it is not used in a different scale"
+    )
+
+
+def _import_distributions(reader: str) -> tuple[str, ...]:
+    if reader == _STEP_READER_NAME:
+        return _TRACKED_DISTRIBUTIONS + _STEP_DISTRIBUTIONS
+    return _TRACKED_DISTRIBUTIONS
 
 
 def _sha256(path: Path) -> str:
