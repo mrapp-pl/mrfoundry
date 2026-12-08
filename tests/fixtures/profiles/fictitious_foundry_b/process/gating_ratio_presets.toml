@@ -1,0 +1,23 @@
+# FICTITIOUS presets. The first one reuses an id of profile A with another ratio.
+[[presets]]
+id = "steel_unpressurized_filtered"
+ratio = [1.0, 1.33, 1.44]
+system_type = "unpressurized"
+applies_to = { alloy_family = "cast_steel", filter = "required" }
+description = "FICTITIOUS preset of foundry B."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."
+
+[[presets]]
+id = "b_naturally_pressurized"
+ratio = [1.0, 1.0, 1.0]
+system_type = "naturally_pressurized"
+description = "FICTITIOUS naturally pressurized preset of foundry B."
+confidence = "low"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."
