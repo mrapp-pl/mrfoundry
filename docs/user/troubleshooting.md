@@ -135,6 +135,8 @@ column):
   - `<file> declares different length units in different parts; ...`: each part was converted
     with its own unit.
 
+  One file can give both of the last two cases; the panel then shows the text twice.
+
 ## Opening and saving a project
 
 "Cannot open project" says "The project <name> could not be opened:\n<reason>", and "Cannot save
