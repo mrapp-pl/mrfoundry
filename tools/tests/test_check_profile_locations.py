@@ -22,7 +22,7 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
-def _make_repo(tmp_path: Path, tracked: list[str], untracked: list[str] = ()) -> Path:  # type: ignore[assignment]
+def _make_repo(tmp_path: Path, tracked: list[str], untracked: tuple[str, ...] = ()) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -56,7 +56,7 @@ def test_profile_in_fixtures_passes(tmp_path: Path) -> None:
 
 
 def test_untracked_profile_is_ignored(tmp_path: Path) -> None:
-    repo = _make_repo(tmp_path, ["README.md"], untracked=["docs/profile.toml"])
+    repo = _make_repo(tmp_path, ["README.md"], untracked=("docs/profile.toml",))
     completed = _run(repo)
     assert completed.returncode == 0, completed.stderr
     assert "OK: 0 profile(s)" in completed.stdout
