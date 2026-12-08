@@ -16,12 +16,12 @@ Tolerance. STL stores float32 coordinates (relative rounding 6e-8). A vertex in 
 4.7244..., is rounded to float32 before the import converts it to meters, so the meter
 coordinates of the same block differ between units by about 1e-7 relative. That can only
 change the voxelization when a face lies within that distance of a voxel center, which is not
-the case for this block (120 x 80 x 40 mm, 4 mm spacing: the faces lie on voxel faces, so a
-voxel flip would change the volume by at least 1 / 9600 = 1e-4). The area comes from the
-surface mesh and carries the float32 error of the vertices directly. ``FLOAT32_RTOL`` (1e-5)
-is about 100 times the float32 rounding and a tenth of the smallest voxel flip. The stored
-spacing is not exactly 4 mm either: the grid fits the (float32-rounded) model extent, which
-shifts it by up to about 5e-8 relative (seen: 0.0040000001 m for inches).
+the case for this block (120 x 80 x 40 mm, 4 mm spacing = 30 x 20 x 10 = 6000 voxels: the faces
+lie on voxel faces, so a voxel flip would change the volume by at least 1 / 6000 = 1.7e-4).
+The area comes from the surface mesh and carries the float32 error of the vertices directly.
+``FLOAT32_RTOL`` (1e-5) is about 100 times the float32 rounding and about 1/17 of the smallest
+voxel flip. The stored spacing is not exactly 4 mm either: the grid fits the (float32-rounded)
+model extent, which shifts it by up to about 5e-8 relative (seen: 0.0040000001 m for inches).
 """
 
 import os
