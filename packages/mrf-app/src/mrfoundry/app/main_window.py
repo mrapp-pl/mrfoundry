@@ -78,11 +78,7 @@ from mrfoundry.app.feeding_zone_extras_job import (
     run_hot_spot_convergence,
 )
 from mrfoundry.app.feeding_zone_job import analyze_shown_feeding_zones
-from mrfoundry.app.feeding_zone_panel import (
-    NO_ZONE,
-    FeedingZonePanel,
-    convergence_voxel_estimate,
-)
+from mrfoundry.app.feeding_zone_panel import NO_ZONE, FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
@@ -92,7 +88,7 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
-from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
+from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 from mrfoundry.app.hot_spot_markers import hot_spot_markers
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
@@ -1729,10 +1725,10 @@ class MainWindow(QMainWindow):
     def check_hot_spot_convergence(self) -> bool:
         """Compare the hot spots of the zones shown with those at h/2, in the background.
 
-        Asks first when the indicative cost of finding the hot spots at h/2 is large; the
-        voxel count at h/2 is estimated from the count at h
-        (:func:`~mrfoundry.app.feeding_zone_panel.convergence_voxel_estimate`). Nothing is
-        stored. Returns ``False`` when there are no zones, a job runs or the user declines.
+        Asks first when the indicative cost of the whole check is large
+        (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
+        itself from the count at h). Nothing is stored. Returns ``False`` when there are no
+        zones, a job runs or the user declines.
         """
         shown, mesh = self._shown, self._surface_mesh
         analysis = self.feeding_zone_panel.analysis
@@ -1740,12 +1736,12 @@ class MainWindow(QMainWindow):
             return False
         panel = self.feeding_zone_panel
         coarse_voxels = shown.inside_count
-        cost = hot_spot_step_cost(convergence_voxel_estimate(coarse_voxels))
+        cost = convergence_check_cost(coarse_voxels)
         if cost.warn:
             answer = QMessageBox.question(
                 self,
                 panel.convergence_cost_title(),
-                panel.convergence_cost_text(cost, coarse_voxels),
+                panel.convergence_cost_text(cost),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
