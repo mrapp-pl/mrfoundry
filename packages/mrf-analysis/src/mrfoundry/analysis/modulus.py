@@ -110,6 +110,28 @@ volume deviation, in percent:
   requires without warnings: at most 6.29 % (the L, T and X junctions at the default
   spacing; cylinder -3.85 %, sphere -0.12 %, cube and plate 0.00 %).
 
+Memory
+------
+
+The attribution keeps two numbers per surface sample: the area it carries and the region
+it goes to (8 bytes each); while the areas are built, their parts and the joined array are
+alive together (16 bytes). The sample points, their voxels, the labels around them and the
+internal-surface test are computed for at most ``_CHUNK`` samples at a time, and the 27
+voxels around a point are visited one after the other. The label array is used as given,
+without a copy (a boolean mask as a ``uint8`` view, so :func:`casting_modulus` copies
+nothing); checking it and counting the contact area take a few one-byte arrays of the grid.
+So the memory is about 17 bytes per sample, at most 25 when no sample is attributed or all
+are internal (at most :data:`MAX_SURFACE_SAMPLES` samples: 100 MB), plus 4 bytes per grid
+cell, plus the block of ``_CHUNK`` samples (a few MB), plus the surface mesh rebuilt for the
+internal-surface test, which grows with the triangles, not with the samples (and the
+answers handed on for the tested voxels of a triangle split over several blocks, 9 bytes
+each). Measured with ``tracemalloc`` on a plate of 300 x 300 x 4 voxels (1.4e6 samples,
+0.55e6 cells): 34 MB; the same plate as two touching bodies of 150 x 300 x 4 voxels, so
+that the internal-surface test runs: 41 MB. Before issue #241 (finding 8) the labels and coordinates
+of the 27 voxels around every sampled voxel were built at once and the label array was
+copied three times as int64, and the internal-surface test (issue #242) took the points,
+triangles and voxels of all samples at once: 575 MB on that plate, 593 MB as two bodies.
+
 All quantities are SI. Nothing here is a physical constant; the numerical parameters are
 named and marked as such.
 """
@@ -117,6 +139,7 @@ named and marked as such.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -126,7 +149,7 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
-from mrfoundry.geometry.shells import find_shells, on_material_boundary
+from mrfoundry.geometry.shells import ShellStructure, find_shells, on_material_boundary
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE
 
@@ -201,9 +224,13 @@ MODULUS_SURFACE_QUANTITY: Final = "modulus_cooling_area"
 MODULUS_VOLUME_QUANTITY: Final = "modulus_region_cells"
 """Quantity of the warning that the region has no voxel."""
 
-# Number of sample points next to a region border handled at once in the attribution
-# (memory bound, 27 neighbors per point). A software parameter.
-_CHUNK: Final = 200_000
+# Number of surface sample points attributed at once: it bounds the working memory of the
+# attribution that does not grow with the surface (module docstring, "Memory"). A software
+# parameter.
+_CHUNK: Final = 65_536
+# Owner of a sample point on internal surface (module docstring, "Internal surface") while
+# the attribution runs; region labels are never negative. A marker, not a number.
+_INTERNAL: Final = -1
 _SMALLEST_AREA_M2: Final = math.nextafter(0.0, 1.0)
 """Lower end of the cooling-area range of the warning that a region touches no casting
 surface: the smallest positive float, so that the value 0 of that warning lies outside its
@@ -348,141 +375,273 @@ def _triangles(triangles_m: ArrayLike) -> NDArray[np.float64]:
     return array
 
 
-def _labels(grid: VoxelGrid, labels: ArrayLike) -> NDArray[np.int64]:
+def _labels(grid: VoxelGrid, labels: ArrayLike) -> NDArray[np.integer[Any]]:
+    """The label array, validated, without a copy where its type allows (see "Memory").
+
+    A boolean array is read as 0 and 1 (an ``uint8`` view); an ``uint64`` array is
+    converted to ``int64`` so that its labels mix with the ``int64`` results; any other
+    integer type is kept as it is.
+    """
     array = np.asarray(labels)
     if array.shape != grid.shape:
         raise ValueError(f"labels shape {array.shape} does not match the grid {grid.shape}")
     if array.dtype.kind not in "biu":
         raise ValueError(f"labels must be integers or booleans, got {array.dtype}")
-    result = array.astype(np.int64)
-    if np.any(result < 0):
+    if array.dtype.kind == "b":
+        array = array.view(np.uint8)
+    elif array.dtype == np.uint64:
+        if array.size and int(array.max()) > np.iinfo(np.int64).max:
+            raise ValueError("labels must fit a 64-bit signed integer")
+        array = array.astype(np.int64)
+    if array.dtype.kind == "i" and np.any(array < 0):
         raise ValueError("labels must not be negative (0 means no region)")
-    if np.any((result != 0) & ~grid.mask):
+    if np.any((array != 0) & ~grid.mask):
         raise ValueError("labeled voxels must lie inside the solid (grid.mask)")
-    return result
+    return array
 
 
-def _barycentric_centroids(s: int) -> NDArray[np.float64]:
-    """Barycentric ``(u, v)`` of the centroids of the ``s * s`` sub-triangles."""
-    i, j = np.meshgrid(np.arange(s), np.arange(s), indexing="ij")
-    up = (i + j) <= s - 1
-    down = (i + j) <= s - 2
-    upward = np.stack([(i[up] + 1.0 / 3.0) / s, (j[up] + 1.0 / 3.0) / s], axis=1)
-    downward = np.stack([(i[down] + 2.0 / 3.0) / s, (j[down] + 2.0 / 3.0) / s], axis=1)
+def _barycentric_centroids(s: int, low: int, high: int) -> NDArray[np.float64]:
+    """Barycentric ``(u, v)`` of the centroids of sub-triangles ``low`` to ``high - 1``.
+
+    The ``s * s`` sub-triangles are ordered with the ``s (s + 1) / 2`` upward ones first,
+    row by row (row ``i`` holds ``s - i`` of them), then the downward ones (row ``i`` holds
+    ``s - 1 - i``). Only the requested range is built, so a finely split triangle never
+    needs all of its centroids at once.
+    """
+    k = np.arange(low, high, dtype=np.int64)
+    upward_count = s * (s + 1) // 2
+    k_up = k[k < upward_count]
+    k_down = k[k >= upward_count] - upward_count
+    rows = np.arange(s, dtype=np.int64)
+    first_up = rows * s - rows * (rows - 1) // 2
+    i_up = np.searchsorted(first_up, k_up, side="right") - 1
+    j_up = k_up - first_up[i_up]
+    rows = rows[: s - 1]
+    first_down = rows * (s - 1) - rows * (rows - 1) // 2
+    i_down = np.searchsorted(first_down, k_down, side="right") - 1
+    j_down = k_down - first_down[i_down]
+    upward = np.stack([(i_up + 1.0 / 3.0) / s, (j_up + 1.0 / 3.0) / s], axis=1)
+    downward = np.stack([(i_down + 2.0 / 3.0) / s, (j_down + 2.0 / 3.0) / s], axis=1)
     return np.concatenate([upward, downward])
 
 
-def _surface_samples(
-    triangles: NDArray[np.float64], edge_m: float
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
-    """Sample points of the surface, the area each carries (sums to the mesh area) and the
-    index of its triangle."""
-    a = triangles[:, 0]
-    e1 = triangles[:, 1] - a
-    e2 = triangles[:, 2] - a
-    areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
-    longest = np.max(
-        np.linalg.norm(np.stack([e1, e2, triangles[:, 2] - triangles[:, 1]]), axis=2), axis=0
-    )
-    subdivision = np.maximum(np.ceil(longest / edge_m), 1.0)
-    total = float(np.sum(subdivision**2))
-    if total > MAX_SURFACE_SAMPLES:
-        subdivision = np.maximum(
-            np.floor(subdivision * math.sqrt(MAX_SURFACE_SAMPLES / total)), 1.0
-        )
-    counts = subdivision.astype(np.int64)
-    points: list[NDArray[np.float64]] = []
-    weights: list[NDArray[np.float64]] = []
-    owners: list[NDArray[np.int64]] = []
-    for s in np.unique(counts):
-        index = np.flatnonzero(counts == s)
-        uv = _barycentric_centroids(int(s))
-        p = (
-            a[index, None, :]
-            + uv[None, :, :1] * e1[index, None, :]
-            + uv[None, :, 1:] * e2[index, None, :]
-        )
-        points.append(p.reshape(-1, 3))
-        weights.append(np.repeat(areas[index] / float(s * s), len(uv)))
-        owners.append(np.repeat(index, len(uv)))
-    if not points:
-        return np.zeros((0, 3)), np.zeros(0), np.zeros(0, dtype=np.int64)
-    return np.concatenate(points), np.concatenate(weights), np.concatenate(owners)
+@dataclass(frozen=True)
+class _SurfaceSamples:
+    """Sample points of the surface (module docstring), produced in bounded blocks.
 
-
-def _on_material_boundary(
-    triangles: NDArray[np.float64],
-    points: NDArray[np.float64],
-    face_of_point: NDArray[np.int64],
-    group_of_point: NDArray[np.int64],
-) -> NDArray[np.bool_]:
-    """Whether each sample point lies on the boundary of the material (module docstring,
-    "Internal surface").
-
-    The points of one group (the samples of one triangle in one voxel) share the answer
-    for their first point, so the boundary between casting and internal surface is resolved
-    to a voxel, as the attribution itself is.
+    The points are ordered by subdivision, then by triangle, then by sub-triangle; the
+    areas they carry (``weights``, in the same order) add up to the mesh area. The points of
+    one triangle are therefore consecutive.
     """
-    flags = np.ones(len(points), dtype=bool)
-    if len(points) == 0:
-        return flags
-    mesh = SurfaceMesh.from_arrays(
-        triangles.reshape(-1, 3), np.arange(3 * len(triangles)).reshape(-1, 3)
-    )
-    faces = mesh.faces
-    # Triangles whose corners coincide carry no area, and the separation needs them gone.
-    kept = (
-        (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])
-    )
-    if not kept.any():
-        return flags
-    if not kept.all():
-        mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
-    mesh, _ = separate_touching_bodies(mesh)
-    structure = find_shells(mesh)
-    shells = structure.shells
-    if len(shells) < 2 or not structure.oriented:
-        return flags
-    corners = mesh.triangles_m
-    reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
-    boxes = np.array(
-        [
-            [
-                corners[shell.face_indices].min(axis=(0, 1)),
-                corners[shell.face_indices].max(axis=(0, 1)),
-            ]
-            for shell in shells
-        ]
-    )
-    meeting = np.all(
-        (boxes[:, None, 0] <= boxes[None, :, 1] + reach)
-        & (boxes[None, :, 0] <= boxes[:, None, 1] + reach),
-        axis=2,
-    )
-    np.fill_diagonal(meeting, False)
-    face_map = np.full(len(triangles), -1, dtype=np.int64)
-    face_map[np.flatnonzero(kept)] = np.arange(len(corners))
-    mapped = face_map[face_of_point]
-    known = np.flatnonzero(mapped >= 0)
-    shell_of_point = structure.face_shell[mapped[known]]
-    # Only a point near another shell can have material of another shell just off it.
-    near = np.zeros(len(known), dtype=bool)
-    for k in np.flatnonzero(meeting.any(axis=1)):
-        own = np.flatnonzero(shell_of_point == k)
-        own_points = points[known[own]]
-        for j in np.flatnonzero(meeting[k]):
-            near[own] |= np.all(
-                (own_points >= boxes[j, 0] - reach) & (own_points <= boxes[j, 1] + reach), axis=1
+
+    a: NDArray[np.float64]
+    e1: NDArray[np.float64]
+    e2: NDArray[np.float64]
+    subdivision: NDArray[np.int64]
+    weights: NDArray[np.float64]
+
+    @classmethod
+    def of(cls, triangles: NDArray[np.float64], edge_m: float) -> _SurfaceSamples:
+        a = triangles[:, 0]
+        e1 = triangles[:, 1] - a
+        e2 = triangles[:, 2] - a
+        areas = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+        longest = np.max(
+            np.linalg.norm(np.stack([e1, e2, triangles[:, 2] - triangles[:, 1]]), axis=2), axis=0
+        )
+        subdivision = np.maximum(np.ceil(longest / edge_m), 1.0)
+        total = float(np.sum(subdivision**2))
+        if total > MAX_SURFACE_SAMPLES:
+            subdivision = np.maximum(
+                np.floor(subdivision * math.sqrt(MAX_SURFACE_SAMPLES / total)), 1.0
             )
-    tested = known[near]
-    if len(tested):
-        _, first, inverse = np.unique(
+        counts = subdivision.astype(np.int64)
+        # Every sub-triangle carries an equal share of its triangle's area.
+        weights = [
+            np.repeat(areas[counts == s] / float(s * s), int(s * s)) for s in np.unique(counts)
+        ]
+        return cls(a, e1, e2, counts, np.concatenate(weights) if weights else np.zeros(0))
+
+    def blocks(self, size: int) -> Iterator[tuple[int, NDArray[np.float64], NDArray[np.int64]]]:
+        """``(index of the first point, points, triangle of each point)`` in blocks of at
+        most ``size`` points.
+
+        The sub-triangles of a triangle with more of them than ``size`` are split over
+        several blocks.
+        """
+        begin = 0
+        for s in np.unique(self.subdivision).tolist():
+            index = np.flatnonzero(self.subdivision == s)
+            count = s * s
+            if count <= size:
+                # Whole triangles, as many as fit in a block.
+                parts = [
+                    (index[f : f + size // count], 0, count)
+                    for f in range(0, len(index), size // count)
+                ]
+            else:
+                # One triangle at a time, its sub-triangles in several blocks.
+                parts = [
+                    (index[f : f + 1], low, min(low + size, count))
+                    for f in range(len(index))
+                    for low in range(0, count, size)
+                ]
+            for part, low, high in parts:
+                uv = _barycentric_centroids(s, low, high)
+                points = (
+                    self.a[part, None, :]
+                    + uv[None, :, :1] * self.e1[part, None, :]
+                    + uv[None, :, 1:] * self.e2[part, None, :]
+                ).reshape(-1, 3)
+                yield begin, points, np.repeat(part, high - low)
+                begin += len(points)
+
+
+@dataclass(frozen=True)
+class _MaterialBoundary:
+    """The test whether sample points lie on the boundary of the material (module
+    docstring, "Internal surface"), set up once for a surface with several shells.
+
+    The setup (the surface mesh joined again, touching bodies separated, its shells and
+    their bounding boxes) grows with the triangles; :meth:`test` then takes the sample
+    points block by block.
+    """
+
+    mesh: SurfaceMesh
+    structure: ShellStructure
+    face_map: NDArray[np.int64]
+    """Index into the rebuilt mesh of every input triangle, -1 for one without area."""
+    boxes: NDArray[np.float64]
+    """Bounding box of every shell, shape ``(shells, 2, 3)``."""
+    meeting: NDArray[np.bool_]
+    """Whether the boxes of two different shells come within ``reach`` of each other."""
+    reach: float
+
+    @classmethod
+    def of(cls, triangles: NDArray[np.float64]) -> _MaterialBoundary | None:
+        """The test for these triangles; ``None`` when every point lies on the boundary
+        (no triangle with area, one shell, or a mesh not consistently oriented)."""
+        if len(triangles) == 0:
+            return None
+        mesh = SurfaceMesh.from_arrays(
+            triangles.reshape(-1, 3), np.arange(3 * len(triangles)).reshape(-1, 3)
+        )
+        faces = mesh.faces
+        # Triangles whose corners coincide carry no area, and the separation needs them
+        # gone.
+        kept = (
+            (faces[:, 0] != faces[:, 1])
+            & (faces[:, 1] != faces[:, 2])
+            & (faces[:, 0] != faces[:, 2])
+        )
+        if not kept.any():
+            return None
+        if not kept.all():
+            mesh = SurfaceMesh.from_arrays(mesh.vertices_m, faces[kept], merge_vertices=False)
+        mesh, _ = separate_touching_bodies(mesh)
+        structure = find_shells(mesh)
+        shells = structure.shells
+        if len(shells) < 2 or not structure.oriented:
+            return None
+        corners = mesh.triangles_m
+        reach = _NEAR_OTHER_SHELL_FRACTION * mesh.diagonal_m
+        boxes = np.array(
+            [
+                [
+                    corners[shell.face_indices].min(axis=(0, 1)),
+                    corners[shell.face_indices].max(axis=(0, 1)),
+                ]
+                for shell in shells
+            ]
+        )
+        meeting = np.all(
+            (boxes[:, None, 0] <= boxes[None, :, 1] + reach)
+            & (boxes[None, :, 0] <= boxes[:, None, 1] + reach),
+            axis=2,
+        )
+        np.fill_diagonal(meeting, False)
+        face_map = np.full(len(triangles), -1, dtype=np.int64)
+        face_map[np.flatnonzero(kept)] = np.arange(len(corners))
+        return cls(mesh, structure, face_map, boxes, meeting, reach)
+
+    def test(
+        self,
+        points: NDArray[np.float64],
+        face_of_point: NDArray[np.int64],
+        group_of_point: NDArray[np.int64],
+        earlier: _TestedGroups,
+    ) -> tuple[NDArray[np.bool_], _TestedGroups]:
+        """Whether each point of a block lies on the boundary of the material.
+
+        The points of one group (the samples of one triangle in one voxel) share the answer
+        for their first tested point, so the boundary between casting and internal surface
+        is resolved to a voxel, as the attribution itself is. The points of a triangle are
+        consecutive, so a group can reach into the next block only through the last
+        triangle of a block: ``earlier`` holds the answers of the groups of the previous
+        block's last triangle, and the second result those of this block's last triangle
+        (with ``earlier`` when it is the same triangle). So the answers do not depend on
+        where the blocks begin.
+        """
+        flags = np.ones(len(points), dtype=bool)
+        mapped = self.face_map[face_of_point]
+        known = np.flatnonzero(mapped >= 0)
+        shell_of_point = self.structure.face_shell[mapped[known]]
+        # Only a point near another shell can have material of another shell just off it.
+        near = np.zeros(len(known), dtype=bool)
+        for k in np.flatnonzero(self.meeting.any(axis=1)):
+            own = np.flatnonzero(shell_of_point == k)
+            own_points = points[known[own]]
+            for j in np.flatnonzero(self.meeting[k]):
+                near[own] |= np.all(
+                    (own_points >= self.boxes[j, 0] - self.reach)
+                    & (own_points <= self.boxes[j, 1] + self.reach),
+                    axis=1,
+                )
+        tested = known[near]
+        groups, first, inverse = np.unique(
             group_of_point[tested], return_index=True, return_inverse=True
         )
-        chosen = tested[first]
-        answer = on_material_boundary(mesh, structure, points[chosen], mapped[chosen])
+        answer = np.empty(len(groups), dtype=bool)
+        # Groups already tested in the previous block keep their answer.
+        found = np.zeros(len(groups), dtype=bool)
+        if len(earlier.groups) and len(groups):
+            position = np.minimum(np.searchsorted(earlier.groups, groups), len(earlier.groups) - 1)
+            found = earlier.groups[position] == groups
+            answer[found] = earlier.answers[position[found]]
+        new = ~found
+        if new.any():
+            chosen = tested[first[new]]
+            answer[new] = on_material_boundary(
+                self.mesh, self.structure, points[chosen], mapped[chosen]
+            )
         flags[tested] = answer[inverse.ravel()]
-    return flags
+        if not len(points):
+            return flags, earlier
+        last_face = int(face_of_point[-1])
+        of_last = face_of_point[tested[first]] == last_face
+        groups, answer = groups[of_last], answer[of_last]
+        if earlier.face == last_face:
+            kept = ~np.isin(earlier.groups, groups)
+            groups = np.concatenate([groups, earlier.groups[kept]])
+            answer = np.concatenate([answer, earlier.answers[kept]])
+            order = np.argsort(groups)
+            groups, answer = groups[order], answer[order]
+        return flags, _TestedGroups(last_face, groups, answer)
+
+
+@dataclass(frozen=True)
+class _TestedGroups:
+    """Answers of the material-boundary test for the tested groups of one triangle, the
+    groups sorted (see :meth:`_MaterialBoundary.test`)."""
+
+    face: int
+    groups: NDArray[np.int64]
+    answers: NDArray[np.bool_]
+
+    @classmethod
+    def none(cls) -> _TestedGroups:
+        """No group tested yet."""
+        return cls(-1, np.zeros(0, dtype=np.int64), np.zeros(0, dtype=bool))
 
 
 def attribute_surface(
@@ -499,53 +658,54 @@ def attribute_surface(
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
     """
-    label_array = _labels(grid, labels)
-    triangles = _triangles(triangles_m)
+    return _attribute(grid, _labels(grid, labels), _triangles(triangles_m))
+
+
+def _attribute(
+    grid: VoxelGrid, label_array: NDArray[np.integer[Any]], triangles: NDArray[np.float64]
+) -> SurfaceAttribution:
+    """:func:`attribute_surface` of labels and triangles already validated."""
     spacing = np.asarray(grid.spacing_m)
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
-    points, weights, face_of_point = _surface_samples(
-        triangles, min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
-    )
+    samples = _SurfaceSamples.of(triangles, min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE)
+    weights = samples.weights
     total_area = float(math.fsum(weights)) if len(weights) else 0.0
-    cell = np.floor((points - origin) / spacing)
-    # The voxel of every sample point, cells beyond the grid clipped to one layer around it,
-    # and with the triangle the group of points that share one boundary test.
+    owner = np.zeros(len(weights), dtype=np.int64)
+    boundary = _MaterialBoundary.of(triangles)
+    # A group of points shares one boundary test: the points of one triangle in one voxel,
+    # cells beyond the grid clipped to one layer around it.
     padded = shape + 2
-    clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
-    cell_key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
-    group = face_of_point * int(np.prod(padded)) + cell_key
-    boundary = _on_material_boundary(triangles, points, face_of_point, group)
-    internal_area = float(math.fsum(weights[~boundary]))
-    points, weights, cell = points[boundary], weights[boundary], cell[boundary]
-    owner = np.zeros(len(points), dtype=np.int64)
-    # A point at most one cell beyond the grid counts as in the border voxel; a point
-    # farther outside has no voxel of the grid around it and stays unattributed (module
-    # docstring). The test runs on the floats, before a far point could overflow int64.
-    near = np.flatnonzero(np.all((cell >= -1.0) & (cell <= shape), axis=1))
-    if len(near):
-        voxel = np.clip(cell[near].astype(np.int64), 0, shape - 1)
-        linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid.shape)
-        cells_linear, cell_of_point = np.unique(linear, return_inverse=True)
-        cells = np.stack(np.unravel_index(cells_linear, grid.shape), axis=1)
-        # The labels around each voxel that holds a sample point: one label decides all
-        # its points at once; only voxels next to a region border need the distances.
-        labels_around = _labels_around(label_array, cells, shape)
-        nonzero = labels_around != 0
-        highest = np.max(np.where(nonzero, labels_around, 0), axis=1)
-        lowest = np.min(np.where(nonzero, labels_around, np.iinfo(np.int64).max), axis=1)
-        near_owner = np.where(highest == 0, 0, lowest)[cell_of_point]
-        border = np.flatnonzero(((highest != lowest) & (highest != 0))[cell_of_point])
-        for begin in range(0, len(border), _CHUNK):
-            index = border[begin : begin + _CHUNK]
-            near_owner[index] = _nearest_label(
-                label_array, points[near[index]], voxel[index], origin, spacing, shape
-            )
-        owner[near] = near_owner
+    cells_padded = int(np.prod(padded))
+    tested = _TestedGroups.none()
+    for begin, points, face_of_point in samples.blocks(_CHUNK):
+        block = owner[begin : begin + len(points)]
+        if boundary is None:
+            block[:] = _owners(label_array, points, origin, spacing, shape)
+            continue
+        cell = np.floor((points - origin) / spacing)
+        clipped = np.clip(cell, -1.0, shape.astype(np.float64)).astype(np.int64) + 1
+        del cell
+        cell_key = np.ravel_multi_index((clipped[:, 0], clipped[:, 1], clipped[:, 2]), padded)
+        del clipped
+        group = face_of_point * cells_padded + cell_key
+        on_boundary, tested = boundary.test(points, face_of_point, group, tested)
+        block[on_boundary] = _owners(label_array, points[on_boundary], origin, spacing, shape)
+        block[~on_boundary] = _INTERNAL
+    internal_area = float(math.fsum(weights[owner == _INTERNAL]))
     unattributed = float(math.fsum(weights[owner == 0]))
+    # The internal samples go to no region: to bin 0, which the sums below leave out.
+    np.maximum(owner, 0, out=owner)
     sums: dict[int, float] = {}
-    attributed = owner != 0
-    if np.any(attributed):
+    if len(owner) and int(owner.max()) <= len(owner):
+        # Labels no larger than the number of samples (zone labels count from 1): binned by
+        # the label itself, without sorting the samples. Each bin adds its samples in
+        # their order, as the sorted path below does, so both give the same sums.
+        present = np.flatnonzero(np.bincount(owner))
+        partial = np.bincount(owner, weights=weights)
+        sums = {int(k): float(partial[k]) for k in present.tolist() if k != 0}
+    elif len(owner):
+        attributed = owner != 0
         keys, inverse = np.unique(owner[attributed], return_inverse=True)
         partial = np.bincount(inverse, weights=weights[attributed])
         sums = {int(k): float(v) for k, v in zip(keys.tolist(), partial.tolist(), strict=True)}
@@ -557,37 +717,95 @@ def attribute_surface(
     )
 
 
-def _labels_around(
-    labels: NDArray[np.int64], cells: NDArray[np.int64], shape: NDArray[np.int64]
+def _owners(
+    labels: NDArray[np.integer[Any]],
+    points: NDArray[np.float64],
+    origin: NDArray[np.float64],
+    spacing: NDArray[np.float64],
+    shape: NDArray[np.int64],
 ) -> NDArray[np.int64]:
-    """Labels of the 27 voxels around each cell, 0 beyond the grid; shape ``(n, 27)``."""
-    neighbors = cells[:, None, :] + _NEIGHBOR_OFFSETS[None, :, :]
-    valid = np.all((neighbors >= 0) & (neighbors < shape), axis=2)
-    clipped = np.clip(neighbors, 0, shape - 1)
-    around = labels[clipped[..., 0], clipped[..., 1], clipped[..., 2]]
-    return np.where(valid, around, 0)
+    """Region of each sample point, 0 for none (module docstring)."""
+    owner = np.zeros(len(points), dtype=np.int64)
+    cell = np.floor((points - origin) / spacing)
+    # A point at most one cell beyond the grid counts as in the border voxel; a point
+    # farther outside has no voxel of the grid around it and stays unattributed (module
+    # docstring). The test runs on the floats, before a far point could overflow int64.
+    near = np.flatnonzero(np.all((cell >= -1.0) & (cell <= shape), axis=1))
+    if not len(near):
+        return owner
+    voxel = np.clip(cell[near].astype(np.int64), 0, shape - 1)
+    del cell
+    grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+    linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid_shape)
+    cells_linear, cell_of_point = np.unique(linear, return_inverse=True)
+    cells = np.stack(np.unravel_index(cells_linear, grid_shape), axis=1)
+    # The labels around each voxel that holds a sample point: one label decides all its
+    # points at once; only voxels next to a region border need the distances.
+    highest, lowest = _label_range_around(labels, cells, shape)
+    near_owner = np.where(highest == 0, 0, lowest)[cell_of_point]
+    border = np.flatnonzero(((highest != lowest) & (highest != 0))[cell_of_point])
+    if len(border):
+        near_owner[border] = _nearest_label(
+            labels, points[near[border]], voxel[border], origin, spacing, shape
+        )
+    owner[near] = near_owner
+    return owner
+
+
+def _label_at(
+    labels: NDArray[np.integer[Any]], cells: NDArray[np.int64], shape: NDArray[np.int64]
+) -> NDArray[np.int64]:
+    """Label of each cell, 0 beyond the grid."""
+    valid = np.all((cells >= 0) & (cells < shape), axis=1)
+    clipped = np.clip(cells, 0, shape - 1)
+    found = labels[clipped[:, 0], clipped[:, 1], clipped[:, 2]].astype(np.int64)
+    result: NDArray[np.int64] = np.where(valid, found, 0)
+    return result
+
+
+def _label_range_around(
+    labels: NDArray[np.integer[Any]], cells: NDArray[np.int64], shape: NDArray[np.int64]
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """Highest label, and lowest nonzero label, among the 27 voxels around each cell.
+
+    The highest is 0 when no voxel around the cell is labeled. The 27 neighbors are visited
+    one after the other, so the memory is a few arrays of the cells (see "Memory").
+    """
+    highest = np.zeros(len(cells), dtype=np.int64)
+    lowest = np.full(len(cells), np.iinfo(np.int64).max, dtype=np.int64)
+    for offset in _NEIGHBOR_OFFSETS:
+        label = _label_at(labels, cells + offset, shape)
+        np.maximum(highest, label, out=highest)
+        np.minimum(lowest, np.where(label != 0, label, lowest), out=lowest)
+    return highest, lowest
 
 
 def _nearest_label(
-    labels: NDArray[np.int64],
+    labels: NDArray[np.integer[Any]],
     points: NDArray[np.float64],
     voxel: NDArray[np.int64],
     origin: NDArray[np.float64],
     spacing: NDArray[np.float64],
     shape: NDArray[np.int64],
 ) -> NDArray[np.int64]:
-    """Label of the nearest labeled voxel center among the 27 around each point."""
-    neighbors = voxel[:, None, :] + _NEIGHBOR_OFFSETS[None, :, :]
-    around = _labels_around(labels, voxel, shape)
-    centers = origin + (neighbors + 0.5) * spacing
-    distance2 = np.sum((centers - points[:, None, :]) ** 2, axis=2)
-    distance2 = np.where(around != 0, distance2, np.inf)
-    nearest = np.argmin(distance2, axis=1)
-    result: NDArray[np.int64] = around[np.arange(len(points)), nearest]
+    """Label of the nearest labeled voxel center among the 27 around each point.
+
+    Of equally near centers the first in the order of ``_NEIGHBOR_OFFSETS`` wins.
+    """
+    best = np.full(len(points), np.inf)
+    result = np.zeros(len(points), dtype=np.int64)
+    for offset in _NEIGHBOR_OFFSETS:
+        neighbor = voxel + offset
+        label = _label_at(labels, neighbor, shape)
+        difference = origin + (neighbor + 0.5) * spacing - points
+        distance2 = np.sum(difference**2, axis=1)
+        closer = (label != 0) & (distance2 < best)
+        best = np.where(closer, distance2, best)
+        result = np.where(closer, label, result)
     return result
 
 
-def _contact_area_m2(grid: VoxelGrid, labels: NDArray[np.int64], region: int) -> float:
+def _contact_area_m2(grid: VoxelGrid, labels: NDArray[np.integer[Any]], region: int) -> float:
     """Area of the voxel faces between ``region`` and other labeled regions."""
     inside = labels == region
     other = (labels != 0) & ~inside
@@ -646,7 +864,7 @@ def region_modulus(
     _check_reference_volume(reference_volume_m3)
     label_array = _labels(grid, labels)
     if attribution is None:
-        attribution = attribute_surface(grid, label_array, triangles_m)
+        attribution = _attribute(grid, label_array, _triangles(triangles_m))
     count = int(np.count_nonzero(label_array == region))
     volume = count * grid.voxel_volume_m3
     cooling = attribution.area_by_label_m2.get(region, 0.0)
@@ -788,7 +1006,8 @@ def casting_modulus(
         triangles_m: Triangles of its closed surface mesh, shape ``(n, 3, 3)``, in meters.
         reference_volume_m3: The volume enclosed by the surface mesh, for the volume check.
     """
-    labels = grid.mask.astype(np.int64) * CASTING_REGION
+    # The mask is the label array itself, without a copy: True is label 1, CASTING_REGION.
+    labels = grid.mask
     return region_modulus(
         grid, labels, CASTING_REGION, triangles_m, reference_volume_m3=reference_volume_m3
     )

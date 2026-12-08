@@ -129,11 +129,34 @@ a 100 mm boss, whose walls fall between the voxel centers of the first passes, a
 (see the tests).
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
-constant: 1e8 cells need about 2.5 GB at the roughly 25 bytes per cell of the voxelization
-and distance-transform pipeline (see ``estimated_bytes_per_voxel`` in
-``tools/bench_edt.py``), which fits a 16 GB workstation with room for the rest of the
-application. Automatic spacing is coarsened to respect it, with a warning; an explicit
+constant. Automatic spacing is coarsened to respect it, with a warning; an explicit
 spacing that exceeds it is an error, so a requested resolution is never changed silently.
+
+Memory. The working memory of a pass that grows with the grid is bounded by
+:data:`PEAK_BYTES_PER_CELL` bytes per cell, derived from the array types of its steps
+(``c`` is the share of the cells that are local maxima of the distance field, at most 1):
+
+* fill (:mod:`mrfoundry.mesh.voxelize`): the int64 crossing counts on ``nz + 1`` layers,
+  at most 4/3 of 8 bytes per cell since ``nz >= 3`` (a cell and a padding layer on each
+  side), and the 8-byte bins of one chunk of crossings, which span at most the same
+  ``nx * ny * (nz + 1)`` cells: at most 2 * 8 * 4/3 = 21.3;
+* distance field: the copy of the mask, the float32 field of the ``edt`` package and its
+  float64 copy, with the grid mask: 14;
+* ridge test of the thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`): the
+  float64 field and the grid mask (9) plus either the float64 maximum filter and a mask
+  (9) or four 8-byte arrays of the candidates while they are sorted (``32 c``): at most 41.
+
+So 1e8 cells need at most 4.1 GB. Measured with ``tracemalloc`` (the larger of the fill and
+the thinnest-wall estimate, their fixed parts included): 17 bytes per cell for a 128-voxel
+cube, 24 for a plate 8 voxels thick (grid 802 x 802 x 10) and 32 for a plate one voxel
+thick (1002 x 1002 x 3). A grid kept from an earlier pass of the automatic spacing adds a
+byte per cell of its own. The rest does not grow with the grid: the (triangle, column)
+pairs of the fill and the ridge candidates handled at once (a few tens of MB each), and
+the surface samples of the fill check, at most 2e6 (324 MB measured at that cap). This
+fits a 16 GB workstation with room for the rest of the application.
+Before issue #239 (finding 4) a large face triangle of a plate was filled in one piece and
+every ridge candidate held its own index arrays: 76 to 198 bytes per cell on plate-like
+grids, three to five times the 25 bytes per cell then documented.
 """
 
 from __future__ import annotations
@@ -195,6 +218,7 @@ __all__ = [
     "MAX_ESTIMATE_PASSES",
     "MAX_OVERRESOLUTION",
     "MIN_REFINEMENT_RATIO",
+    "PEAK_BYTES_PER_CELL",
     "UNRESOLVED_REFINEMENT_RATIO",
     "WALL_ESTIMATE_QUANTITY",
     "EstimatePass",
@@ -205,6 +229,13 @@ __all__ = [
 MAX_CELLS = 100_000_000
 """Software limit on the number of cells of a generated voxel grid (see the module
 docstring). Not a physical constant."""
+
+PEAK_BYTES_PER_CELL = (
+    np.dtype(np.float64).itemsize + np.dtype(np.bool_).itemsize + 4 * np.dtype(np.int64).itemsize
+)
+"""Upper bound on the working memory of one pass that grows with the grid, in bytes per
+cell (41): the ridge test with every cell a candidate, the largest step (module docstring,
+"Memory"). Derived from the array types, not a physical constant."""
 
 DEFAULT_ALIGNMENT = Alignment(bounding_box=True)
 """Default placement: bounding-box faces on voxel faces."""
