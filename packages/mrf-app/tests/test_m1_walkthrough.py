@@ -41,15 +41,6 @@ _NOT_CHECKED_YET = "Undercuts are not checked yet."
 
 
 @pytest.fixture
-def qapp() -> "QApplication":
-    from PySide6.QtWidgets import QApplication
-
-    app = QApplication.instance() or QApplication([])
-    assert isinstance(app, QApplication)
-    return app
-
-
-@pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     """A main window without the 3D view, deleted (not only closed) after the test."""
     from PySide6.QtCore import QEvent, QSettings
@@ -221,8 +212,11 @@ def test_walk_through_the_implemented_steps(
         "(packages/mrf-app/src/mrfoundry/app/main_window.py:376, TODO(orientation-proposal))"
     ),
 )
-def test_orientation_menu_proposes_orientations(window: "MainWindow", tmp_path: Path) -> None:
+def test_orientation_menu_proposes_orientations(
+    window: "MainWindow", tmp_path: Path, errors_shown: list[tuple[str, str]]
+) -> None:
     _new_project(window, tmp_path)
+    _require(errors_shown == [], f"no error dialog during setup: {errors_shown}")
     axis_actions = set(window.mold_top_actions.values())
     proposals = [
         action
@@ -241,13 +235,16 @@ def test_orientation_menu_proposes_orientations(window: "MainWindow", tmp_path: 
         "TODO(undercut-check, A))"
     ),
 )
-def test_parting_plane_is_checked_for_undercuts(window: "MainWindow", tmp_path: Path) -> None:
+def test_parting_plane_is_checked_for_undercuts(
+    window: "MainWindow", tmp_path: Path, errors_shown: list[tuple[str, str]]
+) -> None:
     _new_project(window, tmp_path)
     _require(window.set_mold_top("+z"), "set_mold_top")
     plane_range = window.parting_plane_range_m()
     _require(plane_range is not None, "parting_plane_range_m")
     assert plane_range is not None  # for mypy; _require has checked it
     _require(window.set_parting_plane(sum(plane_range) / 2), "set_parting_plane")
+    _require(errors_shown == [], f"no error dialog during setup: {errors_shown}")
     assert window.parting_plane_panel.hint_text() != _NOT_CHECKED_YET
 
 
@@ -285,6 +282,9 @@ def test_window_offers_a_riser_action(window: "MainWindow") -> None:
         "(packages/mrf-app/src/mrfoundry/app/model_panel.py:127, TODO(source))"
     ),
 )
-def test_model_panel_shows_the_mass(window: "MainWindow", tmp_path: Path) -> None:
+def test_model_panel_shows_the_mass(
+    window: "MainWindow", tmp_path: Path, errors_shown: list[tuple[str, str]]
+) -> None:
     _new_project(window, tmp_path)
+    _require(errors_shown == [], f"no error dialog during setup: {errors_shown}")
     assert "Mass" in window.model_panel.info_text()
