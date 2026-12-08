@@ -16,20 +16,12 @@ from mrfoundry.app.field_panel import format_mm
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
-from mrfoundry.geometry import ImportWarning, ImportWarningCode
+from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES, ImportWarning, ImportWarningCode
 from mrfoundry.workflow import ImportResult
 
 __all__ = ["ModelPanel", "format_quantity"]
 
 _PANEL_MIN_WIDTH_PX = 260
-# Import warnings after which the volume of the surface is not the volume of the casting.
-_VOLUME_UNRELIABLE_CODES = frozenset(
-    {
-        ImportWarningCode.INCONSISTENT_WINDING,
-        ImportWarningCode.INVERTED,
-        ImportWarningCode.OVERLAPPING_SHELLS,
-    }
-)
 _DISPLAY_DIGITS = 4
 
 
@@ -150,7 +142,7 @@ class ModelPanel(QDockWidget):
         mesh = result.mesh if result is not None else None
         if result is None or mesh is None or not mesh.is_watertight:
             return self.tr("Volume: not available (the surface is not watertight)")
-        if any(w.code in _VOLUME_UNRELIABLE_CODES for w in result.warnings):
+        if any(w.code in VOLUME_UNRELIABLE_CODES for w in result.warnings):
             return self.tr("Volume: not available (see the import warnings)")
         volume_m3 = mesh.volume_m3
         if volume_m3 <= 0.0:
@@ -194,7 +186,9 @@ class ModelPanel(QDockWidget):
                 "Neighboring triangles have opposite orientation; the volume is unreliable."
             ),
             ImportWarningCode.INVERTED: self.tr(
-                "The surface is closed but its normals point inwards."
+                "The surface, or one of the separate bodies of the model, is closed but its "
+                "normals point inwards, so the volume of the surface is wrong. Fix the "
+                "orientation in CAD."
             ),
             ImportWarningCode.OVERLAPPING_SHELLS: self.tr(
                 "Separate bodies of the model overlap; the analysis uses their union, but the "

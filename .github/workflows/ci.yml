@@ -71,6 +71,9 @@ jobs:
       - name: Constants check
         run: uv run python tools/check_constants.py
 
+      - name: Materials check
+        run: uv run python tools/check_materials.py
+
       - name: Geometry fixtures manifest (licence + SHA-256 per file)
         run: uv run python tools/check_fixtures_manifest.py
 
