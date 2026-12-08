@@ -193,6 +193,11 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v1,
+current v2); run the analysis again": the analysis was computed with an earlier version of the
+modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+method. The stored result is not changed until you do.
+
 ## Analysis
 
 "Analysis failed" says "The distance field could not be computed:\n<reason>".
