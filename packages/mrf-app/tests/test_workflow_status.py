@@ -1,0 +1,136 @@
+"""Workflow step states (PLAN.md section 8) read from what the project stores."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from mrfoundry.app.workflow_status import (
+    StepReason,
+    StepState,
+    StepStatus,
+    WorkflowStep,
+    workflow_status,
+)
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    CastingModelRef,
+    LoadedProject,
+    MoldOrientation,
+    PartingPlane,
+    Project,
+    Provenance,
+)
+
+NOW = datetime(2026, 12, 7, tzinfo=UTC)
+SHA256 = "0" * 64
+NOT_AVAILABLE = {4, 6, 7, 8}
+
+
+def _analysis() -> AnalysisRecord:
+    return AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="1",
+        created_at=NOW,
+        input_model=AnalysisInputRef(
+            path="input/part.stl", sha256=SHA256, source_unit="mm", scale_to_m=1.0e-3
+        ),
+        grid={},
+        spacing_m=(0.001, 0.001, 0.001),
+        max_distance_m=0.005,
+        min_voxels_across_wall=4.0,
+    )
+
+
+def _loaded(
+    *,
+    model: bool = False,
+    orientation: bool = False,
+    parting: bool = False,
+    analysis: bool = False,
+    cad: bool = False,
+    alloy_id: str | None = None,
+) -> LoadedProject:
+    casting_model = None
+    if model:
+        casting_model = CastingModelRef(
+            path="input/part.stl",
+            original_units="mm",
+            scale_to_m=1.0e-3,
+            mold_orientation=MoldOrientation.from_axis("+z") if orientation else None,
+            parting_plane=PartingPlane(offset_m=0.01) if parting else None,
+        )
+    project = Project(
+        name="p",
+        casting_model=casting_model,
+        alloy_id=alloy_id,
+        created_at=NOW,
+        modified_at=NOW,
+        analyses=[_analysis()] if analysis else [],
+    )
+    files = {"cad/part.step": b"x"} if cad else {}
+    return LoadedProject(project=project, provenance=Provenance(), files=files)
+
+
+def _states(loaded: LoadedProject | None) -> dict[int, StepState]:
+    return {int(status.step): status.state for status in workflow_status(loaded)}
+
+
+def test_ten_steps_in_table_order() -> None:
+    for loaded in (None, _loaded(), _loaded(model=True, analysis=True)):
+        steps = [s.step for s in workflow_status(loaded)]
+        assert steps == list(WorkflowStep)
+        assert [int(s) for s in steps] == list(range(1, 11))
+
+
+def test_no_project_has_nothing_done() -> None:
+    states = _states(None)
+    assert states == _states(_loaded())
+    for number, state in states.items():
+        if number in NOT_AVAILABLE:
+            assert state is StepState.NOT_AVAILABLE_YET
+        elif number == 10:
+            assert state is StepState.NOT_TRACKED
+        else:
+            assert state is StepState.NOT_SET
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "done"),
+    [
+        ({"model": True}, {1}),
+        ({"model": True, "orientation": True}, {1, 2}),
+        ({"model": True, "orientation": True, "parting": True}, {1, 2, 3}),
+        ({"model": True, "analysis": True}, {1, 5}),
+        ({"model": True, "cad": True}, {1, 9}),
+        (
+            {"model": True, "orientation": True, "parting": True, "analysis": True, "cad": True},
+            {1, 2, 3, 5, 9},
+        ),
+    ],
+)
+def test_done_only_for_what_the_project_stores(kwargs: dict[str, Any], done: set[int]) -> None:
+    states = _states(_loaded(**kwargs))
+    assert {n for n, state in states.items() if state is StepState.DONE} == done
+    assert {n for n, s in states.items() if s is StepState.NOT_AVAILABLE_YET} == NOT_AVAILABLE
+    assert states[10] is StepState.NOT_TRACKED
+
+
+def test_alloy_id_does_not_make_step_4_done() -> None:
+    assert _states(_loaded(model=True, alloy_id="AlSi7Mg"))[4] is StepState.NOT_AVAILABLE_YET
+
+
+def test_reasons_only_for_states_that_need_one() -> None:
+    statuses = workflow_status(_loaded(model=True, analysis=True, cad=True))
+    reasons = {int(s.step): s.reason for s in statuses}
+    assert reasons[4] is StepReason.NEEDS_MATERIAL_DATA
+    assert reasons[6] is StepReason.NEEDS_RISER_RULES
+    assert reasons[7] is StepReason.NEEDS_GATING_RULES
+    assert reasons[8] is StepReason.NEEDS_RISERS_AND_GATING
+    assert reasons[10] is StepReason.REPORT_NOT_STORED
+    assert all(reasons[n] is None for n in (1, 2, 3, 5, 9))
+
+
+def test_status_is_a_value() -> None:
+    assert workflow_status(None)[0] == StepStatus(WorkflowStep.IMPORT, StepState.NOT_SET)
