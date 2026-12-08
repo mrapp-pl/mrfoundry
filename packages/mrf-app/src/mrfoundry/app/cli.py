@@ -301,7 +301,7 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Write a solid from the cad/ folder of the project to a STEP file, after the "
             "OCCT validity check (BRepCheck). The new file is read back and compared with "
-            "the solid (validity, numbers of solids, shells and faces, volume, area, centre "
+            "the solid (validity, numbers of solids, shells and faces, volume, area, center "
             "of mass, inertia); on a mismatch nothing is written. A project imported from an STL "
             "file has no solid, nor has a STEP import whose solid could not be stored "
             "(mrf import warns then). AP242 is written as AP242DIS, the Draft International "
@@ -660,7 +660,7 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if orientation is None:
             raise ValueError("a parting plane needs a mold top: give --top")
         offset_m = mm_to_m(height_mm)
-        offset_m = _check_parting_range(loaded, orientation, offset_m)
+        offset_m = _check_parting_range(loaded, orientation, offset_m, err)
         plane = PartingPlane(offset_m=offset_m)
     if removed_by_top and plane is None:
         print(
@@ -683,12 +683,13 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _check_parting_range(
-    loaded: LoadedProject, orientation: MoldOrientation, offset_m: float
+    loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
 ) -> float:
     """Return the offset clamped to the model's range along the mold top, or refuse it.
 
     The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
-    a model with float32 vertices is accepted and then stored as the true edge.
+    a model with float32 vertices is accepted and then stored as the true edge. A note on
+    ``err`` says so when the stored height differs from the given one as displayed.
     """
     surface = import_casting_model_from_project(loaded, build_registry()).mesh
     heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
@@ -700,7 +701,15 @@ def _check_parting_range(
             f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
             f"model along the mold top: {low} to {high} mm"
         )
-    return min(max(offset_m, low_m), high_m)
+    stored_m = min(max(offset_m, low_m), high_m)
+    given = format_significant(m_to_mm(offset_m))
+    stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
+    if given != stored:
+        print(
+            f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
+            file=err,
+        )
+    return stored_m
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
