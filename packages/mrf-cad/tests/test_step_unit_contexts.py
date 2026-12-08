@@ -26,12 +26,26 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Trsf, gp_Vec
+from OCP.STEPCAFControl import STEPCAFControl_Writer
+from OCP.STEPControl import STEPControl_AsIs
+from OCP.TCollection import TCollection_ExtendedString
+from OCP.TDocStd import TDocStd_Document
 from OCP.TopAbs import TopAbs_ShapeEnum
 from OCP.TopExp import TopExp_Explorer
+from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.XCAFApp import XCAFApp_Application
+from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from mrfoundry.cad import StepReader, read_step_with_unit, write_step
+from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
+from mrfoundry.project import load_project
+from mrfoundry.workflow import (
+    create_project_from_import,
+    import_casting_model,
+    import_casting_model_from_project,
+)
 
 BOX_M = (0.12, 0.08, 0.04)
 # Bounding boxes are enlarged by the shape tolerance (1e-7 m measured on these boxes in mm).
@@ -380,3 +394,154 @@ def test_a_single_context_in_centimeters_with_a_mass_unit_keeps_its_scale(tmp_pa
     assert tuple(result.mesh.extent_m) == pytest.approx(
         tuple(size * 10.0 for size in BOX_M), rel=EXTENT_RTOL
     )
+
+
+# --- A unit requested for a file that declares none (#242, finding 6) ---------------------
+
+_MM_PER_UNIT = {"mm": 1.0, "in": 25.4, "m": 1000.0}
+
+
+@pytest.mark.parametrize("requested", ["in", "m"])
+def test_read_step_with_unit_uses_the_assumed_unit_when_none_is_declared(
+    tmp_path: Path, requested: str
+) -> None:
+    path = _edited_box(tmp_path, "no_unit.step", context=_CONTEXT_WITHOUT_UNIT)
+    shape, unit = read_step_with_unit(path, assumed_unit=requested)
+    assert (unit.name, unit.declared) == (requested, False)
+    assert unit.scale_to_m == pytest.approx(_MM_PER_UNIT[requested] / 1000.0)
+    _assert_extent(shape, _MM_PER_UNIT[requested])
+
+
+def test_read_step_with_unit_ignores_the_assumed_unit_when_one_is_declared(
+    tmp_path: Path,
+) -> None:
+    shape, unit = read_step_with_unit(_edited_box(tmp_path, "mm.step"), assumed_unit="in")
+    assert (unit.name, unit.declared) == ("mm", True)
+    _assert_extent(shape, 1.0)
+
+
+@pytest.mark.parametrize("requested", ["in", "m"])
+def test_step_reader_reads_a_file_without_a_unit_in_the_requested_unit(
+    tmp_path: Path, requested: str
+) -> None:
+    path = _edited_box(tmp_path, "no_unit.step", context=_CONTEXT_WITHOUT_UNIT)
+    result = StepReader().read(path, requested)
+    assert result.source_unit == requested
+    assert result.scale_to_m == pytest.approx(_MM_PER_UNIT[requested] / 1000.0)
+    assert tuple(result.mesh.extent_m) == pytest.approx(
+        tuple(size * _MM_PER_UNIT[requested] for size in BOX_M), rel=EXTENT_RTOL
+    )
+    unit_warnings = [
+        w
+        for w in result.warnings
+        if w.code in {ImportWarningCode.UNIT_UNKNOWN, ImportWarningCode.UNIT_IGNORED}
+    ]
+    # Only the note that the file has no unit; nothing says the requested unit was ignored.
+    assert [w.code for w in unit_warnings] == [ImportWarningCode.UNIT_UNKNOWN]
+    assert f"the requested unit '{requested}' was used" in unit_warnings[0].message
+    assert "millimeters" not in unit_warnings[0].message
+
+
+@pytest.mark.parametrize("requested", ["in", "m", None])
+def test_a_project_from_a_file_without_a_unit_is_read_again_in_the_same_unit(
+    tmp_path: Path, requested: str | None
+) -> None:
+    # Reopening the project must not fall back to millimeters for a unit given at import.
+    path = _edited_box(tmp_path, "no_unit.step", context=_CONTEXT_WITHOUT_UNIT)
+    registry = ReaderRegistry([StepReader()])
+    result = import_casting_model(path, requested, registry=registry)
+    create_project_from_import(result, tmp_path / "no_unit.mrcast")
+    loaded = load_project(tmp_path / "no_unit.mrcast")
+    again = import_casting_model_from_project(loaded, registry)
+    expected_unit = requested or "mm"
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.original_units == expected_unit
+    assert again.source_unit == expected_unit
+    assert tuple(again.mesh.extent_m) == pytest.approx(
+        tuple(size * _MM_PER_UNIT[expected_unit] for size in BOX_M), rel=EXTENT_RTOL
+    )
+
+
+def test_step_reader_still_assumes_millimeters_without_a_requested_unit(tmp_path: Path) -> None:
+    path = _edited_box(tmp_path, "no_unit.step", context=_CONTEXT_WITHOUT_UNIT)
+    result = StepReader().read(path, None)
+    assert result.source_unit == "mm"
+    (warning,) = result.warnings
+    assert warning.code == ImportWarningCode.UNIT_UNKNOWN
+    assert "millimeters were assumed" in warning.message
+    assert tuple(result.mesh.extent_m) == pytest.approx(BOX_M, rel=EXTENT_RTOL)
+
+
+def test_step_reader_rejects_an_unknown_requested_unit_for_a_file_without_a_unit(
+    tmp_path: Path,
+) -> None:
+    path = _edited_box(tmp_path, "no_unit.step", context=_CONTEXT_WITHOUT_UNIT)
+    with pytest.raises(ModelImportError, match="unknown length unit 'foot'"):
+        StepReader().read(path, "foot")
+
+
+# --- XCAF assembly with one part's unit entity lacking LENGTH_UNIT (#242, finding 5) -------
+
+# The review's case: an assembly of a 100 mm cube and a 50 x 60 x 70 mm box placed at
+# x = 300 mm, written by the XCAF writer; each part has its own context and length unit.
+_ASSEMBLY_PARTS_MM = ((100.0, 100.0, 100.0), (50.0, 60.0, 70.0))
+_ASSEMBLY_OFFSET_MM = 300.0
+_ASSEMBLY_UNIT_RE = re.compile(
+    r"^(#\d+ = \( )LENGTH_UNIT\(\) (NAMED_UNIT\(\*\) SI_UNIT\(\.MILLI\.,\.METRE\.\) \);)$",
+    re.MULTILINE,
+)
+
+
+def _write_assembly(tmp_path: Path) -> Path:
+    application = XCAFApp_Application.GetApplication_s()
+    document = TDocStd_Document(TCollection_ExtendedString("XmlOcaf"))
+    application.NewDocument(TCollection_ExtendedString("MDTV-XCAF"), document)
+    shape_tool = XCAFDoc_DocumentTool.ShapeTool_s(document.Main())
+    labels = [
+        shape_tool.AddShape(BRepPrimAPI_MakeBox(*size).Shape(), False)
+        for size in _ASSEMBLY_PARTS_MM
+    ]
+    assembly = shape_tool.NewShape()
+    shape_tool.AddComponent(assembly, labels[0], TopLoc_Location(gp_Trsf()))
+    shape_tool.AddComponent(assembly, labels[1], TopLoc_Location(_shift_m(_ASSEMBLY_OFFSET_MM)))
+    shape_tool.UpdateAssemblies()
+    writer = STEPCAFControl_Writer()
+    assert writer.Transfer(document, STEPControl_AsIs)
+    path = tmp_path / "assembly.step"
+    writer.Write(str(path))
+    return path
+
+
+def _assembly_with_a_part_unit_without_length_unit(tmp_path: Path, part: int) -> Path:
+    """Write the assembly and remove ``LENGTH_UNIT()`` from the unit entity of ``part``."""
+    text = _write_assembly(tmp_path).read_text(encoding="latin-1")
+    # One unit entity for the assembly, then one per part in the order the parts were added.
+    matches = list(_ASSEMBLY_UNIT_RE.finditer(text))
+    assert len(matches) == 1 + len(_ASSEMBLY_PARTS_MM)
+    target = matches[1 + part]
+    text = text[: target.start()] + target.expand(r"\1\2") + text[target.end() :]
+    path = tmp_path / f"assembly_part{part}.step"
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+def test_the_assembly_control_file_has_no_warning(tmp_path: Path) -> None:
+    result = StepReader().read(_write_assembly(tmp_path), None)
+    assert result.warnings == ()
+    assert result.source_unit == "mm"
+
+
+@pytest.mark.parametrize("part", [0, 1])
+def test_assembly_part_with_a_unit_entity_without_length_unit_warns(
+    tmp_path: Path, part: int
+) -> None:
+    # #359 already covers this case: the part's context has no usable length unit, so the
+    # file is partly declared and the reader gives the unit_unknown warning. The scaling of
+    # that part is not changed here (it is read as meters, see the warning text).
+    path = _assembly_with_a_part_unit_without_length_unit(tmp_path, part)
+    _, unit = read_step_with_unit(path)
+    assert (unit.name, unit.declared, unit.partly_declared) == ("mm", True, True)
+    result = StepReader().read(path, None)
+    messages = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
+    assert len(messages) == 1
+    assert "some parts only" in messages[0]

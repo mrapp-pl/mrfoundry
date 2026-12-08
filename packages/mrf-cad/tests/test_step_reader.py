@@ -7,13 +7,16 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Pnt
 from OCP.Interface import Interface_Static
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import (
     StepReader,
+    TessellationError,
     make_box_with_cylinder,
     read_step_with_unit,
     register_step_reader,
@@ -164,3 +167,46 @@ def test_workflow_imports_step_and_stores_it_in_a_project(tmp_path: Path) -> Non
     np.testing.assert_array_equal(again.mesh.vertices_m, result.mesh.vertices_m)
     assert result.mesh.source_unit == "cm"
     assert result.mesh.provenance == result.provenance
+
+
+# --- Models below about 0.1 mm (#242, finding 4) -------------------------------------------
+
+
+def test_tessellate_wraps_an_occt_exception() -> None:
+    # OCCT rejects a deflection below its tolerance with Standard_NumericError.
+    with pytest.raises(TessellationError, match="Standard_NumericError"):
+        tessellate(_box(), 1e-9, 0.5)
+
+
+@pytest.mark.parametrize(
+    "edge_m",
+    [
+        # A 50 mm cube drawn in meters (0.05) in a file that declares millimeters.
+        5e-5,
+        1e-5,
+    ],
+)
+def test_step_reader_reports_a_model_below_0_1_mm_as_implausible(
+    tmp_path: Path, edge_m: float
+) -> None:
+    path = _write_step_in(
+        BRepPrimAPI_MakeBox(edge_m, edge_m, edge_m).Shape(), tmp_path / "tiny.step", "MM"
+    )
+    result = StepReader().read(path, None)
+    assert result.source_unit == "mm"
+    assert ImportWarningCode.IMPLAUSIBLE_SIZE in {w.code for w in result.warnings}
+    np.testing.assert_allclose(result.mesh.extent_m, [edge_m] * 3, rtol=SIZE_RTOL)
+    assert result.mesh.is_watertight
+    # The relative tolerance would be below OCCT's smallest one, which is used instead.
+    linear_deflection_m = result.parameters["linear_deflection_m"]
+    assert isinstance(linear_deflection_m, float)
+    assert linear_deflection_m > 1e-3 * result.mesh.diagonal_m
+
+
+def test_step_reader_rejects_a_vertex_only_file_with_model_import_error(tmp_path: Path) -> None:
+    vertex = BRepBuilderAPI_MakeVertex(gp_Pnt(0.01, 0.02, 0.03)).Shape()
+    path = _write_step_in(vertex, tmp_path / "vertex.step", "MM")
+    with pytest.raises(ModelImportError, match="cannot tessellate") as caught:
+        StepReader().read(path, None)
+    # The message points at the size, since a unit mix-up is the likely cause.
+    assert "check the length unit" in str(caught.value)
