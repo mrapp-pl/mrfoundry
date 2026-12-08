@@ -481,6 +481,10 @@
         <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -1349,6 +1353,10 @@ wall [mm]</source>
     <message>
         <source>undefined</source>
         <translation>nieokreślony</translation>
+    </message>
+    <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>

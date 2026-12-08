@@ -41,7 +41,13 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
@@ -350,6 +356,14 @@ class FieldPanel(QDockWidget):
             )
         )
         lines.append(self.modulus_text(analysis))
+        stored = outdated_modulus_version(analysis.modulus)
+        if stored is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored, current=current_modulus_version())
+            )
         deviation = self.deviation_text(analysis)
         if deviation is not None:
             lines.append(deviation)
