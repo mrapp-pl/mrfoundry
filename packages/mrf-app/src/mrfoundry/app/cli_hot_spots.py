@@ -45,7 +45,6 @@ from typing import Final, TextIO
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_spot_convergence
 from mrfoundry.app.feeding_zone_rows import (
     MISSING_ASCII,
     ZoneRow,
@@ -53,10 +52,9 @@ from mrfoundry.app.feeding_zone_rows import (
     neck_rows,
     zone_rows,
 )
-from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import HotSpotCost, convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
-from mrfoundry.core.units import mm_to_m
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.workflow import (
@@ -181,9 +179,14 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                     file=err,
                 )
                 return EXIT_USAGE
+        from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes
+
         routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
     if args.convergence:
+        from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
+        from mrfoundry.app.field_analysis import ShownAnalysis
+
         shown = ShownAnalysis.from_record(record, field)
         _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
         convergence = run_hot_spot_convergence(
@@ -343,8 +346,10 @@ def _position(position_m: tuple[float, float, float]) -> str:
 
 
 def _spacing(spacing_m: tuple[float, float, float]) -> str:
-    """One number for a cubic voxel, otherwise the three edges."""
-    return _mm(spacing_m[0]) if len(set(spacing_m)) == 1 else _position(spacing_m)
+    """One number for a cubic voxel, otherwise the three edges joined by " x " (``mrf analyze``)."""
+    if len(set(spacing_m)) == 1:
+        return _mm(spacing_m[0])
+    return " x ".join(format_significant(m_to_mm(edge)) for edge in spacing_m)
 
 
 def _select_analysis(
