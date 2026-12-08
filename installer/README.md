@@ -214,6 +214,14 @@ which fails the run, before anything is built, when the tag version differs from
    fails on a stale lockfile), then merge the pull request.
 2. Tag the merge commit `vX.Y.Z` and push the tag.
 
+A release tag is only built from a commit that is already on `main`. The `check-version` job
+(step "Check that the tagged commit is on main") runs `git merge-base --is-ancestor` against
+`origin/main` and fails with `tag $TAG points to commit $GITHUB_SHA, which is not on main. Release
+tags must be pushed on a commit that is already merged into main: merge the change first, then
+tag the merge commit (or delete this tag and push the right one).` To fix it, merge the change
+first and tag the merge commit, or delete the wrong tag and push the right one. The job checks
+out the full history (`fetch-depth: 0`) so that `origin/main` is present for this check.
+
 The check lives in `release.yml` only (`build-windows.yml` does not contain it) and its
 steps run only for a tag; in the pull request dry run they are skipped. Locally: `python tools/check_release_version.py v0.1.0`.
 
