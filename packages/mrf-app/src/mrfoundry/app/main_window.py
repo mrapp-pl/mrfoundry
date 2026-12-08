@@ -51,9 +51,13 @@ from PySide6.QtWidgets import (
 from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkTextActor
 
-from mrfoundry.analysis.feeding import FeedingAnalysis
-from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app import background_jobs, main_window_mold, main_window_report, main_window_step
+from mrfoundry.app import (
+    background_jobs,
+    main_window_mold,
+    main_window_report,
+    main_window_step,
+    main_window_zones,
+)
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -70,11 +74,8 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
-    run_feeding_routes,
-    run_hot_spot_convergence,
 )
-from mrfoundry.app.feeding_zone_job import analyze_shown_feeding_zones
-from mrfoundry.app.feeding_zone_panel import NO_ZONE, FeedingZonePanel
+from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.field_analysis import (
     DISTANCE_MM_ARRAY,
@@ -84,8 +85,6 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
-from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
-from mrfoundry.app.hot_spot_markers import hot_spot_markers
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
@@ -110,6 +109,9 @@ from mrfoundry.app.main_window_report import REPORT_SUFFIX as REPORT_SUFFIX
 from mrfoundry.app.main_window_step import JOB_EXPORT_STEP as JOB_EXPORT_STEP
 from mrfoundry.app.main_window_step import STEP_EXPORT_NAME_SUFFIX as STEP_EXPORT_NAME_SUFFIX
 from mrfoundry.app.main_window_step import STEP_EXPORT_SUFFIX as STEP_EXPORT_SUFFIX
+from mrfoundry.app.main_window_zones import JOB_FEEDING_ROUTES as JOB_FEEDING_ROUTES
+from mrfoundry.app.main_window_zones import JOB_HOT_SPOT_CONVERGENCE as JOB_HOT_SPOT_CONVERGENCE
+from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS as JOB_HOT_SPOTS
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
@@ -136,7 +138,6 @@ from mrfoundry.workflow import (
     STAGE_ZONE_MODULI,
     AnalysisTooLargeToStoreError,
     CastingModelAnalysis,
-    FeedingZoneAnalysis,
     ImportResult,
     format_megabytes,
     load_distance_field,
@@ -159,12 +160,6 @@ PROJECT_SUFFIX: Final = ".mrcast"
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
 """Analysis > Analyze: the distance-field analysis."""
-JOB_HOT_SPOTS: Final = "hot_spots"
-"""Analysis > Find hot spots: hot spots and feeding zones of the shown analysis."""
-JOB_HOT_SPOT_CONVERGENCE: Final = "hot_spot_convergence"
-"""Feeding zones panel > Check convergence (h/2): the hot spots at h and h/2 compared."""
-JOB_FEEDING_ROUTES: Final = "feeding_routes"
-"""Feeding zones panel > Feeding routes: routes for the selected riser zones."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
 JOB_CREATE_PROJECT: Final = "create_project"
@@ -1294,177 +1289,32 @@ class MainWindow(QMainWindow):
     @property
     def zone_markers(self) -> ZoneMarkerView | None:
         """The hot spot markers in the 3D view, or ``None`` when there are none."""
-        return self._zone_markers
+        return main_window_zones.zone_markers(self)
 
     def _update_hot_spot_action(self) -> None:
-        shown = self._shown is not None and self._surface_mesh is not None
-        self.find_hot_spots_action.setEnabled(shown and not self.is_busy)
-        self.feeding_zone_panel.set_busy(self.is_busy)
+        main_window_zones.update_hot_spot_action(self)
 
     def find_hot_spots(self) -> bool:
-        """Find the hot spots and feeding zones of the shown analysis, in the background.
-
-        Asks first when the indicative cost of the step is large
-        (:func:`~mrfoundry.app.hot_spot_cost.hot_spot_step_cost`). Nothing is stored.
-        Returns ``False`` when there is nothing to do, a job runs or the user declines.
-        """
-        shown, mesh = self._shown, self._surface_mesh
-        if self.is_busy or shown is None or mesh is None:
-            return False
-        cost = hot_spot_step_cost(shown.inside_count)
-        if cost.warn:
-            panel = self.feeding_zone_panel
-            answer = QMessageBox.question(
-                self,
-                panel.cost_warning_title(),
-                panel.cost_warning_text(cost),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return False
-        return self._start_job(
-            JOB_HOT_SPOTS,
-            partial(analyze_shown_feeding_zones, shown, mesh, None),
-            on_success=partial(self._on_hot_spots_succeeded, shown),
-            on_failure=self._on_hot_spots_failed,
-            first_stage=STAGE_HOT_SPOTS,
-        )
-
-    def _on_hot_spots_succeeded(self, shown: ShownAnalysis, result: object) -> None:
-        if shown is not self._shown or not isinstance(result, FeedingZoneAnalysis):
-            return
-        self.feeding_zone_panel.set_analysis(result)
-        self.feeding_zone_panel.show()
-        if self._zone_markers is not None:
-            self._zone_markers.clear()
-            self._zone_markers = None
-        if self.plotter is not None:
-            self._zone_markers = ZoneMarkerView(self.plotter)
-            self._zone_markers.show(
-                hot_spot_markers(result), visible=self.feeding_zone_panel.markers_visible
-            )
-
-    def _on_hot_spots_failed(self, error: BaseException) -> None:
-        log_error(_log, "finding hot spots", error)
-        show_error_dialog(
-            self,
-            self.tr("Hot spots failed"),
-            self.tr("The hot spots could not be found:\n{reason}").format(
-                reason=describe_error(error)
-            ),
-            error,
-        )
+        """Find the hot spots and feeding zones of the shown analysis, in the background."""
+        return main_window_zones.find_hot_spots(self)
 
     def check_hot_spot_convergence(self) -> bool:
-        """Compare the hot spots of the zones shown with those at h/2, in the background.
-
-        Asks first when the indicative cost of the whole check is large
-        (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
-        itself from the count at h). Nothing is stored. Returns ``False`` when there are no
-        zones, a job runs or the user declines.
-        """
-        shown, mesh = self._shown, self._surface_mesh
-        analysis = self.feeding_zone_panel.analysis
-        if self.is_busy or shown is None or mesh is None or analysis is None:
-            return False
-        panel = self.feeding_zone_panel
-        coarse_voxels = shown.inside_count
-        cost = convergence_check_cost(coarse_voxels)
-        if cost.warn:
-            answer = QMessageBox.question(
-                self,
-                panel.convergence_cost_title(),
-                panel.convergence_cost_text(cost),
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return False
-        return self._start_job(
-            JOB_HOT_SPOT_CONVERGENCE,
-            partial(run_hot_spot_convergence, shown, mesh, analysis.requested_min_prominence_m),
-            on_success=partial(self._on_convergence_succeeded, shown, analysis),
-            on_failure=self._on_convergence_failed,
-            first_stage=STAGE_HOT_SPOT_CONVERGENCE,
-        )
-
-    def _extras_are_current(self, shown: ShownAnalysis, analysis: FeedingZoneAnalysis) -> bool:
-        """Whether a result computed for ``shown`` and ``analysis`` still fits the panel."""
-        return shown is self._shown and analysis is self.feeding_zone_panel.analysis
-
-    def _on_convergence_succeeded(
-        self, shown: ShownAnalysis, analysis: FeedingZoneAnalysis, result: object
-    ) -> None:
-        if not self._extras_are_current(shown, analysis):
-            return
-        if isinstance(result, HotSpotConvergence):
-            self.feeding_zone_panel.set_convergence(result)
-
-    def _on_convergence_failed(self, error: BaseException) -> None:
-        log_error(_log, "checking the convergence of the hot spots", error)
-        show_error_dialog(
-            self,
-            self.tr("Convergence check failed"),
-            self.tr("The convergence of the hot spots could not be checked:\n{reason}").format(
-                reason=describe_error(error)
-            ),
-            error,
-        )
+        """Compare the hot spots of the zones shown with those at h/2, in the background."""
+        return main_window_zones.check_hot_spot_convergence(self)
 
     def find_feeding_routes(self) -> bool:
-        """Find the feeding routes for the riser zones selected in the panel, in the background.
-
-        There is no default riser zone. Nothing is stored. Returns ``False`` when no zone is
-        selected or a job runs.
-        """
-        shown = self._shown
-        analysis = self.feeding_zone_panel.analysis
-        risers = self.feeding_zone_panel.selected_zones
-        if self.is_busy or shown is None or analysis is None or not risers:
-            return False
-        return self._start_job(
-            JOB_FEEDING_ROUTES,
-            partial(run_feeding_routes, analysis.hot_spots, risers),
-            on_success=partial(self._on_routes_succeeded, shown, analysis),
-            on_failure=self._on_routes_failed,
-            first_stage=STAGE_FEEDING_ROUTES,
-        )
-
-    def _on_routes_succeeded(
-        self, shown: ShownAnalysis, analysis: FeedingZoneAnalysis, result: object
-    ) -> None:
-        if not self._extras_are_current(shown, analysis):
-            return
-        if isinstance(result, FeedingAnalysis):
-            self.feeding_zone_panel.set_routes(result)
-
-    def _on_routes_failed(self, error: BaseException) -> None:
-        log_error(_log, "finding the feeding routes", error)
-        show_error_dialog(
-            self,
-            self.tr("Feeding routes failed"),
-            self.tr("The feeding routes could not be found:\n{reason}").format(
-                reason=describe_error(error)
-            ),
-            error,
-        )
+        """Find the feeding routes for the riser zones selected in the panel, in the background."""
+        return main_window_zones.find_feeding_routes(self)
 
     def _clear_feeding_zones(self) -> None:
         """Forget the zones and remove their markers (the analysis changes)."""
-        if self._zone_markers is not None:
-            self._zone_markers.clear()
-            self._zone_markers = None
-        self.feeding_zone_panel.set_analysis(None)
-        self.feeding_zone_panel.hide()
+        main_window_zones.clear_feeding_zones(self)
 
     def _on_zone_selected(self, zone: int) -> None:
-        if self._zone_markers is not None:
-            self._zone_markers.highlight(zone if zone != NO_ZONE else None)
+        main_window_zones.on_zone_selected(self, zone)
 
     def _on_markers_visible(self, visible: bool) -> None:
-        if self._zone_markers is not None:
-            self._zone_markers.set_visible(visible)
+        main_window_zones.on_markers_visible(self, visible)
 
     # -- background jobs ---------------------------------------------------------------
 

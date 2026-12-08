@@ -97,10 +97,13 @@ jobs:
       # pal1000/mesa-dist-win, run `gh release download <tag> -R pal1000/mesa-dist-win
       # --pattern "mesa3d-*-release-msvc.7z"`, compute `sha256sum` of the archive, and
       # change both values together. To update Inno Setup: pick a version listed at
-      # https://community.chocolatey.org/packages/innosetup and change the version.
+      # https://community.chocolatey.org/packages/innosetup, take the file-hash from
+      # https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig and change both values
+      # (and the copy in build-reproducibility.yml).
       MESA_TAG: "26.3.1"
       MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
       INNOSETUP_VERSION: "6.7.1"
+      INNOSETUP_SHA256: "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0"
       # "true" only when release.yml asked for signing in a push of a v* tag (see `environment`).
       # In a workflow_call run github.event_name and github.ref are the caller's.
       SIGN_REQUESTED: ${{ inputs.sign == true && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
@@ -145,7 +148,10 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
+          version: "0.13.13"
+          # No uv cache in a release build (signed run or tag): a poisoned cache entry must not
+          # reach the shipped bundle.
+          enable-cache: ${{ inputs.sign != true && !startsWith(github.ref, 'refs/tags/') }}
           cache-dependency-glob: uv.lock
 
       # Runtime dependencies and the installer group only. uv adds the default group `dev` to
@@ -496,17 +502,31 @@ jobs:
       - name: Install Inno Setup
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          # ISCC.exe has no file version and its banner omits it, so install the pin and read the
-          # version back from the Chocolatey package metadata.
-          choco install innosetup --version=$env:INNOSETUP_VERSION --allow-downgrade --force -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
-          $nuspec = "$env:ChocolateyInstall\lib\innosetup\innosetup.nuspec"
-          $installed = ([xml](Get-Content $nuspec)).package.metadata.version
-          Write-Host "Inno Setup installed by Chocolatey: $installed"
-          if ($installed -ne $env:INNOSETUP_VERSION) {
-            throw "Inno Setup $env:INNOSETUP_VERSION expected, Chocolatey package is $installed"
+          # The setup is checked against the SHA-256 that jrsoftware publishes for this version
+          # (file-hash in https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig). The
+          # file server no longer serves the old .exe, so the same file is taken from the
+          # Chocolatey package (a zip) and run directly: no `choco install`, which would trust
+          # whatever the package contains.
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $nupkg = Join-Path $dir "innosetup.zip"
+          $setup = Join-Path $dir "innosetup-$env:INNOSETUP_VERSION.exe"
+          Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNOSETUP_VERSION" -OutFile $nupkg
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry("tools/innosetup-$env:INNOSETUP_VERSION.exe")
+            if ($null -eq $entry) { throw "tools/innosetup-$env:INNOSETUP_VERSION.exe not found in the package" }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $setup, $true)
+          } finally { $zip.Dispose() }
+          $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Inno Setup $env:INNOSETUP_VERSION installer SHA-256: $actual"
+          if ($actual -ne $env:INNOSETUP_SHA256) {
+            throw "SHA-256 mismatch for the Inno Setup installer: expected $env:INNOSETUP_SHA256, got $actual"
           }
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The Inno Setup installer exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the setup .exe (Inno Setup)

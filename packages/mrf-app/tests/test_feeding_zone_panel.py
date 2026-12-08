@@ -174,7 +174,7 @@ def test_a_failed_job_shows_the_error_dialog_and_leaves_the_panel_empty(
     def fail(*_args: object) -> None:
         raise ValueError("the mesh is not the mesh of the field")
 
-    monkeypatch.setattr("mrfoundry.app.main_window.analyze_shown_feeding_zones", fail)
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.analyze_shown_feeding_zones", fail)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -192,7 +192,7 @@ def _large_cost(monkeypatch: pytest.MonkeyPatch) -> None:
     from mrfoundry.app.hot_spot_cost import hot_spot_step_cost
 
     monkeypatch.setattr(
-        "mrfoundry.app.main_window.hot_spot_step_cost",
+        "mrfoundry.app.main_window_zones.hot_spot_step_cost",
         lambda _count: hot_spot_step_cost(6_000_000),
     )
 
@@ -474,7 +474,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
         counts.append(count)
         return convergence_check_cost(1_000_000)
 
-    monkeypatch.setattr("mrfoundry.app.main_window.convergence_check_cost", large_cost)
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
     asked: list[tuple[str, str]] = []
 
     def decline(_parent: object, title: str, text: str, *_rest: object) -> object:
@@ -520,7 +520,7 @@ def test_a_failed_routes_job_shows_the_error_dialog(
     def fail(*_args: object) -> None:
         raise ValueError("riser zone 9 is not a zone label")
 
-    monkeypatch.setattr("mrfoundry.app.main_window.run_feeding_routes", fail)
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.run_feeding_routes", fail)
     shown: list[str] = []
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
     _find(analyzed)
