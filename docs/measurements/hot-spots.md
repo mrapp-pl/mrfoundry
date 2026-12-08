@@ -156,10 +156,11 @@ peak of each run is in the JSON files. The "Not run" cases below (tilted shapes 
 | tilted_cylinder | 1 010 137 | 8 028 595 | 22.47 [21.66-31.18] (18.39) | 900 (1064) | 934 | 4 / 2, 2952 |
 
 Every case: 1 hot spot at h and at h/2, 1 matched, no warning. The convergence check does not call `zone_moduli`
-(`median_hot_spots_s` and `median_zone_moduli_s` are 0 in the tool for this step), so #377/#378 changed its memory
-little (the block rows from 3e5 up changed by -0.7 % to +2.1 %: 139 against 140, 485 against 475 and 1434 against
-1442 MiB; block 1.0e5 rose from 42 to 49 MiB); the tilted cylinder fell most
-(1064 to 900 MiB at 1.0e6), the tilted plate at 1.0e6 by 1 % (896 to 886 MiB). The times are
+(`median_hot_spots_s` and `median_zone_moduli_s` are 0 in the tool for this step). Its memory changed little for the
+block from 3e5 up (-0.7 % to +2.1 %: 139 against 140, 485 against 475 and 1434 against 1442 MiB) and for the tilted
+plate (116 against 114, 271 against 268 and 886 against 896 MiB). Block 1.0e5 rose from 42 to 49 MiB. The tilted
+cylinder fell at every size, by 15 to 44 % (185 to 103, 431 to 269 and 1064 to 900 MiB); this run does not show why.
+The times are
 higher than before in all 10 rows on a differently loaded machine, so they are indicative only. From 1.0e6 inside voxels
 at h: 6.13 to 22.59 s and at most 934 B per inside voxel at h (tilted cylinder 1.0e6). Not re-run: the `--step routes`
 and `--step zones` rows of the section "Convergence step h vs h/2 and feeding routes (G2)" on `bulbs_row` and the

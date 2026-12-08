@@ -43,9 +43,11 @@ Time (seconds) and peak memory of the whole child process (MiB):
 
 ### Re-measured after #377 and #378 (2026-12-08, Windows)
 
-The same sizes were re-run on 2026-12-08 on `origin/main` at e829606, on the Windows machine of the 2026-12-08
-Windows tables in [hot-spots.md](hot-spots.md#windows-same-code-under-load-separate-not-mixed-with-the-cloud-tables)
-(shared with other agents, so the times are indicative). Raw outputs:
+The same sizes were re-run on 2026-12-08. The raw files were committed together with the Windows hot spot runs of
+[hot-spots.md](hot-spots.md#windows-same-code-under-load-separate-not-mixed-with-the-cloud-tables) (commit 3f189d5;
+those runs were on `origin/main` at e829606, on a Windows machine shared with other agents), and the pull request that
+added them names the same machine and commit for these. The files themselves record no machine or commit. Treat the
+times as indicative. Raw outputs:
 [`bench_pio_measure_b377.json`](data/after-377-378-2026-12-08/bench_pio_measure_b377.json) (128) and
 [`bench_pio_measure_b377b.json`](data/after-377-378-2026-12-08/bench_pio_measure_b377b.json) (192 and 256). The exact
 command line and the `--repeat` count were not recorded with these files; `analyze` ran once per size; for the other
