@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 import numpy as np
-import trimesh
 
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
@@ -218,6 +217,8 @@ class StlReader:
             data = text.removeprefix(codecs.BOM_UTF8)
         else:
             data, trailing_bytes = _binary_stl_records(path, data)
+        import trimesh  # heavy: keep it off the import path of the CLI
+
         try:
             loaded = trimesh.load(
                 file_obj=io.BytesIO(data), file_type="stl", force="mesh", process=False

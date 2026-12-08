@@ -29,12 +29,15 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
-import trimesh
 from numpy.typing import NDArray
 
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+
+if TYPE_CHECKING:
+    import trimesh
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 """Axis-aligned box given as ``(min_corner_m, max_corner_m)``."""
@@ -109,6 +112,8 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
         raise ValueError("every box corner must be finite")
     if np.any(hi <= lo):
         raise ValueError("every box must have max_corner > min_corner on all axes")
+
+    import trimesh  # heavy: keep it off the import path of the CLI
 
     planes = [np.unique(np.concatenate([lo[:, a], hi[:, a]])) for a in range(3)]
     merge_tolerance_m = float(trimesh.tol.merge)
@@ -232,6 +237,8 @@ def _cylinder_mesh(radius_m: float, height_m: float, sections: int) -> trimesh.T
             np.column_stack([top, bottom_next, top_next]),
         ]
     )
+    import trimesh
+
     mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
     if not mesh.is_watertight:  # pragma: no cover - guarded by construction
         raise RuntimeError("cylinder mesh is not watertight")
@@ -269,6 +276,8 @@ def sphere(radius_m: float, subdivisions: int = 4) -> T0Solid:
     """
     _require_positive(radius_m=radius_m)
     r = radius_m
+    import trimesh
+
     mesh = trimesh.creation.icosphere(subdivisions=subdivisions, radius=r)
     return T0Solid(
         name="sphere",
