@@ -18,6 +18,7 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.cad.solids import (
     Vector3,
+    _to_solid,
     fuse_with_casting,
     is_valid,
     make_cylindrical_riser,
@@ -63,8 +64,9 @@ def _has_solid(shape: TopoDS_Shape) -> bool:
 def _build_and_check_overlaps(risers: Sequence[CylinderRiserGeometry]) -> list[TopoDS_Solid]:
     """Build every riser; raise ``ValueError`` naming both indices when two overlap.
 
-    Two risers overlap when their boolean intersection contains a solid. Risers that only
-    touch (share a face, an edge or a point) do not overlap.
+    Two risers overlap when the boolean intersection of the whole riser solids contains a
+    solid, also when that part lies inside the casting. Risers that only touch (share a
+    face, an edge or a point) do not overlap.
     """
     solids: list[TopoDS_Solid] = []
     for index, riser in enumerate(risers):
@@ -108,15 +110,20 @@ def casting_with_risers(
 ) -> TopoDS_Solid:
     """Fuse the risers with the casting, one after another, into one solid.
 
-    Each riser must touch the casting itself, not only another riser. After each union the
-    result is checked to be valid and a single solid.
+    Each riser must touch the casting itself, not only another riser, so that the union of
+    the casting and that riser alone is one solid: contact along a face or a volume. A
+    riser that meets the casting only along a line or at a point does not touch it. A
+    riser that lies inside the casting is accepted and adds no volume. After each union
+    the result is checked to be valid and a single solid.
 
     Raises:
-        ValueError: ``risers`` is empty, a riser has invalid dimensions, two risers
-            overlap, a riser does not touch the casting, or a union is not one valid
-            solid; the message names the riser index.
+        ValueError: ``casting`` is not one valid solid, ``risers`` is empty, a riser has
+            invalid dimensions, two risers overlap, a riser does not touch the casting,
+            or a union is not one valid solid; the message names the riser index.
         RuntimeError: an OCCT boolean operation fails.
     """
+    if not is_valid(casting) or shape_signature(casting).solids != 1:
+        raise ValueError("the casting must be one valid solid")
     if not risers:
         raise ValueError("risers must contain at least one riser")
     solids = _build_and_check_overlaps(risers)
@@ -129,10 +136,9 @@ def casting_with_risers(
     fused: TopoDS_Shape = casting
     for index, riser in enumerate(solids):
         try:
-            step = fuse_with_casting(fused, riser)
+            fused = fuse_with_casting(fused, riser)
         except ValueError as error:
             raise ValueError(f"fusing riser {index} with the casting: {error}") from error
-        if not is_valid(step) or shape_signature(step).solids != 1:
+        if not is_valid(fused) or shape_signature(fused).solids != 1:
             raise ValueError(f"fusing riser {index} with the casting gave an invalid solid")
-        fused = step
-    return step
+    return _to_solid(fused)

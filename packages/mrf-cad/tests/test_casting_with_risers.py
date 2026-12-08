@@ -5,8 +5,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from OCP.BRep import BRep_Builder
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.TopoDS import TopoDS_Shape
+from OCP.gp import gp_Pnt
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import StepSchema, is_closed_solid, is_valid, shape_signature, write_step
 from mrfoundry.cad.risers import CylinderRiserGeometry, casting_with_risers, riser_solids
@@ -15,7 +17,7 @@ VOLUME_RTOL = 1e-6
 REBUILD_RTOL = 1e-9
 BOX_M = (0.2, 0.15, 0.1)
 UP = (0.0, 0.0, 1.0)
-# Two risers on the top face of the box, 40 mm apart between the bodies.
+# Two risers on the top face of the box, 45 mm apart between the bodies.
 RISERS = (
     CylinderRiserGeometry(0.06, 0.09, 0.04, 0.015, (0.05, 0.075, 0.1), UP),
     CylinderRiserGeometry(0.05, 0.08, 0.03, 0.0, (0.15, 0.075, 0.1), UP),
@@ -119,3 +121,25 @@ def test_invalid_riser_dimension_names_its_index() -> None:
 def test_no_risers_is_rejected() -> None:
     with pytest.raises(ValueError, match="at least one riser"):
         casting_with_risers(_box(), ())
+
+
+def test_risers_that_touch_each_other_and_the_casting_are_accepted() -> None:
+    # Body 0 spans x 0.02-0.08 m; body 1 of radius 0.025 m at x 0.105 m is tangent to it.
+    tangent = replace(RISERS[1], position_m=(0.105, 0.075, 0.1))
+
+    fused = casting_with_risers(_box(), (RISERS[0], tangent))
+
+    assert is_valid(fused)
+    assert shape_signature(fused).solids == 1
+
+
+def test_casting_of_two_disjoint_solids_is_rejected() -> None:
+    far_box = BRepPrimAPI_MakeBox(gp_Pnt(1.0, 0.0, 0.0), 0.1, 0.1, 0.1).Shape()
+    two_boxes = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(two_boxes)
+    builder.Add(two_boxes, _box())
+    builder.Add(two_boxes, far_box)
+
+    with pytest.raises(ValueError, match="the casting must be one valid solid"):
+        casting_with_risers(two_boxes, RISERS)
