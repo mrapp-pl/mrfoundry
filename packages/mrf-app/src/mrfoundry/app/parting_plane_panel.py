@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.numeric_input import DecimalSpinBox
+from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
 
@@ -33,7 +34,7 @@ __all__ = ["PartingPlanePanel", "mid_height_m"]
 _PANEL_MIN_WIDTH_PX = 260
 _SLIDER_STEPS = 1000
 """Positions of the slider between the ends of the range (display resolution only)."""
-_SPIN_DECIMALS = 2
+_SPIN_DECIMALS = PARTING_HEIGHT_DECIMALS
 _SPIN_STEP_MM = 1.0
 
 
@@ -218,7 +219,7 @@ class PartingPlanePanel(QDockWidget):
         self.enabled_check.setToolTip(
             self.tr("A flat parting plane perpendicular to the mold-top direction")
         )
-        self.offset_label.setText(self.tr("&Height along the mold top:"))
+        self.offset_label.setText(self.tr("Height along the mold &top:"))
         self.offset_spin.setSuffix(self.tr(" mm"))
         self.offset_spin.setToolTip(
             self.tr("Distance from the model origin to the plane, along the mold-top direction")

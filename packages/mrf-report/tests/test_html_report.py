@@ -190,6 +190,34 @@ def test_project_name_is_escaped(tmp_path: Path, name: str) -> None:
     assert html_module.escape(name) in report
 
 
+def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) -> None:
+    # Structural on purpose, not a hash of the whole report: the report grows with every
+    # feature and the project schema version changes, but the default must stay the screen
+    # variant (data-si attributes, <details>) and equal for_print=False.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    loaded = load_project(path)
+    report = render_html(loaded, project_sha256="0" * 64)
+    assert report == render_html(loaded, project_sha256="0" * 64, for_print=False)
+    assert report != render_html(loaded, project_sha256="0" * 64, for_print=True)
+    assert report.startswith("<!DOCTYPE html>")
+    assert "data-si" in report
+    assert "<details" in report
+    assert "printed in parentheses" not in report
+
+
+def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "data-si" not in report
+    assert "<details" not in report
+    assert "<summary" not in report
+    assert "<h4>Grid provenance (stored, SI)</h4>" in report
+    assert "4 mm (0.004 m)" in report
+    assert "40 mm (0.04 m)" in report
+    assert "printed in parentheses" in report
+    assert 'cellpadding="4"' in report
+
+
 def _row(report: str, label: str) -> str:
     match = re.search(rf"<tr><th>{label}</th><td>(.*?)</td></tr>", report)
     assert match is not None, label
@@ -251,6 +279,31 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
     orientation = _row(report, "Mold top direction")
     assert "unit vector (0.000000000001, 0, 1)" in orientation
     assert "e-" not in orientation
+
+
+# SHA-256 of the default report of the fixture below, taken before ``for_print`` existed. The
+# version of mrf-report and the project file hash are masked; everything else is pinned.
+# Re-taken after merging main's sources table (#134) and Assumptions section (#184): main's
+# own html.py renders the same fixture to this hash, so for_print still changes nothing here.
+# Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
+# main's html.py at 4b4d8f1 renders the fixture to this hash too.
+# Re-taken after the Remarks section (#277) joined the report: with that one empty section
+# ("No remarks of the caster ...") taken out again, the report still hashes to
+# afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa (main's value).
+_DEFAULT_REPORT_SHA256 = "5515679af637943dca35b03c4e1d297d05aa07971d3717b4251209f1dad2a914"
+
+
+def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
+    from mrfoundry.report.html import _own_version
+
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
+    masked = report.replace(_own_version(), "VERSION")
+    # The project schema version changes with the project format (2 when the hash was taken);
+    # with it set back to 2 the report hashed to the value below, so only it is masked.
+    masked = re.sub(r"(schema version</t[hd]><td>)\d+", r"\g<1>SCHEMA", masked, flags=re.I)
+    assert hashlib.sha256(masked.encode()).hexdigest() == _DEFAULT_REPORT_SHA256
 
 
 def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -> None:

@@ -1,0 +1,200 @@
+"""Small gaps in the side panels and the number box, found by the coverage measurement (G5).
+
+Every expectation below was first run against the code; none states a wish.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pytest
+from PySide6.QtCore import QLocale
+from PySide6.QtGui import QValidator
+
+from mrfoundry.app.model_panel import ModelPanel, format_quantity
+from mrfoundry.app.numeric_input import DecimalSpinBox
+from mrfoundry.app.parting_plane_panel import PartingPlanePanel, mid_height_m
+from mrfoundry.app.project_panel import ProjectPanel
+from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+pytestmark = pytest.mark.gui
+
+
+# -- model_panel -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_format_quantity_shows_a_non_finite_value_as_python_does(value: float) -> None:
+    assert format_quantity(value) == str(value)
+
+
+def _import_result(volume_m3: float) -> Any:
+    """A stand-in with the attributes ``ModelPanel`` reads from an ``ImportResult``."""
+    mesh = SimpleNamespace(
+        is_watertight=True,
+        volume_m3=volume_m3,
+        area_m2=0.01,
+        extent_m=np.array([0.1, 0.08, 0.05]),
+        faces=np.zeros((12, 3), dtype=int),
+    )
+    return SimpleNamespace(
+        mesh=mesh,
+        source_path=Path("block.stl"),
+        reader="stl",
+        source_unit="mm",
+        warnings=[],
+    )
+
+
+@pytest.fixture
+def model_panel(qapp: QApplication) -> Iterator[ModelPanel]:
+    panel = ModelPanel()
+    yield panel
+    panel.deleteLater()
+
+
+def test_a_non_positive_volume_of_a_watertight_mesh_is_withheld(model_panel: ModelPanel) -> None:
+    for volume_m3 in (0.0, -1e-3):
+        model_panel._result = _import_result(volume_m3)
+        assert model_panel.volume_line() == "Volume: not available (see the import warnings)"
+
+
+def test_an_unknown_warning_code_has_no_translated_message(model_panel: ModelPanel) -> None:
+    assert model_panel.message_for_code("no_such_import_warning") is None
+
+
+def test_a_warning_with_an_unknown_code_falls_back_to_its_own_text(
+    model_panel: ModelPanel,
+) -> None:
+    warning = SimpleNamespace(code=SimpleNamespace(value="no_such_import_warning"), message="raw")
+    assert model_panel.warning_message(warning) == "raw"  # type: ignore[arg-type]
+
+
+# -- numeric_input ---------------------------------------------------------------------
+
+
+def test_the_box_prefix_is_removed_before_the_number_is_read(qapp: QApplication) -> None:
+    box = DecimalSpinBox()
+    box.setLocale(QLocale("en"))
+    box.setDecimals(2)
+    box.setRange(-100.0, 100.0)
+    box.setPrefix("~")
+    box.setSuffix(" mm")
+    assert box._bare("~12.5 mm") == "12.5"
+    state, _text, _pos = box.validate("~12.5 mm", 0)
+    assert state == QValidator.State.Acceptable
+    assert box.valueFromText("~12,5 mm") == pytest.approx(12.5)
+    box.deleteLater()
+
+
+# -- parting_plane_panel ---------------------------------------------------------------
+
+
+@pytest.fixture
+def parting_panel(qapp: QApplication) -> Iterator[PartingPlanePanel]:
+    panel = PartingPlanePanel()
+    yield panel
+    panel.deleteLater()
+
+
+def test_mid_height_is_the_middle_of_the_range() -> None:
+    assert mid_height_m((0.0, 0.1)) == pytest.approx(0.05)
+
+
+def test_slider_position_of_an_empty_range_is_the_start(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.offset_spin.setRange(5.0, 5.0)
+    assert parting_panel._slider_position(5.0) == 0
+
+
+def test_slider_position_spans_the_range(parting_panel: PartingPlanePanel) -> None:
+    parting_panel.offset_spin.setRange(0.0, 100.0)
+    assert parting_panel._slider_position(0.0) == 0
+    assert parting_panel._slider_position(50.0) == 500
+    assert parting_panel._slider_position(100.0) == 1000
+
+
+def test_a_plane_stored_outside_the_range_widens_the_controls(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_state((0.0, 0.1), 0.15, has_orientation=True, editable=True)
+    assert parting_panel.offset_spin.maximum() == pytest.approx(150.0)
+    assert parting_panel.offset_spin.value() == pytest.approx(150.0)
+    assert parting_panel.offset_slider.value() == 1000
+    assert parting_panel.offset_m == pytest.approx(0.15)
+
+
+def test_switching_the_plane_on_off_and_to_mid_height(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    chosen: list[object] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+    parting_panel.set_state((0.0, 0.1), None, has_orientation=True, editable=True)
+    assert not parting_panel.offset_spin.isEnabled()
+    parting_panel.enabled_check.setChecked(True)
+    assert chosen == [pytest.approx(0.05)]
+    parting_panel.offset_spin.setValue(20.0)
+    assert chosen[-1] == pytest.approx(0.02)
+    parting_panel.mid_height_button.click()
+    assert chosen[-1] == pytest.approx(0.05)
+    parting_panel.enabled_check.setChecked(False)
+    assert chosen[-1] is None
+    assert parting_panel.offset_m is None
+
+
+def test_the_slider_moves_the_spin_box(parting_panel: PartingPlanePanel) -> None:
+    parting_panel.set_state((0.0, 0.1), 0.05, has_orientation=True, editable=True)
+    parting_panel.offset_slider.setValue(250)
+    assert parting_panel.offset_spin.value() == pytest.approx(25.0)
+    assert parting_panel.offset_m == pytest.approx(0.025)
+
+
+def test_without_a_range_the_mid_height_button_and_toggle_choose_nothing(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    chosen: list[object] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+    parting_panel._on_mid_height()
+    parting_panel._on_enabled_toggled(True)  # no range: treated as "off", already off
+    assert chosen == []
+
+
+def test_hint_asks_for_the_mold_top_first(parting_panel: PartingPlanePanel) -> None:
+    assert parting_panel.hint_text() == "Choose the mold top first (Orientation menu)."
+    parting_panel.set_state((0.0, 0.1), None, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == "Undercuts are not checked yet."
+
+
+# -- project_panel ---------------------------------------------------------------------
+
+
+def test_retranslate_skips_records_that_have_no_list_row(qapp: QApplication) -> None:
+    now = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
+    record = AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="3",
+        created_at=now,
+        input_model=AnalysisInputRef(
+            path="input/housing.stl", sha256="0" * 64, source_unit="mm", scale_to_m=1e-3
+        ),
+        grid={"shape": [3, 3, 3]},
+        spacing_m=(0.0125, 0.0125, 0.0125),
+        max_distance_m=0.0125,
+        voxels_across_thinnest_wall=12.5,
+        min_voxels_across_wall=4.0,
+    )
+    panel = ProjectPanel()
+    panel._project = Project(name="housing", created_at=now, modified_at=now, analyses=[record])
+    assert panel.analyses_list.topLevelItemCount() == 0  # the list was never filled
+    panel.retranslate_ui()  # must not raise on the missing row
+    assert panel.analyses_list.topLevelItemCount() == 0
+    panel.deleteLater()

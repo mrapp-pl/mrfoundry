@@ -45,6 +45,14 @@ label among the 27 voxels around it. A point with no labeled voxel among them li
 part of the solid the grid does not resolve (a wall thinner than a voxel, compare
 :mod:`mrfoundry.mesh.fill_check`); its area is left unattributed and reported.
 
+A point in the layer of cells just beyond the grid (at most one voxel edge outside it along
+each axis) counts as a point of the border voxel next to it: the faces of the casting can
+lie on the border of the grid (the default bounding-box alignment) or a fraction of a voxel
+beyond it. A point farther outside has no voxel of the grid among the 27 around it, so it is
+left unattributed: a surface mesh that does not match the grid (another unit, a shifted or
+transformed model) gives the unattributed-surface warning instead of a modulus that looks
+valid.
+
 Warnings (rule 11)
 ------------------
 
@@ -55,7 +63,8 @@ Warnings (rule 11)
   :data:`mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE` has no labeled voxel near
   it, so cooling surface may be missing from the regions.
 * The region has no voxel, or touches no casting surface: the modulus is undefined
-  (``modulus_m`` is ``None``).
+  (``modulus_m`` is ``None``). The value of the warning (0 voxels, 0 m2) lies below the
+  range it gives (at least one voxel, a positive cooling area).
 
 Accuracy
 --------
@@ -119,6 +128,7 @@ __all__ = [
     "casting_modulus",
     "region_modulus",
     "shape_factor_modulus_m",
+    "volume_deviation_warning",
 ]
 
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
@@ -172,6 +182,10 @@ MODULUS_VOLUME_QUANTITY: Final = "modulus_region_cells"
 # Number of sample points next to a region border handled at once in the attribution
 # (memory bound, 27 neighbors per point). A software parameter.
 _CHUNK: Final = 200_000
+_SMALLEST_AREA_M2: Final = math.nextafter(0.0, 1.0)
+"""Lower end of the cooling-area range of the warning that a region touches no casting
+surface: the smallest positive float, so that the value 0 of that warning lies outside its
+range. Not a tolerance."""
 _NEIGHBOR_OFFSETS: Final = np.array(list(np.ndindex(3, 3, 3)), dtype=np.int64) - 1
 
 
@@ -251,7 +265,17 @@ class RegionModulus:
             "volume_deviation": self.volume_deviation,
             "unattributed_area_m2": self.unattributed_area_m2,
             "surface_area_m2": self.surface_area_m2,
+            "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
+
+
+def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
+    return {
+        "code": warning.code.value,
+        "quantity": warning.quantity,
+        "value": warning.value,
+        "message": warning.message,
+    }
 
 
 def shape_factor_modulus_m(inscribed_radius_m: float, shape: Shape) -> float:
@@ -365,8 +389,13 @@ def attribute_surface(
     )
     total_area = float(math.fsum(weights)) if len(weights) else 0.0
     owner = np.zeros(len(points), dtype=np.int64)
-    if len(points):
-        voxel = np.clip(np.floor((points - origin) / spacing).astype(np.int64), 0, shape - 1)
+    cell = np.floor((points - origin) / spacing)
+    # A point at most one cell beyond the grid counts as in the border voxel; a point
+    # farther outside has no voxel of the grid around it and stays unattributed (module
+    # docstring). The test runs on the floats, before a far point could overflow int64.
+    near = np.flatnonzero(np.all((cell >= -1.0) & (cell <= shape), axis=1))
+    if len(near):
+        voxel = np.clip(cell[near].astype(np.int64), 0, shape - 1)
         linear = np.ravel_multi_index((voxel[:, 0], voxel[:, 1], voxel[:, 2]), grid.shape)
         cells_linear, cell_of_point = np.unique(linear, return_inverse=True)
         cells = np.stack(np.unravel_index(cells_linear, grid.shape), axis=1)
@@ -376,13 +405,14 @@ def attribute_surface(
         nonzero = labels_around != 0
         highest = np.max(np.where(nonzero, labels_around, 0), axis=1)
         lowest = np.min(np.where(nonzero, labels_around, np.iinfo(np.int64).max), axis=1)
-        owner = np.where(highest == 0, 0, lowest)[cell_of_point]
+        near_owner = np.where(highest == 0, 0, lowest)[cell_of_point]
         border = np.flatnonzero(((highest != lowest) & (highest != 0))[cell_of_point])
         for begin in range(0, len(border), _CHUNK):
             index = border[begin : begin + _CHUNK]
-            owner[index] = _nearest_label(
-                label_array, points[index], voxel[index], origin, spacing, shape
+            near_owner[index] = _nearest_label(
+                label_array, points[near[index]], voxel[index], origin, spacing, shape
             )
+        owner[near] = near_owner
     unattributed = float(math.fsum(weights[owner == 0]))
     sums: dict[int, float] = {}
     attributed = owner != 0
@@ -460,7 +490,7 @@ def region_modulus(
         labels: Integer array of the grid shape: 0 outside every region, otherwise the
             region of the voxel (for M0, ``grid.mask`` itself: the whole casting is region
             1). Labeled voxels must lie inside the solid.
-        region: The label of the region; positive.
+        region: The label of the region; a positive integer.
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
         reference_volume_m3: Volume the voxel volume of the region should match (for the
@@ -473,16 +503,15 @@ def region_modulus(
         The modulus with its volume, cooling area, contact area and warnings.
 
     Raises:
-        ValueError: Invalid labels, region, triangles or reference volume.
+        ValueError: Invalid labels, region (not a positive integer), triangles or reference
+            volume.
     """
+    if isinstance(region, bool) or not isinstance(region, int | np.integer):
+        raise ValueError(f"region labels are integers, got {region!r}")
+    region = int(region)
     if region <= 0:
         raise ValueError(f"region labels are positive, got {region!r}")
-    if reference_volume_m3 is not None and not (
-        math.isfinite(reference_volume_m3) and reference_volume_m3 > 0.0
-    ):
-        raise ValueError(
-            f"reference volume must be positive and finite, got {reference_volume_m3!r}"
-        )
+    _check_reference_volume(reference_volume_m3)
     label_array = _labels(grid, labels)
     if attribution is None:
         attribution = attribute_surface(grid, label_array, triangles_m)
@@ -509,7 +538,8 @@ def region_modulus(
                 code=WarningCode.OUT_OF_RANGE,
                 quantity=MODULUS_SURFACE_QUANTITY,
                 value=0.0,
-                valid_range=ValidityRange(min=0.0, max=math.inf, unit="m2"),
+                # The smallest positive area: the value 0 lies outside the range.
+                valid_range=ValidityRange(min=_SMALLEST_AREA_M2, max=math.inf, unit="m2"),
                 message=(
                     f"region {region} touches no casting surface, so it has no cooling "
                     f"surface and its modulus V/A is undefined"
@@ -519,27 +549,14 @@ def region_modulus(
     else:
         modulus = volume / cooling
     if reference_volume_m3 is not None and count > 0:
-        deviation = (volume - reference_volume_m3) / reference_volume_m3
-        if abs(deviation) > MODULUS_VOLUME_DEVIATION_RTOL:
-            warnings.append(
-                RuleWarning(
-                    code=WarningCode.OUT_OF_RANGE,
-                    quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
-                    value=deviation,
-                    valid_range=ValidityRange(
-                        min=-MODULUS_VOLUME_DEVIATION_RTOL,
-                        max=MODULUS_VOLUME_DEVIATION_RTOL,
-                        unit="1",
-                    ),
-                    message=(
-                        f"the modulus is unreliable: the voxel volume of region {region} "
-                        f"differs from the volume enclosed by the surface mesh by "
-                        f"{deviation:+.1%} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} "
-                        f"allowed), and the modulus V/A carries this error; give a finer "
-                        f"voxel spacing"
-                    ),
-                )
-            )
+        deviation_warning = volume_deviation_warning(
+            volume,
+            reference_volume_m3,
+            subject=f"the modulus is unreliable: the voxel volume of region {region}",
+            consequence="the modulus V/A carries this error",
+        )
+        if deviation_warning is not None:
+            warnings.append(deviation_warning)
     share = attribution.unattributed_fraction
     if share > UNRESOLVED_SURFACE_TOLERANCE:
         warnings.append(
@@ -567,6 +584,60 @@ def region_modulus(
         unattributed_area_m2=attribution.unattributed_area_m2,
         surface_area_m2=attribution.total_area_m2,
         warnings=tuple(warnings),
+    )
+
+
+def _check_reference_volume(reference_volume_m3: float | None) -> None:
+    if reference_volume_m3 is not None and not (
+        math.isfinite(reference_volume_m3) and reference_volume_m3 > 0.0
+    ):
+        raise ValueError(
+            f"reference volume must be positive and finite, got {reference_volume_m3!r}"
+        )
+
+
+def volume_deviation_warning(
+    volume_m3: float,
+    reference_volume_m3: float,
+    *,
+    subject: str,
+    consequence: str,
+) -> RuleWarning | None:
+    """The warning that a voxel volume deviates from its reference volume (rule 11).
+
+    Args:
+        volume_m3: The voxel volume of a region, or of several regions together.
+        reference_volume_m3: The volume it should match: the volume enclosed by the surface
+            mesh.
+        subject: Start of the message up to the volume, e.g. ``"the modulus is unreliable:
+            the voxel volume of region 2"``.
+        consequence: What the deviation does to the result, e.g. ``"the modulus V/A carries
+            this error"``.
+
+    Returns:
+        A warning with the quantity :data:`MODULUS_VOLUME_DEVIATION_QUANTITY` and the value
+        ``(volume_m3 - reference_volume_m3) / reference_volume_m3`` when its magnitude
+        exceeds :data:`MODULUS_VOLUME_DEVIATION_RTOL`, otherwise ``None``.
+
+    Raises:
+        ValueError: ``reference_volume_m3`` is not positive and finite.
+    """
+    _check_reference_volume(reference_volume_m3)
+    deviation = (volume_m3 - reference_volume_m3) / reference_volume_m3
+    if abs(deviation) <= MODULUS_VOLUME_DEVIATION_RTOL:
+        return None
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
+        value=deviation,
+        valid_range=ValidityRange(
+            min=-MODULUS_VOLUME_DEVIATION_RTOL, max=MODULUS_VOLUME_DEVIATION_RTOL, unit="1"
+        ),
+        message=(
+            f"{subject} differs from the volume enclosed by the surface mesh by "
+            f"{deviation:+.1%} (at most {MODULUS_VOLUME_DEVIATION_RTOL:.0%} allowed), and "
+            f"{consequence}; give a finer voxel spacing"
+        ),
     )
 
 

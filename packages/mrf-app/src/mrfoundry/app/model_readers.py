@@ -32,6 +32,7 @@ from mrfoundry.geometry.model_readers import (
 )
 
 __all__ = [
+    "STEP_SUFFIXES",
     "ModelFormat",
     "ReaderRegistryProvider",
     "build_reader_registry",
@@ -75,6 +76,9 @@ class ModelFormat:
 _STEP_FORMAT: Final = ModelFormat(
     name="step", suffixes=frozenset({".step", ".stp"}), declares_units=True
 )
+
+STEP_SUFFIXES: Final = _STEP_FORMAT.suffixes
+"""File suffixes of STEP files (lower case), without loading OCP."""
 
 _FORMATS: Final = ReaderRegistry(
     [
