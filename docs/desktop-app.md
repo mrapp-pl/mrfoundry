@@ -111,7 +111,7 @@ With neither field switched on, the spacing is chosen automatically from the est
 wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
 given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
 must be a positive number of millimeters (a decimal comma is accepted); otherwise the dialog
-says "Invalid length: enter a positive number of millimeters, e.g. 2.5." and stays open. With a
+says "Invalid length: enter a positive number, for example 2.5." and stays open. With a
 project open the dialog starts with the choice of the project's last analysis. If the open
 project has unsaved changes (for example a new mold top), they are saved first and the analysis
 starts after the save. The status bar follows the stages:
@@ -327,12 +327,15 @@ bar says
 Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
 unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
 <name> has unsaved changes that the report would not show. Save them before exporting?" The
-buttons are "Save and export" (the default: the project is saved, then the file is asked for and
-the report is written; if the save fails, its error dialog shows and nothing is exported),
-"Export saved version" (the report shows the file as it was saved) and Cancel. The file dialog
-comes after this question, so cancelling it saves nothing.
+buttons are "Save and export" (the default), "Export saved version" (the report shows the file
+as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
+saves nothing. With "Save and export" the project is saved only after you have chosen the report
+file, and the report is written once the save has succeeded; if the save fails, its error dialog
+shows and nothing is exported.
 
-The report is rendered from the project as it was loaded. If another program replaced the
+The report is rendered from the project file as it is on disk when the export runs, not from the
+copy the window holds. Analyses that another program added to the same casting model since the
+project was opened are therefore part of the report. If another program replaced the
 project file with another casting model since the project was opened, the export is refused
 with "The project file was replaced by another program. Reopen it, then export again." and
 nothing is written.
@@ -360,8 +363,8 @@ Standard version of AP242 that the OCCT library offers. The solid is checked for
 first. The file is written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
-STEP file written could not be confirmed by reading it back, so no file was written and an
-existing file was kept." As with the report, the export is refused with "The project file was
+exported STEP file failed the read-back check, so it was discarded and an existing file was
+kept." As with the report, the export is refused with "The project file was
 replaced by another program. Reopen it, then export again." when another program replaced the
 project file with another casting model since it was opened; nothing is written then.
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
@@ -381,8 +384,9 @@ was not changed gets no second question. Declining writes nothing.
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Save, Export report, Export STEP,
-Quit, the Orientation menu, the Parting plane panel and the analyses list) are
+conflict (New project, Open project, Open model, Analyze, Find hot spots, Save, Export report,
+Export STEP, Quit, the Orientation menu, the Parting plane panel, the analyses list and the
+"Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
 disabled. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
