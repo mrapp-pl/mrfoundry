@@ -12,6 +12,7 @@ from types import ModuleType
 
 import numpy as np
 import pytest
+import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import SurfaceMesh, t0
@@ -71,6 +72,60 @@ def test_fill_is_the_same_in_any_chunks(
         np.testing.assert_array_equal(filled.grid.mask, reference.grid.mask)
         assert filled.stacked_volume_m3 == reference.stacked_volume_m3
         assert filled.grid.inside_count > 0
+
+
+def _fine_shuffled_plate(subdivisions: int) -> SurfaceMesh:
+    """A one-voxel plate split into many small triangles, stored in random order."""
+    plate = t0.plate(SPACING_M, 0.06, 0.05).mesh
+    fine = trimesh.Trimesh(np.asarray(plate.vertices_m), np.asarray(plate.faces), process=False)
+    for _ in range(subdivisions):
+        fine = fine.subdivide()
+    faces = np.asarray(fine.faces)
+    order = np.random.default_rng(5).permutation(len(faces))
+    return SurfaceMesh.from_arrays(np.asarray(fine.vertices), faces[order])
+
+
+def test_fill_does_not_depend_on_the_face_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    mesh = _fine_shuffled_plate(4)
+    layout = _layout(mesh, SPACING_M)
+    weights = find_shells(mesh).face_weights
+    order = np.random.default_rng(6).permutation(len(mesh.faces))
+    reordered = SurfaceMesh.from_arrays(np.asarray(mesh.vertices_m), np.asarray(mesh.faces)[order])
+    monkeypatch.setattr(voxelize_module, "_PAIR_CHUNK", 97)
+    for w in (None, weights):
+        first = voxelize_module.fill_material(mesh.triangles_m, layout, w)
+        second = voxelize_module.fill_material(
+            reordered.triangles_m, layout, None if w is None else w[order]
+        )
+        np.testing.assert_array_equal(first.grid.mask, second.grid.mask)
+        assert first.stacked_volume_m3 == second.stacked_volume_m3
+        assert first.grid.inside_count > 0
+
+
+def test_fill_chunks_of_small_triangles_touch_compact_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of issue #239, finding 4: with the faces in random order, a chunk of many
+    # small triangles from all over the part spanned the whole crossing array, and every
+    # chunk binned (and added) all of it. Ordered by their first column, a chunk touches
+    # the x rows of its own triangles and the few rows they reach into, so with chunks of
+    # several rows the chunks bin about the crossing array once in all.
+    mesh = _fine_shuffled_plate(4)
+    layout = _layout(mesh, SPACING_M)
+    nx, ny, nz = layout.shape
+    crossing_cells = nx * ny * (nz + 1)
+    binned: list[int] = []
+    bincount = np.bincount
+
+    def counting_bincount(x: object, weights: object = None, minlength: int = 0) -> object:
+        binned.append(minlength)
+        return bincount(x, weights=weights, minlength=minlength)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(voxelize_module, "_PAIR_CHUNK", 2048)
+    monkeypatch.setattr(voxelize_module.np, "bincount", counting_bincount)
+    voxelize_module.fill_material(mesh.triangles_m, layout)
+    assert len(binned) >= 4
+    assert sum(binned) <= 2 * crossing_cells
 
 
 @pytest.mark.parametrize(

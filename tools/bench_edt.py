@@ -68,7 +68,10 @@ Measurement:
 
 The tool also prints, without allocating anything, the estimated voxel count and memory
 for a bounding box (``--estimate-bbox-mm``, default 1000 x 800 x 600 mm, the size quoted
-in ADR 0001) at every requested voxel size.
+in ADR 0001) at every requested voxel size: a lower bound from
+``estimated_bytes_per_voxel`` and an upper bound from ``upper_bytes_per_voxel``. The
+"within memory threshold" column uses the upper bound, so it is never more optimistic than
+the documented memory bound of grid generation.
 """
 
 from __future__ import annotations
@@ -138,9 +141,10 @@ def estimated_bytes_per_voxel() -> int:
 
     This is a lower bound: it ignores the mesh, the extra crossing layer, the bounded
     per-chunk candidate arrays, the ridge candidates (up to 32 bytes each; the upper
-    bound is ``mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL``) and the internal buffers of
-    the ``edt`` package. The measured bytes per voxel in the benchmark table show how close
-    it is.
+    bound is :func:`upper_bytes_per_voxel`) and the internal buffers of the ``edt``
+    package. The measured bytes per voxel in the benchmark table show how close it is. It
+    is a reference figure only: the memory threshold of :func:`estimate_table` uses the
+    upper bound.
     """
     int64 = np.dtype(np.int64).itemsize
     bool_ = np.dtype(np.bool_).itemsize
@@ -151,6 +155,19 @@ def estimated_bytes_per_voxel() -> int:
     edt = bool_ + float32 + float64
     wall_estimate = 2 * float64 + 2 * bool_
     return max(voxelization_chunks, voxelization_parity, edt, wall_estimate)
+
+
+def upper_bytes_per_voxel() -> int:
+    """Upper bound on the peak bytes per voxel of one pass of grid generation.
+
+    This is ``mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL``, derived from the array types
+    of the fill, the distance field and the thinnest-wall estimate (see "Memory" in
+    ``mrfoundry.mesh.generate``). It covers plate-like grids, where the measured figures
+    are well above the lower bound of :func:`estimated_bytes_per_voxel`.
+    """
+    from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
+
+    return PEAK_BYTES_PER_CELL
 
 
 def estimate_grid(bbox_m: Sequence[float], voxel_m: float) -> tuple[tuple[int, int, int], int]:
@@ -487,23 +504,31 @@ def results_table(rows: Sequence[dict[str, Any]]) -> str:
 def estimate_table(
     bbox_mm: Sequence[float], voxel_mm: Sequence[float], max_memory_gb: float
 ) -> str:
-    """Markdown table with the voxel count and memory estimate for a bounding box."""
-    per_voxel = estimated_bytes_per_voxel()
+    """Markdown table with the voxel count and memory estimate for a bounding box.
+
+    The memory is given as a lower and an upper bound; the "within memory threshold"
+    column uses the upper bound.
+    """
+    lower_per_voxel = estimated_bytes_per_voxel()
+    upper_per_voxel = upper_bytes_per_voxel()
     bbox_text = " x ".join(f"{v:g}" for v in bbox_mm)
     lines = [
-        f"Estimate for a {bbox_text} mm bounding box (not allocated; about {per_voxel} B/voxel, "
-        "a lower bound for the current pipeline):",
+        f"Estimate for a {bbox_text} mm bounding box (not allocated; {lower_per_voxel} to "
+        f"{upper_per_voxel} B/voxel, lower and upper bound for the current pipeline; the "
+        "threshold uses the upper bound):",
         "",
-        "| voxel [mm] | grid | voxels | estimated memory [GB] | within memory threshold |",
-        "|---|---|---|---|---|",
+        "| voxel [mm] | grid | voxels | estimated memory [GB] (lower) "
+        "| estimated memory [GB] (upper) | within memory threshold |",
+        "|---|---|---|---|---|---|",
     ]
     for v_mm in voxel_mm:
         shape, count = estimate_grid([mm_to_m(e) for e in bbox_mm], mm_to_m(v_mm))
-        memory = count * per_voxel
-        ok = memory <= max_memory_gb * BYTES_PER_GB
+        lower = count * lower_per_voxel
+        upper = count * upper_per_voxel
+        ok = upper <= max_memory_gb * BYTES_PER_GB
         lines.append(
             f"| {v_mm:g} | {'x'.join(str(n) for n in shape)} | {count:.3e} "
-            f"| {_gb(memory)} | {'yes' if ok else 'no'} |"
+            f"| {_gb(lower)} | {_gb(upper)} | {'yes' if ok else 'no'} |"
         )
     return "\n".join(lines)
 
@@ -624,6 +649,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         payload = {
             "thresholds": {"max_seconds": args.max_seconds, "max_memory_gb": args.max_memory_gb},
             "estimated_bytes_per_voxel": estimated_bytes_per_voxel(),
+            "upper_bytes_per_voxel": upper_bytes_per_voxel(),
             "estimate_bbox_mm": list(args.estimate_bbox_mm),
             "cases": rows,
         }

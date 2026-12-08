@@ -57,8 +57,11 @@ which then holds their cumulative sum and parity in place. The candidate (triang
 pairs, one per column of the bounding box of a triangle, are processed in chunks of at most
 ``_PAIR_CHUNK`` pairs; the columns of a large triangle (a face of a plate spans the whole
 grid) are split over several chunks, and the crossings of a chunk are binned over the range
-of cells it touches. So the memory that grows with the grid is about 8 bytes per cell plus
-at most 8 for the bins of a chunk (see :mod:`mrfoundry.mesh.generate`, "Memory").
+of cells it touches. The candidates are ordered by the first column of their bounding box,
+so a chunk of many small triangles also touches a compact range whatever the face order of
+the mesh. So the memory that grows with the grid is ``8 (nz + 1) / nz`` bytes per cell for
+the crossings plus at most as much for the bins of a chunk, which can span the whole
+crossing array (see :mod:`mrfoundry.mesh.generate`, "Memory").
 
 The grid layout (origin, spacing, cell counts, alignment) comes from
 :func:`mrfoundry.mesh.alignment.layout_voxel_grid`; most callers use
@@ -236,6 +239,11 @@ def _z_crossing_counts(
     result = np.zeros((nx, ny, nz + 1), dtype=np.int64)
     flat_result = result.reshape(-1)
     candidates = np.flatnonzero(counts)
+    # Order the candidates by the first column of their bounding box, so the triangles of
+    # a chunk are neighbors and the chunk touches a compact range of the crossing array
+    # whatever the face order of the mesh. The counts are integers (and the weighted sums
+    # are rounded per chunk), so the order does not change the result.
+    candidates = candidates[np.argsort(i0[candidates] * ny + j0[candidates], kind="stable")]
     pair_counts = counts[candidates]
     # Index of the first pair of every candidate triangle in the sequence of all pairs.
     first_pair = np.cumsum(pair_counts) - pair_counts

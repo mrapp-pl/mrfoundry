@@ -163,7 +163,27 @@ def test_estimate_table_marks_memory_threshold(tool: ModuleType) -> None:
     lines = text.splitlines()
     assert "100 x 100 x 100 mm bounding box" in lines[0]
     assert lines[-2].endswith("| yes |")  # 10 mm: a few thousand voxels
-    assert lines[-1].endswith("| no |")  # 0.1 mm: 1e9 voxels at 18 B each is far above 0.5 GB
+    assert lines[-1].endswith("| no |")  # 0.1 mm: 1e9 voxels at 41 B each is far above 0.5 GB
+
+
+def test_upper_bytes_per_voxel_is_the_grid_generation_bound(tool: ModuleType) -> None:
+    from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
+
+    assert tool.upper_bytes_per_voxel() == PEAK_BYTES_PER_CELL
+    assert tool.upper_bytes_per_voxel() > tool.estimated_bytes_per_voxel()
+
+
+def test_estimate_table_threshold_uses_the_upper_bound(tool: ModuleType) -> None:
+    # 1 mm in a 100 mm cube: 102^3 voxels with one padding layer on each side.
+    _, count = tool.estimate_grid([0.1, 0.1, 0.1], 0.001)
+    lower = count * tool.estimated_bytes_per_voxel()
+    upper = count * tool.upper_bytes_per_voxel()
+    # A threshold between the two bounds: the lower bound alone would say "yes".
+    threshold_gb = (lower + upper) / 2 / tool.BYTES_PER_GB
+    text = tool.estimate_table([100.0, 100.0, 100.0], [1.0], threshold_gb)
+    row = text.splitlines()[-1]
+    assert row.endswith("| no |")
+    assert f"| {lower / tool.BYTES_PER_GB:.2f} | {upper / tool.BYTES_PER_GB:.2f} |" in row
 
 
 def test_main_with_stubbed_child_writes_json(
@@ -204,6 +224,7 @@ def test_main_with_stubbed_child_writes_json(
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert [c["verdict"] for c in payload["cases"]] == ["PASS", "PASS"]
     assert payload["estimated_bytes_per_voxel"] == tool.estimated_bytes_per_voxel()
+    assert payload["upper_bytes_per_voxel"] == tool.upper_bytes_per_voxel()
 
 
 def test_main_rejects_bad_threads_and_missing_mesh(tool: ModuleType, tmp_path: Path) -> None:

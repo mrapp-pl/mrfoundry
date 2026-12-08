@@ -134,7 +134,8 @@ Memory. The working memory of a pass that grows with the grid is bounded by
 
 * fill (:mod:`mrfoundry.mesh.voxelize`): the int64 crossing counts on ``nz + 1`` layers,
   at most 4/3 of 8 bytes per cell since ``nz >= 3`` (a cell and a padding layer on each
-  side), and the 8-byte bins of one chunk of crossings: at most 18.7;
+  side), and the 8-byte bins of one chunk of crossings, which span at most the same
+  ``nx * ny * (nz + 1)`` cells: at most 2 * 8 * 4/3 = 21.3;
 * distance field: the copy of the mask, the float32 field of the ``edt`` package and its
   float64 copy, with the grid mask: 14;
 * ridge test of the thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`): the
