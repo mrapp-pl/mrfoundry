@@ -123,3 +123,7 @@ def test_output_is_deterministic(tmp_path: Path) -> None:
     first = _report(tmp_path, modulus=_modulus(), uncertainty_m=0.006)
     second = _report(tmp_path, modulus=_modulus(), uncertainty_m=0.006)
     assert first == second
+
+
+def test_report_has_no_older_method_note_without_a_current_version(tmp_path: Path) -> None:
+    assert "Modulus note" not in _report(tmp_path, modulus=_modulus(version="1"))
