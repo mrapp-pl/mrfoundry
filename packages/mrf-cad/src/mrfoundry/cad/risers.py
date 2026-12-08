@@ -18,7 +18,6 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.cad.solids import (
     Vector3,
-    _to_solid,
     fuse_with_casting,
     is_valid,
     make_cylindrical_riser,
@@ -90,6 +89,7 @@ def riser_solids(risers: Sequence[CylinderRiserGeometry]) -> TopoDS_Compound:
     """Build the risers as separate solids in one compound, in the order given.
 
     This is for projects without a B-rep casting, for example a casting read from STL.
+    An empty ``risers`` gives an empty compound.
 
     Raises:
         ValueError: a riser has invalid dimensions, or two risers overlap; the message
@@ -133,12 +133,14 @@ def casting_with_risers(
         except ValueError as error:
             raise ValueError(f"riser {index} does not touch the casting: {error}") from error
 
-    fused: TopoDS_Shape = casting
+    # ``risers`` is not empty, so the loop assigns ``fused`` at least once.
+    shape: TopoDS_Shape = casting
     for index, riser in enumerate(solids):
         try:
-            fused = fuse_with_casting(fused, riser)
+            fused: TopoDS_Solid = fuse_with_casting(shape, riser)
         except ValueError as error:
             raise ValueError(f"fusing riser {index} with the casting: {error}") from error
         if not is_valid(fused) or shape_signature(fused).solids != 1:
             raise ValueError(f"fusing riser {index} with the casting gave an invalid solid")
-    return _to_solid(fused)
+        shape = fused
+    return fused
