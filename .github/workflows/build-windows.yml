@@ -835,6 +835,29 @@ jobs:
           if ($lnkLeft) { throw "/ALLUSERS uninstall left the common Start-menu shortcut" }
           Write-Host "/ALLUSERS check passed"
 
+      - name: "[installer checks] install into a foreign folder keeps its _internal and licenses"
+        run: |
+          # A folder of another program with its own _internal and licenses must not be wiped by
+          # [InstallDelete] (Check: IsPreviousInstall in installer/mrfoundry.iss).
+          $dir = "$env:RUNNER_TEMP\foreign-app"
+          New-Item -ItemType Directory -Force "$dir\_internal", "$dir\licenses" | Out-Null
+          "foreign" | Set-Content "$dir\_internal\keep.txt"
+          "foreign" | Set-Content "$dir\licenses\keep.txt"
+          Write-Host "before install: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal\keep.txt=$(Test-Path "$dir\_internal\keep.txt") licenses\keep.txt=$(Test-Path "$dir\licenses\keep.txt")"
+          $p = Start-Process -FilePath $env:SETUP_EXE -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir")
+          if ($p.ExitCode -ne 0) { throw "setup exited with $($p.ExitCode)" }
+          $int = Test-Path "$dir\_internal\keep.txt"; $lic = Test-Path "$dir\licenses\keep.txt"
+          Write-Host "after install into a foreign folder: mrfoundry.exe=$(Test-Path "$dir\mrfoundry.exe") _internal\keep.txt=$int licenses\keep.txt=$lic"
+          if (-not (Test-Path "$dir\mrfoundry.exe")) { throw "install into the foreign folder did not install mrfoundry.exe" }
+          if (-not $int) { throw "install into a foreign folder deleted _internal\keep.txt" }
+          if (-not $lic) { throw "install into a foreign folder deleted licenses\keep.txt" }
+          $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
+          $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          Write-Host "foreign folder check passed: keep.txt in _internal and licenses survived the install"
+
       # ---- end of the installer checks ----------------------------------------------
 
       - name: Job summary

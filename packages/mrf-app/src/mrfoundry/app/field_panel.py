@@ -49,7 +49,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
 from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
@@ -109,12 +109,33 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
     return text
 
 
+def _voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count in fixed-point notation, with two decimals at least.
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum``.
+    """
+    text = f"{value:.2f}"
+    if minimum is None or not value < minimum:
+        return text
+    for decimals in range(3, 10):
+        if float(text) < minimum:
+            break
+        text = f"{value:.{decimals}f}"
+    return text
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
-    ``decimal_point`` is the decimal separator of the UI language (a dot by default).
+    ``decimal_point`` is the decimal separator of the UI language (a dot by default). A float
+    residue (below :data:`~mrfoundry.core.units.LENGTH_ZERO_BELOW_M`, e.g. the ``-6.9e-18`` m
+    of a layer in the middle of a centered model) and negative zero are shown as ``0``, as the
+    command line does.
     """
-    return localize_number(format_length_mm(length_m), decimal_point)
+    shown_m = display_zero(length_m, LENGTH_ZERO_BELOW_M)
+    return localize_number(format_length_mm(shown_m), decimal_point)
 
 
 def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -421,7 +442,7 @@ class FieldPanel(QDockWidget):
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
@@ -502,7 +523,7 @@ class FieldPanel(QDockWidget):
                 "{minimum} are needed); its position and its existence depend on the grid. "
                 "Give a finer voxel spacing."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if (
