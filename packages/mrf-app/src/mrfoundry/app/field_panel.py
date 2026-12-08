@@ -57,7 +57,12 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -444,6 +449,26 @@ class FieldPanel(QDockWidget):
             ).format(
                 count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "Only {count} voxels across the smallest dimension of the model (at least "
+                "{minimum} are needed); the distance field is unreliable. Give a thinnest "
+                "wall no thicker than the model, or a finer voxel spacing."
+            ).format(
+                count=self.number(_voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
+            extent = warning.valid_max
+            return self.tr(
+                "The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
+                "at its smallest dimension), so it cannot be its thinnest wall. Give the "
+                "thinnest wall of the model itself."
+            ).format(
+                wall=self.mm(warning.value),
+                extent=self.mm(extent) if extent is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
