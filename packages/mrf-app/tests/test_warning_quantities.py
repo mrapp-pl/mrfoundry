@@ -257,3 +257,29 @@ def test_an_unknown_quantity_keeps_the_english_message() -> None:
     warning = AnalysisWarning(code="x", message=_SENTINEL, quantity="not_a_quantity", value=1.0)
 
     assert _panel().warning_message(warning) == _SENTINEL
+
+
+def test_the_model_extent_warnings_show_the_wall_the_extent_and_the_count() -> None:
+    # Issue #327: a 400 mm wall given for a 40 mm thick block.
+    panel = _panel()
+    above = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="given_thinnest_wall_m",
+        value=0.4,
+        valid_min=0.0,
+        valid_max=0.04,
+        unit="m",
+    )
+    assert "400 mm is thicker than the model (40 mm" in panel.warning_message(above)
+    few = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="voxels_across_smallest_extent",
+        value=0.5,
+        valid_min=4.0,
+        unit="1",
+    )
+    message = panel.warning_message(few)
+    assert "Only 0.50 voxels across the smallest dimension of the model" in message
+    assert "at least 4 are needed" in message

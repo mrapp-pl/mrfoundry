@@ -12,10 +12,14 @@
    overlap give their union, voids stay empty.
 4. **Checks.** Warnings (rule 11) when the thinnest wall gets fewer voxels than required,
    when the thinnest-wall estimate did not settle, when the cell limit forces a coarser
-   grid than requested, or when part of the solid is not resolved by the grid: a wall
-   thinner than about one voxel can vanish from it and a gap narrower than about one
-   voxel can close on it (:mod:`mrfoundry.mesh.fill_check` compares the voxel volume with
-   the mesh volume and looks for surface with no inside, or no outside, voxel near it);
+   grid than requested, when the grid has fewer voxels across the whole model (its
+   smallest bounding-box extent) than required across the thinnest wall or a given
+   thinnest wall exceeds that extent (issue #327; the voxel count across the model is not
+   repeated when a thinnest wall no thicker than the model already has too few voxels),
+   or when part of the solid is not resolved by the grid: a wall thinner than about one
+   voxel can vanish from it and a gap narrower than about one voxel can close on it
+   (:mod:`mrfoundry.mesh.fill_check` compares the voxel volume with the mesh volume and
+   looks for surface with no inside, or no outside, voxel near it);
    when part of the surface lies on a section with fewer voxels across it than required
    that the estimate does not see (a short web between thicker sections; unless the
    thinnest wall is given, or the estimate already has too few voxels); when the surface
@@ -171,7 +175,9 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
     estimate_thinnest_wall,
+    given_wall_exceeds_extent,
     hidden_section_warnings,
+    model_extent_warnings,
     thinner_section_warning,
     wall_count_band_voxels,
     wall_resolution_check,
@@ -942,16 +948,40 @@ def generate_voxel_grid(
                 if section is not None:
                     warnings.append(thinner_section_warning(section, estimate))
     count: float | None = None
+    band_voxels = wall_count_band_voxels(grid)
+    wall_too_coarse = False
     if thickness is not None and source is not None:
         check = wall_resolution_check(
             thickness,
             grid.spacing_m,
             source,
             min_voxels=min_voxels_across_wall,
-            band_voxels=wall_count_band_voxels(grid),
+            band_voxels=band_voxels,
         )
         count = check.value
+        wall_too_coarse = check.has_warnings
         warnings.extend(check.warnings)
+    # The wall check passes a given wall thicker than the model on the coarse grid built
+    # for it (issue #327). A wall no thicker than the model that has too few voxels already
+    # has the wall warning, which then covers the model too, so it is not repeated. A given
+    # wall thicker than the model is always reported, even when the wall check also warns:
+    # that warning counts voxels across the given wall, more than there are across the model.
+    min_extent_m = float(np.min(bounds[1] - bounds[0]))
+    if not wall_too_coarse or (
+        thinnest_wall_m is not None
+        and given_wall_exceeds_extent(
+            thinnest_wall_m, min_extent_m, grid.spacing_m, band_voxels=band_voxels
+        )
+    ):
+        warnings.extend(
+            model_extent_warnings(
+                min_extent_m,
+                grid.spacing_m,
+                given_wall_m=thinnest_wall_m,
+                min_voxels=min_voxels_across_wall,
+                band_voxels=band_voxels,
+            )
+        )
     if grid.mask.any():
         warnings.extend(fill_check_warnings(fill))
         # A section thinner than the required voxels that the estimate did not see; when
