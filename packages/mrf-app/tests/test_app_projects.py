@@ -10,6 +10,7 @@ import io
 import re
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -445,7 +446,8 @@ def test_create_project_replaces_a_confirmed_existing_file(
     existing.write_bytes(b"old")
     assert window.create_project(step_file, None, existing, overwrite=True)
     _finish_job(window)
-    assert existing.read_bytes() != b"old"
+    with zipfile.ZipFile(existing) as archive:
+        assert "project.json" in archive.namelist()
     assert window.project_path == existing
 
 

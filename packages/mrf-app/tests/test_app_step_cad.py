@@ -359,7 +359,7 @@ def test_export_step_typed_name_without_suffix_asks_before_replacing(
 
     assert window.export_step_dialog()
     _finish_job(window)
-    assert existing.read_bytes() != b"old"
+    assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
 def test_export_step_suggests_a_name_that_is_not_the_source_model(
@@ -504,7 +504,7 @@ def test_opened_project_asks_before_replacing_a_step_when_the_suffix_is_added(
     _finish_job(reopened)
 
     assert asked == ["again.step already exists. Do you want to replace it?"] * 2
-    assert existing.read_bytes() != b"old"
+    assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
 def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
@@ -528,7 +528,7 @@ def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
     _finish_job(reopened)
 
     assert asked == []
-    assert existing.read_bytes() != b"old"
+    assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
 def test_export_step_refuses_a_project_file_replaced_after_loading(
