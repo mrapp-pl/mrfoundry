@@ -81,8 +81,10 @@ def test_riser_solids_are_separate_valid_solids() -> None:
     assert signature.volume_m3 == pytest.approx(expected, rel=VOLUME_RTOL)
 
 
-def test_riser_solids_of_no_risers_is_empty() -> None:
-    assert shape_signature(riser_solids(())).solids == 0
+def test_riser_solids_of_no_risers_is_an_empty_compound() -> None:
+    result = riser_solids(())
+    assert isinstance(result, TopoDS_Compound)
+    assert result.NbChildren() == 0
 
 
 def test_riser_moved_1_mm_away_is_rejected_with_its_index() -> None:
