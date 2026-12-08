@@ -176,6 +176,47 @@ def plate(thickness_m: float, length_m: float, width_m: float) -> T0Solid:
     )
 
 
+def _cylinder_mesh(radius_m: float, height_m: float, sections: int) -> trimesh.Trimesh:
+    """Closed prism over a regular polygon inscribed in the circle, centered at the origin.
+
+    Built in code, like :func:`boxes_union_mesh`: ``trimesh.creation.cylinder`` drops every
+    triangle whose area in square meters is below its merge tolerance (a length, 1e-8), so
+    with 256 sides it returned a cylinder without caps for radii below about 0.9 mm, and
+    without side faces either below about 0.45 mm for a height of four radii (issue #239).
+    The vertices are the bottom and top centers and the polygon corners at angles
+    ``2 pi k / n`` from the x axis; each cap is a fan around its center and each side a
+    quad split along the same diagonal as trimesh splits it, so the solid is the one
+    trimesh builds for larger radii.
+    """
+    n = sections
+    half = height_m / 2.0
+    theta = np.linspace(0.0, 2.0 * np.pi, n + 1)[:-1]
+    ring = np.column_stack([np.cos(theta) * radius_m, np.sin(theta) * radius_m])
+    vertices = np.vstack(
+        [
+            [[0.0, 0.0, -half], [0.0, 0.0, half]],
+            np.column_stack([ring, np.full(n, -half)]),
+            np.column_stack([ring, np.full(n, half)]),
+        ]
+    )
+    k = np.arange(n)
+    nxt = (k + 1) % n
+    bottom, bottom_next = 2 + k, 2 + nxt
+    top, top_next = 2 + n + k, 2 + n + nxt
+    faces = np.vstack(
+        [
+            np.column_stack([np.zeros(n, dtype=np.int64), bottom_next, bottom]),
+            np.column_stack([np.ones(n, dtype=np.int64), top, top_next]),
+            np.column_stack([bottom, bottom_next, top]),
+            np.column_stack([top, bottom_next, top_next]),
+        ]
+    )
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    if not mesh.is_watertight:  # pragma: no cover - guarded by construction
+        raise RuntimeError("cylinder mesh is not watertight")
+    return mesh
+
+
 def cylinder(radius_m: float, height_m: float, sections: int = 256) -> T0Solid:
     """Solid cylinder along z.
 
@@ -188,7 +229,7 @@ def cylinder(radius_m: float, height_m: float, sections: int = 256) -> T0Solid:
     if sections < 3:
         raise ValueError("sections must be at least 3")
     r, h = radius_m, height_m
-    mesh = trimesh.creation.cylinder(radius=r, height=h, sections=sections)
+    mesh = _cylinder_mesh(r, h, sections)
     return T0Solid(
         name="cylinder",
         mesh=_surface(mesh),

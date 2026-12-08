@@ -113,6 +113,7 @@ from numpy.typing import NDArray
 from scipy import ndimage
 
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.mesh.alignment import COUNT_RTOL, coordinate_band_voxels, max_abs_coordinate_m
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -129,8 +130,10 @@ __all__ = [
     "WallEstimate",
     "estimate_thinnest_wall",
     "hidden_section_warnings",
+    "thinner_section_warning",
     "voxels_across_wall",
     "voxels_across_wall_range",
+    "wall_count_band_voxels",
     "wall_resolution_check",
 ]
 
@@ -196,33 +199,70 @@ def _positive(value: float, name: str) -> float:
     return float(value)
 
 
+def wall_count_band_voxels(grid: VoxelGrid) -> float:
+    """Coordinate band of a grid, in voxels: the rounding allowance of a given-wall count.
+
+    The bounding-box alignment counts an extent that overshoots a whole number of cells by
+    less than the coordinate band as that whole number of cells, so a voxel edge can come
+    out longer than requested by up to the band divided by the number of cells (see
+    :mod:`mrfoundry.mesh.alignment`). A wall of ``N`` requested voxels that is no thicker
+    than the extent then counts at most the band fewer voxels on the grid. This happens to
+    a wall given as ``N`` voxels thick when the model carries float32 rounding (an STL
+    file), whose coordinates differ from the given thickness by about one float32 ulp.
+
+    The band is computed as the layout computes it (:func:`coordinate_band_voxels`, capped
+    at :data:`~mrfoundry.mesh.alignment.MAX_COORDINATE_BAND_VOXELS`), from the largest
+    absolute coordinate of the grid box: the box contains the bounding box the layout used,
+    so this band is at least as wide. The widest band over the three axes is returned.
+    """
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    far = origin + np.asarray(grid.shape, dtype=np.float64) * np.asarray(grid.spacing_m)
+    largest = max_abs_coordinate_m(np.stack([origin, far]))
+    return float(np.max(coordinate_band_voxels(largest, grid.spacing_m)))
+
+
 def voxels_across_wall(
     thickness_m: float,
     spacing_m: float | tuple[float, float, float],
     *,
     min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    band_voxels: float = 0.0,
 ) -> Result[float]:
     """Number of voxels across a wall of the given thickness.
 
     For anisotropic voxels the largest edge is used (the worst case).
 
+    A count below ``min_voxels`` by rounding only is not reported: the count passes when it
+    is at least ``min_voxels * (1 - COUNT_RTOL) - band_voxels``. ``COUNT_RTOL`` (from
+    :mod:`mrfoundry.mesh.alignment`) is the relative tolerance with which the layout
+    counts cells, so a spacing of exactly ``thickness_m / min_voxels``, which the grid
+    generator requests for a given wall, may become longer by that fraction through the
+    rounding of ``extent / cells``. Without it a grid built for exactly 4 voxels was
+    reported to have "only 4.00 voxels" (issue #239). ``band_voxels`` adds the coordinate
+    band of the grid (:func:`wall_count_band_voxels`), by which the bounding-box alignment
+    may lengthen a voxel on float32 coordinates.
+
     Args:
         thickness_m: Thickness of the wall.
         spacing_m: Voxel edge length, one value or one per axis.
         min_voxels: Required minimum number of voxels across the wall.
+        band_voxels: Rounding allowance of the grid in voxels (zero, or the value of
+            :func:`wall_count_band_voxels`).
 
     Returns:
         ``thickness_m`` divided by the largest voxel edge (unit ``"1"``), with an
-        out-of-range warning when it is below ``min_voxels``.
+        out-of-range warning when it is below ``min_voxels`` by more than rounding.
     """
     _positive(thickness_m, "thickness_m")
     _positive(min_voxels, "min_voxels")
+    if not (math.isfinite(band_voxels) and band_voxels >= 0.0):
+        raise ValueError(f"band_voxels must be non-negative and finite, got {band_voxels!r}")
     edges = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
     if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
     largest = float(edges.max())
     count = thickness_m / largest
-    if count >= min_voxels:
+    if count >= min_voxels * (1.0 - COUNT_RTOL) - band_voxels:
         return Result[float](value=count, unit="1")
     warning = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
@@ -489,6 +529,7 @@ def wall_resolution_check(
     source: Literal["given", "estimated"],
     *,
     min_voxels: float = MIN_VOXELS_ACROSS_WALL,
+    band_voxels: float = 0.0,
 ) -> Result[float]:
     """Voxels across the thinnest wall and the warning when there are too few (rule 11).
 
@@ -501,6 +542,9 @@ def wall_resolution_check(
         source: ``"given"`` for a thickness given by the user, ``"estimated"`` for the
             estimate of :func:`estimate_thinnest_wall`.
         min_voxels: Required minimum number of voxels across the wall.
+        band_voxels: Rounding allowance of a given wall, see :func:`voxels_across_wall`.
+            Not used for an estimate, which is taken on the grid itself and so does not
+            depend on how the voxel edge was rounded.
 
     Returns:
         The number of voxels (unit ``"1"``) with a warning when it is below
@@ -508,7 +552,9 @@ def wall_resolution_check(
         unreliable, since it relies on the same too coarse grid.
     """
     if source == "given":
-        return voxels_across_wall(thickness_m, spacing_m, min_voxels=min_voxels)
+        return voxels_across_wall(
+            thickness_m, spacing_m, min_voxels=min_voxels, band_voxels=band_voxels
+        )
     _positive(min_voxels, "min_voxels")
     edges = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
     if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
@@ -541,16 +587,28 @@ def hidden_section_warnings(estimate: WallEstimate) -> list[RuleWarning]:
     hidden = estimate.hidden_thickness_m
     if hidden is None:
         return []
-    return [
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=HIDDEN_SECTION_QUANTITY,
-            value=hidden,
-            valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
-            message=(
-                f"a section of about {hidden:.6g} m next to a thicker one is not counted as "
-                f"a wall, so the thinnest-wall estimate ({estimate.thickness_m:.6g} m) may be "
-                f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
-            ),
-        )
-    ]
+    return [thinner_section_warning(hidden, estimate)]
+
+
+def thinner_section_warning(section_m: float, estimate: WallEstimate) -> RuleWarning:
+    """Warning about a section thinner than the estimate that it does not count (rule 11).
+
+    The section is a hidden ridge (:func:`hidden_section_warnings`) or a section the ridges
+    do not show at all, found on the surface mesh instead (see
+    :mod:`mrfoundry.mesh.generate`).
+
+    Args:
+        section_m: The thickness of the section.
+        estimate: The thinnest-wall estimate that leaves it out.
+    """
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=HIDDEN_SECTION_QUANTITY,
+        value=section_m,
+        valid_range=ValidityRange(min=estimate.thickness_m, max=math.inf, unit="m"),
+        message=(
+            f"a section of about {section_m:.6g} m next to a thicker one is not counted as "
+            f"a wall, so the thinnest-wall estimate ({estimate.thickness_m:.6g} m) may be "
+            f"too large; if that section is relevant, {EXPLICIT_INPUT_ADVICE}"
+        ),
+    )

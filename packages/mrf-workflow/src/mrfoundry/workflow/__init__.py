@@ -19,6 +19,14 @@ from mrfoundry.workflow.distance_analysis import (
     read_distance_field,
     run_distance_analysis,
 )
+from mrfoundry.workflow.hot_spots import (
+    STAGE_HOT_SPOTS,
+    STAGE_ZONE_MODULI,
+    ZONE_REFERENCE_VOLUME_QUANTITY,
+    FeedingZone,
+    FeedingZoneAnalysis,
+    analyze_hot_spots,
+)
 from mrfoundry.workflow.model_import import (
     IMPORT_STEP_NAME,
     ImportResult,
@@ -29,6 +37,7 @@ from mrfoundry.workflow.model_import import (
 from mrfoundry.workflow.project_merge import (
     MODEL_IDENTITY_FIELDS,
     ProjectMismatchError,
+    check_same_model,
     merge_stored_analyses,
 )
 
@@ -39,16 +48,23 @@ __all__ = [
     "MODEL_IDENTITY_FIELDS",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
+    "STAGE_HOT_SPOTS",
     "STAGE_MODEL_IMPORT",
     "STAGE_MODULUS",
     "STAGE_RESULTS_FILE",
+    "STAGE_ZONE_MODULI",
+    "ZONE_REFERENCE_VOLUME_QUANTITY",
     "AnalysisTooLargeToStoreError",
     "CastingModelAnalysis",
     "DistanceAnalysisRun",
+    "FeedingZone",
+    "FeedingZoneAnalysis",
     "ImportResult",
     "ProjectMismatchError",
     "StageReporter",
     "analyze_casting_model",
+    "analyze_hot_spots",
+    "check_same_model",
     "create_project_from_import",
     "format_megabytes",
     "import_casting_model",

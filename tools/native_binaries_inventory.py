@@ -1,4 +1,4 @@
-"""Inventory of the native binaries (DLL, .pyd, .so, .dylib) in a PyInstaller onedir bundle.
+"""Inventory of the native binaries (DLL, .pyd, .so, .dylib) and Qt catalogs in a onedir bundle.
 
 For every native file in the bundle the report lists the path, size, SHA-256 and the Python
 distribution that ships it, grouped by that distribution. Facts only: this tool draws no
@@ -38,6 +38,11 @@ from importlib.metadata import distributions
 from pathlib import Path
 
 NATIVE_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
+# The one non-binary kind of file listed as well: the Qt message catalogs the bundle keeps
+# (PySide6/translations/*.qm). tools/sbom_native.py looks them up here, so that its "not in the
+# inventory" warning means a catalog is really absent from the bundle.
+QT_TRANSLATIONS_DIR = "/pyside6/translations/"
+QT_TRANSLATIONS_SUFFIX = ".qm"
 NO_OWNER = "(none)"
 AMBIGUOUS = "(ambiguous)"
 JSON_NAME = "native-binaries.json"
@@ -105,9 +110,17 @@ def sha256_of(path: Path) -> str:
     return digest.hexdigest()
 
 
+def is_listed(rel: str) -> bool:
+    """True for a native binary or a Qt catalog; ``rel`` is a posix path inside the bundle."""
+    rel = rel.lower()
+    return rel.endswith(NATIVE_SUFFIXES) or (
+        rel.endswith(QT_TRANSLATIONS_SUFFIX) and QT_TRANSLATIONS_DIR in f"/{rel}"
+    )
+
+
 def find_native_files(bundle: Path) -> list[Path]:
     return sorted(
-        p for p in bundle.rglob("*") if p.is_file() and p.name.lower().endswith(NATIVE_SUFFIXES)
+        p for p in bundle.rglob("*") if p.is_file() and is_listed(p.relative_to(bundle).as_posix())
     )
 
 
@@ -117,7 +130,7 @@ def build_inventory(bundle: Path, dists: Iterable[DistFiles]) -> list[Binary]:
     by_name: dict[str, list[str]] = defaultdict(list)
     for dist in dists:
         for rel, digest in dist.files.items():
-            if not rel.endswith(NATIVE_SUFFIXES):
+            if not is_listed(rel):
                 continue
             by_path[rel].append(dist.label)
             by_name[rel.rsplit("/", 1)[-1]].append(dist.label)

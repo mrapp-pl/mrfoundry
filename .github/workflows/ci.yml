@@ -50,6 +50,12 @@ jobs:
       - name: Install the workspace
         run: uv sync --all-packages --locked
 
+      # The .qm files are not committed. The mrf-app build hook (hatch_build.py) compiles
+      # them during `uv sync`; compile them explicitly too, so the tests never depend on
+      # whether uv reused a cached build.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run python -m mrfoundry.app.translation_build
+
       - name: ruff check
         run: uv run ruff check
 
@@ -68,11 +74,14 @@ jobs:
       - name: Materials check
         run: uv run python tools/check_materials.py
 
+      - name: Geometry fixtures manifest (licence + SHA-256 per file)
+        run: uv run python tools/check_fixtures_manifest.py
+
       - name: Import contracts (import-linter)
         run: uv run lint-imports
 
-      # The committed .qm files must be exactly what pyside6-lrelease builds from the .ts
-      # sources (the installer bundles the committed files). One OS is enough.
-      - name: Translations check (.qm matches .ts)
+      # The .ts sources must be complete: every tr() text of the code present and translated,
+      # none unfinished or vanished. One OS is enough.
+      - name: Translations check (.ts complete)
         if: runner.os == 'Linux'
         run: uv run python tools/check_translations.py

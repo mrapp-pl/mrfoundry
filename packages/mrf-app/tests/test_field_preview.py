@@ -298,7 +298,7 @@ def test_polish_texts_after_switching(
     assert sorted(_text_actors_in_view(window)) == sorted(polish_labels)
     panel = window.field_panel
     assert panel.windowTitle() == pl("FieldPanel", "Distance field")
-    assert panel.axis_label.text() == pl("FieldPanel", "Slice &axis:")
+    assert panel.axis_label.text() == pl("FieldPanel", "&Slice axis:")
     spacing_source = "Voxel spacing: {x} \u00d7 {y} \u00d7 {z} mm"
     spacing_prefix = pl("FieldPanel", spacing_source).split("{", 1)[0]
     assert panel.info_label.text().startswith(spacing_prefix)
@@ -320,14 +320,15 @@ def test_failed_analysis_shows_a_warning(
     from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app import analysis_worker
+    from mrfoundry.mesh import OpenSurfaceError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
-        raise ValueError("voxelization needs a non-empty watertight surface mesh")
+        raise OpenSurfaceError("voxelization needs a watertight surface mesh")
 
     monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
@@ -338,8 +339,8 @@ def test_failed_analysis_shows_a_warning(
     assert shown == [
         (
             "Analysis failed",
-            "The distance field could not be computed:\n"
-            "voxelization needs a non-empty watertight surface mesh",
+            "The distance field could not be computed:\nThe model is not a closed solid, so "
+            "it cannot be analyzed. Repair it in CAD first.",
         )
     ]
     assert window.slice_actor is None

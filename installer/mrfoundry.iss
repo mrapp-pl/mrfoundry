@@ -45,6 +45,17 @@ UninstallDisplayIcon={app}\{#AppExeName}
 ; Tells Explorer to refresh its file-type links after the .mrcast association is written.
 ChangesAssociations=yes
 ShowLanguageDialog=auto
+#ifdef SignToolName
+; Code signing (installer/README.md, "Signing"). Active only when the build passes
+; /DSignToolName=<name> and defines that tool with ISCC's -s<name>=<command>; without it the
+; script, and the setup it builds, are the same as without these lines. SignTool signs the setup;
+; the uninstaller and Setup's temporary self-copies are signed too unless SignedUninstaller=no,
+; whose default is yes when SignTool is set (written out here to make it explicit).
+; https://jrsoftware.org/ishelp/topic_setup_signtool.htm
+; https://jrsoftware.org/ishelp/topic_setup_signeduninstaller.htm
+SignTool={#SignToolName}
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -60,12 +71,30 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; (PyInstaller bundle, tools/third_party_licenses.py) and fully replaced by [Files] below,
 ; while the install folder itself may hold files of the user. licenses\packages\ must match
 ; licenses\THIRD-PARTY-NOTICES.txt of the installed version, so it cannot be merged.
-; https://jrsoftware.org/inno-setup/documentation/?topic=installdeletesection
-Type: filesandordirs; Name: "{app}\_internal"
-Type: filesandordirs; Name: "{app}\licenses"
+; The entries are guarded by Check: IsPreviousInstall, so nothing is deleted when the user picks an
+; existing folder of another program that has its own _internal or licenses folder. Check is a
+; common parameter, accepted by "all sections whose entries are separated into parameters"
+; (Inno Setup help, "Check Parameter"); [InstallDelete] is "identical in format to the
+; [UninstallDelete] section". An entry whose Check returns False is skipped.
+; https://jrsoftware.org/ishelp/topic_installdeletesection.htm
+; https://jrsoftware.org/ishelp/topic_scriptcheck.htm
+Type: filesandordirs; Name: "{app}\_internal"; Check: IsPreviousInstall
+Type: filesandordirs; Name: "{app}\licenses"; Check: IsPreviousInstall
+
+[UninstallDelete]
+; Per-user data the app writes at run time (installer/README.md, "What uninstall removes and what stays"):
+; the log and Qt's shader cache. QStandardPaths.AppLocalDataLocation is
+; %LOCALAPPDATA%\<organization>\<application> (mrapp and mrFOUNDRY Cast Design,
+; packages/mrf-app/src/mrfoundry/app/main.py and main_window.py). Only the application
+; subfolder is removed, never the shared "mrapp" parent. Projects (.mrcast files) are never
+; touched; they live where the user saved them. {localappdata} is the folder of the user running
+; the uninstaller, so only that user's data is removed.
+; https://jrsoftware.org/ishelp/topic_uninstalldeletesection.htm
+; https://jrsoftware.org/ishelp/topic_consts.htm
+Type: filesandordirs; Name: "{localappdata}\mrapp\mrFOUNDRY Cast Design"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs notimestamp
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"
@@ -88,6 +117,22 @@ Root: HKA; Subkey: "Software\Classes\mrFOUNDRY.Project\shell\open\command"; Valu
 ; (with SupportedTypes\.mrcast) stayed behind after uninstall (CI run 47733530535).
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: none; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".mrcast"; ValueData: ""
+; QSettings (UI language) of the app: HKEY_CURRENT_USER\Software\<organization>\<application>
+; (https://doc.qt.io/qt-6/qsettings.html), always HKCU (user scope), hence Root HKCU and not HKA.
+; Only the application key is deleted (uninsdeletekey is meant for keys private to the app,
+; https://jrsoftware.org/ishelp/topic_registrysection.htm); the parent Software\mrapp is shared
+; with other mrapp software and stays. Like the entry above, this creates the key (empty) at install.
+Root: HKCU; Subkey: "Software\mrapp\mrFOUNDRY Cast Design"; ValueType: none; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ True when the chosen install folder holds a previous mrFOUNDRY installation, recognized by its
+  main executable. Setup may call a Check function several times, so this has no side effects
+  (Inno Setup help, "Check Parameter"). Constants in script code are not expanded automatically,
+  hence ExpandConstant; FileExists is a support function (Inno Setup help, "Pascal Scripting"). }
+function IsPreviousInstall: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\{#AppExeName}'));
+end;

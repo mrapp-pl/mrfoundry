@@ -93,6 +93,16 @@ def _by_dll(files: list[Entry], dll: str, suffix: str) -> list[Entry]:
     return [f for f in files if pattern.match(f["path"].rsplit("/", 1)[-1])]
 
 
+def _find_carrier(files: list[Entry], rel: str) -> list[Entry]:
+    """Inventory files at ``_internal/<rel>``; ``<hash>`` in ``rel`` is the delvewheel hash."""
+    head, sep, tail = rel.partition("<hash>")
+    pattern = (
+        f"{re.escape('_internal/' + head)}{DELVEWHEEL_HASH[1:] if sep else ''}{re.escape(tail)}"
+    )
+    regex = re.compile(f"^{pattern}$", re.I)
+    return [f for f in files if regex.match(str(f["path"]))]
+
+
 def _library(
     ref: str,
     name: str,
@@ -118,6 +128,10 @@ def _library(
 def _usable_version(version: str) -> str | None:
     """A notices version, or ``None`` where it says TODO or unknown."""
     return None if "TODO" in version or version.lower().startswith("unknown") else version
+
+
+# Ends the ``missing`` entry of a component without a DLL of its own whose carrier file is absent.
+CARRIER_SUFFIX = " (compiled into)"
 
 
 def vtk_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any]]:
@@ -186,15 +200,26 @@ def ocp_components(files: list[Entry], missing: list[str]) -> list[dict[str, Any
             if not hits:
                 missing.append(f"{comp.name}: {dll}-<hash>.dll")
             found += hits
+        carriers: list[Entry] = []
+        if comp.compiled_into:
+            # No DLL of its own: check that the file it is compiled into is in the bundle.
+            # Reported as a property, not nested: such a DLL is also a DLL entry elsewhere.
+            carriers = _find_carrier(files, comp.compiled_into)
+            if not carriers:
+                missing.append(f"{comp.name}: {comp.compiled_into}{CARRIER_SUFFIX}")
         props = [
             ("source", "tools/notices_ocp.py"),
             (
                 "bundled-in",
-                f"{notices_ocp.LIBS_DIRNAME} of {notices_ocp.WHEEL} {notices_ocp.WHEEL_VERSION}",
+                f"{comp.compiled_into or notices_ocp.LIBS_DIRNAME} of {notices_ocp.WHEEL} "
+                f"{notices_ocp.WHEEL_VERSION}",
             ),
             ("version-source", comp.version_source),
             ("license-source", comp.license_source),
         ]
+        props += [("compiled-into-file", f["path"]) for f in carriers]
+        if comp.conda_license:
+            props.append(("conda-forge-license", comp.conda_license))
         if comp.remark:
             props.append(("remark", comp.remark))
         if not checked:
@@ -360,6 +385,11 @@ def unattributed_files(files: list[Entry], claimed: set[str]) -> list[dict[str, 
     return [_file_component(f) for f in files if f["owner"] in UNOWNED and f["path"] not in claimed]
 
 
+def is_missing_carrier(item: str) -> bool:
+    """True for a ``missing`` entry of a ``compiled_into`` carrier (a hard error in ``main``)."""
+    return item.endswith(CARRIER_SUFFIX)
+
+
 def _claimed(components: Iterable[dict[str, Any]]) -> set[str]:
     return {
         c["name"] for comp in components for c in comp.get("components", []) if c["type"] == "file"
@@ -407,12 +437,18 @@ def main(argv: list[str] | None = None) -> int:
     files = [c for c in bom["components"] if c["type"] == "file"]
     nested = sum(len(c.get("components", [])) for c in libs)
     print(
-        f"{len(libs)} libraries ({nested} DLL files nested), {len(files)} unattributed files, "
+        f"{len(libs)} libraries ({nested} files nested), {len(files)} unattributed files, "
         f"written to {args.output}"
     )
+    # A missing carrier means the SBOM claims a component that the bundle no longer holds: an
+    # error (exit 1). Other missing entries (an absent DLL or Qt .qm catalog) stay warnings.
+    carriers = [item for item in missing if is_missing_carrier(item)]
     for item in missing:
-        print(f"warning: not in the inventory: {item}", file=sys.stderr)
-    return 0
+        if not is_missing_carrier(item):
+            print(f"warning: not in the inventory: {item}", file=sys.stderr)
+    for item in carriers:
+        print(f"error: compiled-into file not in the inventory: {item}", file=sys.stderr)
+    return 1 if carriers else 0
 
 
 if __name__ == "__main__":

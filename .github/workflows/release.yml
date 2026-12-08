@@ -26,22 +26,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Tags only (the steps are skipped in the pull request dry run): the tag version must equal
-  # the version of mrf-app, which the build stamps on the app and the installer.
+  # Tags only (the steps are skipped in the pull request dry run): the tagged commit must be on
+  # main, and the tag version must equal the version of mrf-app, which the build stamps on the
+  # app and the installer.
   check-version:
-    name: Tag version matches the app version
+    name: Tag is on main and matches the app version
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
+      # fetch-depth: 0 fetches the full history and all branches, so origin/main is present for
+      # the ancestor check below (https://github.com/actions/checkout, input fetch-depth).
+      # sparse-checkout limits only the working tree, not the history.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           persist-credentials: false
+          fetch-depth: 0
           sparse-checkout: |
             tools/check_release_version.py
             packages/mrf-app/pyproject.toml
+
+      # `git merge-base --is-ancestor A B` exits 0 when A is an ancestor of B, 1 when it is not,
+      # and 128 on an error such as a missing ref (git-merge-base documentation). The two
+      # failures get different messages.
+      - name: Check that the tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          status=0
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || status=$?
+          if [ "$status" -eq 1 ]; then
+            echo "::error::tag $TAG points to commit $GITHUB_SHA, which is not on main. Release tags must be pushed on a commit that is already merged into main: merge the change first, then tag the merge commit (or delete this tag and push the right one)."
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::could not check whether tag $TAG is on main (git merge-base exit $status, origin/main missing?)"
+            exit 1
+          fi
+          echo "OK: tag $TAG points to $GITHUB_SHA, which is on main"
 
       - name: Check the tag against packages/mrf-app/pyproject.toml
         if: startsWith(github.ref, 'refs/tags/v')
@@ -55,6 +80,16 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/build-windows.yml
+    # Signing is asked for only here, and only for a push of a v* tag (the pull request dry run
+    # and every other caller stay unsigned). The secrets are unset today, so a v* tag push fails
+    # the build (no unsigned release is published) until a certificate is configured
+    # (installer/README.md, Signing). build-windows.yml enters the protected environment
+    # "windows-signing" for a signed build.
+    with:
+      sign: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    secrets:
+      WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+      WINDOWS_SIGN_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
 
   package:
     name: SBOM, SHA256SUMS${{ startsWith(github.ref, 'refs/tags/v') && '' || ' (dry run)' }}
@@ -110,20 +145,15 @@ jobs:
           uv export --locked --no-dev --all-packages --no-emit-workspace --no-hashes --no-annotate --no-header --format requirements-txt --output-file "$RUNNER_TEMP/runtime-all.txt"
           # The release is a Windows bundle: drop the macOS-only dependencies of PySide6/pyvista.
           grep -v "sys_platform == 'darwin'" "$RUNNER_TEMP/runtime-all.txt" > "$RUNNER_TEMP/runtime-win.txt"
-          # Left out because the wheels put no file into the bundle: pyside6-pdf and
-          # pyside6-webengine (see NOT_IN_BUNDLE in tools/third_party_licenses.py) and
-          # pyside6-addons (it owns no file of the bundle in the native binaries inventory of
-          # run 47730625657; the Qt files the app uses are in PySide6_Essentials).
+          # Left out because the wheels put no file into the bundle: pyside6-addons, pyside6-pdf
+          # and pyside6-webengine (see NOT_IN_BUNDLE in tools/third_party_licenses.py; the Qt
+          # files the app uses are in PySide6_Essentials).
           grep -Ev '^(pyside6-addons|pyside6-pdf|pyside6-webengine)==' "$RUNNER_TEMP/runtime-win.txt" > "$SBOM_INPUT/requirements.txt"
-          # Added back: packages of the dev and installer groups that the build installs
-          # (uv sync --group installer, dev is a default group) and that PyInstaller then
-          # bundles because an optional import finds them. Measured in the onedir of run
-          # 47730625657 (mrf.exe archive listing and _internal): jsonschema (+ jsonschema-
-          # specifications, referencing, rpds-py) via trimesh, setuptools via PyInstaller.
-          # Versions come from uv.lock. The guard step below fails if the bundle holds a
-          # distribution that is not listed.
-          uv export --locked --all-groups --all-packages --no-emit-workspace --no-hashes --no-annotate --no-header --format requirements-txt --output-file "$RUNNER_TEMP/all-groups.txt"
-          grep -E '^(jsonschema|jsonschema-specifications|referencing|rpds-py|setuptools)==' "$RUNNER_TEMP/all-groups.txt" >> "$SBOM_INPUT/requirements.txt"
+          # Nothing of the dev or installer groups is added: the build installs no dev group
+          # and the spec excludes setuptools, so the bundle has none of them (PR #229; before,
+          # jsonschema, jsonschema-specifications, referencing, rpds-py and setuptools shipped,
+          # run 47730625657). The guard step below fails if the bundle holds a distribution
+          # that is not listed.
           # Any other environment marker would need a human decision.
           if grep -q ';' "$SBOM_INPUT/requirements.txt"; then
             echo "::error::unexpected environment marker in the runtime requirements"
@@ -182,14 +212,14 @@ jobs:
           count() { jq --arg p "$2" "[.$3[].name | ascii_downcase | gsub(\"_\"; \"-\") | select(. == \$p)] | length" "$1"; }
           bad=0
           # Runtime packages that must be in both files.
-          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy jsonschema rpds-py; do
+          for pkg in pyside6 pyside6-essentials shiboken6 vtk cadquery-ocp-novtk numpy scipy; do
             spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
             cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
             echo "present: $pkg: SPDX $spdx, CycloneDX $cdx"
             if [ "$spdx" -eq 0 ] || [ "$cdx" -eq 0 ]; then bad=1; fi
           done
           # Dev, installer and not-in-the-bundle packages must be in neither.
-          for pkg in pytest ruff mypy pyinstaller pyinstaller-hooks-contrib hypothesis import-linter pyside6-addons pyside6-pdf pyside6-webengine; do
+          for pkg in pytest ruff mypy pyinstaller pyinstaller-hooks-contrib hypothesis import-linter jsonschema jsonschema-specifications referencing rpds-py setuptools pyside6-addons pyside6-pdf pyside6-webengine; do
             spdx=$(count mrfoundry-sbom.spdx.json "$pkg" packages)
             cdx=$(count mrfoundry-sbom.cdx.json "$pkg" components)
             if [ "$spdx" -ne 0 ] || [ "$cdx" -ne 0 ]; then echo "::error::$pkg is in an SBOM (SPDX $spdx, CycloneDX $cdx)"; bad=1; fi

@@ -1,10 +1,13 @@
 """Tests of the voxel grid generator: automatic spacing, resolution checks and limits."""
 
 import math
+import warnings
 
 import edt
 import numpy as np
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 from scipy.spatial import Delaunay
 
 from mrfoundry.core.validity import WarningCode
@@ -12,11 +15,18 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     Alignment,
+    CellLimitError,
     PlanePlacement,
     ReferencePlane,
+    VoxelGrid,
     estimate_thinnest_wall,
     generate_voxel_grid,
     voxels_across_wall,
+)
+from mrfoundry.mesh.alignment import (
+    COORDINATE_BAND_ULPS,
+    FLOAT32_EPS,
+    MAX_COORDINATE_BAND_VOXELS,
 )
 from mrfoundry.mesh.generate import (
     ESTIMATE_STABILITY_VOXELS,
@@ -30,6 +40,7 @@ from mrfoundry.mesh.resolution import (
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
     WALL_ESTIMATE_UNCERTAINTY_VOXELS,
     WallEstimate,
+    wall_count_band_voxels,
 )
 
 PLATE_THICKNESS_M = 0.02
@@ -177,6 +188,83 @@ def test_given_wall_thickness_sets_the_spacing() -> None:
     assert not generated.warnings
 
 
+def _moved_plate(
+    thickness_mm: int,
+    length_mm: int,
+    width_mm: int,
+    offset_m: tuple[float, float, float],
+    float32: bool,
+) -> SurfaceMesh:
+    """A T0 plate moved by ``offset_m``, its vertices rounded to float32 like an STL file."""
+    plate = t0.plate(thickness_mm * 1e-3, length_mm * 1e-3, width_mm * 1e-3).mesh
+    vertices = plate.vertices_m + np.asarray(offset_m)
+    if float32:
+        vertices = vertices.astype(np.float32).astype(np.float64)
+    return SurfaceMesh.from_arrays(vertices, plate.faces, merge_vertices=False)
+
+
+@settings(max_examples=40, deadline=None, derandomize=True)
+@given(
+    thickness_mm=st.integers(5, 40),
+    length_mm=st.integers(20, 120),
+    width_mm=st.integers(20, 120),
+    min_voxels=st.integers(4, 8),
+    offset_m=st.tuples(*[st.floats(-0.5, 0.5)] * 3),
+    float32=st.booleans(),
+)
+# Found by the sweeps of issue #239 finding 3 (counts 3.999999999999997 and 7.99999947).
+@example(25, 81, 48, 4, (0.14568308, -0.06156749, 0.47530252), False)
+@example(38, 26, 28, 8, (0.276, -0.275, -0.2), True)
+def test_given_wall_with_automatic_spacing_never_warns_about_its_own_grid(
+    thickness_mm: int,
+    length_mm: int,
+    width_mm: int,
+    min_voxels: int,
+    offset_m: tuple[float, float, float],
+    float32: bool,
+) -> None:
+    # The generator picks spacing t / N for a given wall; the bounding-box alignment then
+    # recomputes the spacing as extent / cells, which may round it up by an ulp (or by the
+    # coordinate band on float32 coordinates). That rounding must not be reported as too
+    # few voxels across the very wall the grid was built for.
+    mesh = _moved_plate(thickness_mm, length_mm, width_mm, offset_m, float32)
+    generated = generate_voxel_grid(
+        mesh, thinnest_wall_m=thickness_mm * 1e-3, min_voxels_across_wall=min_voxels
+    )
+    assert not [w for w in generated.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    assert generated.voxels_across_thinnest_wall == pytest.approx(min_voxels, rel=1e-5)
+
+
+def test_voxels_across_wall_allows_rounding_only() -> None:
+    # 0.024 / 0.006000000000000001 = 3.9999999999999996: a grid of exactly 4 voxels.
+    assert not voxels_across_wall(0.024, 0.006000000000000001).has_warnings
+    # A voxel longer by 2e-6 (float32 coordinates) passes only with the coordinate band.
+    longer = 0.006 * (1.0 + 2e-6)
+    assert voxels_across_wall(0.024, longer).has_warnings
+    assert not voxels_across_wall(0.024, longer, band_voxels=1e-4).has_warnings
+    # A real shortfall is reported even with the widest band the layout uses.
+    short = voxels_across_wall(0.024, 0.024 / 3.98, band_voxels=MAX_COORDINATE_BAND_VOXELS)
+    assert short.has_warnings
+    with pytest.raises(ValueError, match="band_voxels"):
+        voxels_across_wall(0.024, 0.006, band_voxels=-1e-6)
+
+
+def test_wall_count_band_is_the_layout_band_of_the_grid_box() -> None:
+    mask = np.zeros((3, 3, 3), dtype=bool)
+    near = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.001, 0.002, 0.001))
+    # Largest absolute coordinate 0.006 m (the far corner on y), smallest edge 1 mm.
+    expected = COORDINATE_BAND_ULPS * FLOAT32_EPS * 0.006 / 0.001
+    assert wall_count_band_voxels(near) == pytest.approx(expected, rel=1e-12)
+    far = VoxelGrid(mask=mask, origin_m=(1.0e4, 0.0, 0.0), spacing_m=(0.001, 0.001, 0.001))
+    assert wall_count_band_voxels(far) == MAX_COORDINATE_BAND_VOXELS
+
+
+def test_small_t0_cylinder_can_be_voxelized() -> None:
+    # Issue #239 finding 5: the default 256-sided cylinder of radius 0.5 mm had no caps.
+    generated = generate_voxel_grid(t0.cylinder(5e-4, 2e-3).mesh, 1e-4)
+    assert generated.grid.mask.any()
+
+
 def test_explicit_spacing_is_checked_against_the_wall() -> None:
     plate = t0.plate(PLATE_THICKNESS_M, 0.2, 0.15)
     fine = generate_voxel_grid(plate.mesh, PLATE_THICKNESS_M / 6)
@@ -189,8 +277,40 @@ def test_explicit_spacing_is_checked_against_the_wall() -> None:
 
 
 def test_explicit_spacing_over_the_cell_limit_is_an_error() -> None:
-    with pytest.raises(ValueError, match="max_cells"):
+    with pytest.raises(CellLimitError, match="max_cells"):
         generate_voxel_grid(t0.cube(0.1).mesh, 0.001, max_cells=10_000)
+    assert issubclass(CellLimitError, ValueError)
+
+
+def test_absurdly_fine_spacing_is_a_cell_limit_error() -> None:
+    # Issue #239 finding 6: 1e-310 m gave "cannot convert float NaN to integer".
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(CellLimitError, match="max_cells"):
+            generate_voxel_grid(t0.cube(0.05).mesh, 1e-310)
+
+
+def test_absurdly_thin_given_wall_is_coarsened_to_the_cell_limit() -> None:
+    # Issue #239 finding 6: these raised OverflowError in the cell-limit fit. They now get
+    # the same grid and warnings as any given wall too thin for the cell limit.
+    plate = t0.plate(0.01, 0.1, 0.1).mesh
+    thin = generate_voxel_grid(plate, thinnest_wall_m=1e-6, max_cells=200_000)
+    quantities = [w.quantity for w in thin.warnings]
+    assert quantities == ["spacing_m", VOXELS_ACROSS_WALL_QUANTITY]
+    for wall_m, min_voxels in ((1e-300, MIN_VOXELS_ACROSS_WALL), (0.01, 1e300)):
+        generated = generate_voxel_grid(
+            plate, thinnest_wall_m=wall_m, min_voxels_across_wall=min_voxels, max_cells=200_000
+        )
+        assert generated.grid.shape == thin.grid.shape
+        assert [w.quantity for w in generated.warnings] == quantities
+
+
+def test_given_wall_without_a_usable_spacing_is_rejected() -> None:
+    plate = t0.plate(0.01, 0.1, 0.1).mesh
+    with pytest.raises(ValueError, match="not a usable voxel spacing"):
+        generate_voxel_grid(plate, thinnest_wall_m=1e-300, min_voxels_across_wall=1e300)
+    with pytest.raises(ValueError, match="not a usable voxel spacing"):
+        generate_voxel_grid(plate, thinnest_wall_m=1e300, min_voxels_across_wall=1e-300)
 
 
 def test_too_coarse_spacing_without_inside_voxels_warns() -> None:

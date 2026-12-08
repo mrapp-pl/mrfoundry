@@ -6,7 +6,9 @@ Commands::
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
-    mrf report <project.mrcast> -o <report.html> [--force]
+    mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
+    mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
+    mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -37,6 +39,18 @@ pipeline step that exists today is the distance-field analysis, so it calls the 
 and differs only in its output: it names the steps that ran and prints a short summary. It
 adds no step and no number of its own; steps that come later are added to the pipeline.
 
+``mrf set-mold`` does what the desktop app does when the user chooses the mold top
+(Orientation menu) and places the flat parting plane (parting plane panel): it replaces the
+``mold_orientation`` and ``parting_plane`` of the project's casting model, validated by the
+same :class:`~mrfoundry.project.CastingModelRef`, updates ``modified_at`` and saves the
+project with its files and provenance unchanged (the app records no provenance step for
+these choices either). ``--top`` takes the axis names of the app; another mold top removes
+the parting plane, whose offset is measured along it, unless ``--parting-height`` places it
+again in the same call. ``--parting-height`` is the signed offset in millimeters from the
+model origin along the mold top, as the panel shows it, within the range of the model
+along the mold top (the range of the panel's controls); ``--no-parting-plane`` removes the
+plane.
+
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
@@ -61,13 +75,22 @@ import math
 import os
 import sys
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO
 
+import numpy as np
+
+from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
-from mrfoundry.app.report_export import write_project_report
+from mrfoundry.app.parting_range import parting_height_in_range
+from mrfoundry.app.report_export import (
+    REPORT_FORMATS,
+    PdfFontsMissingError,
+    write_project_report,
+)
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -85,14 +108,21 @@ from mrfoundry.core.units import (
     mm_to_m,
 )
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
+    AXIS_DIRECTIONS,
     AnalysisRecord,
+    CastingModelRef,
+    LoadedProject,
     MoldOrientation,
+    MoldUpAxis,
     PartingPlane,
     ProjectFileError,
     load_project,
+    save_project,
 )
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
@@ -137,8 +167,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _analyze(args, sys.stdout, sys.stderr)
         if args.command == "run":
             return _run(args, sys.stdout, sys.stderr)
+        if args.command == "set-mold":
+            return _set_mold(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
+        if args.command == "hot-spots":
+            return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
         return _info(args, sys.stdout, sys.stderr)
@@ -178,7 +212,9 @@ def _parser() -> argparse.ArgumentParser:
     importer.add_argument(
         "-o", "--output", required=True, help="the .mrcast project file to create"
     )
-    importer.add_argument("--name", help="project name (default: the model file name)")
+    importer.add_argument(
+        "--name", type=project_name, help="project name (default: the model file name)"
+    )
     importer.add_argument(
         "--force", action="store_true", help="overwrite the project file if it exists"
     )
@@ -209,17 +245,57 @@ def _parser() -> argparse.ArgumentParser:
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
 
+    set_mold = commands.add_parser(
+        "set-mold",
+        help="set the mold top and the flat parting plane of a .mrcast project",
+        description=(
+            "Set the mold top (the model axis that points against gravity while pouring) "
+            "and place the flat parting plane, as the desktop app does. Another mold top "
+            "removes the parting plane, because its offset is measured along the mold top; "
+            "give --parting-height in the same call to place it again. Nothing else in the "
+            "project changes."
+        ),
+    )
+    set_mold.add_argument("project", help="the .mrcast project file")
+    set_mold.add_argument(
+        "--top",
+        choices=tuple(AXIS_DIRECTIONS),
+        help="model axis that points to the mold top (default: keep the stored mold top)",
+    )
+    plane = set_mold.add_mutually_exclusive_group()
+    plane.add_argument(
+        "--parting-height",
+        type=finite_length,
+        metavar="MM",
+        help=(
+            "place the flat parting plane at this signed offset in mm from the model origin "
+            "along the mold top, within the range of the model along it"
+        ),
+    )
+    plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
+
+    add_hot_spots_parser(commands)
+
     report = commands.add_parser(
         "report",
-        help="write a self-contained HTML report of a .mrcast project",
+        help="write a report of a .mrcast project (HTML; PDF is a draft)",
         description=(
-            "Write an HTML report of the project and its stored analyses. The report only "
-            "shows values stored in the project; nothing is recomputed."
+            "Write a report of the project and its stored analyses, as an HTML file (the "
+            "default) or a draft PDF. The report only shows values stored in the project; "
+            "nothing is recomputed. The format follows the suffix of the output file (.pdf "
+            "writes a draft PDF, anything else HTML) unless --format is given."
         ),
     )
     report.add_argument("project", help="the .mrcast project file")
-    report.add_argument("-o", "--output", required=True, help="the HTML file to create")
-    report.add_argument("--force", action="store_true", help="overwrite the HTML file if it exists")
+    report.add_argument("-o", "--output", required=True, help="the report file to create")
+    report.add_argument(
+        "--format",
+        choices=REPORT_FORMATS,
+        help="html (the default) or pdf (draft); by default taken from the suffix of the output",
+    )
+    report.add_argument(
+        "--force", action="store_true", help="overwrite the report file if it exists"
+    )
 
     export_step = commands.add_parser(
         "export-step",
@@ -227,7 +303,7 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Write a solid from the cad/ folder of the project to a STEP file, after the "
             "OCCT validity check (BRepCheck). The new file is read back and compared with "
-            "the solid (validity, numbers of solids, shells and faces, volume, area, centre "
+            "the solid (validity, numbers of solids, shells and faces, volume, area, center "
             "of mass, inertia); on a mismatch nothing is written. A project imported from an STL "
             "file has no solid, nor has a STEP import whose solid could not be stored "
             "(mrf import warns then). AP242 is written as AP242DIS, the Draft International "
@@ -282,6 +358,9 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     model, output = Path(args.model), Path(args.output)
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
+    _require_output_folder(output)
+    if output.resolve() == model.resolve() or (output.exists() and os.path.samefile(output, model)):
+        raise ValueError(f"the project file must differ from the casting model file: {output}")
     if output.exists() and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
@@ -332,6 +411,40 @@ def positive_length(text: str) -> float:
         raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
     if not (math.isfinite(value) and value > 0.0):
         raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    if value < sys.float_info.min:
+        # A subnormal number has lost precision, and its conversion to metres can underflow
+        # to zero (5e-324 mm) or overflow the cell count (1e-320 mm).
+        raise argparse.ArgumentTypeError(
+            f"too small, must be at least {sys.float_info.min:.3g}, got {text!r}"
+        )
+    return value
+
+
+def project_name(text: str) -> str:
+    """Parse ``--name``: a non-blank, single-line project name.
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is empty, blank or has a line break.
+    """
+    if not text.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    if text.splitlines() != [text]:
+        raise argparse.ArgumentTypeError("must be a single line")
+    return text
+
+
+def finite_length(text: str) -> float:
+    """Parse a signed length in mm for ``--parting-height`` (zero and negative allowed).
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is not a finite number.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError(f"must be finite, got {text!r}")
     return value
 
 
@@ -342,15 +455,44 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
         raise FileNotFoundError(f"project file not found: {project}")
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm
-    run = run_distance_analysis(
-        project,
-        None if spacing_mm is None else mm_to_m(spacing_mm),
-        store_field=not args.no_field,
-        registry=build_registry(),
-        thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
-        parallel=os.cpu_count() or 1,
-    )
+    try:
+        run = run_distance_analysis(
+            project,
+            None if spacing_mm is None else mm_to_m(spacing_mm),
+            store_field=not args.no_field,
+            registry=build_registry(),
+            thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
+            parallel=os.cpu_count() or 1,
+        )
+    except CellLimitError as exc:
+        raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
     return project, run.record
+
+
+def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
+    """The cell-limit error with a hint for the command line.
+
+    The grid generator's text ends in a hint about its ``max_cells`` argument, which
+    ``mrf analyze`` and ``mrf run`` do not have; only the part before it is kept.
+    """
+    reason = str(error).split(";", 1)[0]
+    if spacing_given:
+        return f"{reason}; use a coarser --spacing-mm"
+    return f"{reason}; try giving the voxel spacing with --spacing-mm"
+
+
+def _require_output_folder(output: Path) -> None:
+    """Raise a clear error for an empty output path, a folder, or a missing folder.
+
+    ``Path("")`` is ``Path(".")``, so an empty ``-o ""`` shows up here as the current folder.
+    """
+    if output == Path("."):
+        raise ValueError("no output file given")
+    if output.is_dir():
+        raise ValueError(f"output path is a folder: {output}")
+    folder = output.parent
+    if not folder.is_dir():
+        raise FileNotFoundError(f"output folder not found: {folder}")
 
 
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -379,7 +521,13 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if quantities & UNRESOLVED_SOLID_QUANTITIES:
+    if UNRESOLVED_GAP_QUANTITY in quantities:
+        print(
+            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
+    elif quantities & UNRESOLVED_SOLID_QUANTITIES:
         print(
             "hint: part of the solid is missing from the voxel grid; give a finer voxel "
             "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
@@ -518,9 +666,89 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    path = Path(args.project)
+    axis: MoldUpAxis | None = args.top
+    height_mm: float | None = args.parting_height
+    if axis is None and height_mm is None and not args.no_parting_plane:
+        raise ValueError("nothing to set: give --top, --parting-height or --no-parting-plane")
+    loaded = load_project(path)
+    reference = loaded.project.casting_model
+    if reference is None:
+        raise ValueError(f"the project has no casting model: {path}")
+    orientation = reference.mold_orientation
+    plane = reference.parting_plane
+    removed_by_top = False
+    if axis is not None:
+        new_orientation = MoldOrientation.from_axis(axis)
+        if new_orientation != orientation:
+            removed_by_top = plane is not None
+            orientation, plane = new_orientation, None
+    if args.no_parting_plane:
+        plane = None
+    if height_mm is not None:
+        if orientation is None:
+            raise ValueError("a parting plane needs a mold top: give --top")
+        offset_m = mm_to_m(height_mm)
+        offset_m = _check_parting_range(loaded, orientation, offset_m, err)
+        plane = PartingPlane(offset_m=offset_m)
+    if removed_by_top and plane is None:
+        print(
+            "note: the parting plane was removed: place it again for the new mold top",
+            file=err,
+        )
+    updated = CastingModelRef.model_validate(
+        {**reference.model_dump(), "mold_orientation": orientation, "parting_plane": plane}
+    )
+    changed = updated != reference
+    if changed:
+        project = loaded.project.model_copy(
+            update={"casting_model": updated, "modified_at": datetime.now(UTC)}
+        )
+        save_project(project, path, loaded.files, provenance=loaded.provenance)
+    print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
+    print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
+    print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
+    return EXIT_OK
+
+
+def _check_parting_range(
+    loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
+) -> float:
+    """Return the offset clamped to the model's range along the mold top, or refuse it.
+
+    The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
+    a model with float32 vertices is accepted and then stored as the true edge. A note on
+    ``err`` says so when the stored height differs from the given one as displayed.
+    """
+    surface = import_casting_model_from_project(loaded, build_registry()).mesh
+    heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
+    low_m, high_m = float(heights.min()), float(heights.max())
+    if not parting_height_in_range(offset_m, low_m, high_m):
+        low = format_significant(m_to_mm(display_zero(low_m, LENGTH_ZERO_BELOW_M)))
+        high = format_significant(m_to_mm(display_zero(high_m, LENGTH_ZERO_BELOW_M)))
+        raise ValueError(
+            f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
+            f"model along the mold top: {low} to {high} mm"
+        )
+    stored_m = min(max(offset_m, low_m), high_m)
+    given = format_significant(m_to_mm(offset_m))
+    stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
+    if given != stored:
+        print(
+            f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
+            file=err,
+        )
+    return stored_m
+
+
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
-    write_project_report(project, output, overwrite=args.force)
+    _require_output_folder(output)
+    try:
+        write_project_report(project, output, overwrite=args.force, fmt=args.format)
+    except PdfFontsMissingError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
     return EXIT_OK
 
@@ -548,6 +776,7 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     from mrfoundry.app.step_export import StepError, export_project_solid
 
     output = Path(args.output)
+    _require_output_folder(output)
     try:
         exported = export_project_solid(
             Path(args.project), output, args.schema, args.solid, overwrite=args.force
