@@ -150,6 +150,10 @@ def _choose(monkeypatch: pytest.MonkeyPatch, target: Path, selected_filter: str)
     )
 
 
+def test_status_tip_names_both_report_formats(window: "MainWindow") -> None:
+    assert "HTML or PDF report" in window.export_report_action.statusTip()
+
+
 def test_dialog_offers_html_and_pdf_filters(window: "MainWindow") -> None:
     assert window.report_file_filters() == ["HTML reports (*.html)", "PDF files (*.pdf)"]
 

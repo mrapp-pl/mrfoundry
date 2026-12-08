@@ -241,7 +241,10 @@ HTML report; the look is plainer. Known limitations:
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
   the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
-  report. The warning block was not checked in this draft.
+  report. The warning block was checked on a project with an analysis warning
+  (`test_report_pdf.py`): the PDF text contains the "Warnings (N)" heading, the code, the
+  message and the stored values with their valid range. Visually, the heading is red and the
+  block has a light red background, but the 3 px red frame of the HTML is not drawn.
 - Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
   `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
   writing a PDF that shows boxes.
