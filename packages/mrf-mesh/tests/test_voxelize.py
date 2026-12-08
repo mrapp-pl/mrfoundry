@@ -10,6 +10,7 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import StlReader
 from mrfoundry.mesh import (
     Alignment,
+    OpenSurfaceError,
     ReferencePlane,
     generate_voxel_grid,
     layout_voxel_grid,
@@ -80,10 +81,11 @@ def test_voxelize_rejects_open_mesh() -> None:
     box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
     open_mesh = SurfaceMesh.from_arrays(box.vertices, box.faces[:-1])
     layout = layout_voxel_grid(open_mesh.bounds_m, 0.1, NONE)
-    with pytest.raises(ValueError, match="watertight"):
+    with pytest.raises(OpenSurfaceError, match="watertight"):
         voxelize(open_mesh, layout)
-    with pytest.raises(ValueError, match="watertight"):
+    with pytest.raises(OpenSurfaceError, match="watertight"):
         generate_voxel_grid(open_mesh, 0.1)
+    assert issubclass(OpenSurfaceError, ValueError)
 
 
 # Rounding-noise perturbation of a face, in meters (issue #24): far below anything a voxel

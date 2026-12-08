@@ -21,6 +21,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.feeding import (
+    FEEDING_HEUVERS_DEFICIT_QUANTITY,
+    FEEDING_UNFED_ZONE_QUANTITY,
+)
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -46,7 +50,12 @@ from mrfoundry.app.wall_text import (
     wall_not_determined,
 )
 from mrfoundry.core.units import format_significant
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import AnalysisWarning
@@ -254,7 +263,7 @@ class FieldPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Distance field"))
-        self.axis_label.setText(self.tr("Slice &axis:"))
+        self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
         self._update_position()
         self.info_label.setText(self.info_text())
@@ -439,6 +448,19 @@ class FieldPanel(QDockWidget):
                 "has no voxel inside the solid nearby, so walls thinner than a voxel are "
                 "missing. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
+                "closed and the distance field next to them is too large. Give a finer voxel "
+                "spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "{share} % of the surface lies on sections with fewer voxels across them than "
+                "required, so the distance field there and the thinnest-wall estimate are "
+                "unreliable. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
@@ -492,6 +514,19 @@ class FieldPanel(QDockWidget):
                 "hot spot threshold; it may be a separate hot spot that the grid does not "
                 "resolve. Repeat the analysis with a finer voxel spacing."
             ).format(prominence=self.mm(warning.value))
+        if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
+                "part of the casting without a riser, so it is not fed. Add a riser to it."
+            ).format(radius=self.mm(warning.value))
+        if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A feeding zone without its own riser is an isolated hot spot: it can only be "
+                "fed through necks thinner than the hot spot behind them, here by up to "
+                "{deficit} mm of inscribed radius, so the inscribed spheres do not grow toward "
+                "the riser (Heuvers criterion). Give the zone its own riser, pad the necks by "
+                "that much, or put a chill on it."
+            ).format(deficit=self.mm(warning.value))
         if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
             return self.tr(
                 "The number of hot spots changes when the voxel spacing is halved; the "

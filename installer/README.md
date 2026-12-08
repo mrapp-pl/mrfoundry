@@ -16,11 +16,14 @@ The desktop app (`mrf-app`) ships to Windows as a PyInstaller **onedir** bundle 
 From the repository root, on Windows (PowerShell):
 
 ```powershell
-uv sync --all-packages --locked --group installer
-uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+uv sync --all-packages --locked --no-dev --group installer
+uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
 dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
 ```
+
+`--no-dev` keeps the `dev` group (pytest, jsonschema, ...) out of the environment, so PyInstaller
+cannot bundle it through an optional import; `--no-sync` stops `uv run` from installing it again.
 
 Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install innosetup`.
 `ISCC.exe` also takes `/DSourceDir=<onedir>` and `/DOutputDir=<dir>` (paths relative to
@@ -126,13 +129,34 @@ list.
 
 CI checks all of this in the "[installer checks]" steps of the Windows workflow.
 
-## What uninstall leaves behind
+## What uninstall removes and what stays
 
-The uninstaller removes only what Inno Setup installed (the install folder contents, shortcuts,
-the Uninstall entry and the `.mrcast` association). Files of the user in the install folder
-stay, as with an upgrade (CI checks this). `mrfoundry.iss` has no `[UninstallDelete]` or registry cleanup
-on purpose (decision: document only). The app (and Qt) write three per-user things at run time, and
-all stay after uninstall (code references are in `packages/mrf-app/src/mrfoundry/app/`):
+The uninstaller removes what Inno Setup installed (the install folder contents, shortcuts, the
+Uninstall entry and the `.mrcast` association) and, by decision of 2026-12-07, the per-user data
+the app writes at run time (table below): the application folder in `%LOCALAPPDATA%` (log and Qt
+shader cache) and the application's `QSettings` key in `HKCU`. Stays: files of the user in the
+install folder (as with an upgrade, CI checks this) and the user's projects (`.mrcast` files),
+which live wherever the user saved them and are never touched.
+
+How: `[UninstallDelete]` has `Type: filesandordirs` for
+`{localappdata}\mrapp\mrFOUNDRY Cast Design`
+(<https://jrsoftware.org/ishelp/topic_uninstalldeletesection.htm>; `{localappdata}`:
+<https://jrsoftware.org/ishelp/topic_consts.htm>), and `[Registry]` has an entry with
+`Root: HKCU`, `Flags: uninsdeletekey` for `Software\mrapp\mrFOUNDRY Cast Design`
+(<https://jrsoftware.org/ishelp/topic_registrysection.htm>; the flag is for keys private to the
+application). `HKCU`, not `HKA`, because `QSettings` always writes to `HKCU`. The shared parent
+folder `%LOCALAPPDATA%\mrapp` and parent key `HKCU\Software\mrapp` are not touched, so other mrapp
+software keeps its data (an empty `mrapp` folder or key may remain). Because the key entry creates
+the (empty) key at install, the uninstaller can delete it. `tools/tests/test_installer_uninstall_cleanup.py`
+checks the entries and CI checks the removal ("[installer checks] uninstall").
+
+Limitation: only the data of the user who runs the uninstaller is removed (`{localappdata}` and
+`HKCU` are that user's). After an all-users install, data of other Windows users stays. If the
+uninstaller is elevated as a different administrator account, that account's profile is used
+instead (not tested).
+
+The app (and Qt) write three per-user things at run time (code references are in
+`packages/mrf-app/src/mrfoundry/app/`):
 
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
@@ -153,10 +177,9 @@ default `NativeFormat` on Windows stores user settings under
 `HKEY_CURRENT_USER\Software\<organization>\<application>`
 (<https://doc.qt.io/qt-6/qsettings.html>).
 
-Manual cleanup after uninstall: delete the folder `%LOCALAPPDATA%\mrapp` and the registry key
-`HKEY_CURRENT_USER\Software\mrapp` (for example `reg delete "HKCU\Software\mrapp" /f`).
-Both are shared by every mrapp application; if other mrapp software is installed, delete only
-the `mrFOUNDRY Cast Design` subfolder and subkey.
+Data of other Windows users (all-users install) can be removed by hand: the folder
+`%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design` and the registry key
+`HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` in each profile.
 
 ## Release version
 
@@ -216,6 +239,114 @@ driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has i
 Mesa's llvmpipe software OpenGL (`opengl32.dll` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) copied next to the exe for that
 step only; it is not shipped), and after a silent install of the setup `.exe`.
+
+## Signing
+
+**State today: nothing is signed and no certificate exists.** The certificate type and its cost
+are open decisions (sprint 0 report, SmartScreen section). The build is prepared so that adding
+a certificate later is a configuration change, not a code change. A build is signed only when
+`release.yml` calls `build-windows.yml` for a push of a `v*` tag (see "When signing runs");
+in every other run (pull request, push to `main`, manual run, dry run) every signing step is
+skipped and the setup `.exe` has the same content as before (CI checks that the installed file
+list equals the bundle file list). A `v*` tag release with empty signing secrets fails; it is
+never published unsigned silently. Until a certificate exists, a tag release therefore cannot
+pass.
+
+### What is signed, and in what order
+
+1. **PyInstaller** writes `dist\mrfoundry\` (`mrfoundry.exe`, `mrf.exe`, `_internal\`). Its
+   documentation describes code signing only for macOS (`--codesign-identity`, "macOS only";
+   <https://pyinstaller.org/en/stable/usage.html>) and says nothing about signing Windows
+   executables, so the Windows procedure below is ours, not PyInstaller's. The spec builds with
+   `upx=False`, so no packer touches the files afterwards.
+2. **`signtool sign`** signs our two executables, `mrfoundry.exe` and `mrf.exe`, in place
+   (`/fd SHA256`, an RFC 3161 timestamp with `/tr` and `/td SHA256`; current SignTool builds
+   require `/fd` and `/td`; `/sha1 <thumbprint>` picks the certificate in the current user's
+   store: <https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool>). The PFX is
+   imported once with `Import-PfxCertificate` (password as a `SecureString`,
+   <https://learn.microsoft.com/en-us/powershell/module/pki/import-pfxcertificate>) into
+   `Cert:\CurrentUser\My`, so neither the PFX path nor its password is on any command line,
+   and the certificates are removed from the store at the end of the job (also when it fails).
+   `signtool.exe` is the x64 one of the newest Windows SDK folder, compared by version. This must happen after
+   step 1 and before step 3, because the setup stores the files it is given. Third-party DLLs
+   and `.pyd` files (Qt, CPython, OpenCASCADE, ...) are not re-signed: a vendor signature, where
+   there is one, stays valid only while the file is unchanged.
+3. **Inno Setup** compiles the setup. `SignTool=<name>` in `[Setup]` signs the setup `.exe`,
+   "the uninstaller and any temporary self-copies Setup uses" (unless `SignedUninstaller` is
+   `no`; its default is `yes` when `SignTool` is set), and, with the `sign` or `signonce` flag
+   on `[Files]` entries, the source files
+   (<https://jrsoftware.org/ishelp/topic_setup_signtool.htm>,
+   <https://jrsoftware.org/ishelp/topic_setup_signeduninstaller.htm>). We do not use the `[Files]`
+   flags: they would run the tool on every file of the bundle, including ones that cannot be
+   signed. A named tool must be defined on the compiler command line (`/S<name>=<command>`,
+   <https://jrsoftware.org/ishelp/topic_compilercmdline.htm>) or in the IDE; if it is not
+   defined the compile fails. So `mrfoundry.iss` sets `SignTool` and `SignedUninstaller` only
+   under `#ifdef SignToolName`, and CI passes `/DSignToolName=mrfsign` and
+   `/Smrfsign=<command>` only when a certificate is configured. The command is
+   `signtool sign ... /sha1 <thumbprint> $f`, with no secret in it.
+
+The signed uninstaller keeps its messages in a separate `unins000.msg` file (Inno Setup
+documentation, `SignedUninstaller`), so a signed setup installs that extra file next to
+`unins000.exe`; the "installed files" check allows `unins*`.
+
+### When signing runs
+
+Only `release.yml` passes the input `sign` to `build-windows.yml`, and only as `true` for a push
+of a `v*` tag. The build then also requires `github.event_name == 'push'` and a `refs/tags/v*`
+ref (in a called workflow these are the caller's values), enters the GitHub Environment
+`windows-signing`, and only then reads the signing secrets. A pull request (including one that
+changes a workflow), a push to `main`, a manual run and the `release.yml` dry run are never
+signed, whatever secrets exist, and their steps do not receive the secrets.
+
+Setup, done by the maintainer in the repository settings (not done by any commit). Before the
+first `v*` tag run, the Environment `windows-signing` must exist (Settings > Environments) with
+"Deployment branches and tags" limited to the tag pattern `v*` (required reviewers are
+optional), and the two secrets below must be stored in that environment, not as repository
+secrets
+(<https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment>).
+A tag ruleset that restricts who may create `v*` tags is recommended, because anyone who can
+push such a tag starts a run that is allowed to use the environment.
+
+`release.yml` forwards `secrets.WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PFX_PASSWORD` to the
+called workflow by name. GitHub's documentation for reusable workflows says that the caller
+workflow must still pass the secret, that a secret can be passed by name even if it only exists
+in the environment, and that an environment secret takes precedence over a repository or
+organization secret of the same name
+(<https://docs.github.com/en/actions/sharing-automations/reusing-workflows>, "Reuse workflows").
+In a `v*` tag release, if `WINDOWS_SIGN_PFX_BASE64` is empty, or is set without the password or
+the timestamp variable, the "Detect the code-signing configuration" step fails the job on
+purpose; it never signs with a wrong certificate and never ships a silently unsigned release.
+
+### Configuring it (what the maintainer has to provide)
+
+| Item | Kind | Meaning |
+| --- | --- | --- |
+| `WINDOWS_SIGN_PFX_BASE64` | secret of the environment `windows-signing` | The code-signing certificate with its private key as a PFX file, base64-encoded |
+| `WINDOWS_SIGN_PFX_PASSWORD` | secret of the environment `windows-signing` | Password of that PFX file |
+| `WINDOWS_SIGN_TIMESTAMP_URL` | repository variable | RFC 3161 timestamp server of the certificate authority (no default: it comes from the provider) |
+
+If the first secret is set and the other two are not, the build fails on purpose. Which secrets
+are needed depends on the certificate: a PFX file is the simplest case. A certificate whose
+private key stays on a hardware token or in a cloud service cannot be exported as a PFX, and
+needs different `signtool` options (the signtool documentation lists `/csp` and `/kc` for a
+key container, `/sha1` to pick a certificate in a store and `/dlib` for a signing DLL) and,
+for a cloud service, the provider's own tooling; the "Import the signing certificate" and
+"Sign the executables" steps and the `/Smrfsign` command in `build-windows.yml` would be
+changed then. That is a decision for when the certificate is chosen.
+
+Not verified, because no certificate was available: that `mrfoundry.exe` still starts after it
+is signed (PyInstaller documents nothing about signing on Windows), and the exact `signtool` path and
+`iscc` quoting on the runner. When the first certificate is configured, the smoke tests of the
+signed bundle and of the installed app in `build-windows.yml` are the check; look at them first.
+
+### Signature inventory in CI
+
+The step "Inventory of Authenticode signatures" runs `Get-AuthenticodeSignature` on every
+`.exe`, `.dll` and `.pyd` file of the bundle, the setup and the installed `unins*.exe`. It writes
+a table to the job summary (owner "ours" or "third party", status, signer, count), a list of our
+files, and the artifact `signature-inventory` (`signatures.csv`, every file). It records facts and
+fails only when a certificate is configured and a file of ours is unsigned. The table of the
+first run on this branch is in the pull request description.
 
 ## Native binaries inventory
 

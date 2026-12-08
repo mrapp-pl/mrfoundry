@@ -21,7 +21,12 @@ from datetime import datetime
 from mrfoundry.project import AnalysisRecord, CastingModelRef, LoadedProject, ProvenanceStep
 from mrfoundry.workflow.distance_analysis import next_results_file
 
-__all__ = ["MODEL_IDENTITY_FIELDS", "ProjectMismatchError", "merge_stored_analyses"]
+__all__ = [
+    "MODEL_IDENTITY_FIELDS",
+    "ProjectMismatchError",
+    "check_same_model",
+    "merge_stored_analyses",
+]
 
 MODEL_IDENTITY_FIELDS: frozenset[str] = frozenset({"path", "original_units", "scale_to_m"})
 """Fields of the casting model reference that, with the model file bytes, identify the model."""
@@ -88,6 +93,14 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
 
 def _step_time(step: ProvenanceStep) -> datetime:
     return step.timestamp
+
+
+def check_same_model(on_disk: LoadedProject, held: LoadedProject) -> None:
+    """Raise :class:`ProjectMismatchError` unless both projects hold the same casting model.
+
+    The condition is the one :func:`merge_stored_analyses` applies before it merges.
+    """
+    _check_same_model(on_disk, held)
 
 
 def _check_same_model(on_disk: LoadedProject, held: LoadedProject) -> None:

@@ -2,7 +2,7 @@
 
 `mrf` runs the Cast Design workflow without the desktop app: import a casting model into a
 `.mrcast` project, run the distance-field analysis (or the whole pipeline with `mrf run`),
-read the stored results and write an HTML report. It needs no display. It uses the same reading and analysis code as the desktop app.
+read the stored results and write a report (HTML or a draft PDF). It needs no display. It uses the same reading and analysis code as the desktop app.
 
 In a checkout of the repository, run it with `uv run mrf ...`. In the Windows installer it is
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
@@ -26,7 +26,11 @@ positional arguments:
     run          run the project's whole pipeline and store the results in the
                  project
     info         show the content of a .mrcast project
-    report       write a self-contained HTML report of a .mrcast project
+    set-mold     set the mold top and the flat parting plane of a .mrcast
+                 project
+    hot-spots    list the hot spots and feeding zones of a stored analysis
+                 (nothing is stored)
+    report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
 
 options:
@@ -242,33 +246,171 @@ provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+
+### `mrf set-mold`
+
+Sets the mold top and the flat parting plane, the two choices the desktop app offers in its
+Orientation menu and parting plane panel, and saves them in the project. It replaces the
+casting model's `mold_orientation` and `parting_plane` (validated like the app does),
+updates the modification date and leaves the files, the provenance and the stored analyses
+as they are.
+
+- `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
+  negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
+  the parting plane, because its offset is measured along the mold top (a note on stderr
+  says so); give `--parting-height` in the same call to place it again, and the note is
+  not printed.
+- `--parting-height MM`: the signed offset of the plane in mm from the model origin along
+  the mold top, as the panel shows it. It must lie within the range of the model along the
+  mold top (the range of the panel's controls); otherwise the command fails and the project
+  is unchanged. A negative value is written `--parting-height=-30`. It needs a mold top,
+  stored or given with `--top`.
+- `--no-parting-plane`: removes the plane, keeping the mold top.
+
+At least one option is required. Setting what is stored already changes nothing, and the
+command prints `unchanged`.
+
+```text
+$ mrf set-mold block.mrcast --top +z --parting-height 20
+updated block.mrcast
+mold top: +z
+parting plane: 20 mm along the mold top (flat)
+
+$ mrf set-mold block.mrcast --top +x
+note: the parting plane was removed: place it again for the new mold top
+updated block.mrcast
+mold top: +x
+parting plane: not set
+
+$ mrf set-mold block.mrcast --parting-height 150
+error: the parting height 150 mm is outside the model along the mold top: 0 to 120 mm
+(exit 1)
+```
+
+The output is from real runs on the 120 x 80 x 40 mm block (along the mold top `+x` the block
+spans 0 to 120 mm).
+
+### `mrf hot-spots`
+
+Lists the hot spots and feeding zones of a distance field stored in the project, with their
+moduli, and the necks between zones (geometric method; overheated corners, cores and chills are
+not modeled). It needs an analysis that stored its distance field, so run `mrf analyze` without
+`--no-field` first. It also reads the casting model of the project again, for the cooling
+surface. Nothing is stored: the `.mrcast` file is not changed, because the project schema has no
+place for zones yet (schema 4 is pending).
+
+```text
+$ mrf hot-spots --help
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+
+Find the hot spots and feeding zones in the distance field stored in the
+project and print them with their moduli (geometric method, ADR 0011:
+overheated corners, cores and chills are not modeled). The shape factor k is a
+number for comparison only. Nothing is written to the project.
+
+positional arguments:
+  project               the .mrcast project file
+
+options:
+  -h, --help            show this help message and exit
+  --analysis N          number of the stored analysis as 'mrf info' lists it
+                        (default: the last one that stored a distance field)
+  --min-prominence-mm X
+                        prominence a maximum needs to be a hot spot, in mm
+                        (default: one voxel diagonal)
+```
+
+`--analysis N` is 1-based, as `mrf info` lists the analyses (`analysis 1:`, ...). Without it,
+the last analysis that stored a distance field is used; an analysis run with `--no-field` is
+skipped. With `--analysis N` that names an analysis without a field, or a number beyond the
+stored analyses, the command stops with an error. `--min-prominence-mm X` is the prominence a
+maximum of the distance field needs to count as a hot spot; it must be 0 or more and finite.
+The default is one voxel diagonal, and the value used is printed.
+
+The example is a 120 x 40 x 40 mm dumbbell (two 40 mm cubes joined by a 10 mm bar, made with the
+T0 generator `boxes_union_mesh`), imported in meters and analyzed with a coarse spacing:
+
+```text
+$ mrf import dumbbell.stl --unit m -o dumbbell.mrcast
+$ mrf analyze dumbbell.mrcast --spacing-mm 4
+$ mrf hot-spots dumbbell.mrcast
+hot spots of dumbbell.mrcast (analysis 1, geometric method)
+min prominence: 6.928 mm
+zones: 2
+zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+necks: 1
+neck: zones 1-2, radius 4 mm
+k = r / M is a number for comparison only, not a classification
+total time: 0.016 s
+```
+
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
+zone: the position of the hot spot, the inscribed radius `r`, the prominence, the volume `V` and
+modulus `M` of the zone, the cooling area and the contact area, the
+shape factor `k` and the number of warnings of the zone. A value that is missing is printed as
+`-`: zone 1 above has no prominence, and the same
+holds for `M` and `k` when they cannot be determined. `k = r / M` is a number for comparison
+only, not a classification of the shape. A neck line gives the two zones it joins and the neck radius.
+Warnings of the analysis are printed on stderr as
+`warning: ...` and do not change the exit code. The coarse spacing of the example is for
+speed; the analysis run before it warned that only about 2 voxels cross the thinnest wall, so
+use a finer `--spacing-mm` for real work.
+
+Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
+command line.
+
+```text
+$ mrf hot-spots dumbbell.mrcast --analysis 5
+error: the project has 1 analysis, no analysis 5
+(exit 1)
+
+$ mrf hot-spots dumbbell.mrcast --min-prominence-mm -1
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+mrf hot-spots: error: argument --min-prominence-mm: must be 0 or more and finite, got '-1'
+(exit 2)
+```
+
+The other errors with exit code 1 are a project file that does not exist, a project without any
+analysis (`run 'mrf analyze' first`) and a project whose analyses stored no distance field.
 
 ### `mrf report`
 
-Writes a self-contained HTML report of the project and its stored analyses. It only shows
+Writes a report of the project and its stored analyses: a self-contained HTML file, or a draft PDF. It only shows
 values stored in the project; nothing is recomputed. Every section of the report is explained in
 [report.md](report.md).
 
+The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
+[report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
+or `--format pdf` overrides the suffix. An existing output file is kept unless `--force` is given,
+for both formats.
+
 ```text
 $ mrf report --help
-usage: mrf report [-h] -o OUTPUT [--force] project
+usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--force] project
 
-Write an HTML report of the project and its stored analyses. The report only
-shows values stored in the project; nothing is recomputed.
+Write a report of the project and its stored analyses, as an HTML file (the
+default) or a draft PDF. The report only shows values stored in the project;
+nothing is recomputed. The format follows the suffix of the output file (.pdf
+writes a draft PDF, anything else HTML) unless --format is given.
 
 positional arguments:
   project              the .mrcast project file
 
 options:
   -h, --help           show this help message and exit
-  -o, --output OUTPUT  the HTML file to create
-  --force              overwrite the HTML file if it exists
+  -o, --output OUTPUT  the report file to create
+  --format {html,pdf}  html (the default) or pdf (draft); by default taken
+                       from the suffix of the output
+  --force              overwrite the report file if it exists
 ```
 
 ```text
 $ mrf report block.mrcast -o block.html
 wrote block.html
+$ mrf report block.mrcast -o block.pdf
+wrote block.pdf
 ```
 
 ### `mrf export-step`

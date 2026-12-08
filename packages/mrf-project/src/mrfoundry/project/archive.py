@@ -14,6 +14,7 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import io
 import json
 import lzma
 import os
@@ -30,7 +31,7 @@ from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
-    UnsupportedSchemaVersionError,
+    NewerSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
@@ -161,12 +162,37 @@ def load_project(
             damaged, a required entry is missing, or the JSON is invalid.
         UnsafeArchiveError: An entry name could escape the project (zip slip).
         ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
-        UnsupportedSchemaVersionError: The schema version is newer than this
-            version of mrFOUNDRY supports or has no migration path.
+        UnsupportedSchemaVersionError: The schema version has no migration path, or
+            (as its subclass ``NewerSchemaVersionError``) is newer than this version of
+            mrFOUNDRY supports.
     """
     source = Path(path)
+    return _load(source, source, migrations, max_uncompressed_bytes)
+
+
+def load_project_bytes(
+    content: bytes,
+    *,
+    name: str | os.PathLike[str],
+    migrations: MigrationRegistry = DEFAULT_MIGRATIONS,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> LoadedProject:
+    """Read a ``.mrcast`` archive that is already in memory (see :func:`load_project`).
+
+    ``name`` stands for the file in error messages. Lets a caller hash and load the same
+    bytes of a file that another program may replace at any time.
+    """
+    return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _load(
+    archive_file: Path | io.BytesIO,
+    source: Path,
+    migrations: MigrationRegistry,
+    max_uncompressed_bytes: int,
+) -> LoadedProject:
     try:
-        with zipfile.ZipFile(source) as archive:
+        with zipfile.ZipFile(archive_file) as archive:
             entries = _read_entries(archive, source, max_uncompressed_bytes)
     except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
         # The stdlib raises NotImplementedError for a ZIP version it does not know and
@@ -355,7 +381,7 @@ def _schema_version(project_raw: Mapping[str, Any], source: Path) -> int:
             f"mrFOUNDRY supports up to version {CURRENT_SCHEMA_VERSION}; "
             f"update mrFOUNDRY to open it"
         )
-        raise UnsupportedSchemaVersionError(msg)
+        raise NewerSchemaVersionError(msg)
     return version
 
 
