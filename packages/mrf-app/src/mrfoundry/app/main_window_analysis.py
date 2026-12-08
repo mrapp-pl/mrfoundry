@@ -47,6 +47,7 @@ from mrfoundry.app.legend_labels import (
     legend_tick_actors_fitted,
 )
 from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
@@ -111,8 +112,14 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     if window._modified:
         return window.save_current_project(then=partial(window.start_analysis, resolution))
     job: Job
-    if window._project_path is not None:
-        job = partial(analyze_project, window._project_path, window._reader_registry, resolution)
+    if window._project_path is not None and window._loaded_project is not None:
+        job = partial(
+            analyze_project,
+            window._project_path,
+            window._loaded_project,
+            window._reader_registry,
+            resolution,
+        )
         first_stage = STAGE_MODEL_IMPORT
     else:
         job = partial(analyze_model, window._surface_mesh, resolution)
@@ -146,12 +153,14 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
     the entry has no readable distance field, and while a background job is running.
     """
     loaded = window._loaded_project
-    if loaded is None or window.is_busy:
+    if loaded is None:
         return False
-    if not 0 <= index < len(loaded.project.analyses):
+    if window.is_busy or not 0 <= index < len(loaded.project.analyses):
+        restore_analysis_selection(window)
         return False
     record = loaded.project.analyses[index]
     if record.results_file is None:
+        restore_analysis_selection(window)
         QMessageBox.information(
             window,
             QCoreApplication.translate("MainWindow", "No distance field"),
@@ -164,6 +173,7 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
         field = load_distance_field(loaded, record)
     except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
         log_error(_log, "reading the stored distance field", error)
+        restore_analysis_selection(window)
         show_error_dialog(
             window,
             QCoreApplication.translate("MainWindow", "Cannot show analysis"),
@@ -176,6 +186,23 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
     window._show_analysis(ShownAnalysis.from_record(record, field), stored=True)
     window.project_panel.select(index, notify=False)
     return True
+
+
+def restore_analysis_selection(window: "MainWindow") -> None:
+    """Make the analyses list select the analysis the window shows (none when it shows none).
+
+    A click on a row that cannot be shown leaves the list on that row; this puts it back
+    without showing anything (``notify=False``).
+    """
+    loaded = window._loaded_project
+    shown = window._shown
+    index: int | None = None
+    if loaded is not None and shown is not None:
+        for number, record in enumerate(loaded.project.analyses):
+            if record == shown.record:
+                index = number
+                break
+    window.project_panel.select(index, notify=False)
 
 
 def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -> None:
@@ -235,6 +262,18 @@ def on_analysis_failed(
                 "Run the analysis again with a coarser analysis resolution (a larger "
                 "voxel spacing).",
             ).format(size=size_text, limit=limit_text),
+        )
+        return
+    if isinstance(error, ProjectReplacedError):
+        show_error_dialog(
+            window,
+            QCoreApplication.translate("MainWindow", "Analysis not run"),
+            QCoreApplication.translate(
+                "MainWindow",
+                "The project file now holds another casting model than the one shown, so the "
+                "analysis was not stored. Reopen the project, then analyze again.",
+            ),
+            error,
         )
         return
     show_error_dialog(
