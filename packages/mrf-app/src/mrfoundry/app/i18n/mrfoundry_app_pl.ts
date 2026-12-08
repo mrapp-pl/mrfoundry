@@ -319,11 +319,11 @@
     </message>
     <message>
         <source>Modulus of the zone, volume divided by cooling surface</source>
-        <translation>Moduł strefy: objętość podzielona przez powierzchnię chłodzenia</translation>
+        <translation>Moduł strefy: objętość podzielona przez powierzchnię oddawania ciepła</translation>
     </message>
     <message>
         <source>Cooling surface (cm²)</source>
-        <translation>Powierzchnia chłodzenia (cm²)</translation>
+        <translation>Powierzchnia oddawania ciepła (cm²)</translation>
     </message>
     <message>
         <source>Casting surface attributed to the zone</source>
@@ -331,11 +331,11 @@
     </message>
     <message>
         <source>Contact area (cm²)</source>
-        <translation>Pole styku (cm²)</translation>
+        <translation>Przekrój styku (cm²)</translation>
     </message>
     <message>
         <source>Area of the sections shared with neighboring zones; not cooling surface</source>
-        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia chłodzenia</translation>
+        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia oddawania ciepła</translation>
     </message>
     <message>
         <source>k = r/M</source>

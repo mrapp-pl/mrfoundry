@@ -213,7 +213,7 @@ opens at the bottom of the window. It shows:
   (the number of warnings of the zone). The columns are those of
   [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
   The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
-  "Powierzchnia chłodzenia (cm²)", "Pole styku (cm²)" and Ostrzeżenia;
+  "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
   spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
   zones touch.";
