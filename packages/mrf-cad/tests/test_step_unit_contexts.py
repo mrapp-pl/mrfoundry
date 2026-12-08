@@ -188,3 +188,35 @@ def test_an_unused_context_in_another_unit_does_not_make_the_file_inconsistent(
     shape, unit = read_step_with_unit(path)
     assert (unit.name, unit.declared, unit.consistent) == ("mm", True, True)
     _assert_extent(shape, 1.0)
+
+
+# A second shape representation (it holds only the box's placement #11) that references a
+# context without a length unit, next to the box's own context with millimeters.
+_SECOND_SHAPE_WITHOUT_UNIT = """\
+#2006 = SHAPE_REPRESENTATION('',(#11),#2001);
+#2001 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3)
+REPRESENTATION_CONTEXT('Context #2','3D Context') );
+"""
+
+
+def test_shapes_with_and_without_a_unit_are_reported_as_partly_declared(tmp_path: Path) -> None:
+    path = _edited_box(tmp_path, "partly.step", extra=_SECOND_SHAPE_WITHOUT_UNIT)
+    shape, unit = read_step_with_unit(path)
+    # Scaling is unchanged: the mm context is applied, the unit-less one is read as mm.
+    assert (unit.name, unit.declared, unit.consistent) == ("mm", True, True)
+    assert unit.partly_declared
+    _assert_extent(shape, 1.0)
+
+
+def test_step_reader_warns_when_only_some_shapes_declare_a_unit(tmp_path: Path) -> None:
+    path = _edited_box(tmp_path, "partly.step", extra=_SECOND_SHAPE_WITHOUT_UNIT)
+    result = StepReader().read(path, None)
+    messages = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
+    assert len(messages) == 1
+    assert "some parts only" in messages[0]
+    assert tuple(result.mesh.extent_m) == pytest.approx(BOX_M, rel=EXTENT_RTOL)
+
+
+def test_a_fully_declared_file_is_not_partly_declared(tmp_path: Path) -> None:
+    _, unit = read_step_with_unit(_edited_box(tmp_path, "full.step"))
+    assert not unit.partly_declared

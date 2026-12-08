@@ -106,6 +106,14 @@ class StepReader:
                     f"{path.name} declares no length unit; millimeters were assumed",
                 )
             )
+        elif unit.partly_declared:
+            found.append(
+                ImportWarning(
+                    ImportWarningCode.UNIT_UNKNOWN,
+                    f"{path.name} declares a length unit for some parts only; parts "
+                    f"without one were read as millimeters, '{unit.name}' is reported",
+                )
+            )
         elif not unit.consistent:
             found.append(
                 ImportWarning(
