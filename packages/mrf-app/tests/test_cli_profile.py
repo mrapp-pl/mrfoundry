@@ -81,8 +81,9 @@ def test_show_warns_when_released_content_changed(tmp_path: Path) -> None:
     text = path.read_text(encoding="utf-8")
     path.write_text(text.replace("value = 1888.0", "value = 1889.0"), encoding="utf-8")
     assert profile_content_hash(profile) != profile_content_hash(PROFILE_A)
-    code, _out, err = _run("show", str(profile))
+    code, out, err = _run("show", str(profile))
     assert code == EXIT_OK
+    assert f"content_hash: {profile_content_hash(profile)}" in out
     assert len(_lines(err, "warning:")) == 1
     assert "does not match its content_hash" in err
 
@@ -161,6 +162,29 @@ def test_check_takes_the_public_layer_explicitly(monkeypatch: pytest.MonkeyPatch
     )
     assert code == EXIT_OK
     assert "check: OK" in out
+
+
+@pytest.mark.parametrize("option", ["--public-materials", "--constants-dir"])
+def test_check_rejects_a_missing_public_directory(tmp_path: Path, option: str) -> None:
+    missing = tmp_path / "typo"
+    code, out, err = _run("check", str(PROFILE_A), option, str(missing))
+    assert code == EXIT_ERROR
+    assert err.splitlines() == [f"error: {option}: {missing}: directory does not exist"]
+    assert out == ""
+
+
+def test_public_layer_needs_a_checkout_marker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_profile, "_CHECKOUT_MARKER", Path("no") / "such" / "marker.toml")
+    assert public_layer() is None
+
+
+def test_a_refs_bib_that_is_not_utf8_is_one_error_line(tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    (profile / "refs.bib").write_bytes(b"@misc{key, title = {\xff\xfe}}\n")
+    code, _out, err = _run("show", str(profile))
+    assert code == EXIT_ERROR
+    assert len(_lines(err, "error:")) == 1
 
 
 def test_the_source_checkout_has_a_public_layer() -> None:

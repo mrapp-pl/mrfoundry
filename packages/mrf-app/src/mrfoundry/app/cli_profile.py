@@ -10,15 +10,18 @@ Usage::
 as :func:`mrfoundry.core.profile.profile_content_hash` computes it now, and the number of entries
 in every section (``materials/`` counts files: one material per file). A draft profile gets a
 warning on stderr, and so does a released profile whose content no longer matches the stored
-``content_hash``. ``show`` checks only that the files load; ``check`` checks the rest.
+``content_hash``. ``show`` validates the manifest and the section files only; the materials are
+only read for the hash, and every other check is left to ``check``.
 
 ``check`` runs :func:`mrfoundry.core.profile_check.check_profile`, the logic behind
 ``tools/check_profile.py``, with the public layer (``data/materials`` and ``data/constants``)
-passed explicitly. Run from a source checkout, the public layer of that checkout is the
-default. The Windows bundle does not include ``data/`` (``installer/mrfoundry.spec``), so there
-both directories must be given with ``--public-materials`` and ``--constants-dir``; without
-them the command reports that the public layer is not bundled and fails. No other path is
-tried. The public bibliography is ``docs/theory/refs.bib``, which the bundle does include
+passed explicitly. Run from a source checkout, the public layer of that checkout is the default;
+a checkout is recognized by its ``packages/mrf-app/pyproject.toml``. A directory given with
+``--public-materials`` or ``--constants-dir`` must exist. The Windows bundle does not include
+``data/`` (``installer/mrfoundry.spec``), so there both directories must be given with
+``--public-materials`` and ``--constants-dir``; without them the command reports that the public
+layer is not bundled and fails. No other path is tried. The public bibliography is
+``docs/theory/refs.bib``, which the bundle does include
 (:func:`mrfoundry.app.source_keys.refs_bib_path`).
 
 Warnings and errors go to stderr, one ``warning:`` or ``error:`` line each, the result lines to
@@ -63,6 +66,9 @@ EXIT_ERROR: Final = 1
 
 _REPO_ROOT_PARENT_INDEX: Final = 5
 """This module is in ``packages/mrf-app/src/mrfoundry/app``; its fifth parent is the root."""
+
+_CHECKOUT_MARKER: Final = Path("packages") / "mrf-app" / "pyproject.toml"
+"""A file only a source checkout has; without it the fifth parent is not a repository root."""
 
 NOT_BUNDLED_MESSAGE: Final = (
     "public layer not bundled: this installation has no data/materials and data/constants; "
@@ -139,6 +145,8 @@ def public_layer() -> PublicLayer | None:
     if getattr(sys, "frozen", False):
         return None
     root = Path(__file__).resolve().parents[_REPO_ROOT_PARENT_INDEX]
+    if not (root / _CHECKOUT_MARKER).is_file():
+        return None
     layer = PublicLayer(root / MATERIALS_DIR_RELATIVE, root / CONSTANTS_DIR_RELATIVE)
     if layer.materials_dir.is_dir() and layer.constants_dir.is_dir():
         return layer
@@ -151,7 +159,8 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if args.profile_command == "show":
             return _show(args.directory, out, err)
         return _check(args, out, err)
-    except ProfileLoadError as error:
+    except (ProfileLoadError, OSError, ValueError) as error:
+        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``
         print(f"error: {error}", file=err)
         return EXIT_ERROR
 
@@ -216,6 +225,13 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             return EXIT_ERROR
         materials_dir = layer.materials_dir if materials_dir is None else materials_dir
         constants_dir = layer.constants_dir if constants_dir is None else constants_dir
+    for option, directory in (
+        ("--public-materials", materials_dir),
+        ("--constants-dir", constants_dir),
+    ):
+        if not directory.is_dir():
+            print(f"error: {option}: {directory}: directory does not exist", file=err)
+            return EXIT_ERROR
     bib: Path = refs_bib_path() if args.bib is None else args.bib
     report = check_profile(
         args.directory,
