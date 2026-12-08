@@ -1,8 +1,8 @@
 """Guard for ``tests/fixtures/geometry/``: every fixture file needs a row in ``MANIFEST.csv``.
 
 PLAN.md ("tests/fixtures/geometry/ STL/STEP (Git LFS) + MANIFEST.csv with license") requires a
-licence per geometry fixture. Columns checked (the CI rule agreed in the P5 backlog item is
-"each file has a row with a licence and a SHA-256"):
+license per geometry fixture. Columns checked (the CI rule agreed in the P5 backlog item is
+"each file has a row with a license and a SHA-256"):
 
 * ``file``    path relative to the fixtures directory (forward slashes);
 * ``license`` non-empty, not a ``TODO`` placeholder;
@@ -73,8 +73,8 @@ def check(directory: Path) -> list[str]:
             if name in seen:
                 problems.append(f"{where}: duplicate row")
             seen.add(name)
-            licence = (row["license"] or "").strip()
-            if not licence or licence.upper().startswith("TODO"):
+            license_text = (row["license"] or "").strip()
+            if not license_text or license_text.upper().startswith("TODO"):
                 problems.append(f"{where}: license is empty or a TODO")
             digest = (row["sha256"] or "").strip().lower()
             valid = _SHA256.fullmatch(digest) is not None

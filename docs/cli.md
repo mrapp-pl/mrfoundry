@@ -456,7 +456,7 @@ file is read back and compared with the solid: it must pass the same validity ch
 same numbers of solids, shells and faces, and agree in volume and area within a relative
 tolerance of 1e-6 (the repository's existing bound for OCCT's numerical volume and area,
 `STEP_VERIFY_RTOL`). The same tolerance, scaled to the size of the solid (bounding-box diagonal,
-and volume times diagonal squared for the inertia matrix), applies to the centre of mass and the
+and volume times diagonal squared for the inertia matrix), applies to the center of mass and the
 inertia matrix, so a solid that comes back moved, mirrored or as a bare shell fails. The check is
 not a proof that the geometry is identical: it compares these integral quantities and counts, not
 every surface. It also adds one STEP parse and some integrations per export. The check
@@ -471,7 +471,7 @@ usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). The new file is read back and compared with
-the solid (validity, numbers of solids, shells and faces, volume, area, centre
+the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
 stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
