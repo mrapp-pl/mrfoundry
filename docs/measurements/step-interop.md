@@ -64,6 +64,10 @@ Record the Onshape version or date of the test, the file name, and the result in
 | t0_sphere.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
 | casting_with_riser.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
 | casting_with_riser.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t1_placeholder.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T1 geometry) |
+| t1_placeholder.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T1 geometry) |
+| t4_placeholder.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T4 geometry) |
+| t4_placeholder.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T4 geometry) |
 
 The M1 criterion "STEP opens in >= 2 CAD programs" is met only when this table is filled in and
 the results are recorded here.
@@ -74,7 +78,7 @@ Test solids (built with `mrf-cad`, all in meters): the demo box with a cylinder
 (`make_box_with_cylinder`) and three T0 solids (`make_t0_solid`): an L junction, a cylinder and a
 sphere. A fifth solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
 `fuse_with_casting`): a 0.2 x 0.15 x 0.1 m box, riser 0.06 m in diameter and 0.09 m high, neck
-0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The input STEP file of
+0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). Two more solids are the PLACEHOLDER T1 and T4 solids (`t1_placeholder`, `t4_placeholder`, `make_placeholder_solid` in `mrf-cad/placeholder_parts.py`): not real T1/T4 geometry, only the envelope comes from PLAN.md. The input STEP file of
 each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
 measure validity, solids, faces and volume.
 
