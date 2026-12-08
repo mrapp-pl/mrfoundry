@@ -69,7 +69,9 @@ _CASES = [
     # Below the minimum: decimals are added until the count reads as below it.
     (3.996, "3.996 voxels across; at least 4 needed"),
     (3.9996, "3.9996 voxels across; at least 4 needed"),
-    (3.5, "3.50 voxels across; at least 4 needed"),
+    # Three significant digits that already read below the minimum are kept.
+    (3.5, "3.5 voxels across; at least 4 needed"),
+    (0.0034, "0.0034 voxels across; at least 4 needed"),
     # At or above the minimum: three significant digits, as before.
     (4.0, "4 voxels across; at least 4 needed"),
     (6.25, "6.25 voxels across; at least 4 needed"),

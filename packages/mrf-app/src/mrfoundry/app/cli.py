@@ -553,11 +553,14 @@ def _voxels_across_text(voxels: float, minimum: float) -> str:
     """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
 
     A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
-    so the line would read "4 voxels across; at least 4 needed"; it is shown as in the app.
+    so the line would read "4 voxels across; at least 4 needed"; such a count gets the decimals
+    of the app (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A count whose three
+    significant digits already read below the minimum keeps them (3.5, 0.0034).
     """
-    if voxels < minimum:
+    text = format_significant(voxels, 3)
+    if voxels < minimum and not float(text) < minimum:
         return voxel_count_below(voxels, minimum)
-    return format_significant(voxels, 3)
+    return text
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:

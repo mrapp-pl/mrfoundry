@@ -16,7 +16,8 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
 * A **given** thinnest wall is shown as given, without an uncertainty.
 * The **voxels across** the thinnest wall are never shown as the minimum when they are below
   it: :func:`voxel_count_below` adds decimals until the shown count is smaller than the
-  minimum (3.996 against 4 is ``3.996``, not ``4``), so the warning makes sense.
+  minimum (3.996 against 4 is ``3.996``, not ``4``), so the line says why the grid is
+  too coarse.
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
