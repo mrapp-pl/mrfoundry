@@ -70,7 +70,7 @@ Properties of `save_project` (`archive.py`):
   - contains an ASCII control character (below `0x20`);
   - has an empty, `.` or `..` path component (a single trailing `/` of a directory entry is allowed);
   - has a component whose stem, the part before the first dot with trailing spaces removed, is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9` and the superscript forms `COM¹`-`COM³`, `LPT¹`-`LPT³`), in any letter case and with or without an extension, e.g. `input/nul.stl` (`is_reserved_device_name`).
-- `validate_member_names_distinct_case` rejects two different names in one archive that are equal after case folding (`str.casefold`), such as `input/A.stl` and `input/a.stl`: on a case-insensitive file system (Windows, the default macOS volume) they are the same file. Names that are exactly equal are reported as a duplicate entry instead (section 6).
+- `validate_member_names_distinct_case` rejects two different names in one archive that are equal after case folding (`str.casefold`), such as `input/A.stl` and `input/a.stl`: on a case-insensitive file system (Windows, the default macOS volume) they are the same file. Case folding is deliberately stricter than these file systems: it also folds `ß` to `ss`, so `input/Straße.stl` and `input/STRASSE.stl` are rejected too. Names that differ only in Unicode normalization (NFC or NFD) are not compared. Names that are exactly equal are reported as a duplicate entry instead (section 6).
 - A data file name (`validate_data_file_name`) must in addition name a file (no trailing `/`) under `input/`, `cad/` or `results/`; a CAD file name (`validate_cad_file_name`) a file under `cad/` (section 1).
 
 ## 3. `project.json`: `Project`
@@ -247,7 +247,7 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
-| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty, not UTF-8, over 65 535 bytes, backslash, absolute, NUL, colon, control character, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
+| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, backslash, absolute, NUL, colon, control character, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
 | Two entry names that differ only in letter case (equal after `str.casefold`), checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
 
