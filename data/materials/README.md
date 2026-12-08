@@ -1,0 +1,143 @@
+# Materials
+
+Material and thermophysical data for alloys, mold materials and metal-mold interfaces. The loader is `mrfoundry.core.materials.load_materials`; the checker is `tools/check_materials.py`.
+
+This directory is the **public layer**. It may hold only values with a full reference: author, edition and page, through a key in [docs/theory/refs.bib](../../docs/theory/refs.bib) (rules 2 and 4 in [AGENTS.md](../../AGENTS.md)). Foundry measurements, calibration data, handbook tables and anything derived from licensed databases stay in a **user layer**, a separate directory with the same format that the caller passes explicitly. A user layer may add materials and override public ones property by property.
+
+No material has its values yet. The sources still needed are tracked in a GitHub issue.
+
+## Format
+
+One file holds one material, and the file is named after it: `<id>.toml`. The loader and the checker reject a file with any other name. Only `*.toml` files directly in the layer directory are read; a file ending in `.TOML` or another letter case, or a subdirectory holding `.toml` files, is an error rather than being skipped, so an override is never silently ignored. Other files (such as this README) are allowed.
+
+```toml
+id = "example_fictitious_alloy"
+kind = "alloy"                     # alloy | mold | interface
+family = "cast_steel"              # alloys only: cast_steel | gray_iron | ductile_iron | aluminum | other
+designation = "..."                # grade name, free text
+standard = "..."                   # the standard that defines the grade (never copy its tables)
+description = "What the material is."
+thermal_model = "cp_latent"        # alloys with thermal data: cp_latent | enthalpy
+
+[[properties]]                     # a scalar
+property = "liquidus_temperature_k"
+value = 1000.0
+unit = "K"
+description = "What was measured and how."
+confidence = "medium"              # high | medium | low
+origin = "literature"              # see Provenance
+source = { bibtex_key = "Author2001", page = "123" }
+valid_range = { min = 900.0, max = 1100.0, unit = "K" }
+
+[[tables]]                         # a table over temperature
+property = "thermal_conductivity_w_per_m_k"
+unit = "W/(m*K)"
+temperature_k = [300.0, 700.0, 1100.0]
+values = [10.0, 30.0, 20.0]
+description = "..."
+confidence = "medium"
+origin = "literature"
+source = { bibtex_key = "Author2001", page = "Table 4" }
+```
+
+The numbers above are not real data.
+
+### Material fields
+
+| Field | Required | Meaning |
+|---|---|---|
+| `id` | yes | Lowercase `snake_case`, the file name without `.toml`, so unique within a layer. The same id in the user layer overrides the public material (see Layers). |
+| `kind` | yes | `alloy`, `mold` or `interface`. |
+| `description` | yes | English. |
+| `family` | alloys only | Rules and rule sets are keyed by family. |
+| `designation`, `standard` | no | Free text. |
+| `alloy_id`, `mold_id` | interfaces only | The metal-mold pair: ids of an `alloy` and a `mold` material in the loaded layers. |
+| `binder` | no, molds only | Binder type, free text. Its mass fraction is the property `binder_mass_fraction`. |
+| `thermal_model` | alloys with thermal data | `cp_latent`: `specific_heat_j_per_kg_k`, `latent_heat_j_per_kg` and `solid_fraction`. `enthalpy`: `enthalpy_j_per_kg`. Never both, so latent heat is counted only once. |
+| `reference_temperature_k` | with `enthalpy` | The temperature where H = 0 in the `enthalpy_j_per_kg` table. It must be one of the table's `temperature_k` points, with the value 0 there; add that point if needed (a point on the line between two others does not change the interpolated table). |
+
+### Properties
+
+All units are SI (rule 1) and must be given exactly as listed. Temperatures are in K; composition is given as mass fractions (convert wt% before writing).
+
+| `property` | Unit | Form | Kinds | Required qualifiers |
+|---|---|---|---|---|
+| `composition` | `1` | scalar | alloy | `element` (chemical symbol) |
+| `carbon_equivalent` | `1` | scalar | alloy | `definition` (from a closed list, each tied to a sourced equation; none yet) |
+| `liquidus_temperature_k` | `K` | scalar | alloy | |
+| `solidus_temperature_k` | `K` | scalar | alloy | |
+| `density_solid_kg_per_m3` | `kg/m3` | scalar | alloy, mold | `at_temperature_k` |
+| `density_liquid_kg_per_m3` | `kg/m3` | scalar | alloy | `at_temperature_k` |
+| `solidification_shrinkage` | `1` | scalar | alloy | `definition`: `relative_to_liquid_density` or `relative_to_solid_density` |
+| `pattern_allowance` | `1` | scalar | alloy | |
+| `latent_heat_j_per_kg` | `J/kg` | scalar | alloy | |
+| `critical_liquid_fraction` | `1` | scalar | alloy | `refers_to`: `liquid_fraction` or `solid_fraction`; `feeding_mode`: `mass` or `interdendritic` |
+| `liquid_dynamic_viscosity_pa_s` | `Pa*s` | scalar | alloy | |
+| `moisture_mass_fraction` | `1` | scalar | mold | |
+| `binder_mass_fraction` | `1` | scalar | mold | |
+| `density_kg_per_m3` | `kg/m3` | table | alloy, mold | |
+| `specific_heat_j_per_kg_k` | `J/(kg*K)` | table | alloy, mold | |
+| `enthalpy_j_per_kg` | `J/kg` | table | alloy | |
+| `solid_fraction` | `1` | table | alloy | `basis`: `mass` or `volume` |
+| `thermal_conductivity_w_per_m_k` | `W/(m*K)` | table | alloy, mold | |
+| `heat_transfer_coefficient_w_per_m2_k` | `W/(m2*K)` | scalar or table | interface | |
+
+Some values are impossible by definition and are rejected: composition, `moisture_mass_fraction`, `binder_mass_fraction`, `critical_liquid_fraction` and `solid_fraction` lie from 0 to 1; temperatures, densities, specific heat, latent heat, conductivity, viscosity and the heat transfer coefficient are above 0; the solidus is not above the liquidus. Enthalpy, shrinkage (a graphitic iron may expand), pattern allowance and carbon equivalent have no such bound. Plausible ranges for a grade need a source and are not checked.
+
+A property with the same qualifiers may appear only once in a material. Riser and gating factors (for example the modulus factor k) are not material properties: they live in [data/constants](../constants/README.md) or in rule sets.
+
+### Entry fields
+
+Every `[[properties]]` and `[[tables]]` entry has `property`, `unit`, `description`, `confidence`, `origin` and, where its origin needs one, `source`. Scalars also have `value` and `valid_range` (as in [data/constants](../constants/README.md)).
+
+Tables have `temperature_k` and `values` instead: at least two points, temperatures finite, above 0 K and strictly increasing, values finite. The values of `enthalpy_j_per_kg` must also increase strictly, since the slope of H(T) is the specific heat. Between points the value is interpolated linearly. Outside the table **nothing is extrapolated**: the result has no value and an `out_of_range` warning (rule 11). A table's validity range is its temperature span.
+
+Every number (`value`, `valid_range` bounds, table points, `at_temperature_k`, `reference_temperature_k`) must be a TOML integer or float: `true` or `"500"` is rejected, never converted.
+
+## Provenance
+
+| `origin` | What it is | Required fields | Highest `confidence` |
+|---|---|---|---|
+| `foundry_measurement` | measured in this foundry, or calibrated on a trial casting | `method`, `instrument`, `date`, `sample_reference` | high |
+| `lab_measurement` | DSC, LFA, DTA, dilatometry or the casting method on the foundry's material | `method`, `laboratory`, `instrument`, `date` | high |
+| `calphad` | CALPHAD or Scheil calculation from the composition | `software`, `software_version`, `database`, `database_version`, `license`, `composition_reference` | medium; low for `gray_iron` and `ductile_iron` |
+| `literature` | peer-reviewed literature or a handbook | `source` | high |
+| `default` | a default value | `source`, `reason` | low |
+
+Optional fields: `cup_type`, `notes`, and any of the above. `date` is an ISO 8601 calendar date, `YYYY-MM-DD`: a string (`date = "2026-01-31"`) or a TOML date (`date = 2026-01-31`). Other forms (a date and time, week dates, `20260131`, `31.01.2026`) are rejected.
+
+Measurements (`foundry_measurement`, `lab_measurement`) belong to a foundry and are accepted only in a user layer (rule 7).
+
+A result that uses a value of `low` confidence or of `default` origin carries a `low_confidence` warning; a value whose source is still `TODO(source)` carries `missing_source`. The confidence of a result is the lowest confidence of its inputs.
+
+## Layers
+
+A user layer may add materials and override public ones. For a material in both layers:
+
+- Entries are matched by `property` and its qualifiers. The user entry replaces the public one and keeps its form (scalar or table); the resolved entry records the public entry it overrode.
+- `kind`, `family`, `alloy_id` and `mold_id` must be the same in both layers.
+- `description`, `designation` and `standard` are taken from the user layer when it gives them; otherwise the public values stay.
+- `binder` may be left out in the user layer (the public value stays) or added, but not changed: a mold with another binder is another material with its own id.
+- `thermal_model` works the same way. Leave it out when the user layer gives no thermal entries (the public value stays); add it to give thermal data for a public alloy that has none. Changing it is an error: an alloy described by the other model is another material with its own id.
+- `reference_temperature_k` belongs to the enthalpy table. The user layer may change it only together with its own `enthalpy_j_per_kg` table; a different value next to the public table is an error.
+- The merged material must pass every check of a single file (for example, the solidus may not end up above the liquidus).
+
+Every interface's `alloy_id` and `mold_id` must name an alloy and a mold in the loaded layers.
+
+## Missing sources
+
+Never invent a value or a source (rule 4). A value whose source is not known yet is written with `source = "TODO(source)"` and a human is asked. Such a value loads, but every result that uses it carries a warning, and the checker treats it as an error unless `--allow-todo` is given.
+
+## Licenses
+
+The public layer accepts no entry that declares a data `license`. Values computed from open databases under share-alike licenses (for example ODbL) stay in a user layer until the license question is settled.
+
+## Checking
+
+```sh
+uv run python tools/check_materials.py                               # the public layer (CI)
+uv run python tools/check_materials.py --path DIR --user-layer       # a user/foundry layer
+uv run python tools/check_materials.py --path DIR --user-layer --public-path PUBLIC_DIR
+```
+
+The public-layer check runs in CI next to the constants check. In the public layer every entry needs a source, no entry may be a measurement and no entry may declare a data license. A user layer is checked merged on top of the public layer (`--public-path`, default `data/materials`), so the layering rules and interface pairs above are checked too.
