@@ -102,6 +102,13 @@ def test_below_absolute_zero_is_rejected() -> None:
         "1/s",
         "Pa",
         "ohm",
+        "kg^0.5",
+        "s/kg^0.5",
+        "s*kg^-0.5",
+        "m^1.5",
+        "m^-1.5",
+        "1/kg^0.5",
+        "s/(kg^0.5*m)",
     ],
 )
 def test_si_units_accepted(unit: str) -> None:
@@ -131,6 +138,15 @@ def test_si_units_accepted(unit: str) -> None:
         "1*m",
         "/m",
         "m/",
+        "kg0.5",
+        "kg^.5",
+        "kg^0.25",
+        "kg^0.50",
+        "kg^00.5",
+        "kg^1.0",
+        "kg^0.5.5",
+        "g^0.5",
+        "s/kg^ 0.5",
     ],
 )
 def test_non_si_units_rejected(unit: str) -> None:
