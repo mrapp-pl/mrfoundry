@@ -10,8 +10,11 @@ working fails the test and the document cannot go stale. Every `$ ` line of a `c
 is one command. A `text` block right after a `console` block shows output from a real run:
 the test checks that each of its lines appears in the actual output of the commands above it.
 
-**Parts T1 and T3 are not here.** They wait for their geometry (PLAN.md line 283: the T1-T5
-geometries come from the casting engineer's manual design). Status: waiting for geometry.
+**Parts T1 and T3 are not here.** Their real geometry is not available yet (PLAN.md line 283:
+the T1-T5 geometries come from the casting engineer's manual design). T1 and T4 as
+PLACEHOLDER solids (only the envelope from PLAN.md) have their own script:
+[demo-placeholders-t1-t4.md](demo-placeholders-t1-t4.md). Status of the real T1 and T3:
+waiting for geometry.
 
 ## What the numbers mean (read this before the demo)
 
@@ -164,9 +167,13 @@ commands.
 
 The desktop app uses the same reading and analysis code. Open the generated `.step` or `.stl`
 files with it: see [desktop-app.md](desktop-app.md) for import, analysis, report and
-project steps. (The app does not store a STEP solid in the project yet, so the STEP export
-step of this script is CLI-only; see [cli.md](cli.md).)
+project steps. A model opened from a STEP file also stores its closed solid in the project
+(`cad/`), and File > Export STEP writes it, so the STEP export step of this script has a
+desktop counterpart; STL files carry no solid, so for them it is not available (see
+[cli.md](cli.md) for the command).
 
 ## 5. Parts T1 and T3
 
-Waiting for geometry (PLAN.md line 283). Nothing to run yet.
+The real geometry of T1 and T3 is waiting (PLAN.md line 283). Nothing to run for them yet.
+For T1 and T4 as PLACEHOLDER solids (only the envelope comes from PLAN.md, every other
+dimension is a placeholder), see [demo-placeholders-t1-t4.md](demo-placeholders-t1-t4.md).

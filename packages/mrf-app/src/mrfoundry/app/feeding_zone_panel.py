@@ -577,7 +577,7 @@ class FeedingZonePanel(QDockWidget):
             parts.append(
                 self.tr(
                     "The whole check took about {low} to {high} s on the measurement "
-                    "computer for grids of this size."
+                    "computer for 1 million voxels at h and more; fewer voxels took less."
                 ).format(low=self.number(f"{low_s:.1f}"), high=self.number(f"{high_s:.1f}"))
             )
         memory = self.tr(

@@ -16,7 +16,10 @@ after the zones and store nothing either:
 
 * ``--convergence`` runs :func:`~mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence`:
   the hot spots at the spacing h of the chosen analysis and at h/2, and their comparison. The
-  grid at h/2 has about eight times as many voxels, hence the flag.
+  grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
+  offset and its limit, and a last ``result:`` line gives the verdict of the panel
+  (``HotSpotComparison.agrees``; the shift alone does not decide). From the size where the
+  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
   other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
@@ -39,6 +42,7 @@ import math
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
 from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes, run_hot_spot_convergence
@@ -50,6 +54,7 @@ from mrfoundry.app.feeding_zone_rows import (
     zone_rows,
 )
 from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.hot_spot_cost import HotSpotCost, convergence_check_cost
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import mm_to_m
 from mrfoundry.core.validity import RuleWarning
@@ -65,6 +70,8 @@ __all__ = ["add_hot_spots_parser", "run_hot_spots"]
 EXIT_OK: Final = 0
 EXIT_USAGE: Final = 2
 """Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
+
+_BYTES_PER_GIB: Final = 1024**3
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
@@ -177,8 +184,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
     convergence: HotSpotConvergence | None = None
     if args.convergence:
+        shown = ShownAnalysis.from_record(record, field)
+        _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
         convergence = run_hot_spot_convergence(
-            ShownAnalysis.from_record(record, field),
+            shown,
             mesh,
             result.requested_min_prominence_m,
             _no_stage,
@@ -203,6 +212,40 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
+    """The note before a slow check: what the window asks from the same size on."""
+    if not cost.warn:
+        return
+    factor = REFINEMENT_FACTOR**3
+    estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
+    coarse = f"{cost.inside_voxels:,}".replace(",", " ")
+    parts = [
+        f"note: the convergence check at h/2 runs on about {estimate} inside voxels "
+        f"({coarse} at h times {factor:g})"
+    ]
+    if cost.time_range_s is not None:
+        low_s, high_s = cost.time_range_s
+        parts.append(
+            f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
+            f"computer for grids of this size"
+        )
+    parts.append(
+        f"memory estimate about {cost.memory_estimate_bytes / _BYTES_PER_GIB:.1f} GiB "
+        f"(the highest measured use per voxel)"
+    )
+    if cost.only_block_measured:
+        parts.append(
+            "sizes like this were measured only on a plain block; shapes with many maxima "
+            "need more time and memory"
+        )
+    elif cost.outside_measured_range:
+        parts.append(
+            "the size is outside the measured sizes, so these figures are an extrapolation"
+        )
+    parts.append("the figures come from one computer only and are a rough guide")
+    print("; ".join(parts), file=err)
+
+
 def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> None:
     comparison = result.comparison
     coarse_spacing = result.study.coarse.field.grid.spacing_m
@@ -222,6 +265,7 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> 
             f"match: zone {match.coarse_zone} at h = zone {match.fine_zone} at h/2: "
             f"position ({_position(match.coarse_position_m)}) mm -> "
             f"({_position(match.fine_position_m)}) mm, shift {_mm(match.shift_m)} mm, "
+            f"offset {_mm(match.offset_m)} mm (limit {_mm(match.offset_limit_m)} mm), "
             f"r = {_mm(match.coarse_inscribed_radius_m)} -> "
             f"{_mm(match.fine_inscribed_radius_m)} mm",
             file=out,
@@ -233,6 +277,23 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> 
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
+    # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
+    offset = max((m.offset_m for m in comparison.matches), default=None)
+    limit = max((m.offset_limit_m for m in comparison.matches), default=None)
+    print(
+        f"largest shift {_mm(comparison.max_shift_m)} mm, largest offset {_mm(offset)} mm, "
+        f"limit {_mm(limit)} mm",
+        file=out,
+    )
+    if comparison.agrees:
+        print(
+            "result: converged: every hot spot has a counterpart on the other grid and its "
+            "position is within its offset limit (the shift can exceed the limit where the "
+            "geometry does not fix one position)",
+            file=out,
+        )
+    else:
+        print("result: not converged: the hot spots depend on the grid", file=out)
     _print_warnings(result.warnings, err)
 
 
