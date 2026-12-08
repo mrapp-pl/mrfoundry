@@ -176,11 +176,12 @@ class StlReader:
     vertices again, so that each body is checked for watertightness on its own (see
     :mod:`mrfoundry.geometry.mesh_cleanup`).
 
-    The file's structure is checked before it is parsed, so that a cut-off file is refused
-    instead of imported in part: a binary file must hold as many triangle records as its
-    header declares, and an ASCII file must close every solid it opens. Padding after the
-    last record of a binary file is ignored when it cannot hold a triangle; the number of
-    bytes ignored is recorded in the reader parameters.
+    The file's structure is checked, so that a cut-off file is refused instead of imported
+    in part: a binary file must hold as many triangle records as its header declares, and
+    an ASCII file must close every solid it opens and yield a triangle for every facet.
+    Padding after the last record of a binary file is ignored when it cannot hold a
+    triangle, and so are zero bytes after the text of an ASCII file; the number of bytes
+    ignored is recorded in the reader parameters.
     """
 
     name = "stl"
@@ -209,18 +210,23 @@ class StlReader:
             data = path.read_bytes()
         except OSError as exc:
             raise ModelImportError(f"cannot read STL file {path}: {exc}") from exc
-        ascii_facets: int | None = None
-        trailing_bytes = 0
-        if _is_binary_stl_of_exact_size(data) or not _looks_like_ascii_stl(data):
-            data, trailing_bytes = _binary_stl_records(path, data)
+        is_ascii = not _is_binary_stl_of_exact_size(data) and _looks_like_ascii_stl(data)
+        if is_ascii:
+            # Zero padding and a byte order mark are not part of the text.
+            text = data.rstrip(b"\x00")
+            trailing_bytes = len(data) - len(text)
+            data = text.removeprefix(codecs.BOM_UTF8)
         else:
-            ascii_facets = _count_ascii_stl_facets(path, data)
+            data, trailing_bytes = _binary_stl_records(path, data)
         try:
             loaded = trimesh.load(
                 file_obj=io.BytesIO(data), file_type="stl", force="mesh", process=False
             )
         except Exception as exc:  # trimesh raises many exception types on bad input
             raise ModelImportError(f"cannot parse STL file {path}: {exc}") from exc
+        # The ASCII structure is checked after parsing, so that text the parser cannot read
+        # at all gets the parser's message rather than a claim that it was cut off.
+        ascii_facets = _count_ascii_stl_facets(path, data) if is_ascii else None
         triangles = len(loaded.faces) if isinstance(loaded, trimesh.Trimesh) else 0
         if ascii_facets is not None and ascii_facets != triangles:
             raise ModelImportError(
@@ -277,9 +283,11 @@ def _looks_like_ascii_stl(data: bytes) -> bool:
 
     A binary STL may also start with ``solid`` (its header is free text), but its float
     records and attribute bytes almost always contain zero bytes, which text does not.
+    Zero bytes at the end are padding that some writers add, so they are not counted.
     """
-    start = data.removeprefix(codecs.BOM_UTF8).lstrip()
-    return start[:5].lower() == b"solid" and b"\x00" not in data
+    text = data.rstrip(b"\x00")
+    start = text.removeprefix(codecs.BOM_UTF8).lstrip()
+    return start[:5].lower() == b"solid" and b"\x00" not in text
 
 
 def _binary_stl_records(path: Path, data: bytes) -> tuple[bytes, int]:
@@ -298,7 +306,8 @@ def _binary_stl_records(path: Path, data: bytes) -> tuple[bytes, int]:
         The header and the declared records, and the number of padding bytes ignored.
 
     Raises:
-        ModelImportError: The file is too short, truncated, or has extra data.
+        ModelImportError: The file is too short, truncated, has extra data, or is text
+            that is not an ASCII STL.
     """
     if len(data) < _BINARY_HEADER_BYTES:
         raise ModelImportError(
@@ -312,6 +321,14 @@ def _binary_stl_records(path: Path, data: bytes) -> tuple[bytes, int]:
         f"its binary STL header declares {count} triangles ({needed} bytes), but "
         f"{present} bytes follow the {_BINARY_HEADER_BYTES}-byte header"
     )
+    if present < needed and b"\x00" not in data:
+        # A triangle count below 2**24 has a zero high byte, so a file without any zero
+        # byte would declare more than 16 million triangles: it is text, not a cut-off
+        # binary STL.
+        raise ModelImportError(
+            f"{path} is not an STL file: it is text that does not start with 'solid' as an "
+            "ASCII STL does"
+        )
     if present < needed:
         raise ModelImportError(
             f"{path} is truncated or its triangle count is wrong: {declared}; export the "

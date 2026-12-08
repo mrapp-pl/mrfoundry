@@ -131,13 +131,20 @@ def test_boxes_union_rejects_non_finite_corners(bad: float) -> None:
     "make",
     [
         lambda: t0.cube(1e-9),
+        lambda: t0.boxes_union_mesh([((0.0, 0.0, 0.0), (1e-8, 1e-8, 1e-8))]),
         lambda: t0.plate(1e-9, 0.1, 0.1),
         lambda: t0.l_junction(0.02, 0.02 + 1e-9, 0.1),
         lambda: t0.boxes_union_mesh(
             [((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), ((1.0 + 5e-9, 0.0, 0.0), (2.0, 1.0, 1.0))]
         ),
     ],
-    ids=["tiny-cube", "tiny-plate", "tiny-leg-step", "tiny-gap"],
+    ids=[
+        "tiny-cube",
+        "cube-of-exactly-the-merge-tolerance",
+        "tiny-plate",
+        "tiny-leg-step",
+        "tiny-gap",
+    ],
 )
 def test_boxes_union_rejects_features_below_the_merge_tolerance(
     make: Callable[[], object],
@@ -148,6 +155,19 @@ def test_boxes_union_rejects_features_below_the_merge_tolerance(
         make()
 
 
-def test_boxes_union_accepts_features_just_above_the_merge_tolerance() -> None:
-    solid = t0.cube(1e-7)
-    assert solid.mesh.is_watertight
+@pytest.mark.parametrize(
+    "boxes",
+    [
+        [((0.0, 0.0, 0.0), (1.01e-8, 1.01e-8, 1.01e-8))],
+        [((0.0, 0.0, 0.0), (2e-8, 2e-8, 2e-8))],
+        [((1.0, 1.0, 1.0), (1.0 + 2e-8, 1.0 + 2e-8, 1.0 + 2e-8))],
+        [((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)), ((1.0 + 2e-8, 0.0, 0.0), (2.0, 1.0, 1.0))],
+    ],
+    ids=["cube-1.01e-8", "cube-2e-8", "offset-cube-2e-8", "gap-2e-8"],
+)
+def test_boxes_union_accepts_features_just_above_the_merge_tolerance(
+    boxes: list[t0.Box],
+) -> None:
+    # The merge tolerance of trimesh is 1e-8 m; the check rejects only features at or
+    # below it.
+    assert t0.boxes_union_mesh(boxes).is_watertight

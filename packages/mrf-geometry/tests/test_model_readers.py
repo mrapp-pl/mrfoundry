@@ -1,5 +1,6 @@
 """Tests for the surface mesh readers: STL units, plausibility and watertightness checks."""
 
+import codecs
 from collections.abc import Callable
 from pathlib import Path
 
@@ -259,6 +260,62 @@ def test_ascii_stl_with_a_facet_that_was_not_read_is_rejected(tmp_path: Path) ->
 
     with pytest.raises(ModelImportError, match="13 'facet' lines but 12 triangles"):
         StlReader().read(path, "mm")
+
+
+def _ascii_block_stl() -> bytes:
+    return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
+
+
+@pytest.mark.parametrize(
+    ("make", "ignored"),
+    [
+        (lambda d: codecs.BOM_UTF8 + d, 0),
+        (lambda d: d + bytes(64), 64),
+        (lambda d: d.replace(b"\n", b"\r\n"), 0),
+    ],
+    ids=["utf8-bom", "zero-padding", "crlf-line-ends"],
+)
+def test_complete_ascii_stl_variants_import(
+    tmp_path: Path, make: Callable[[bytes], bytes], ignored: int
+) -> None:
+    # A byte order mark, zero padding and other line ends must not make a complete ASCII
+    # file look truncated or binary.
+    path = tmp_path / "block.stl"
+    path.write_bytes(make(_ascii_block_stl()))
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["trailing_bytes_ignored"] == ignored
+
+
+@pytest.mark.parametrize("separator", [b" ", b"\r"], ids=["one-line", "cr-line-ends"])
+def test_unparsable_ascii_stl_reports_the_parse_error(tmp_path: Path, separator: bytes) -> None:
+    # The parser cannot read these, and its error is more accurate than a claim that the
+    # file is truncated, which the keyword count would make (no keyword starts a line).
+    path = tmp_path / "unparsable.stl"
+    path.write_bytes(_ascii_block_stl().replace(b"\n", separator))
+
+    with pytest.raises(ModelImportError, match="cannot parse STL file"):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b" " * 100, b"this is a text file, not a model\n" * 4],
+    ids=["spaces", "prose"],
+)
+def test_text_that_is_not_an_stl_is_not_called_a_truncated_binary(
+    tmp_path: Path, data: bytes
+) -> None:
+    path = tmp_path / "notes.stl"
+    path.write_bytes(data)
+
+    with pytest.raises(ModelImportError, match="is not an STL file") as info:
+        StlReader().read(path, "m")
+    assert "truncated" not in str(info.value)
 
 
 def _binary_block_stl() -> bytes:
