@@ -459,7 +459,14 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 
 
 def _require_output_folder(output: Path) -> None:
-    """Raise a clear error when the folder of an output file does not exist."""
+    """Raise a clear error for an empty output path, a folder, or a missing folder.
+
+    ``Path("")`` is ``Path(".")``, so an empty ``-o ""`` shows up here as the current folder.
+    """
+    if output == Path("."):
+        raise ValueError("no output file given")
+    if output.is_dir():
+        raise ValueError(f"output path is a folder: {output}")
     folder = output.parent
     if not folder.is_dir():
         raise FileNotFoundError(f"output folder not found: {folder}")

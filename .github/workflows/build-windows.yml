@@ -17,7 +17,9 @@ on:
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
       - "tools/check_bundle_packages.py"
+      - "tools/check_bundle_tool_versions.py"
       - "tools/tests/test_check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_tool_versions.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
@@ -464,6 +466,15 @@ jobs:
           # names is in tools/check_bundle_packages.py; it reads the executables with
           # PyInstaller's archive reader, so it runs in the build environment.
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that the bundle can report the tool versions of a project
+        run: |
+          # tool_versions (mrf-workflow) leaves out a distribution with no *.dist-info in the
+          # bundle and says nothing, so the provenance and the report lose its version (run
+          # 47970751142 had 3 of 11 workspace packages, no edt, no scipy). The names are in
+          # tools/check_bundle_tool_versions.py; the spec collects their metadata from it.
+          uv run --no-sync python tools/check_bundle_tool_versions.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test the bundle package check against real PyInstaller archives

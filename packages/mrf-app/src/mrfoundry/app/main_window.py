@@ -33,7 +33,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Final
 from zipfile import BadZipFile
 
@@ -57,7 +57,7 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
-from mrfoundry.app import background_jobs, main_window_report
+from mrfoundry.app import background_jobs, main_window_report, main_window_step
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -110,8 +110,11 @@ from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REP
 from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_PDF_SUFFIX as REPORT_PDF_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_SUFFIX as REPORT_SUFFIX
+from mrfoundry.app.main_window_step import JOB_EXPORT_STEP as JOB_EXPORT_STEP
+from mrfoundry.app.main_window_step import STEP_EXPORT_NAME_SUFFIX as STEP_EXPORT_NAME_SUFFIX
+from mrfoundry.app.main_window_step import STEP_EXPORT_SUFFIX as STEP_EXPORT_SUFFIX
 from mrfoundry.app.model_panel import ModelPanel
-from mrfoundry.app.model_readers import STEP_SUFFIXES, ReaderRegistryProvider, model_format_for
+from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
@@ -156,11 +159,6 @@ preselected."""
 
 PROJECT_SUFFIX: Final = ".mrcast"
 """File name suffix of a project."""
-STEP_EXPORT_SUFFIX: Final = ".step"
-"""File name suffix added to an exported STEP file that has none of the STEP suffixes."""
-STEP_EXPORT_NAME_SUFFIX: Final = "-export"
-"""Added to the project name in the suggested STEP file name, so that the suggestion is not
-the source CAD model, which often sits next to the project under the same stem."""
 
 # Kinds of background jobs (see MainWindow.job_finished).
 JOB_ANALYSIS: Final = "analysis"
@@ -179,8 +177,6 @@ JOB_OPEN_PROJECT: Final = "open_project"
 """File > Open project."""
 JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
-JOB_EXPORT_STEP: Final = "export_step"
-"""File > Export STEP."""
 
 # Demo solid shown at startup (pure display geometry, in meters).
 _DEMO_BOX_SIZE_M = (0.12, 0.08, 0.04)
@@ -1261,93 +1257,34 @@ class MainWindow(QMainWindow):
 
     def step_file_filters(self) -> list[str]:
         """Return the file dialog filters of exported STEP files: AP214 (the default), AP242."""
-        return [
-            self.tr("STEP AP214 (*.step *.STEP *.stp *.STP)"),
-            self.tr("STEP AP242 (*.step *.STEP *.stp *.STP)"),
-        ]
+        return main_window_step.step_file_filters(self)
 
     def step_schema_for_filter(self, selected_filter: str) -> StepSchema:
         """Return the STEP schema of the selected file dialog filter (AP214 when unknown)."""
-        return "AP242" if selected_filter == self.step_file_filters()[1] else "AP214"
+        return main_window_step.step_schema_for_filter(self, selected_filter)
 
     @property
     def has_step_solid(self) -> bool:
         """Whether the open project holds a STEP solid in its ``cad/`` folder."""
-        loaded = self._loaded_project
-        return loaded is not None and any(
-            PurePosixPath(name).suffix.lower() in STEP_SUFFIXES for name in loaded.cad_files
-        )
+        return main_window_step.has_step_solid(self)
 
     def export_step_dialog(self) -> bool:
-        """Ask for a STEP file and write the solid of the open project to it.
-
-        Returns whether the export job started: ``False`` without a solid, when the dialog
-        is cancelled or while another job runs.
-        """
-        path = self._project_path
-        if path is None or not self.has_step_solid or self.is_busy:
-            return False
-        schemas: list[StepSchema] = []
-
-        def finalize(chosen: Path, selected_filter: str) -> Path:
-            schemas.append(self.step_schema_for_filter(selected_filter))
-            return self.step_output_path(chosen)
-
-        output = self._ask_save_path(
-            self.tr("Export STEP"),
-            self.step_suggested_path(path),
-            self.step_file_filters(),
-            finalize,
-        )
-        return output is not None and self.export_step(output, schemas[-1])
+        """Ask for a STEP file and write the solid of the open project to it."""
+        return main_window_step.export_step_dialog(self)
 
     @staticmethod
     def step_suggested_path(project: Path) -> Path:
         """Return the suggested STEP file for ``project``: ``<project>-export.step``."""
-        return project.with_name(project.stem + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
+        return main_window_step.step_suggested_path(project)
 
     @staticmethod
     def step_output_path(target: Path) -> Path:
         """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
-        if target.suffix.lower() in STEP_SUFFIXES:
-            return target
-        return target.with_name(target.name + STEP_EXPORT_SUFFIX)
+        return main_window_step.step_output_path(target)
 
     def export_step(self, output: Path, schema: StepSchema = "AP214") -> bool:
-        """Write the solid of the open project to the STEP file ``output`` in a background job.
-
-        This is ``mrf export-step`` with ``schema`` (``"AP214"`` or ``"AP242"``): the solid is
-        read from the project file as saved, checked and written. The suffix ``.step`` is
-        added when ``output`` has none of the STEP suffixes. The file dialog has already
-        confirmed overwriting an existing file. Errors are shown in a message box; so is a
-        project file replaced by another program after it was loaded (nothing is written).
-        Returns whether the job started: ``False`` without a solid or while another job runs.
-        """
-        path = self._project_path
-        held = self._loaded_project
-        if path is None or held is None or not self.has_step_solid or self.is_busy:
-            return False
-        output = self.step_output_path(output)
-        return self._start_job(
-            JOB_EXPORT_STEP,
-            partial(background_jobs.export_step, path, held, output, schema),
-            on_success=self._on_step_written,
-            on_failure=partial(self._show_step_export_error, output),
-        )
-
-    def _on_step_written(self, output: object) -> None:
-        assert isinstance(output, Path)
-        self._job_done_message = self.tr("STEP file written: {file}").format(file=output.name)
-
-    def _show_step_export_error(self, output: Path, error: BaseException) -> None:
-        log_error(_log, f"STEP file {output.name}", error)
-        QMessageBox.warning(
-            self,
-            self.tr("Cannot export STEP"),
-            self.tr("The STEP file {name} could not be written:\n{reason}").format(
-                name=output.name, reason=describe_error(error)
-            ),
-        )
+        """Write the solid of the open project to the STEP file ``output`` in a background job."""
+        return main_window_step.export_step(self, output, schema)
 
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
