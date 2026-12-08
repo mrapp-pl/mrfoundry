@@ -37,7 +37,13 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
-from mrfoundry.cad import StepReader, read_step_with_unit, write_step
+from mrfoundry.cad import (
+    StepReader,
+    casting_model_to_cad,
+    read_cad_solid,
+    read_step_with_unit,
+    write_step,
+)
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import load_project
@@ -460,6 +466,9 @@ def test_a_project_from_a_file_without_a_unit_is_read_again_in_the_same_unit(
     assert tuple(again.mesh.extent_m) == pytest.approx(
         tuple(size * _MM_PER_UNIT[expected_unit] for size in BOX_M), rel=EXTENT_RTOL
     )
+    # The solid stored in cad/ has the size of the imported surface, too.
+    name, files = casting_model_to_cad(loaded)
+    _assert_extent(read_cad_solid(files, name), _MM_PER_UNIT[expected_unit])
 
 
 def test_step_reader_still_assumes_millimeters_without_a_requested_unit(tmp_path: Path) -> None:

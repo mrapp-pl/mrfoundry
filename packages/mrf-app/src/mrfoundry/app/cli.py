@@ -201,14 +201,17 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Import a casting model into a new .mrcast project. STEP files declare their "
             f"length unit; STL files do not, so --unit is assumed '{DEFAULT_MESH_UNIT}' "
-            "when not given."
+            "when not given. --unit also applies to a STEP file that declares no unit."
         ),
     )
     importer.add_argument("model", help="the STL or STEP file")
     importer.add_argument(
         "--unit",
         choices=LENGTH_UNITS,
-        help=f"length unit of an STL file (default: {DEFAULT_MESH_UNIT})",
+        help=(
+            "length unit of an STL file, or of a STEP file that declares none "
+            f"(default: {DEFAULT_MESH_UNIT})"
+        ),
     )
     importer.add_argument(
         "-o", "--output", required=True, help="the .mrcast project file to create"

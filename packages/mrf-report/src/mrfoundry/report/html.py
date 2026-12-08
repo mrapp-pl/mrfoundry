@@ -390,10 +390,22 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
             origin += ", or the millimeter default of mrf import"
         text = f"an STL file has no unit; the import was run with {_e(requested)} ({origin})"
     elif reader == "step":
-        if "unit_unknown" in codes:
+        if "unit_unknown" in codes and "unit_ignored" in codes:
+            # The file declares a unit (the requested one was ignored), so not everywhere.
+            text = (
+                "STEP file: warning unit_unknown was recorded (length units declared for some "
+                "parts only, or inconsistent; see the import step above)"
+            )
+        elif "unit_unknown" in codes:
+            # A file without a unit is read in the requested unit, else in millimeters.
+            assumed = (
+                "millimeters were assumed"
+                if requested is None
+                else f"the requested unit {_e(requested)} was used"
+            )
             text = (
                 "STEP file: warning unit_unknown was recorded (no length unit declared, so "
-                "millimeters were assumed, or inconsistent units; see the import step above)"
+                f"{assumed}, or inconsistent units; see the import step above)"
             )
         else:
             text = "declared in the STEP file"

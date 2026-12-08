@@ -110,6 +110,30 @@ def test_step_declared_assumed_and_ignored_unit(tmp_path: Path) -> None:
     assert "the requested unit in was ignored" in _section(ignored)
 
 
+def test_step_without_a_unit_read_in_the_requested_unit(tmp_path: Path) -> None:
+    # A STEP file without a unit is read in the unit given at import (#242, finding 6).
+    base: dict[str, Any] = {"reader": "step", "warnings": "unit_unknown"}
+    assumed = _section(_page(tmp_path, analyses=[], step={**base, "requested_unit": None}))
+    assert "millimeters were assumed" in assumed
+    given = _section(_page(tmp_path, analyses=[], step={**base, "requested_unit": "in"}))
+    assert "the requested unit in was used" in given
+    assert "millimeters were assumed" not in given
+    partly = _section(
+        _page(
+            tmp_path,
+            analyses=[],
+            step={
+                "reader": "step",
+                "requested_unit": "in",
+                "warnings": "unit_unknown,unit_ignored",
+            },
+        )
+    )
+    assert "some parts only" in partly
+    assert "was used" not in partly
+    assert "the requested unit in was ignored" in partly
+
+
 def test_estimated_wall_auto_spacing_shows_uncertainty(tmp_path: Path) -> None:
     grid = {"generation": {"spacing_mode": "auto"}}
     text = _section(_page(tmp_path, analyses=[_record(grid=grid)], step=None))
