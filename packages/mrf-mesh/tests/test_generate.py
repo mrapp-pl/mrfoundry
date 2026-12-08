@@ -35,7 +35,9 @@ from mrfoundry.mesh.generate import (
 )
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
     WALL_ESTIMATE_UNCERTAINTY_VOXELS,
@@ -233,6 +235,13 @@ def test_given_wall_with_automatic_spacing_never_warns_about_its_own_grid(
     )
     assert not [w for w in generated.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
     assert generated.voxels_across_thinnest_wall == pytest.approx(min_voxels, rel=1e-5)
+    # Nor as a wall thicker than the model (issue #327) when the plate is its thinnest side.
+    extent_quantities = {VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY, GIVEN_WALL_ABOVE_EXTENT_QUANTITY}
+    extent_warnings = [w for w in generated.warnings if w.quantity in extent_quantities]
+    if thickness_mm <= min(length_mm, width_mm):
+        assert not extent_warnings
+    else:
+        assert extent_warnings
 
 
 def test_voxels_across_wall_allows_rounding_only() -> None:

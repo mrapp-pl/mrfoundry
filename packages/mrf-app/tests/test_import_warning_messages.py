@@ -1,0 +1,44 @@
+"""Every import warning code has a message in the model panel and a Polish translation.
+
+A new ``ImportWarningCode`` without an entry in ``ModelPanel.message_for_code`` would show
+only the English text of the import in every language (project rule 11: every warning
+is visible in Polish). Mirrors ``test_warning_quantities.py`` for the analysis quantities.
+"""
+
+from collections.abc import Iterator
+
+import pytest
+from PySide6.QtCore import QCoreApplication, QTranslator
+from PySide6.QtWidgets import QApplication
+
+from mrfoundry.app.languages import translation_binary
+from mrfoundry.app.model_panel import ModelPanel
+from mrfoundry.geometry.surface_mesh import ImportWarningCode
+
+
+@pytest.fixture
+def model_panel(qapp: QApplication) -> Iterator[ModelPanel]:
+    panel = ModelPanel()
+    yield panel
+    panel.deleteLater()
+
+
+@pytest.mark.parametrize("code", list(ImportWarningCode), ids=lambda c: c.value)
+def test_every_import_warning_code_has_a_panel_message(
+    model_panel: ModelPanel, code: ImportWarningCode
+) -> None:
+    message = model_panel.message_for_code(code.value)
+    assert message, f"no message in ModelPanel.message_for_code for {code.value}"
+
+
+def test_every_import_warning_code_has_a_polish_translation(model_panel: ModelPanel) -> None:
+    english = {code: model_panel.message_for_code(code.value) for code in ImportWarningCode}
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        polish = {code: model_panel.message_for_code(code.value) for code in ImportWarningCode}
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    untranslated = sorted(c.value for c in ImportWarningCode if polish[c] == english[c])
+    assert not untranslated, f"no Polish translation for the import warnings {untranslated}"
