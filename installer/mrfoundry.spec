@@ -70,6 +70,18 @@ datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.
 datas += [(str(REPO_ROOT / "docs/theory/refs.bib"), "docs/theory")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
+# The provenance of a project records the versions of these distributions with
+# importlib.metadata.version, which leaves out one that has no *.dist-info folder and says
+# nothing. Run 47970751142 had the folders of mrf-app, mrf-mesh and mrf-report only. The names
+# are listed in tools/check_bundle_tool_versions.py, which also checks the bundle for them.
+_tracked_spec = importlib.util.spec_from_file_location(
+    "check_bundle_tool_versions", REPO_ROOT / "tools" / "check_bundle_tool_versions.py"
+)
+_tracked_tool = importlib.util.module_from_spec(_tracked_spec)
+sys.modules[_tracked_spec.name] = _tracked_tool
+_tracked_spec.loader.exec_module(_tracked_tool)
+for _distribution in _tracked_tool.TRACKED_DISTRIBUTIONS:
+    datas += copy_metadata(_distribution)
 
 # Not used by the app; some are optional imports of pyvista or of other libraries. Leaving
 # out mypy also matters for correctness: pyvista imports its mypy plugin when mypy is found.
