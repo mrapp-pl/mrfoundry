@@ -5,26 +5,30 @@ wrapped in ``tr()``. Other languages come from Qt translation files in the ``i18
 directory next to this module:
 
 * ``mrfoundry_app_<lang>.ts`` is the editable XML source (committed),
-* ``mrfoundry_app_<lang>.qm`` is the compiled binary that Qt loads (committed too, so the
-  app runs straight from a checkout).
+* ``mrfoundry_app_<lang>.qm`` is the compiled binary that Qt loads. It is not committed: the
+  build compiles it from the ``.ts`` file (see :mod:`mrfoundry.app.translation_build`), and
+  :func:`ensure_translation_binary` compiles it on the fly in a checkout where it is missing
+  or older than the ``.ts`` file.
 
-Regenerate both after changing a ``tr()`` string (from the repository root; lupdate reads
-every module of the package, so strings in new modules are picked up too)::
+Regenerate the ``.ts`` file after changing a ``tr()`` string (from the repository root;
+lupdate reads every module of the package, so strings in new modules are picked up too)::
 
     uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/*.py \\
         -source-language en -target-language pl -no-obsolete -locations none \\
         -ts packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts
     # translate the new entries, e.g. with: uv run pyside6-linguist <the .ts file>
-    uv run pyside6-lrelease packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts \\
-        -qm packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.qm
 
-The tests in ``tests/test_translations.py`` fail when the ``.ts`` file is out of date with the
-code or when the ``.qm`` file does not match the ``.ts`` file.
+The tests in ``tests/test_translations.py`` and ``tools/check_translations.py`` fail when the
+``.ts`` file is out of date with the code or has untranslated entries.
 """
 
+import logging
+import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QLibraryInfo, QLocale, QSettings, QTranslator
+
+from mrfoundry.app import translation_build
 
 SOURCE_LANGUAGE = "en"
 """Language of the strings in the code."""
@@ -41,6 +45,8 @@ LANGUAGE_SETTINGS_KEY = "ui/language"
 TRANSLATIONS_DIR = Path(__file__).resolve().parent / "i18n"
 """Directory with the app's ``.ts`` and ``.qm`` files."""
 
+_log = logging.getLogger(__name__)
+
 _APP_CATALOG_PREFIX = "mrfoundry_app_"
 _QT_CATALOG = "qtbase"
 
@@ -53,6 +59,25 @@ def translation_source(language: str) -> Path:
 def translation_binary(language: str) -> Path:
     """Return the path of the compiled ``.qm`` file for ``language``."""
     return TRANSLATIONS_DIR / f"{_APP_CATALOG_PREFIX}{language}.qm"
+
+
+def ensure_translation_binary(language: str) -> Path:
+    """Return the ``.qm`` file of ``language``, compiling it first when needed.
+
+    The ``.qm`` file is compiled from the ``.ts`` file next to it when it is missing or older
+    than that file and ``pyside6-lrelease`` is available (a development checkout). In the
+    installed app there is no ``.ts`` file and the bundled ``.qm`` file is used as it is. A
+    failed compilation is logged and leaves the file as it was; loading a missing file then
+    fails as before.
+    """
+    binary = translation_binary(language)
+    source = binary.with_suffix(".ts")
+    if source.exists() and translation_build.is_stale(source, binary):
+        try:
+            translation_build.compile_translation(source, binary)
+        except (OSError, subprocess.CalledProcessError) as error:
+            _log.warning("cannot compile the translation %s: %s", source, error)
+    return binary
 
 
 def language_decimal_point(language: str) -> str:
@@ -128,7 +153,7 @@ class LanguageSwitcher:
         new_translators: list[QTranslator] = []
         if language != SOURCE_LANGUAGE:
             app_translator = QTranslator(self._app)
-            path = translation_binary(language)
+            path = ensure_translation_binary(language)
             if not app_translator.load(str(path)):
                 raise FileNotFoundError(f"cannot load the translation file {path}")
             new_translators.append(app_translator)

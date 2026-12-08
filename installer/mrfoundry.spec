@@ -46,8 +46,23 @@ CLI_VERSION_FILE = _ver_tool.write_version_file(
 )
 
 # Compiled UI translations, at the path mrfoundry.app.languages looks for them. Qt's own
-# translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook.
-datas = [(str(qm), "mrfoundry/app/i18n") for qm in sorted(I18N_DIR.glob("*.qm"))]
+# translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook. The .qm files are
+# not committed: they are built from the .ts sources (uv sync runs the mrf-app build hook, and
+# the CI builds run `python -m mrfoundry.app.translation_build` first). Stop when one is
+# missing or older than its source rather than ship a bundle without that language.
+_I18N_SOURCES = sorted(I18N_DIR.glob("*.ts"))
+_I18N_MISSING = [
+    ts.name
+    for ts in _I18N_SOURCES
+    if not ts.with_suffix(".qm").exists()
+    or ts.with_suffix(".qm").stat().st_mtime < ts.stat().st_mtime
+]
+if not _I18N_SOURCES or _I18N_MISSING:
+    raise SystemExit(
+        f"missing or stale compiled translations for {_I18N_MISSING or 'no .ts files'} in "
+        f"{I18N_DIR}; run: uv run --no-sync python -m mrfoundry.app.translation_build"
+    )
+datas = [(str(ts.with_suffix(".qm")), "mrfoundry/app/i18n") for ts in _I18N_SOURCES]
 # Window icon images, at the path mrfoundry.app.app_icon looks for them.
 datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.glob("*.png"))]
 # The bibliography the app checks user-supplied source keys against, at the path
