@@ -269,6 +269,16 @@ def test_the_new_wall_texts_are_translated(qapp: "QApplication", polish: None) -
     assert table.wall_cell_text(lost) == _translated("ProjectPanel", "not determined")
 
 
+@pytest.mark.parametrize(
+    ("length_m", "expected"),
+    [(1e305, "1e+308"), (1e-303, "1e-300"), (1.5e20, "1.5e+23")],
+)
+def test_an_absurd_length_keeps_the_exponent_instead_of_hundreds_of_digits(
+    length_m: float, expected: str
+) -> None:
+    assert format_length_mm(length_m) == expected
+
+
 def test_the_report_mirrors_the_unresolved_quantities() -> None:
     from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
     from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES

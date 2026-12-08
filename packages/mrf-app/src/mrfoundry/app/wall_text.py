@@ -59,6 +59,9 @@ distance field next to it too large, so the thinnest wall is not determined eith
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of a length shown without an uncertainty."""
 
+_PLAIN_MM_RANGE: Final = (1e-9, 1e12)
+"""Lengths in mm written in plain digits; outside this range the exponent form is kept."""
+
 # The rounding convention of the module docstring: the first three significant digits of
 # the uncertainty decide whether it keeps two significant digits or one.
 _TWO_DIGITS_BELOW: Final = 355
@@ -68,9 +71,10 @@ _ROUND_UP_FROM: Final = 950
 def format_length_mm(length_m: float) -> str:
     """Format a length given in meters as millimeters (without the unit), 4 digits.
 
-    Never in exponent notation: ``format(..., "g")`` switches to it at 10000 mm and above,
-    so such a length is written as a whole number instead (``12345``, ``1000000``), and a
-    very small one in plain decimals (``0.00001234``).
+    Never in exponent notation for a plausible length: ``format(..., "g")`` switches to it at
+    10000 mm and above, so such a length is written as a whole number instead (``12345``,
+    ``1000000``), and a very small one in plain decimals (``0.00001234``). Only an absurd length
+    (below 1e-9 mm or from 1e12 mm; 1e308 mm would be 300 digits) keeps the exponent (``1e+308``).
 
     This deliberately differs from :func:`mrfoundry.core.units.format_significant` (used by
     the report) above 10000 mm: here every digit before the decimal point is kept
@@ -81,6 +85,9 @@ def format_length_mm(length_m: float) -> str:
     value_mm = m_to_mm(length_m)
     text = f"{value_mm:.{_SIGNIFICANT_DIGITS}g}"
     if "e" not in text:
+        return text
+    if not _PLAIN_MM_RANGE[0] <= abs(value_mm) < _PLAIN_MM_RANGE[1]:
+        # An absurd length (1e308 mm would be 300 digits): keep the exponent.
         return text
     exponent = math.floor(math.log10(abs(value_mm)))
     decimals = max(0, _SIGNIFICANT_DIGITS - 1 - exponent)
