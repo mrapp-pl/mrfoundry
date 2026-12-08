@@ -111,6 +111,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         demo = _check_analysis(log)
         _check_hot_spots(demo, log)
         _check_step(log)
+        _check_refs_bib(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
         return 1
@@ -243,13 +244,15 @@ def _check_analysis(log: _Log) -> "_DemoAnalysis":
 
 
 def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
-    """Run the hot spot and feeding zone step and the feeding routes on the demo solid.
+    """Run the hot spot step, the feeding routes and the hot spot convergence study.
 
-    The step needs SciPy modules beyond what the distance field uses (``scipy.ndimage``,
-    ``scipy.optimize``), so a hidden import missing from the bundle fails here, not for the
-    user. Raise on failure.
+    All run on the demo solid. The convergence study analyses the hot spots at h and h/2 and
+    matches them with ``scipy.optimize.linear_sum_assignment``. ``scipy.optimize`` is already
+    imported by ``_check_app`` (through the main window); this step actually calls it and runs
+    the h/2 analysis, so a failure there is caught here, not by the user. Raise on failure.
     """
     from mrfoundry.analysis.feeding import feeding_routes
+    from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
     from mrfoundry.workflow import analyze_hot_spots
 
     zones = analyze_hot_spots(demo.result, demo.mesh)
@@ -262,6 +265,31 @@ def _check_hot_spots(demo: "_DemoAnalysis", log: _Log) -> None:
         f"feeding routes: {len(routes.routes)} route(s) to {len(routes.riser_zones)} riser "
         f"zone(s), {len(routes.warnings)} warning(s)"
     )
+    start_s = time.perf_counter()
+    study = hot_spot_convergence(demo.mesh, demo.result.analysis.grid.spacing_m)
+    elapsed_s = time.perf_counter() - start_s
+    coarse_count, fine_count = study.comparison.coarse_count, study.comparison.fine_count
+    if coarse_count == 0 or fine_count == 0:
+        raise RuntimeError("the hot spot convergence study of the demo solid found no hot spot")
+    log(
+        f"hot spot convergence: {coarse_count} hot spot(s) at h, {fine_count} hot spot(s) at h/2, "
+        f"{len(study.comparison.matches)} match(es), {elapsed_s:.3f} s, "
+        f"{len(study.warnings)} warning(s)"
+    )
+
+
+def _check_refs_bib(log: _Log) -> None:
+    """Check that ``refs.bib`` is in the bundle and parses; raise on failure.
+
+    The file may have no entries yet: 0 keys is a valid result, a missing file is not.
+    """
+    from mrfoundry.app.source_keys import load_known_keys, refs_bib_path
+
+    path = refs_bib_path()
+    if not path.is_file():
+        raise RuntimeError(f"refs.bib missing from the bundle: {path}")
+    keys = load_known_keys(path)
+    log(f"refs.bib: {len(keys)} keys")
 
 
 def _check_step(log: _Log) -> None:

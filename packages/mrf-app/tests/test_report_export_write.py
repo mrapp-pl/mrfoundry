@@ -18,7 +18,7 @@ def project(tmp_path: Path) -> Path:
 
 @pytest.fixture(autouse=True)
 def stub_render(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(report_export, "render_project_file", lambda _p: "<html>ünï</html>")
+    monkeypatch.setattr(report_export, "render_project_file", lambda _p, **_kw: "<html>ünï</html>")
 
 
 def _temporaries(directory: Path) -> list[Path]:
@@ -132,7 +132,7 @@ def test_interrupt_while_writing_removes_the_temporary(
 def test_render_failure_leaves_no_file(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def failing(_p: Path) -> str:
+    def failing(_p: Path, **_kw: object) -> str:
         raise ValueError("cannot render")
 
     monkeypatch.setattr(report_export, "render_project_file", failing)
