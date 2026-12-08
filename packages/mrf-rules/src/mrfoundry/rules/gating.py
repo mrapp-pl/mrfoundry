@@ -269,6 +269,15 @@ def _computed(value: float, *, name: str) -> float:
     )
 
 
+def _sum(values: Sequence[float], *, name: str) -> float:
+    # math.fsum raises OverflowError when finite parts add up beyond the float range.
+    try:
+        total = math.fsum(values)
+    except OverflowError:
+        total = math.inf
+    return _computed(total, name=name)
+
+
 def _quotient(numerator: float, denominator: float, *, name: str) -> float:
     # The denominator is a product of positive inputs; it can underflow to 0 or overflow.
     divisor = _computed(denominator, name=f"denominator of {name}")
@@ -304,7 +313,7 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(split))
     if len(fractions) != count:
         raise ValueError(f"{name} has {len(fractions)} fractions for {count} ingates")
-    total = math.fsum(fractions)
+    total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
     return fractions
@@ -645,9 +654,14 @@ def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
 
 
 def _choke_of(ratio: GatingRatio) -> GatingElement:
-    # The smallest number; on a tie the upstream element (the sprue bottom first).
-    elements = (GatingElement.SPRUE_BOTTOM, GatingElement.RUNNER, GatingElement.INGATE)
-    return min(zip(ratio, elements, strict=True), key=lambda pair: pair[0])[1]
+    # The smallest number. On a tie the sprue bottom (ADR 0016 section 3); on a tie of the
+    # runner and the ingates alone, the ingates (the pressurized choke).
+    smallest = min(ratio)
+    if ratio.sprue_bottom == smallest:
+        return GatingElement.SPRUE_BOTTOM
+    if ratio.ingate == smallest:
+        return GatingElement.INGATE
+    return GatingElement.RUNNER
 
 
 def choke_location(
@@ -655,11 +669,13 @@ def choke_location(
 ) -> Result[GatingElement]:
     """Return the choke element of a gating ratio (``G4``) and check its system type.
 
-    The choke is the element with the smallest number; on a tie the upstream element, so
-    the sprue bottom wins every tie it is part of. The preset's system type must agree
-    (ADR 0016 section 3): unpressurized and naturally pressurized systems choke at the
-    sprue bottom, pressurized systems at the total ingate area. A ratio whose choke is the
-    runner agrees with no system type.
+    The choke is the element with the smallest number. The sprue bottom wins every tie it
+    is part of (ADR 0016 section 3). A tie of the runner and the ingates alone, such as
+    ``2:1:1``, chokes at the ingates: ADR 0016 does not settle this case, and the ingates
+    are the choke of the pressurized system such a ratio describes. The preset's system
+    type must agree (ADR 0016 section 3): unpressurized and naturally pressurized systems
+    choke at the sprue bottom, pressurized systems at the total ingate area. A ratio whose
+    choke is the runner agrees with no system type.
 
     Args:
         ratio: ``sprue_bottom : runner : ingate``, positive numbers.
@@ -910,7 +926,7 @@ def ingate_velocities(
         velocity_limit_m_per_s: The ingate velocity limit.
         velocity_limit_source_keys: Source keys of the limit; ``()`` when it has none.
         velocity_limit_verified: Whether the limit has a verified source for this alloy
-            family. ``False`` adds ``unverified_threshold``.
+            family. ``False`` adds ``unverified_threshold``; ``True`` needs source keys.
         flow_split: Fraction of ``Q`` per ingate, positive and adding up to 1 (within
             :data:`SPLIT_SUM_TOLERANCE`); ``None`` for the area-proportional split.
 
@@ -927,7 +943,8 @@ def ingate_velocities(
     Raises:
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
             are no areas, the split does not match them or does not add up to 1, a source
-            key is invalid, or a flow or velocity overflows or underflows.
+            key is invalid, the limit is stated verified without source keys, or a flow, a
+            velocity or the total area overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
@@ -943,8 +960,13 @@ def ingate_velocities(
     if not isinstance(velocity_limit_verified, bool):
         raise TypeError("velocity_limit_verified must be a bool")
     keys = check_source_keys(velocity_limit_source_keys, parameter="velocity_limit_m_per_s")
+    if velocity_limit_verified and not keys:
+        raise ValueError(
+            "a verified velocity limit needs source keys: pass the keys of its source, or "
+            "velocity_limit_verified=False"
+        )
     if flow_split is None:
-        total_area = _computed(math.fsum(areas), name="total ingate area")
+        total_area = _sum(areas, name="total ingate area")
         fractions = tuple(area / total_area for area in areas)
     else:
         fractions = _split(flow_split, count=len(areas), name="flow_split")
@@ -1169,6 +1191,8 @@ class FilterAreas(BaseModel):
         from_choke_m2: ``k A_ch / n``; ``None`` without a ratio ``k``.
         required_m2: The larger of the two, the area each filter needs.
         governing: Which criterion gives ``required_m2`` (on a tie, ``choke``).
+        from_capacity_source_keys: Source keys of ``f_c``, behind ``from_capacity_m2``.
+        from_choke_source_keys: Source keys of ``k``, behind ``from_choke_m2``.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -1177,6 +1201,8 @@ class FilterAreas(BaseModel):
     from_choke_m2: float | None
     required_m2: float
     governing: FilterCriterion
+    from_capacity_source_keys: SourceKeys
+    from_choke_source_keys: SourceKeys
 
 
 def filter_areas(
@@ -1211,9 +1237,10 @@ def filter_areas(
         filter_to_choke_ratio_source_keys: Source keys of ``k``; ``()`` when it has none.
 
     Returns:
-        :class:`FilterAreas` in ``"m2"`` with the source keys of the criteria used and a
-        ``missing_source`` warning on :data:`FILTER_CAPACITY_QUANTITY` or
-        :data:`FILTER_TO_CHOKE_RATIO_QUANTITY` for a criterion used without source keys.
+        :class:`FilterAreas` in ``"m2"``, holding the source keys of each criterion, with
+        the source keys of both criteria together and a ``missing_source`` warning on
+        :data:`FILTER_CAPACITY_QUANTITY` or :data:`FILTER_TO_CHOKE_RATIO_QUANTITY` for a
+        criterion used without source keys.
 
     Raises:
         ValueError: if neither criterion is given, source keys are given for a criterion
@@ -1263,6 +1290,8 @@ def filter_areas(
         from_choke_m2=from_choke,
         required_m2=required,
         governing=governing,
+        from_capacity_source_keys=capacity_keys,
+        from_choke_source_keys=ratio_keys,
     )
     return Result[FilterAreas](
         value=areas,
@@ -1345,12 +1374,14 @@ class PourTimeCoefficient(BaseModel):
 
     Attributes:
         coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5.
+        coefficient_squared_s2_per_kg: ``s^2 = t^2 / m`` in s2/kg, the unit of the result.
         mass_basis: The mass basis of the mass it was computed from.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     coefficient_s_per_sqrt_kg: float
+    coefficient_squared_s2_per_kg: float
     mass_basis: MassBasis
 
 
@@ -1368,21 +1399,27 @@ def pour_time_coefficient_from_pour(
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
 
     Returns:
-        A :class:`PourTimeCoefficient`. The result unit ``"s"`` is that of the pour time it
-        was computed from: the unit of ``s``, s/kg^0.5, has a half exponent that SI unit
-        strings do not accept yet (ADR 0016 section 2), so it is in the field name. No
-        warnings and no source keys.
+        A :class:`PourTimeCoefficient` with ``s_i`` and ``s_i^2``. The unit of ``s``,
+        s/kg^0.5, has a half exponent that SI unit strings do not accept yet (ADR 0016
+        section 2), so the result unit is ``"s2/kg"``, the unit of
+        ``coefficient_squared_s2_per_kg`` (ADR 0016 section 2, option (b)); ``s_i`` keeps
+        its unit in its field name. No warnings and no source keys.
 
     Raises:
         ValueError: if an input is not a positive finite number, the mass basis is
-            unknown, or ``s_i`` overflows or underflows.
+            unknown, or ``s_i`` or ``s_i^2`` overflows or underflows.
         TypeError: if an input is not a number.
     """
     mass = _positive(mass_kg, name="mass_kg")
     time = _positive(pour_time_s, name="pour_time_s")
     basis = _enum(MassBasis, mass_basis, name="mass_basis")
     coefficient = _quotient(time, math.sqrt(mass), name="coefficient_s_per_sqrt_kg")
+    squared = _computed(coefficient * coefficient, name="coefficient_squared_s2_per_kg")
     return Result[PourTimeCoefficient](
-        value=PourTimeCoefficient(coefficient_s_per_sqrt_kg=coefficient, mass_basis=basis),
-        unit="s",
+        value=PourTimeCoefficient(
+            coefficient_s_per_sqrt_kg=coefficient,
+            coefficient_squared_s2_per_kg=squared,
+            mass_basis=basis,
+        ),
+        unit="s2/kg",
     )

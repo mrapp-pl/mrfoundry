@@ -65,6 +65,8 @@ from mrfoundry.rules.gating import (
 KEY = ("Fixture2000",)
 G_KEY = ("Fixture2001",)
 OTHER_KEY = ("Fixture2002",)
+# Placeholder key for the mu of the Erbul oracle: refs.bib has no entry for it yet.
+ERBUL_MU_KEY = ("Fixture2003",)
 
 # Standard gravity: 9.80665 m/s2, the conventional value adopted by the 3rd General
 # Conference on Weights and Measures (CGPM, 1901). Test input only: the rules take g as a
@@ -148,7 +150,7 @@ def erbul_si_choke() -> Result[float]:
         pour_time_s=ERBUL_TIME_S,
         effective_head_m=cm_to_m(ERBUL_HEAD_CM),
         loss_coefficient=ERBUL_MU,
-        loss_coefficient_source_keys=("Erbul2017",),
+        loss_coefficient_source_keys=ERBUL_MU_KEY,
         gravity_m_per_s2=STANDARD_GRAVITY_M_PER_S2,
         gravity_source_keys=G_KEY,
         mold_class=MoldClass.SAND,
@@ -167,7 +169,7 @@ def test_erbul_si_rule_matches_the_published_choke() -> None:
     )
     assert result.unit == "m2"
     assert result.warnings == ()
-    assert result.source_keys == ("Erbul2017", *G_KEY)
+    assert result.source_keys == (*ERBUL_MU_KEY, *G_KEY)
 
 
 def test_erbul_inversion_of_the_published_choke_gives_mu() -> None:
@@ -469,6 +471,9 @@ def test_choke_rejects_an_unknown_mold_class() -> None:
         ((1.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, GatingElement.SPRUE_BOTTOM),
         ((1.0, 1.0, 1.0), SystemType.UNPRESSURIZED, GatingElement.SPRUE_BOTTOM),
         ((1.6, 1.3, 1.0), SystemType.PRESSURIZED, GatingElement.INGATE),
+        # A tie of the runner and the ingates: the ingates, the pressurized choke.
+        ((2.0, 1.0, 1.0), SystemType.PRESSURIZED, GatingElement.INGATE),
+        ((1.5, 1.0, 1.0), "pressurized", GatingElement.INGATE),
     ],
 )
 def test_choke_location(
@@ -489,6 +494,8 @@ def test_choke_location(
         ((2.0, 1.0, 1.5), SystemType.UNPRESSURIZED, "chokes at the runner"),
         ((2.0, 1.0, 1.5), SystemType.PRESSURIZED, "chokes at the runner"),
         ((2.0, 1.0, 1.5), SystemType.NATURALLY_PRESSURIZED, "chokes at the runner"),
+        ((2.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingate"),
+        ((2.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, "chokes at the ingate"),
     ],
 )
 def test_a_ratio_that_disagrees_with_its_system_type_fails(
@@ -730,6 +737,11 @@ def test_an_unverified_limit_without_source_warns() -> None:
     }
 
 
+def test_a_verified_limit_needs_a_source() -> None:
+    with pytest.raises(ValueError, match="verified velocity limit needs source keys"):
+        velocities((1e-3,), keys=(), verified=True)
+
+
 def test_ingate_velocities_reject_bad_inputs() -> None:
     with pytest.raises(ValueError, match="at least one ingate"):
         velocities(())
@@ -849,6 +861,8 @@ def test_filter_area_by_both_criteria_the_larger_governs() -> None:
     assert result.unit == "m2"
     assert result.warnings == ()
     assert result.source_keys == (*KEY, *OTHER_KEY)
+    assert areas.from_capacity_source_keys == KEY
+    assert areas.from_choke_source_keys == OTHER_KEY
 
 
 def test_filter_area_by_the_choke_when_it_is_larger() -> None:
@@ -870,6 +884,8 @@ def test_filter_area_by_one_criterion_without_source() -> None:
     assert by_capacity.value.from_choke_m2 is None
     assert by_capacity.value.governing is FilterCriterion.CAPACITY
     assert codes(by_capacity) == {(WarningCode.MISSING_SOURCE, FILTER_CAPACITY_QUANTITY)}
+    assert by_capacity.value.from_capacity_source_keys == ()
+    assert by_capacity.value.from_choke_source_keys == ()
     by_choke = filter_areas(10.0, filter_count=1, choke_area_m2=1e-3, filter_to_choke_ratio=2.0)
     assert by_choke.value.from_capacity_m2 is None
     assert by_choke.value.required_m2 == pytest.approx(2e-3, rel=1e-15)
@@ -961,6 +977,9 @@ def test_s_inversion_round_trips_the_pour_time(
 def test_s_inversion_by_hand() -> None:
     result = pour_time_coefficient_from_pour(25.0, pour_time_s=10.0, mass_basis=MassBasis.CASTING)
     assert result.value.coefficient_s_per_sqrt_kg == pytest.approx(2.0, rel=1e-15)
+    # The result unit is that of s^2 = t^2 / m, the field with integer exponents.
+    assert result.value.coefficient_squared_s2_per_kg == pytest.approx(4.0, rel=1e-15)
+    assert result.unit == "s2/kg"
 
 
 # ---------------------------------------------------------------------------
@@ -1040,6 +1059,40 @@ def test_the_rules_are_dimensionally_consistent(length: float, mass: float, time
         assert ours.exceeds_limit is theirs.exceeds_limit
     assert codes(scaled) == codes(reference)
 
+    scaled_areas = gating_areas(
+        area,
+        ratio=(1.0, 2.0, 3.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=2,
+        ingate_split=(0.25, 0.75),
+    ).value
+    reference_areas = gating_areas(
+        reference_area,
+        ratio=(1.0, 2.0, 3.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=2,
+        ingate_split=(0.25, 0.75),
+    ).value
+    assert scaled_areas.choke is reference_areas.choke
+    for ours_m2, theirs_m2 in zip(
+        (
+            scaled_areas.sprue_bottom_m2,
+            scaled_areas.runner_m2,
+            scaled_areas.ingate_total_m2,
+            *scaled_areas.ingate_areas_m2,
+        ),
+        (
+            reference_areas.sprue_bottom_m2,
+            reference_areas.runner_m2,
+            reference_areas.ingate_total_m2,
+            *reference_areas.ingate_areas_m2,
+        ),
+        strict=True,
+    ):
+        assert back(ours_m2, 2, 0, 0) == pytest.approx(theirs_m2, rel=1e-12)
+
     top = sprue_top_area_m2(
         area,
         metal_level_to_sprue_top_m=to(0.05, 1, 0, 0),
@@ -1086,6 +1139,10 @@ def test_the_rules_are_dimensionally_consistent(length: float, mass: float, time
         to(MASS_KG, 0, 1, 0), pour_time_s=tau, mass_basis=MassBasis.GROSS_POURED
     ).value.coefficient_s_per_sqrt_kg
     assert back(s, 0, -0.5, 1) == pytest.approx(2.0, rel=1e-12)
+    s_squared = pour_time_coefficient_from_pour(
+        to(MASS_KG, 0, 1, 0), pour_time_s=tau, mass_basis=MassBasis.GROSS_POURED
+    ).value.coefficient_squared_s2_per_kg
+    assert back(s_squared, 0, -1, 2) == pytest.approx(4.0, rel=1e-12)
 
 
 def test_the_sprue_taper_is_independent_of_gravity() -> None:
@@ -1207,7 +1264,60 @@ def _scalar_calls() -> list[tuple[str, Callable[[float], object]]]:
             "pour_time_s",
             lambda x: pour_time_coefficient_from_pour(10.0, pour_time_s=x, mass_basis="casting"),
         ),
+        (
+            "mass_kg",
+            lambda x: pour_time_coefficient_from_pour(x, pour_time_s=10.0, mass_basis="casting"),
+        ),
+        (
+            "metal_level_to_sprue_bottom_m",
+            lambda x: sprue_top_area_m2(
+                1e-4, metal_level_to_sprue_top_m=0.1, metal_level_to_sprue_bottom_m=x
+            ),
+        ),
+        (
+            "liquid_density_kg_per_m3",
+            lambda x: pour_flow_m3_per_s(1.0, liquid_density_kg_per_m3=x, pour_time_s=1.0),
+        ),
+        (
+            "pour_time_s",
+            lambda x: pour_flow_m3_per_s(1.0, liquid_density_kg_per_m3=7e3, pour_time_s=x),
+        ),
+        ("ingate_areas_m2", lambda x: velocities((1e-3, x))),
+        (
+            "poured_mass_kg",
+            lambda x: filter_areas(x, filter_count=1, choke_area_m2=1e-3, capacity_kg_per_m2=1e4),
+        ),
+        (
+            "choke_area_m2",
+            lambda x: filter_areas(
+                10.0, filter_count=1, choke_area_m2=x, filter_to_choke_ratio=2.0
+            ),
+        ),
+        ("poured_mass_kg", lambda x: _pour_mu(mass=x)),
+        ("liquid_density_kg_per_m3", lambda x: _pour_mu(density=x)),
+        ("pour_time_s", lambda x: _pour_mu(time_s=x)),
+        ("effective_head_m", lambda x: _pour_mu(head_m=x)),
+        ("gravity_m_per_s2", lambda x: _pour_mu(gravity=x)),
     ]
+
+
+def _pour_mu(
+    *,
+    mass: float = 10.0,
+    density: float = 7e3,
+    time_s: float = 1.0,
+    head_m: float = 0.1,
+    gravity: float = G_TEST,
+) -> Result[float]:
+    return loss_coefficient_from_pour(
+        mass,
+        liquid_density_kg_per_m3=density,
+        choke_area_m2=1e-3,
+        pour_time_s=time_s,
+        effective_head_m=head_m,
+        gravity_m_per_s2=gravity,
+        gravity_source_keys=G_KEY,
+    )
 
 
 @pytest.mark.parametrize("bad", BAD_NUMBERS)
@@ -1234,6 +1344,21 @@ def test_non_numbers_are_type_errors() -> None:
 def test_results_that_underflow_are_rejected() -> None:
     with pytest.raises(ValueError, match="floating-point range"):
         choke(1e-300, density=1e300)
+
+
+def test_sums_that_overflow_are_rejected() -> None:
+    # Finite positive parts whose sum overflows: a ValueError, not an OverflowError.
+    with pytest.raises(ValueError, match="floating-point range"):
+        gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
+            ingate_split=(1e308, 1e308),
+        )
+    with pytest.raises(ValueError, match="floating-point range"):
+        velocities((1e308, 1e308))
 
 
 def test_source_keys_are_checked() -> None:
