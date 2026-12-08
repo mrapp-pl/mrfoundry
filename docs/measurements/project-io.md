@@ -41,6 +41,27 @@ Time (seconds) and peak memory of the whole child process (MiB):
 - `field` is `load_distance_field` after loading (what the app does to show a stored field): float32 array, float64 copy and the boolean mask.
 - `mrf report` does not touch the field values: its time follows the load time. `mrf info` is dominated by importing the stored STL again (1.2 to 1.6 s, about 280 MiB, independent of the field).
 
+### Re-measured after #377 and #378 (2026-12-08, Windows)
+
+The same sizes were re-run on 2026-12-08 on `origin/main` at e829606, on the Windows machine of the 2026-12-08
+Windows tables in [hot-spots.md](hot-spots.md#windows-same-code-under-load-separate-not-mixed-with-the-cloud-tables)
+(shared with other agents, so the times are indicative). Raw outputs:
+[`bench_pio_measure_b377.json`](data/after-377-378-2026-12-08/bench_pio_measure_b377.json) (128) and
+[`bench_pio_measure_b377b.json`](data/after-377-378-2026-12-08/bench_pio_measure_b377b.json) (192 and 256). The exact
+command line and the `--repeat` count were not recorded with these files; `analyze` ran once per size; for the other
+phases the tool stores the median time and the highest peak of their runs (`seconds` and `peak_bytes` in the JSON). Peaks
+are of the whole child process.
+The tables above stay as measured on 2026-12-07; this section only reports the new numbers.
+
+| edge voxels | voxels | `.npz` bytes | `.mrcast` bytes | analyze s / MiB | save s / MiB | load s / MiB | field s / MiB | `mrf report` s / MiB | `mrf info` s / MiB |
+|---:|---:|---:|---:|---|---|---|---|---|---|
+| 128 | 2 197 000 | 1 041 381 | 958 562 | 2.29 / 325 | 0.056 / 97 | 0.010 / 96 | 0.041 / 126 | 0.133 / 97 | 1.93 / 282 |
+| 192 | 7 301 384 | 4 656 303 | 3 976 790 | 4.24 / 413 | 0.217 / 107 | 0.033 / 103 | 0.135 / 197 | 0.173 / 104 | 1.94 / 286 |
+| 256 | 17 173 512 | 12 677 371 | 10 709 907 | 7.64 / 581 | 0.533 / 127 | 0.081 / 118 | 0.442 / 336 | 0.357 / 119 | 2.58 / 293 |
+
+- The `mrf analyze` peak of the whole process fell from 471, 771 and 1282 MiB to 325, 413 and 581 MiB.
+- The `.npz` sizes are 0.99, 4.44 and 12.09 MiB, against 1.0, 4.4 and 12.1 MiB on 2026-12-07.
+
 ## Measured: incompressible content (worst case for size)
 
 `mrf` never writes an incompressible field, but this is the worst case for the limit and for the time. A random-bytes blob stands in for a `results/*.npz` of that size, written with `save_project` and read with `load_project` (`--blob-mib`; the small project of the child was loaded first, so the peaks include about 420 MiB of baseline).
