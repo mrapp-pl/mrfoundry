@@ -93,8 +93,8 @@ def test_this_repository_is_clean() -> None:
     assert "all under tests/fixtures/profiles/" in completed.stdout
 
 
-def test_running_as_script_exits_with_the_status() -> None:
+def test_running_as_script_exits_with_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "argv", [str(TOOL)])
     with pytest.raises(SystemExit) as excinfo:
-        sys.argv = [str(TOOL)]
         runpy.run_path(str(TOOL), run_name="__main__")
     assert excinfo.value.code == 0
