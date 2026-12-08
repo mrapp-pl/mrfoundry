@@ -267,3 +267,14 @@ def test_the_new_wall_texts_are_translated(qapp: "QApplication", polish: None) -
     panel.set_result(_shown(lost))
     assert _translated("FieldPanel", _NOT_DETERMINED) in panel.info_text()
     assert table.wall_cell_text(lost) == _translated("ProjectPanel", "not determined")
+
+
+def test_the_report_mirrors_the_unresolved_quantities() -> None:
+    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES
+
+    assert {
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    } == _UNRESOLVED_SOLID_QUANTITIES
