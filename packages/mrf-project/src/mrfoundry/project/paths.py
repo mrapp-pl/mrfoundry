@@ -29,6 +29,11 @@ immediately by an extension (``NUL.txt``, ``NUL.tar.gz``) is equivalent to the b
 """
 
 
+def is_reserved_device_name(component: str) -> bool:
+    """Whether a path component is a Windows reserved device name (``CON``, ``nul.txt``...)."""
+    return component.split(".", 1)[0].rstrip(" ").upper() in _RESERVED_DEVICE_NAMES
+
+
 def validate_member_name(name: str) -> None:
     """Reject archive entry names that could escape the extraction directory.
 
@@ -74,7 +79,7 @@ def validate_member_name(name: str) -> None:
             f"archive entry {name!r} contains an empty, '.' or '..' path component"
         )
     for part in parts:
-        if part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED_DEVICE_NAMES:
+        if is_reserved_device_name(part):
             raise UnsafeArchiveError(
                 f"archive entry {name!r} has a component named after a Windows reserved device"
             )
