@@ -33,7 +33,11 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 TS_FILE = REPO / "packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts"
-DOCS = ("docs/desktop-app.md", "docs/user/getting-started.md")
+DOCS = (
+    "docs/desktop-app.md",
+    "docs/user/getting-started.md",
+    "docs/user/workflow-steps.md",
+)
 
 # Quotes that are deliberately not a single app string. Each needs a reason.
 # Keys are normalised quote texts (see _norm_quote).
