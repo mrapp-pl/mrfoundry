@@ -14,6 +14,25 @@ DATA_DIRS = (INPUT_DIR, CAD_DIR, RESULTS_DIR)
 
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
+MAX_MEMBER_NAME_BYTES = 0xFFFF
+"""Longest entry name in UTF-8 bytes; the ZIP header stores its length in 16 bits."""
+
+_RESERVED_DEVICE_NAMES = frozenset(
+    ["CON", "PRN", "AUX", "NUL"]
+    + [f"{device}{digit}" for device in ("COM", "LPT") for digit in "123456789¹²³"]
+)
+"""Windows reserved device names, from Microsoft's "Naming Files, Paths, and Namespaces".
+
+The page lists CON, PRN, AUX, NUL, COM1-COM9 and LPT1-LPT9 plus the superscript digit
+forms (``¹``, ``²``, ``³``) of COM and LPT. It adds that such a name followed
+immediately by an extension (``NUL.txt``, ``NUL.tar.gz``) is equivalent to the bare name.
+"""
+
+
+def is_reserved_device_name(component: str) -> bool:
+    """Whether a path component is a Windows reserved device name (``CON``, ``nul.txt``...)."""
+    return component.split(".", 1)[0].rstrip(" ").upper() in _RESERVED_DEVICE_NAMES
+
 
 def validate_member_name(name: str) -> None:
     """Reject archive entry names that could escape the extraction directory.
@@ -22,10 +41,26 @@ def validate_member_name(name: str) -> None:
         UnsafeArchiveError: The name is empty, absolute, uses backslashes, contains a
             NUL character or a colon (a drive letter such as ``input/D:evil.stl``, or an
             NTFS alternate data stream such as ``cad/a.step:stream``), or contains an
-            empty, ``.`` or ``..`` path component.
+            empty, ``.`` or ``..`` path component. The name is also rejected when it
+            cannot be encoded as UTF-8 (a lone surrogate), is longer than 65 535 bytes
+            in UTF-8, contains an ASCII control character (below ``0x20``), or has a
+            component whose stem (the part before the first dot) is a Windows reserved
+            device name such as ``CON``, ``NUL``, ``COM1`` or ``LPT1``, with or
+            without an extension, in any letter case.
     """
     if not name:
         raise UnsafeArchiveError("empty archive entry name")
+    try:
+        encoded = name.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise UnsafeArchiveError(
+            f"archive entry {name!r} cannot be encoded as UTF-8 (lone surrogate)"
+        ) from exc
+    if len(encoded) > MAX_MEMBER_NAME_BYTES:
+        raise UnsafeArchiveError(
+            f"archive entry name is {len(encoded)} bytes in UTF-8, "
+            f"over the limit of {MAX_MEMBER_NAME_BYTES} bytes"
+        )
     if "\\" in name:
         raise UnsafeArchiveError(f"archive entry {name!r} uses a backslash path separator")
     if name.startswith("/") or _DRIVE_PREFIX.match(name):
@@ -36,11 +71,18 @@ def validate_member_name(name: str) -> None:
         # On Windows ``D:evil.stl`` is a drive-relative path and ``a:b`` an NTFS stream, so a
         # colon is unsafe in any component, not only at the start of the name.
         raise UnsafeArchiveError(f"archive entry {name!r} contains a colon")
+    if any(ord(char) < 0x20 for char in name):
+        raise UnsafeArchiveError(f"archive entry {name!r} contains a control character")
     parts = name.removesuffix("/").split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise UnsafeArchiveError(
             f"archive entry {name!r} contains an empty, '.' or '..' path component"
         )
+    for part in parts:
+        if is_reserved_device_name(part):
+            raise UnsafeArchiveError(
+                f"archive entry {name!r} has a component named after a Windows reserved device"
+            )
 
 
 def validate_data_file_name(name: str) -> None:

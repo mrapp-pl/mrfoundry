@@ -107,6 +107,7 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
+from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
@@ -212,7 +213,9 @@ def _parser() -> argparse.ArgumentParser:
     importer.add_argument(
         "-o", "--output", required=True, help="the .mrcast project file to create"
     )
-    importer.add_argument("--name", help="project name (default: the model file name)")
+    importer.add_argument(
+        "--name", type=project_name, help="project name (default: the model file name)"
+    )
     importer.add_argument(
         "--force", action="store_true", help="overwrite the project file if it exists"
     )
@@ -357,6 +360,8 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
     _require_output_folder(output)
+    if output.resolve() == model.resolve() or (output.exists() and os.path.samefile(output, model)):
+        raise ValueError(f"the project file must differ from the casting model file: {output}")
     if output.exists() and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
@@ -407,7 +412,26 @@ def positive_length(text: str) -> float:
         raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
     if not (math.isfinite(value) and value > 0.0):
         raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    if value < sys.float_info.min:
+        # A subnormal number has lost precision, and its conversion to metres can underflow
+        # to zero (5e-324 mm) or overflow the cell count (1e-320 mm).
+        raise argparse.ArgumentTypeError(
+            f"too small, must be at least {sys.float_info.min:.3g}, got {text!r}"
+        )
     return value
+
+
+def project_name(text: str) -> str:
+    """Parse ``--name``: a non-blank, single-line project name.
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is empty, blank or has a line break.
+    """
+    if not text.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    if text.splitlines() != [text]:
+        raise argparse.ArgumentTypeError("must be a single line")
+    return text
 
 
 def finite_length(text: str) -> float:
@@ -779,7 +803,13 @@ def _print_model(result: ImportResult, out: TextIO) -> None:
     print(f"triangles: {len(mesh.faces)}", file=out)
     watertight = mesh.is_watertight
     print(f"watertight: {'yes' if watertight else 'no'}", file=out)
-    if watertight:
+    if not watertight:
+        return
+    if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in result.warnings):
+        # The signed volume of the surface would be wrong (inverted bodies subtract, overlaps
+        # count twice); the warnings say why. The model panel of the GUI withholds it too.
+        print("volume: not available (see the warnings)", file=out)
+    else:
         print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
 
 
