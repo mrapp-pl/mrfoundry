@@ -54,6 +54,8 @@ def _mrf(args: list[str], scratch: Path) -> str:
         capture_output=True,
         env=env,
         check=False,
+        # Generous: a hung OCCT call must fail this test, not block CI until the job limit.
+        timeout=300,
     )
     stdout = result.stdout.decode("utf-8")
     stderr = result.stderr.decode("utf-8")
