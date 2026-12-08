@@ -41,6 +41,7 @@ import math
 import os
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -439,16 +440,75 @@ def run_distance_analysis(
     )
 
 
+# Room for the ``.npy`` header of a member beyond its data. The writer below emits headers of
+# about 128 bytes (numpy pads them to a multiple of 64); 1 KiB leaves ample room for a
+# longer key order or a version 2 header without admitting a meaningful allocation.
+_NPY_HEADER_SLACK_BYTES = 1024
+_DISTANCE_MEMBER = "distance_m.npy"
+_DISTANCE_ITEMSIZE = np.dtype(np.float32).itemsize
+_VECTOR_MEMBER_BYTES = 3 * np.dtype(np.float64).itemsize
+# The spacing is stored as float64 and recorded through JSON, which round-trips floats exactly.
+_SPACING_RTOL = 1e-9
+
+
+def _recorded_shape(record: AnalysisRecord, name: str) -> tuple[int, ...]:
+    shape = record.grid.get("shape")
+    dims = (
+        [n for n in shape if isinstance(n, int) and not isinstance(n, bool) and n > 0]
+        if (isinstance(shape, list))
+        else []
+    )
+    if not isinstance(shape, list) or len(shape) != 3 or len(dims) != 3:
+        raise ValueError(f"results file {name}: the analysis recorded no valid grid shape")
+    return tuple(dims)
+
+
+def _check_member_sizes(data: bytes, shape: tuple[int, ...], name: str) -> None:
+    """Refuse a ``.npz`` whose members declare more than the recorded grid can need.
+
+    The declared size is read from the zip directory, so a small file claiming hundreds of
+    megabytes is refused before anything is decompressed. The zip reader stops at the
+    declared size, so the declaration also bounds what ``np.load`` can allocate.
+    """
+    allowed_distance = math.prod(shape) * _DISTANCE_ITEMSIZE + _NPY_HEADER_SLACK_BYTES
+    allowed_other = _VECTOR_MEMBER_BYTES + _NPY_HEADER_SLACK_BYTES
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            members = archive.infolist()
+    except (zipfile.BadZipFile, EOFError) as exc:
+        raise ValueError(f"results file {name} is not a readable .npz: {exc}") from exc
+    if len(members) > len(DISTANCE_FIELD_ARRAYS):
+        raise ValueError(f"results file {name} holds {len(members)} members, expected at most 3")
+    for info in members:
+        allowed = allowed_distance if info.filename == _DISTANCE_MEMBER else allowed_other
+        if info.file_size > allowed:
+            raise ValueError(
+                f"results file {name}: member {info.filename} declares {info.file_size} bytes, "
+                f"more than the {allowed} the recorded grid shape {list(shape)} can hold"
+            )
+
+
 def read_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> dict[str, NDArray[Any]]:
     """Read the arrays of the results file of ``record`` (see :data:`DISTANCE_FIELD_ARRAYS`).
 
+    The size each member of the ``.npz`` declares is checked against the grid shape recorded
+    in ``record`` before anything is decompressed, because the project size limit counts
+    only the compressed layer.
+
     Raises:
-        ValueError: ``record`` has no results file.
+        ValueError: ``record`` has no results file or no valid grid shape, the ``.npz`` is
+            truncated or corrupt, or a member declares more data than the grid can hold.
     """
-    if record.results_file is None:
+    name = record.results_file
+    if name is None:
         raise ValueError("this analysis stored no results file")
-    with np.load(io.BytesIO(loaded.files[record.results_file]), allow_pickle=False) as data:
-        return {name: data[name] for name in data.files}
+    data = loaded.files[name]
+    _check_member_sizes(data, _recorded_shape(record, name), name)
+    try:
+        with np.load(io.BytesIO(data), allow_pickle=False) as npz:
+            return {key: npz[key] for key in npz.files}
+    except (zipfile.BadZipFile, EOFError, zlib.error) as exc:
+        raise ValueError(f"results file {name} is truncated or corrupt: {exc}") from exc
 
 
 def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> DistanceField:
@@ -461,8 +521,9 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
     returned as float64, converted from the stored float32 without loss.
 
     Raises:
-        ValueError: ``record`` has no results file, or the stored arrays are incomplete or
-            do not match the grid shape recorded in ``record``.
+        ValueError: ``record`` has no results file, the ``.npz`` is unreadable or larger than
+            the recorded grid allows, the stored arrays are incomplete, do not match the grid
+            shape or spacing recorded in ``record``, or hold a negative or non-finite distance.
         KeyError: The results file is not in the project.
     """
     arrays = read_distance_field(loaded, record)
@@ -477,8 +538,25 @@ def load_distance_field(loaded: LoadedProject, record: AnalysisRecord) -> Distan
             f"results file {record.results_file} holds a field of shape {values.shape}, "
             f"but the analysis recorded {shape}"
         )
-    ox, oy, oz = (float(v) for v in arrays["origin_m"])
-    sx, sy, sz = (float(v) for v in arrays["spacing_m"])
+    origin = np.asarray(arrays["origin_m"], dtype=np.float64)
+    spacing = np.asarray(arrays["spacing_m"], dtype=np.float64)
+    if origin.shape != (3,) or spacing.shape != (3,):
+        raise ValueError(f"results file {record.results_file} holds an origin or spacing not of 3")
+    if not all(
+        math.isclose(float(a), b, rel_tol=_SPACING_RTOL)
+        for a, b in zip(spacing, record.spacing_m, strict=True)
+    ):
+        raise ValueError(
+            f"results file {record.results_file} holds the spacing {spacing.tolist()} m, "
+            f"but the analysis recorded {list(record.spacing_m)} m"
+        )
+    if not np.all(np.isfinite(values)) or np.any(values < 0.0):
+        raise ValueError(
+            f"results file {record.results_file} holds distances that are not finite and "
+            f"non-negative"
+        )
+    ox, oy, oz = (float(v) for v in origin)
+    sx, sy, sz = (float(v) for v in spacing)
     grid = VoxelGrid(mask=values > 0.0, origin_m=(ox, oy, oz), spacing_m=(sx, sy, sz))
     values.flags.writeable = False
     # The stored type is the precision the values carry (float32 from the transform).
