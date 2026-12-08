@@ -152,6 +152,11 @@ def _summary_section(loaded: LoadedProject) -> str:
         ("Stored analyses", _e(len(project.analyses))),
         ("Warnings in all analyses", _e(total)),
     ]
+    # Only when there is something to count, so a clean project reads as before.
+    if import_codes := _import_warning_codes(loaded):
+        rows.append(("Import warnings", _e(len(import_codes))))
+    if mismatches := sum(_model_hash_mismatch(r, loaded) is not None for r in project.analyses):
+        rows.append(("Analyses with a different model hash", _e(mismatches)))
     return "<h2>Project</h2>" + _table(rows)
 
 
@@ -172,6 +177,9 @@ def _import_section(loaded: LoadedProject) -> str:
     ]
     rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
     out = ["<h2>Model import</h2>", _table(rows)]
+    if import_codes := _import_warning_codes(loaded):
+        items = [f"<li><strong>{_e(code)}</strong></li>" for code in import_codes]
+        out.append(_notice_block("Import warnings", items))
     steps = loaded.provenance.steps
     if steps:
         out.append(
@@ -212,14 +220,14 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Results file", _results_file(record, loaded)),
     ]
     grid_json = json.dumps(record.grid, indent=2, sort_keys=True, ensure_ascii=False)
-    return "\n".join(
-        [
-            f'<h2 id="analysis-{number}">Analysis {number}: {_e(record.name)}</h2>',
-            _warnings_block(record.warnings),
-            _table(rows),
-            _grid_block(grid_json),
-        ]
-    )
+    parts = [
+        f'<h2 id="analysis-{number}">Analysis {number}: {_e(record.name)}</h2>',
+        _warnings_block(record.warnings),
+    ]
+    if hash_block := _model_hash_block(record, loaded):
+        parts.append(hash_block)  # absent when the hashes agree: the default HTML is unchanged
+    parts.extend([_table(rows), _grid_block(grid_json)])
+    return "\n".join(parts)
 
 
 # The inline style is for Qt rich text (the PDF renderer) and has the frame only, no
@@ -251,7 +259,8 @@ def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
 
 def _warning_values(warning: AnalysisWarning) -> str:
     """The values a warning refers to, as stored (SI)."""
-    unit = f" {warning.unit}" if warning.unit else ""
+    # "1" is the stored marker of a dimensionless value: it is not a unit to print.
+    unit = f" {warning.unit}" if warning.unit and warning.unit != "1" else ""
     bits = []
     if warning.quantity is not None:
         bits.append(f"quantity {warning.quantity}")
@@ -264,6 +273,50 @@ def _warning_values(warning: AnalysisWarning) -> str:
     if not bits:
         return ""
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
+
+
+def _notice_block(title: str, items: list[str]) -> str:
+    """A framed block like the analysis warnings (same frame, for browser and PDF)."""
+    return (
+        f'<table class="warnings" style="{_WARNINGS_FRAME}">'
+        f'<tr><td style="{_WARNINGS_CELL}">'
+        f"<h3>{_e(title)} ({len(items)})</h3><ul>{''.join(items)}</ul></td></tr></table>"
+    )
+
+
+def _import_warning_codes(loaded: LoadedProject) -> list[str]:
+    """Warning codes the stored import step recorded (empty: none, or no import step)."""
+    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    raw = None if step is None else step.parameters.get("warnings")
+    return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
+
+
+def _model_hash_mismatch(record: AnalysisRecord, loaded: LoadedProject) -> tuple[str, str] | None:
+    """``(analysis hash, stored model hash)`` when both name the same file but differ."""
+    reference = loaded.project.casting_model
+    if reference is None or record.input_model.path != reference.path:
+        return None
+    content = loaded.files.get(reference.path)
+    if content is None:
+        return None
+    actual = hashlib.sha256(content).hexdigest()
+    if actual == record.input_model.sha256:
+        return None
+    return record.input_model.sha256, actual
+
+
+def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
+    mismatch = _model_hash_mismatch(record, loaded)
+    if mismatch is None:
+        return ""
+    recorded, actual = mismatch
+    item = (
+        "<li><strong>model_hash_mismatch</strong>: the analysis was run on a model file with a "
+        "different SHA-256 than the model stored in this project now.<br>"
+        f"Analysis input model SHA-256: <code>{_e(recorded)}</code><br>"
+        f"Stored model SHA-256: <code>{_e(actual)}</code></li>"
+    )
+    return _notice_block("Model hash differs", [item])
 
 
 _NOT_RECORDED = "not recorded"
@@ -345,7 +398,8 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
         else:
             text = "declared in the STEP file"
         if "unit_ignored" in codes:
-            text += f"; the requested unit {_e(requested)} was ignored"
+            shown = "" if requested is None else f"{_e(requested)} "
+            text += f"; the requested unit {shown}was ignored"
     else:
         text = _NOT_RECORDED
     return ("Model", what, text, fields)
@@ -635,7 +689,9 @@ def _timings(record: AnalysisRecord) -> str:
 
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if isinstance(shape, list) and all(isinstance(n, int) for n in shape):
+    if isinstance(shape, list) and all(
+        isinstance(n, int) and not isinstance(n, bool) for n in shape
+    ):
         return " x ".join(str(n) for n in shape)
     return "unknown"
 
