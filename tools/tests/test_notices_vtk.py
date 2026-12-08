@@ -306,3 +306,13 @@ def test_vtk_notices_names_do_not_collide_with_the_cpython_libraries(
         assert folder[lib.name].name == f"{lib.name}-{lib.version}", lib.name
     openxr = folder["OpenXR Loader (in vtk.libs)"]
     assert (openxr / "src" / "external" / "jsoncpp" / "LICENSE").is_file()
+
+
+@pytest.mark.skipif(_vtk_libs() is None, reason="the installed vtk wheel has no vtk.libs")
+def test_hdf5_mercury_is_not_compiled_into_the_bundled_dll(vtk: ModuleType) -> None:
+    folder = _vtk_libs()
+    assert folder is not None
+    assert set(vtk.NOT_BUNDLED_PARTS) == {"ThirdParty/hdf5/vtkhdf5/src/H5FDsubfiling/mercury"}
+    data = (folder / f"vtkhdf5-{vtk.VTK_VERSION}.dll").read_bytes()
+    assert b"Subfiling VFD is not enabled" in data
+    assert b"mercury" not in data.lower()
