@@ -21,8 +21,10 @@ its computation stack works there, and how long that takes.
 * Report: a project is created from the same kind of STEP solid and its HTML report and PDF
   report are rendered with ``mrfoundry.app.report_export``, the way ``mrf report`` does. The
   PDF goes through ``QTextDocument``, ``QPdfWriter`` and Qt's fonts, so a bundle without them
-  fails here: ``PdfFontsMissingError`` is not caught, it makes the run fail with exit code 1.
-  The log has the sizes of both files and the PDF header.
+  fails here: ``PdfFontsMissingError`` makes the run fail with exit code 1. The one exception
+  is a Qt platform without native windows (``offscreen``, ``minimal``), which may have no
+  fonts at all: there the PDF is skipped, the log says so in one line and the HTML report is
+  still checked. The log has the sizes of both files and the PDF header.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
@@ -40,6 +42,7 @@ Exit codes: 0 success, 1 failure.
 """
 
 import faulthandler
+import os
 import platform
 import sys
 import tempfile
@@ -334,15 +337,25 @@ def _check_step(log: _Log) -> None:
     )
 
 
+def _qt_platform_name() -> str:
+    """Return the running Qt platform's name (the ``QT_QPA_PLATFORM`` value without an app)."""
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.instance() is not None:
+        return QGuiApplication.platformName()
+    return os.environ.get("QT_QPA_PLATFORM", "")
+
+
 def _check_report(log: _Log) -> None:
     """Create a project from a STEP solid and render its HTML and PDF report; raise on failure.
 
     The PDF needs Qt's text and PDF writing and the fonts of the platform. When there are no
     fonts, ``PdfFontsMissingError`` propagates (the run exits with code 1) instead of an empty
-    PDF being accepted.
+    PDF being accepted, except on a window-less Qt platform (:data:`_WINDOWLESS_QT_PLATFORMS`),
+    where the PDF is skipped and the log says so.
     """
     from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.report_export import write_project_report
+    from mrfoundry.app.report_export import PdfFontsMissingError, write_project_report
 
     # Allowed edge to mrfoundry.cad (ignore_imports in pyproject.toml, ADR 0008).
     from mrfoundry.cad import make_box_with_cylinder, write_step
@@ -358,10 +371,21 @@ def _check_report(log: _Log) -> None:
         create_project_from_import(imported, project)
         html_path, pdf_path = folder / "report.html", folder / "report.pdf"
         write_project_report(project, html_path, overwrite=False)
-        write_project_report(project, pdf_path, overwrite=False)
-        html_bytes, pdf_bytes = html_path.read_bytes(), pdf_path.read_bytes()
-    if not html_bytes.lstrip().lower().startswith(b"<!doctype html"):
-        raise RuntimeError("the HTML report does not start with a doctype")
+        html_bytes = html_path.read_bytes()
+        if not html_bytes.lstrip().lower().startswith(b"<!doctype html"):
+            raise RuntimeError("the HTML report does not start with a doctype")
+        try:
+            write_project_report(project, pdf_path, overwrite=False)
+        except PdfFontsMissingError:
+            platform_name = _qt_platform_name()
+            if platform_name not in _WINDOWLESS_QT_PLATFORMS:
+                raise
+            log(
+                f"report: HTML {len(html_bytes)} bytes, "
+                f"PDF skipped (no fonts on the {platform_name} platform)"
+            )
+            return
+        pdf_bytes = pdf_path.read_bytes()
     if not pdf_bytes.startswith(_PDF_MAGIC):
         raise RuntimeError(f"the PDF report does not start with {_PDF_MAGIC!r}")
     log(
