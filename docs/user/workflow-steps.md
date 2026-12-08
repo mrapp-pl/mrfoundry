@@ -32,7 +32,7 @@ Paths are relative to the repository root. `app/` is `packages/mrf-app/src/mrfou
    undercut note `app/parting_plane_panel.py:241`; `mrf set-mold --parting-height`
    `app/cli.py:268`.
 4. **Alloy and mold:** the field `alloy_id` at
-   `packages/mrf-project/src/mrfoundry/project/models.py:329-331`; the report row at
+   `packages/mrf-project/src/mrfoundry/project/models.py:329`; the report row at
    `packages/mrf-report/src/mrfoundry/report/html.py:151`. No code in `packages/mrf-app/` sets it.
 5. **Modulus analysis:** menu `app/main_window.py:483` and `app/main_window.py:487`; dialog
    `app/analysis_resolution.py:215`; modulus stage
@@ -45,7 +45,7 @@ Paths are relative to the repository root. `app/` is `packages/mrf-app/src/mrfou
    `packages/mrf-rules/src/mrfoundry/rules/riser.py:317` (`size_cylindrical_riser`) and
    `packages/mrf-rules/src/mrfoundry/rules/riser.py:411` (`riser_feed_volume_check`). No package
    outside `packages/mrf-rules/` imports `mrfoundry.rules`.
-7. **Gating system:** gating rules `packages/mrf-rules/src/mrfoundry/rules/gating.py:1-24`
+7. **Gating system:** gating rules `packages/mrf-rules/src/mrfoundry/rules/gating.py:1-21`
    (module overview, G1 to G9). No package outside `packages/mrf-rules/` imports
    `mrfoundry.rules`.
 8. **Yield:** no code in `packages/` computes the yield.
