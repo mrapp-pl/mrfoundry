@@ -254,8 +254,8 @@
         <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>The whole check took about {low} to {high} s on the measurement computer for grids of this size.</source>
-        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla siatek tej wielkości.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
     </message>
     <message>
         <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
