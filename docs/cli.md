@@ -150,7 +150,8 @@ shape-factor values `r/k` are only a comparison, not the modulus. The thinnest w
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
 until it settles; when the grid does not resolve the whole solid it prints
 `not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
-a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help. Warnings do not change the
+a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help (for a closed gap only a
+finer `--spacing-mm` helps). Warnings do not change the
 exit code.
 
 ### `mrf run`

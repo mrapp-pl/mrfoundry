@@ -108,6 +108,7 @@ from mrfoundry.core.units import (
     mm_to_m,
 )
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
@@ -466,7 +467,13 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if quantities & UNRESOLVED_SOLID_QUANTITIES:
+    if UNRESOLVED_GAP_QUANTITY in quantities:
+        print(
+            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
+    elif quantities & UNRESOLVED_SOLID_QUANTITIES:
         print(
             "hint: part of the solid is missing from the voxel grid; give a finer voxel "
             "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
