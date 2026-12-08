@@ -7,6 +7,7 @@ each one stores, which stage it reports and how the worker reports a failure.
 
 import shutil
 from pathlib import Path
+from typing import Any, get_args
 
 import numpy as np
 import pytest
@@ -18,8 +19,11 @@ from mrfoundry.app.background_jobs import (
     STAGE_PROJECT_FILE,
     Job,
     JobWorker,
+    OpenedProject,
+    StepSchema,
     create_project,
     export_report,
+    export_step,
     import_model,
     open_project,
     render_report_pdf_source,
@@ -31,7 +35,7 @@ from mrfoundry.app.report_export import (
     render_report_html,
     write_project_report,
 )
-from mrfoundry.project import ProjectFileError, load_project
+from mrfoundry.project import LoadedProject, ProjectFileError, load_project
 from mrfoundry.workflow import STAGE_MODEL_IMPORT, StageReporter
 
 BLOCK_M = (0.12, 0.08, 0.04)
@@ -317,3 +321,115 @@ def test_export_report_writes_html_even_for_a_pdf_suffix(
     output = tmp_path / "report.pdf"
     export_report(opened.path, opened.loaded, output, _Stages())
     assert output.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+
+
+def _step_project(tmp_path: Path, registry_source: ReaderRegistryProvider) -> OpenedProject:
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+
+    model = tmp_path / "casting.step"
+    write_step(make_box_with_cylinder(), model)
+    return create_project(model, None, tmp_path / "a.mrcast", registry_source, _Stages())
+
+
+def test_export_step_refuses_a_project_file_replaced_after_loading(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = _step_project(tmp_path, registry_source)
+    other = create_project(
+        _block_stl(tmp_path / "other.stl", (0.03, 0.02, 0.01)),
+        "m",
+        tmp_path / "b.mrcast",
+        registry_source,
+        _Stages(),
+    )
+    shutil.copyfile(other.path, opened.path)  # another program replaces the file after loading
+    output = tmp_path / "out.step"
+
+    with pytest.raises(ProjectReplacedError):
+        export_step(opened.path, opened.loaded, output, "AP214", _Stages())
+    assert not output.exists()
+
+
+def test_export_step_accepts_a_project_file_with_added_analyses(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = _step_project(tmp_path, registry_source)
+    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    output = tmp_path / "out.step"
+
+    assert export_step(opened.path, opened.loaded, output, "AP242", _Stages()) == output
+    assert output.is_file()
+
+
+def test_export_step_reads_the_project_file_exactly_once(
+    tmp_path: Path, registry_source: ReaderRegistryProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened = _step_project(tmp_path, registry_source)
+    before = tmp_path / "before.step"
+    assert export_step(opened.path, opened.loaded, before, "AP214", _Stages()) == before
+
+    from mrfoundry.app import background_jobs, step_export
+    from mrfoundry.project import load_project_bytes
+
+    reads: list[Path] = []
+    original = Path.read_bytes
+
+    def counting_read_bytes(self: Path) -> bytes:
+        if self == opened.path:
+            reads.append(self)
+        return original(self)
+
+    def no_second_load(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("the project file was loaded a second time")
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
+    monkeypatch.setattr(background_jobs, "load_project", no_second_load)
+    monkeypatch.setattr(step_export, "load_project", no_second_load)
+    loads: list[object] = []
+    original_load = load_project_bytes
+
+    def counting_load(*args: Any, **kwargs: Any) -> LoadedProject:
+        loads.append(args[0])
+        return original_load(*args, **kwargs)
+
+    monkeypatch.setattr("mrfoundry.app.report_export.load_project_bytes", counting_load)
+
+    after = tmp_path / "after.step"
+    assert export_step(opened.path, opened.loaded, after, "AP214", _Stages()) == after
+
+    assert len(reads) == 1
+    assert len(loads) == 1
+    # An unchanged project gives the same solid as before (the file header carries a time).
+    from mrfoundry.cad import read_step, shape_signature
+
+    assert shape_signature(read_step(after)) == shape_signature(read_step(before))
+
+
+def test_export_step_failed_read_back_writes_nothing_and_keeps_the_target(
+    tmp_path: Path, registry_source: ReaderRegistryProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job verifies the file it wrote: a file that reads back as another solid is refused."""
+    from mrfoundry.cad import StepVerificationError, make_box_with_cylinder, step_io
+
+    opened = _step_project(tmp_path, registry_source)
+    fresh = tmp_path / "fresh.step"
+    kept = tmp_path / "kept.step"
+    kept.write_bytes(b"keep me")
+    smaller = make_box_with_cylinder(box_size_m=(0.05, 0.04, 0.025), cylinder_d_m=0.02)
+    monkeypatch.setattr(step_io, "read_step", lambda path: smaller)
+
+    for output in (fresh, kept):
+        with pytest.raises(StepVerificationError):
+            export_step(opened.path, opened.loaded, output, "AP214", _Stages())
+
+    assert not fresh.exists()
+    assert kept.read_bytes() == b"keep me"
+    assert sorted(p.name for p in tmp_path.glob("*.step")) == ["casting.step", "kept.step"]
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_step_schema_matches_the_cad_package() -> None:
+    # background_jobs repeats the Literal so the app does not import OCP at import time.
+    from mrfoundry.cad import StepSchema as CadStepSchema
+
+    assert get_args(StepSchema) == get_args(CadStepSchema)

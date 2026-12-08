@@ -341,7 +341,7 @@ class FeedingZonePanel(QDockWidget):
         self.setWindowTitle(self.tr("Feeding zones"))
         self.method_label.setText(self.method_text())
         self.stored_label.setText(self.stored_text())
-        self.markers_check.setText(self.tr("Show &markers in the 3D view"))
+        self.markers_check.setText(self.tr("Show mar&kers in the 3D view"))
         self.markers_check.setToolTip(
             self.tr(
                 "A sphere at each hot spot with the radius of the largest inscribed sphere "

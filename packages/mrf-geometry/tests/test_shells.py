@@ -7,7 +7,12 @@ from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
-from mrfoundry.geometry.shells import ShellRole, find_shells, overlapping_shells
+from mrfoundry.geometry.shells import (
+    ShellRole,
+    find_shells,
+    on_material_boundary,
+    overlapping_shells,
+)
 
 Part = tuple[np.ndarray, np.ndarray]
 
@@ -243,3 +248,32 @@ def test_shells_follow_the_order_of_the_triangles() -> None:
     structure = find_shells(mesh)
     np.testing.assert_array_equal(structure.face_shell, np.repeat([0, 1], 12))
     np.testing.assert_array_equal(structure.shells[1].face_indices, np.arange(12, 24))
+
+
+def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
+    # Two 100 mm boxes overlapping by 50 mm in x: the -x face of the second box lies inside
+    # the first box between y, z = 0 and 0.1 (all of it), and the +x face of the first box
+    # inside the second; the other faces bound the union.
+    mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
+    structure = find_shells(mesh)
+    triangles = mesh.triangles_m
+    centroids = triangles.mean(axis=1)
+    index = np.arange(len(triangles))
+    boundary = on_material_boundary(mesh, structure, centroids, index)
+    first = structure.face_shell == 0
+    internal = (first & np.isclose(centroids[:, 0], 0.1)) | (
+        ~first & np.isclose(centroids[:, 0], 0.05)
+    )
+    assert internal.sum() == 4
+    np.testing.assert_array_equal(boundary, ~internal)
+
+
+def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
+    sphere = t0.sphere(0.05).mesh
+    points = sphere.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    assert on_material_boundary(sphere, find_shells(sphere), points, index).all()
+    hollow = _mesh(_box_100mm(), _box([0.03] * 3, [0.07] * 3, inward=True))
+    points = hollow.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    assert on_material_boundary(hollow, find_shells(hollow), points, index).all()

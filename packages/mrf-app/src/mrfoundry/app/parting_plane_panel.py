@@ -219,7 +219,7 @@ class PartingPlanePanel(QDockWidget):
         self.enabled_check.setToolTip(
             self.tr("A flat parting plane perpendicular to the mold-top direction")
         )
-        self.offset_label.setText(self.tr("&Height along the mold top:"))
+        self.offset_label.setText(self.tr("Height along the mold &top:"))
         self.offset_spin.setSuffix(self.tr(" mm"))
         self.offset_spin.setToolTip(
             self.tr("Distance from the model origin to the plane, along the mold-top direction")

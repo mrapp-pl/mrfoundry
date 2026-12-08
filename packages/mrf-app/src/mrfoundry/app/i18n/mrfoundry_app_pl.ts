@@ -13,7 +13,7 @@
     </message>
     <message>
         <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
-        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, rozmiar woksela jest podanym, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, używany jest podany rozmiar woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
     </message>
     <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
@@ -52,7 +52,7 @@
     </message>
     <message>
         <source>The project file could not be read or written.</source>
-        <translation>Nie można odczytać ani zapisać pliku projektu.</translation>
+        <translation>Nie udało się odczytać ani zapisać pliku projektu.</translation>
     </message>
     <message>
         <source>This file format is not supported.</source>
@@ -67,8 +67,8 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
-        <source>The project file was replaced by another program. Reopen it, then export the report.</source>
-        <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj raport.</translation>
+        <source>The project file was replaced by another program. Reopen it, then export again.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
     <message>
         <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
@@ -80,7 +80,7 @@
     </message>
     <message>
         <source>The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.</source>
-        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny rozmiar woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać rozmiar woksela ręcznie.</translation>
+        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny dobór rozmiaru woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać jawnie rozmiar woksela.</translation>
     </message>
     <message>
         <source>The output file must differ from the project file.</source>
@@ -131,6 +131,10 @@
         <translation>Bryła nie przechodzi kontroli poprawności geometrii.</translation>
     </message>
     <message>
+        <source>The exported STEP file failed the read-back check, so it was discarded and an existing file was kept.</source>
+        <translation>Wyeksportowany plik STEP nie przeszedł kontroli ponownego odczytu, więc został odrzucony, a istniejący plik pozostał bez zmian.</translation>
+    </message>
+    <message>
         <source>The STEP solid could not be read or written.</source>
         <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
     </message>
@@ -142,7 +146,7 @@
         <translation>Strefy zasilania</translation>
     </message>
     <message>
-        <source>Show &amp;markers in the 3D view</source>
+        <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>
     <message>
@@ -413,10 +417,6 @@
         <translation>Pole odległości</translation>
     </message>
     <message>
-        <source>Slice &amp;axis:</source>
-        <translation>&amp;Oś przekroju:</translation>
-    </message>
-    <message>
         <source>Move the slice through the voxel grid</source>
         <translation>Przesuń przekrój przez siatkę wokselową</translation>
     </message>
@@ -451,6 +451,10 @@
     <message>
         <source>Voxels across the thinnest wall: {count} (at least {minimum})</source>
         <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
+    </message>
+    <message>
+        <source>&amp;Slice axis:</source>
+        <translation>Oś p&amp;rzekroju:</translation>
     </message>
     <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
@@ -514,7 +518,7 @@
     </message>
     <message>
         <source>No voxel center lies inside the solid; the spacing is too coarse.</source>
-        <translation>Żaden środek woksela nie leży wewnątrz bryły; siatka jest zbyt rzadka.</translation>
+        <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
@@ -527,6 +531,14 @@
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby, so walls thinner than a voxel are missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them is too large. Give a finer voxel spacing.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich jest za duże. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -674,7 +686,7 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The file {name} could not be opened as a casting model:
 {reason}</source>
-        <translation>Nie można otworzyć pliku {name} jako modelu odlewu:
+        <translation>Nie udało się otworzyć pliku {name} jako modelu odlewu:
 {reason}</translation>
     </message>
     <message>
@@ -719,7 +731,7 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     </message>
     <message>
         <source>Write the solid stored in the open project to a STEP file (available when the project holds a solid)</source>
-        <translation>Zapisuje bryłę przechowywaną w otwartym projekcie do pliku STEP (dostępne, gdy projekt zawiera bryłę)</translation>
+        <translation>Zapisz bryłę przechowywaną w otwartym projekcie do pliku STEP (dostępne, gdy projekt zawiera bryłę)</translation>
     </message>
     <message>
         <source>Open &amp;model...</source>
@@ -811,7 +823,7 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     </message>
     <message>
         <source>Exporting the STEP file...</source>
-        <translation>Eksport pliku STEP...</translation>
+        <translation>Eksportowanie pliku STEP...</translation>
     </message>
     <message>
         <source>Working...</source>
@@ -944,6 +956,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Eksport raportu</translation>
     </message>
     <message>
+        <source>The project {name} has unsaved changes that the report would not show. Save them before exporting?</source>
+        <translation>Projekt {name} ma niezapisane zmiany, których raport nie pokaże. Czy zapisać je przed eksportem?</translation>
+    </message>
+    <message>
+        <source>Save and export</source>
+        <translation>Zapisz i wyeksportuj</translation>
+    </message>
+    <message>
+        <source>Export saved version</source>
+        <translation>Wyeksportuj wersję zapisaną</translation>
+    </message>
+    <message>
         <source>Replace file</source>
         <translation>Zastąp plik</translation>
     </message>
@@ -952,8 +976,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
     </message>
     <message>
+        <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP AP214 (*.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
+        <source>STEP AP242 (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP AP242 (*.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
         <source>Export STEP</source>
-        <translation>Eksport STEP</translation>
+        <translation>Eksport pliku STEP</translation>
     </message>
     <message>
         <source>STEP file written: {file}</source>
@@ -961,7 +993,7 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     </message>
     <message>
         <source>Cannot export STEP</source>
-        <translation>Nie można wyeksportować STEP</translation>
+        <translation>Nie można wyeksportować pliku STEP</translation>
     </message>
     <message>
         <source>The STEP file {name} could not be written:
@@ -976,7 +1008,7 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The report {name} could not be written:
 {reason}</source>
-        <translation>Nie można zapisać raportu {name}:
+        <translation>Nie udało się zapisać raportu {name}:
 {reason}</translation>
     </message>
     <message>
@@ -1088,7 +1120,7 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>No casting model imported. Use File &gt; Open model.</source>
-        <translation>Nie zaimportowano modelu odlewu. Użyj Plik &gt; Otwórz model.</translation>
+        <translation>Nie zaimportowano modelu odlewu. Użyj polecenia Plik &gt; Otwórz model.</translation>
     </message>
     <message>
         <source>File: {name}</source>
@@ -1148,11 +1180,11 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis.</source>
-        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w CAD przed analizą.</translation>
+        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą.</translation>
     </message>
     <message>
         <source>Neighboring triangles have opposite orientation; the volume is unreliable.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niewiarygodna.</translation>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
     </message>
     <message>
         <source>The surface is closed but its normals point inwards.</source>
@@ -1160,7 +1192,7 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
@@ -1186,7 +1218,7 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Płaska płaszczyzna podziału prostopadła do kierunku góry formy</translation>
     </message>
     <message>
-        <source>&amp;Height along the mold top:</source>
+        <source>Height along the mold &amp;top:</source>
         <translation>&amp;Wysokość w kierunku góry formy:</translation>
     </message>
     <message>
@@ -1199,11 +1231,11 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>&amp;Mid-height</source>
-        <translation>W &amp;połowie wysokości</translation>
+        <translation>W połowie wy&amp;sokości</translation>
     </message>
     <message>
         <source>Move the plane halfway between the lowest and highest point of the model</source>
-        <translation>Przesuń płaszczyznę w połowę odległości między najniższym a najwyższym punktem modelu</translation>
+        <translation>Ustaw płaszczyznę w połowie odległości między najniższym a najwyższym punktem modelu</translation>
     </message>
     <message>
         <source>Choose the mold top first (Orientation menu).</source>
@@ -1288,7 +1320,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>
-        <translation>Brak analiz. Użyj polecenia Analizuj, aby ją wykonać.</translation>
+        <translation>Brak analiz. Użyj polecenia Analizuj, aby wykonać analizę.</translation>
     </message>
     <message>
         <source>not determined</source>
