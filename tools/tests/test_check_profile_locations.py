@@ -71,6 +71,8 @@ def test_untracked_profile_is_ignored(tmp_path: Path) -> None:
         "tests/fixtures/profiles/x/y/profile.toml",
         "tests/fixtures/other/x/profile.toml",
         "packages/foo/profile.toml",
+        "src/fixtures/profiles/x/profile.toml",
+        "Tests/fixtures/profiles/x/profile.toml",
     ],
 )
 def test_misplaced_or_differently_cased_profile_fails(tmp_path: Path, path: str) -> None:
@@ -83,6 +85,23 @@ def test_misplaced_or_differently_cased_profile_fails(tmp_path: Path, path: str)
 def test_other_toml_files_are_not_profiles(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path, ["docs/profile.toml.md", "data/constants/profile_x.toml"])
     assert _run(repo).returncode == 0
+
+
+def test_subdirectory_argument_checks_the_whole_repository(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, ["tests/fixtures/profiles/x/profile.toml", "docs/profile.toml"])
+    completed = _run(repo / "tests")
+    assert completed.returncode == 1
+    assert "docs/profile.toml" in completed.stderr
+    assert "tests/fixtures/profiles/x/profile.toml" not in completed.stderr
+
+
+def test_not_a_git_repository_fails_with_a_clear_message(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    completed = _run(plain)
+    assert completed.returncode == 1
+    assert "check_profile_locations: ERROR: git rev-parse failed" in completed.stderr
+    assert "Traceback" not in completed.stderr
 
 
 def test_this_repository_is_clean() -> None:

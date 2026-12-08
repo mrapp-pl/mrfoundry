@@ -23,15 +23,35 @@ PROFILE_NAME = "profile.toml"
 ALLOWED_PREFIX = ("tests", "fixtures", "profiles")
 
 
+class GitError(RuntimeError):
+    """git is missing or ``root`` is not inside a git work tree."""
+
+
+def _git_stdout(root: Path, *args: str) -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "-c", "core.quotepath=off", *args],
+            cwd=root,
+            capture_output=True,
+            check=True,
+        )
+    except FileNotFoundError as exc:
+        raise GitError(f"cannot run git ({exc})") from exc
+    except NotADirectoryError as exc:
+        raise GitError(f"{root} is not a directory") from exc
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="replace").strip()
+        raise GitError(f"git {args[0]} failed in {root}: {detail}") from exc
+    return completed.stdout.decode("utf-8")
+
+
 def tracked_files(root: Path) -> list[str]:
-    """Paths (forward slashes, relative to ``root``) of all files tracked by git."""
-    completed = subprocess.run(
-        ["git", "-c", "core.quotepath=off", "ls-files", "-z"],
-        cwd=root,
-        capture_output=True,
-        check=True,
-    )
-    return [p for p in completed.stdout.decode("utf-8").split("\0") if p]
+    """Paths (forward slashes, relative to the repository top level) of all tracked files.
+
+    ``root`` may be any directory inside the work tree; the whole repository is listed.
+    """
+    top = Path(_git_stdout(root, "rev-parse", "--show-toplevel").strip())
+    return [p for p in _git_stdout(top, "ls-files", "-z").split("\0") if p]
 
 
 def is_allowed(path: str) -> bool:
@@ -51,7 +71,11 @@ def find_violations(root: Path) -> tuple[int, list[str]]:
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     root = Path(args[0]) if args else REPO_ROOT
-    total, bad = find_violations(root)
+    try:
+        total, bad = find_violations(root)
+    except GitError as exc:
+        print(f"check_profile_locations: ERROR: {exc}", file=sys.stderr)
+        return 1
     if bad:
         for path in bad:
             print(
