@@ -30,7 +30,11 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
 from mrfoundry.core.units import m_to_mm
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 
 __all__ = [
@@ -45,9 +49,12 @@ PLUS_MINUS: Final = "±"
 """The plus-minus sign between a value and its uncertainty."""
 
 UNRESOLVED_SOLID_QUANTITIES: Final = frozenset(
-    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY}
+    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY, UNRESOLVED_GAP_QUANTITY}
 )
-"""Warning quantities saying that part of the solid is not on the voxel grid."""
+"""Warning quantities saying that part of the solid is not resolved by the voxel grid.
+
+The gap quantity belongs here although it is not a missing wall: a closed gap makes the
+distance field next to it too large, so the thinnest wall is not determined either."""
 
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of a length shown without an uncertainty."""
