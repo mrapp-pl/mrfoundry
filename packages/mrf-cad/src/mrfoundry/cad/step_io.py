@@ -38,6 +38,7 @@ from OCP.StepGeom import (
     StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
 )
+from OCP.StepRepr import StepRepr_RepresentationContext
 from OCP.StepShape import StepShape_ShapeRepresentation
 from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
@@ -190,12 +191,17 @@ class StepLengthUnit:
         consistent: ``False`` when representations in the file declare different units.
             OCCT converts each representation with its own unit; ``name`` and
             ``scale_to_m`` describe the first one.
+        partly_declared: ``True`` when some shape representations reference a context
+            with a usable length unit and others reference one without. OCCT then scales
+            only the former; the latter keep their coordinates, read as millimeters.
+            ``name`` and ``scale_to_m`` describe the declared unit.
     """
 
     name: str
     scale_to_m: float
     declared: bool = True
     consistent: bool = True
+    partly_declared: bool = False
 
 
 def read_step(path: str | Path) -> TopoDS_Shape:
@@ -275,14 +281,14 @@ def _reject_syntax_errors(reader: STEPControl_Reader, file_path: Path) -> None:
         )
 
 
-def _shape_contexts(reader: STEPControl_Reader) -> list[_UnitContext]:
-    """Distinct geometric contexts referenced by the shape representations of the file.
+def _shape_contexts(reader: STEPControl_Reader) -> list[StepRepr_RepresentationContext | None]:
+    """Distinct contexts referenced by the shape representations of the file.
 
     OCCT converts the coordinates of each shape representation with the unit of the context
     it references; a context no shape representation references does not affect the shape.
     """
     model = reader.StepModel()
-    contexts: list[_UnitContext] = []
+    contexts: list[StepRepr_RepresentationContext | None] = []
     for index in range(1, model.NbEntities() + 1):
         entity = model.Value(index)
         if not isinstance(entity, StepShape_ShapeRepresentation):
@@ -291,9 +297,9 @@ def _shape_contexts(reader: STEPControl_Reader) -> list[_UnitContext]:
         # OCP returns the same Python object for the same OCCT entity while it is alive (the
         # list keeps it alive). ``model.Number`` cannot be used: it returned 0 for every
         # entity with the OCP build in uv.lock.
-        if isinstance(context, _UNIT_CONTEXT_TYPES) and not any(
-            context is seen for seen in contexts
-        ):
+        # A shape representation whose context OCCT could not resolve (``None``, e.g. a
+        # complex entity of an unregistered combination) has no usable unit either.
+        if context is None or not any(context is seen for seen in contexts):
             contexts.append(context)
     return contexts
 
@@ -307,12 +313,20 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
     conversion-based units such as the inch) as millimeters per file unit.
     """
     factors_mm: list[float] = []
+    undeclared = 0
     for entity in _shape_contexts(reader):
+        if not isinstance(entity, _UNIT_CONTEXT_TYPES):
+            undeclared += 1
+            continue
         context = STEPConstruct_UnitContext()
-        status = context.ComputeFactors(entity.GlobalUnitAssignedContext())
+        # The status is ignored on purpose: it is not 0 when the context also assigns a unit
+        # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
+        context.ComputeFactors(entity.GlobalUnitAssignedContext())
         factor_mm = context.LengthFactor()
-        if status == 0 and context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
+        if context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
             factors_mm.append(factor_mm)
+        else:
+            undeclared += 1
     if not factors_mm:
         return StepLengthUnit(name="mm", scale_to_m=mm_to_m(1.0), declared=False)
     scale_to_m = mm_to_m(factors_mm[0])
@@ -320,7 +334,10 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         math.isclose(factor, factors_mm[0], rel_tol=_UNIT_MATCH_RTOL) for factor in factors_mm
     )
     return StepLengthUnit(
-        name=_unit_name(scale_to_m, reader), scale_to_m=scale_to_m, consistent=consistent
+        name=_unit_name(scale_to_m, reader),
+        scale_to_m=scale_to_m,
+        consistent=consistent,
+        partly_declared=undeclared > 0,
     )
 
 
