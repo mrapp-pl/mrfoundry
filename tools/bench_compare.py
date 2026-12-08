@@ -14,7 +14,9 @@ measured before any threshold is trusted. An EDT case is identified by label, gr
 voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count (time = the
 median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped,
 and a baseline case that is then missing from the
-current run is reported as a ``::warning::``).
+current run is reported as a ``::warning::``). A case that is ok in only some of the runs is
+compared from fewer samples and is reported as a ``::warning::`` too (both kinds). The step
+(``--step``) is part of a hot-spots key unless it is the default ``zones``.
 
 Comparison with a baseline (the summary of a previous nightly) is informational: a case
 whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a GitHub
@@ -56,12 +58,18 @@ def case_key(row: dict[str, Any]) -> str:
 
 
 def hot_spots_case_key(result: dict[str, Any]) -> str:
-    """Stable identifier of a ``bench_hot_spots.py`` case: shape and target voxel count.
+    """Stable identifier of a ``bench_hot_spots.py`` case: shape, target voxel count and step.
 
     The target is written exactly (``.17g``: 1.5e6 is ``1500000``, 2e6 ``2000000``). A format
-    with fewer digits (``.0e``) merged 1.5e6, 2e6 and 2.5e6 into one key.
+    with fewer digits (``.0e``) merged 1.5e6, 2e6 and 2.5e6 into one key. The step
+    (``--step``) is appended for every step except the default ``zones``, so that runs of
+    different steps on the same shape and size are not mistaken for one case, while the keys of
+    ``zones`` runs (the nightly ones, and files written before ``step`` was recorded) stay
+    unchanged and still match a previous nightly's summary.
     """
-    return f"{result['shape']}/{float(result['target_voxels']):.17g}vox"
+    key = f"{result['shape']}/{float(result['target_voxels']):.17g}vox"
+    step = result.get("step", "zones")
+    return key if step == "zones" else f"{key}/{step}"
 
 
 def detect_kind(data: Any) -> str:
@@ -171,6 +179,21 @@ def missing_cases(current: dict[str, Any], baseline: dict[str, Any]) -> list[str
     return sorted(key for key in baseline.get("cases", {}) if key not in have)
 
 
+def partial_cases(summary: dict[str, Any]) -> list[tuple[str, int, int]]:
+    """Cases measured in fewer runs than the summary has: ``(key, repetitions, runs)``.
+
+    A case that was not ok in some of the runs (failed, killed at the memory limit, skipped) is
+    absent from those runs' results, so its median and spread come from fewer samples; with one
+    sample the spread is 0 and the noise rule of :func:`compare` is blind for that case.
+    """
+    runs = int(summary.get("runs", 0))
+    return [
+        (key, int(c["repetitions"]), runs)
+        for key, c in summary.get("cases", {}).items()
+        if int(c.get("repetitions", runs)) < runs
+    ]
+
+
 def markdown(
     summary: dict[str, Any],
     comparison: list[dict[str, Any]] | None,
@@ -190,6 +213,15 @@ def markdown(
             f"| {c['spread'] * 100:.1f} % |"
         )
     lines.append("")
+    partial = partial_cases(summary)
+    if partial:
+        lines += [
+            "Cases measured in fewer runs than the others (not ok in the rest; the median and "
+            "spread come from fewer samples): "
+            + ", ".join(f"{key} ({n} of {runs})" for key, n, runs in partial)
+            + ". See the benchmark log.",
+            "",
+        ]
     if comparison is None:
         lines.append("No previous nightly benchmark found: nothing to compare with.")
     else:
@@ -240,6 +272,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     summary = summarize([read_run(p, kind) for p in args.runs])
     args.out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
 
+    for key, n, total in partial_cases(summary):
+        print(
+            f"::warning title={KIND_TITLES[kind]} benchmark case partial::{key} was ok in only "
+            f"{n} of {total} runs; its median and spread come from fewer samples"
+        )
     comparison: list[dict[str, Any]] | None = None
     absent: list[str] = []
     if args.baseline is not None and args.baseline.is_file():
