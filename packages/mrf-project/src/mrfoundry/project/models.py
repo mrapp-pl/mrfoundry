@@ -248,6 +248,17 @@ class ModulusRecord(_FiniteFrozenModel):
         default=None, gt=0.0, description="Volume enclosed by the surface mesh, for the check."
     )
 
+    def is_older_than(self, current_version: str) -> bool:
+        """Whether the record was computed with an older method version than ``current_version``.
+
+        Versions are whole numbers written as text (``"1"``, ``"2"``). A version that is not a
+        whole number cannot be compared and is never reported as older.
+        """
+        try:
+            return int(self.version) < int(current_version)
+        except ValueError:
+            return False
+
 
 class AnalysisRecord(_FiniteFrozenModel):
     """Provenance of one analysis run on the project."""
