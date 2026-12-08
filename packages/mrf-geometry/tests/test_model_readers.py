@@ -1,5 +1,7 @@
 """Tests for the surface mesh readers: STL units, plausibility and watertightness checks."""
 
+import codecs
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -204,6 +206,168 @@ def test_garbage_stl_is_rejected(tmp_path: Path) -> None:
     path.write_bytes(b"solid nothing\nendsolid nothing\n")
     with pytest.raises(ModelImportError):
         StlReader().read(path, "mm")
+
+
+def _two_solid_ascii_mm() -> tuple[str, str]:
+    """ASCII text of a 100 mm cube ('casting') and of a separate box ('riser')."""
+    casting = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    riser = trimesh.creation.box(bounds=[[200.0, 0.0, 0.0], [260.0, 60.0, 80.0]])
+    return (
+        trimesh.exchange.stl.export_stl_ascii(casting).replace("solid ", "solid casting", 1),
+        trimesh.exchange.stl.export_stl_ascii(riser).replace("solid ", "solid riser", 1),
+    )
+
+
+def test_complete_two_solid_ascii_stl_imports_both_solids(tmp_path: Path) -> None:
+    casting, riser = _two_solid_ascii_mm()
+    path = tmp_path / "two.stl"
+    path.write_text(casting + riser, encoding="ascii")
+
+    result = StlReader().read(path, "mm")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 24
+    assert result.mesh.volume_m3 == pytest.approx(1e-3 + 0.288e-3, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    "cut",
+    ["second-solid-cut-mid-file", "second-solid-without-endsolid", "single-solid-cut"],
+)
+def test_truncated_ascii_stl_is_rejected(tmp_path: Path, cut: str) -> None:
+    # Issue #242, finding 7: the riser was dropped without a warning, and a cut single
+    # solid was reported as containing no triangles.
+    casting, riser = _two_solid_ascii_mm()
+    if cut == "second-solid-cut-mid-file":
+        text = casting + riser[: len(riser) // 2]
+    elif cut == "second-solid-without-endsolid":
+        text = casting + riser.rstrip().rsplit("\n", 1)[0] + "\n"
+    else:
+        text = casting[: len(casting) // 2]
+    path = tmp_path / "cut.stl"
+    path.write_text(text, encoding="ascii")
+
+    with pytest.raises(ModelImportError, match=r"truncated.*'solid'.*'endsolid'"):
+        StlReader().read(path, "mm")
+
+
+def test_ascii_stl_with_a_facet_that_was_not_read_is_rejected(tmp_path: Path) -> None:
+    casting, _ = _two_solid_ascii_mm()
+    empty_facet = "facet normal 0 0 1\nouter loop\nendloop\nendfacet\n"
+    text = casting.replace("\nendsolid", "\n" + empty_facet + "endsolid", 1)
+    path = tmp_path / "facets.stl"
+    path.write_text(text, encoding="ascii")
+
+    with pytest.raises(ModelImportError, match="13 'facet' lines but 12 triangles"):
+        StlReader().read(path, "mm")
+
+
+def _ascii_block_stl() -> bytes:
+    return trimesh.exchange.stl.export_stl_ascii(_block_m()).encode("ascii")
+
+
+@pytest.mark.parametrize(
+    ("make", "ignored"),
+    [
+        (lambda d: codecs.BOM_UTF8 + d, 0),
+        (lambda d: d + bytes(64), 64),
+        (lambda d: d.replace(b"\n", b"\r\n"), 0),
+    ],
+    ids=["utf8-bom", "zero-padding", "crlf-line-ends"],
+)
+def test_complete_ascii_stl_variants_import(
+    tmp_path: Path, make: Callable[[bytes], bytes], ignored: int
+) -> None:
+    # A byte order mark, zero padding and other line ends must not make a complete ASCII
+    # file look truncated or binary.
+    path = tmp_path / "block.stl"
+    path.write_bytes(make(_ascii_block_stl()))
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["trailing_bytes_ignored"] == ignored
+
+
+@pytest.mark.parametrize("separator", [b" ", b"\r"], ids=["one-line", "cr-line-ends"])
+def test_unparsable_ascii_stl_reports_the_parse_error(tmp_path: Path, separator: bytes) -> None:
+    # The parser cannot read these, and its error is more accurate than a claim that the
+    # file is truncated, which the keyword count would make (no keyword starts a line).
+    path = tmp_path / "unparsable.stl"
+    path.write_bytes(_ascii_block_stl().replace(b"\n", separator))
+
+    with pytest.raises(ModelImportError, match="cannot parse STL file"):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b" " * 100, b"this is a text file, not a model\n" * 4],
+    ids=["spaces", "prose"],
+)
+def test_text_that_is_not_an_stl_is_not_called_a_truncated_binary(
+    tmp_path: Path, data: bytes
+) -> None:
+    path = tmp_path / "notes.stl"
+    path.write_bytes(data)
+
+    with pytest.raises(ModelImportError, match="is not an STL file") as info:
+        StlReader().read(path, "m")
+    assert "truncated" not in str(info.value)
+
+
+def _binary_block_stl() -> bytes:
+    """A valid binary STL of the 12-triangle block: an 84-byte header and 50 bytes each."""
+    data = trimesh.exchange.stl.export_stl(_block_m())
+    assert len(data) == 84 + 50 * 12
+    return data
+
+
+def _with_count(data: bytes, count: int) -> bytes:
+    return data[:80] + count.to_bytes(4, "little") + data[84:]
+
+
+@pytest.mark.parametrize(
+    ("make", "match"),
+    [
+        (lambda d: _with_count(d, 13), r"truncated.*declares 13 triangles.*600 bytes follow"),
+        (lambda d: d[:-10], r"truncated.*declares 12 triangles.*590 bytes follow"),
+        (lambda d: _with_count(d, 11), r"triangle count.*declares 11 triangles.*600 bytes"),
+        (lambda d: d + bytes(range(1, 51)), r"triangle count.*declares 12 triangles.*650 bytes"),
+        (lambda d: d[:40], r"too short.*40 bytes"),
+    ],
+    ids=["count-too-high", "cut-by-10-bytes", "count-too-low", "extra-record", "no-header"],
+)
+def test_binary_stl_with_wrong_size_is_rejected(
+    tmp_path: Path, make: Callable[[bytes], bytes], match: str
+) -> None:
+    # Issue #242, finding 7: all of these used to say 'contains no triangles'.
+    path = tmp_path / "bad.stl"
+    path.write_bytes(make(_binary_block_stl()))
+
+    with pytest.raises(ModelImportError, match=match):
+        StlReader().read(path, "m")
+
+
+@pytest.mark.parametrize(
+    "padding",
+    [b"\n\x01\x02\x03\x04\x05\x06\x07", bytes(120)],
+    ids=["8-bytes-shorter-than-a-triangle", "120-zero-bytes"],
+)
+def test_binary_stl_with_padding_imports_and_records_it(tmp_path: Path, padding: bytes) -> None:
+    # Padding that cannot hold a lost triangle (shorter than one record, or all zero) is
+    # ignored and recorded in the reader parameters.
+    path = tmp_path / "padded.stl"
+    path.write_bytes(_binary_block_stl() + padding)
+
+    result = StlReader().read(path, "m")
+
+    assert result.warnings == ()
+    assert len(result.mesh.faces) == 12
+    assert result.mesh.is_watertight
+    assert result.parameters["trailing_bytes_ignored"] == len(padding)
 
 
 def test_registry_dispatches_by_suffix_and_reports_unsupported(tmp_path: Path) -> None:
