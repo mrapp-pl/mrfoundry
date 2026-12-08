@@ -1,7 +1,7 @@
 # Time and memory of the hot spot / feeding zone step
 
 Measurement of `tools/bench_hot_spots.py`: `mrfoundry.workflow.analyze_hot_spots` (`find_hot_spots` + `zone_moduli`)
-on generated models, natively on Windows. It checks the cost that ADR 0011 (proposed) states for the step and
+on generated models, natively on Windows (the 2026-12-08 cloud tables excepted: Linux). It checks the cost that ADR 0011 (proposed) states for the step and
 the figures of the review of #179 (S3), and gives the input for a possible GUI warning before the step. This page only
 reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are measured
 in their own section below.
@@ -12,7 +12,7 @@ The tables below ("Result" and "Result: `--step convergence`") were measured on 
 inverted bodies, internal area in `attribute_surface`) and #378 (bounded memory of the fill, the wall estimate and
 the modulus attribution) changed the code that `zone_moduli` and the analysis run. They were re-measured twice on
 2026-12-08 with the same code: first on the Windows machine of the 2026-12-07 tables (under load; kept below as
-a separate table), then **completely in one cloud session**. The cloud tables are the current figures: every row of
+separate tables), then **completely in one cloud session**. The cloud tables are the current figures: every row of
 each comes from one machine and one checkout. The number of regional maxima per case equals the 2026-12-07 run and the
 Windows run (1, 1, 1; 157, 51, 2 015; 27, 44, 47), so the models are the same.
 
@@ -22,14 +22,16 @@ Machine (raw: [`cloud_machine.txt`](data/after-377-378-2026-12-08/cloud_machine.
 Ubuntu 24.04.5 LTS, kernel 6.18.44, Intel Xeon Processor @ 2.10GHz, 4 cores (1 thread per core), 16 087 MiB RAM;
 Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1. Checkout `3f189d5` (`git rev-parse HEAD`), which differs from
 `origin/main` at e829606 only by the raw data and this page (`git diff e829606 3f189d5 -- tools packages` is empty), so
-the code is the one of the Windows run. The tool counted 1 python and 0 pytest processes and at least 15 500 MiB free at the start of every case. Same
+the code is the one of the Windows run. The tool counted 1 python and 0 pytest processes and at least 15 500 MiB
+free at the start of every case. Same
 method as on Windows: fresh process per case, 3 runs, resident memory polled every 5 ms, memory is `peak +MiB` over the
 inside voxels. On Linux the tool reads the resident set size where Windows reads the working set, so the two machines
 are not compared cell by cell. All raw outputs are in
 [`data/after-377-378-2026-12-08/`](data/after-377-378-2026-12-08/) (`cloud_*.json` per case with each run, `cloud_*.log`
 the console output).
 
-Commands (no case was skipped or aborted):
+Commands, run one after another from the repository root; each `--out` was given inside the data folder and the
+console output was piped through `tee` into the `.log` of the same name (no case was skipped or aborted):
 
 ```
 uv run python tools/bench_hot_spots.py --min-free-gb 3 --limit-gb 6 --shape block tilted_plate tilted_cylinder --voxels 1e6 3e6 --out cloud_hs_zones_1e6_3e6.json
@@ -88,14 +90,16 @@ process, upstream analysis included.
 
 Measured before the cloud run on `origin/main` at e829606 on the machine of the 2026-12-07 tables (Windows 11 Home
 10.0.26300, AMD Ryzen 5 4600H, 16 GB, Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1), same method, working set polled every
-5 ms. The machine was shared with other agents (4 to 16 `python.exe`, 0 to 12 running pytest; the `load` column gives
+5 ms. The machine was shared with other agents (2 to 16 `python.exe`, 0 to 12 running pytest; the `load` column gives
 the reading at the start of each case), so timings are indicative; the memory figures are far less sensitive to load.
 
 Raw outputs, all in [`data/after-377-378-2026-12-08/`](data/after-377-378-2026-12-08/): step rows in
 `bench_hs_measure_b377_zones1e6.json` (the three shapes at 1e6), `bench_hs_measure_b377_zones3e6.json` (block and
 plate at 3e6), `bench_hs_measure_b377_cyl3e6.json`, `bench_hs_measure_b377_t5e6.json` and
 `bench_hs_measure_b377_b1e7.json`; convergence rows in `bench_hs_measure_b377_conv.json` and
-`bench_hs_measure_b377_conv3e6.json`; the console output of each in the `bench_hs_*.log` of the same name.
+`bench_hs_measure_b377_conv3e6.json`; the console output in `bench_hs_zones1e6.log`,
+`bench_hs_zones3e6.log`, `bench_hs_cyl3e6.log`, `bench_hs_t5e6.log`, `bench_hs_b1e7.log`, `bench_hs_conv.log` and
+`bench_hs_conv3e6.log`, in the same order.
 
 Commands (the caps were lowered while the machine was busy, so a case is aborted at the given working set; none was):
 
@@ -126,7 +130,7 @@ Time in seconds, median [min-max] of 3 runs, memory in MiB. "Old" columns are th
 | tilted_cylinder | 5 037 498 | 22 365 200 | 8.19 [7.99-8.91] | 6.16 | 2.02 | 334 (828) | 70 (172) | 16 | 6 / 4, 3265 |
 
 Old totals (s) for the same rows, in the same order: 0.87, 1.80, 5.66, 2.13, 5.75, 12.50, 4.42, 8.55, 9.65. Memory fell to
-between 0.26 and 0.5 of the old value (block 1.0e6: 37 against 137 MiB) and the highest B/voxel fell from 592 to 88.2
+between 0.15 and 0.50 of the old value (tilted cylinder 1.0e6: 85 against 570 MiB; block 1.0e7: 351 against 700 MiB) and the highest B/voxel fell from 592 to 88.2
 (tilted cylinder, 1.0e6). The times of the two runs differ in both directions (block 1.0e7 4.62 against 5.66 s,
 plate 5.0e6 10.37 against 12.50 s, but block 1.0e6 1.09 against 0.87 s); the machine load differed, so no change of
 time is claimed. The highest B/voxel of the table is now 88.2 and the time range of the rows at or above 5e6 inside
@@ -153,8 +157,9 @@ peak of each run is in the JSON files. The "Not run" cases below (tilted shapes 
 
 Every case: 1 hot spot at h and at h/2, 1 matched, no warning. The convergence check does not call `zone_moduli`
 (`median_hot_spots_s` and `median_zone_moduli_s` are 0 in the tool for this step), so #377/#378 changed its memory
-little (the block rows are within 3 %); only the tilted cylinder fell (1064 to 900 MiB at 1.0e6). The times are
-higher than before in 9 of 10 rows on a differently loaded machine, so they are indicative only. From 1.0e6 inside voxels
+little (the block rows from 3e5 up are within 2 %, block 1.0e5 rose from 42 to 49 MiB); the tilted cylinder fell most
+(1064 to 900 MiB at 1.0e6), the tilted plate at 1.0e6 by 1 % (896 to 886 MiB). The times are
+higher than before in all 10 rows on a differently loaded machine, so they are indicative only. From 1.0e6 inside voxels
 at h: 6.13 to 22.59 s and at most 934 B per inside voxel at h (tilted cylinder 1.0e6). Not re-run: the `--step routes`
 and `--step zones` rows of the section "Convergence step h vs h/2 and feeding routes (G2)" on `bulbs_row` and the
 `routes` rows of the three shapes (they time sub-second calls and were not changed by #377/#378 in the part measured; this is
@@ -166,11 +171,11 @@ not verified, so their figures stay as of 2026-12-07).
   in memory. `total_s` is the whole call; the split is `find_hot_spots` / `zone_moduli` (`timings_s` of the result).
 - **Memory.** `peak +MiB` is the highest working set of the process during the step minus its working set just before
   the step (grid, distance field and mesh already loaded). The parent process polls the child's working set every 5 ms
-  from outside (`GetProcessMemoryInfo`), so a short spike between two polls would be missed: values are lower bounds.
+  from outside (`GetProcessMemoryInfo`; on Linux `VmRSS` of `/proc/<pid>/status`), so a short spike between two polls would be missed: values are lower bounds.
   It is the working set (RSS), not tracemalloc, so it includes native buffers. `B/voxel` is `peak +MiB` over the
   inside voxels, `B/cell` over all grid cells.
 - Each case is a fresh process, one model, 3 runs of the step in it. Cells are `median [min-max]` for time; the memory of
-  the 3 runs differed by under 3 %.
+  the 3 runs differed by under 3 % on 2026-12-07 (the 2026-12-08 tables list each run).
 - Models are generated, nothing is committed (rule 7). Sizes are set by the spacing so that the solid holds about the
   target number of inside voxels; the real count is in the table.
   - `block`: axis-aligned box 200 x 150 x 100 mm (one maximum, flat ridge).
@@ -257,6 +262,9 @@ analysis step; the split is in the table) and that the machine was loaded:
 
 ## For a GUI warning threshold
 
+Based on the 2026-12-07 figures, before #377 and #378; the current figures are in the section "Re-measured after
+#377 and #378".
+
 A suggestion for the humans, not a decision. The step costs time more than memory in the range reached: the model
 sizes that fit (up to 1.0e7 inside voxels for a plain solid, 5e6 for tilted ones) took 5 to 13 s and under 0.85 GiB for
 the step itself. If the GUI warns before running the step, the measured basis is: **5.7 to 12.5 s at or above
@@ -275,7 +283,7 @@ measured. These are measured peaks polled every 5 ms, so they are lower bounds o
 - The convergence step above 1e6 inside voxels at h for the tilted shapes and above 3e6 for the block, and
   the feeding routes on larger zone counts (the G2 section has what was measured).
 - The peak between two polls (5 ms); a native spike shorter than that would be missed.
-- An unloaded machine.
+- An unloaded machine (2026-12-07 tables; the 2026-12-08 cloud tables were measured on an otherwise idle machine).
 
 ## Reproduce
 
