@@ -233,7 +233,7 @@ def render_report_pdf_source(
 
     The checks are those of ``write_project_report``. The window converts the returned HTML
     to PDF on the GUI thread, because ``QPdfWriter`` is not documented as usable outside it
-    (see ``MainWindow._write_report_pdf``).
+    (see ``main_window_report._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
     return output, _render_report_of_open_project(project, held, output, "pdf")

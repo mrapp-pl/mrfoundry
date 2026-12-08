@@ -1,0 +1,232 @@
+"""Report export of the main window: File > Export report (HTML or PDF).
+
+This is the first block of :mod:`mrfoundry.app.main_window` moved to its own module, and it
+sets the pattern for the next ones:
+
+- The code is made of module-level functions that take the window as their first argument
+  (``window: MainWindow``), not of mixin classes. ``MainWindow`` is imported only for type
+  checking, so there is no import cycle at run time, and mypy still checks every attribute
+  of the window the functions use.
+- ``MainWindow`` keeps its public methods (``report_file_filters``, ``report_output_path``,
+  ``export_report_dialog``, ``export_report``) as one-line methods that call the functions
+  here, so tests, tools and menu actions are unchanged. Private helpers of the block live
+  only here and are called directly (``partial(_show_export_error, window, output)``).
+- Inside the functions the window's own methods are still called through the window
+  (``window.export_report(...)``, ``window._start_job(...)``), so a call reaches the same
+  method as before the move.
+- Translated texts keep the ``MainWindow`` translation context: every text is a literal
+  ``QCoreApplication.translate("MainWindow", "...")`` call (what ``self.tr`` gave in the
+  window), which ``pyside6-lupdate`` reads, so the ``.ts`` files do not change.
+- Constants of the block move with it and are re-exported from ``main_window``.
+
+The report is rendered from the project file as saved by a background job
+(:mod:`mrfoundry.app.background_jobs`); a PDF is then made from the HTML on the GUI thread
+(:func:`_write_report_pdf`).
+"""
+
+import logging
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QMessageBox
+
+from mrfoundry.app import background_jobs
+from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.report_export import report_format, write_report_bytes
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+_log = logging.getLogger(__name__)
+
+REPORT_SUFFIX: Final = ".html"
+"""File name suffix of an HTML report."""
+REPORT_HTM_SUFFIX: Final = ".htm"
+"""The other file name suffix of an HTML report."""
+REPORT_PDF_SUFFIX: Final = ".pdf"
+"""File name suffix of a PDF report."""
+
+JOB_EXPORT_REPORT: Final = "export_report"
+"""File > Export report (a kind of background job, see ``MainWindow.job_finished``)."""
+
+
+def report_file_filters(window: "MainWindow") -> list[str]:
+    """Return the file dialog filters of report files."""
+    return [
+        QCoreApplication.translate("MainWindow", "HTML reports (*.html)"),
+        QCoreApplication.translate("MainWindow", "PDF files (*.pdf)"),
+    ]
+
+
+def report_output_path(
+    window: "MainWindow", target: Path, selected_filter: str, suggested_name: str | None = None
+) -> Path:
+    """Return the path to write for ``target`` and the filter the user selected.
+
+    The format follows the suffix of the name (``report_format``), except that the
+    selected filter decides in two cases: a name without a report suffix (none, or
+    another one such as ``raport.v2``) gets the suffix of the filter appended, and the
+    suggested name (``suggested_name``, which carries the HTML suffix) left unchanged
+    while the PDF filter is selected gets ``.pdf`` in place of ``.html``. A suffix the
+    user typed is kept: typing ``a.pdf`` under the HTML filter writes a PDF.
+    """
+    pdf = selected_filter == window.report_file_filters()[1]
+    wanted = REPORT_PDF_SUFFIX if pdf else REPORT_SUFFIX
+    suffix = target.suffix.lower()
+    if suffix in (REPORT_SUFFIX, REPORT_HTM_SUFFIX, REPORT_PDF_SUFFIX):
+        if pdf and suffix == REPORT_SUFFIX and target.name == suggested_name:
+            return target.with_suffix(wanted)
+        return target
+    return target.with_name(target.name + wanted)
+
+
+def export_report_dialog(window: "MainWindow") -> bool:
+    """Ask for an HTML or PDF file and write the report of the open project to it.
+
+    The report is rendered from the project file as saved (analyses are stored when they
+    finish, so the file matches the window). Edits that are not saved yet (mold top,
+    parting plane) would be missing from it, so with unsaved changes the user is asked
+    first: save and export, export the saved version, or cancel (see
+    :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
+    export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
+    when the save fails, its error dialog shows and nothing is exported. The file is
+    asked for after that question, so a cancelled file dialog saves nothing. The format
+    follows the suffix of the chosen name, or the selected filter when the name has
+    none. Returns whether the export job (or the save before it) started.
+    """
+    path = window._project_path
+    if path is None or window._loaded_project is None or window.is_busy:
+        return False
+    save_first = False
+    if window._modified:
+        answer = _ask_export_with_unsaved_changes(window, path)
+        if answer is None:
+            return False
+        save_first = answer
+    suggested = path.with_suffix(REPORT_SUFFIX)
+    output = window._ask_save_path(
+        QCoreApplication.translate("MainWindow", "Export report"),
+        suggested,
+        window.report_file_filters(),
+        lambda chosen, selected_filter: window.report_output_path(
+            chosen, selected_filter, suggested.name
+        ),
+    )
+    if output is None:
+        return False
+    if save_first:
+        return window.save_current_project(then=partial(window.export_report, output))
+    return window.export_report(output)
+
+
+def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
+    """Ask what to do with the unsaved changes of ``path`` before a report export.
+
+    Returns ``True`` to save and export, ``False`` to export the saved version, ``None``
+    to cancel.
+    """
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
+    box.setText(
+        QCoreApplication.translate(
+            "MainWindow",
+            "The project {name} has unsaved changes that the report would not show. "
+            "Save them before exporting?",
+        ).format(name=path.name)
+    )
+    save_button = box.addButton(
+        QCoreApplication.translate("MainWindow", "Save and export"),
+        QMessageBox.ButtonRole.AcceptRole,
+    )
+    saved_button = box.addButton(
+        QCoreApplication.translate("MainWindow", "Export saved version"),
+        QMessageBox.ButtonRole.ActionRole,
+    )
+    cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setEscapeButton(cancel_button)
+    box.setDefaultButton(save_button)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is save_button:
+        return True
+    if clicked is saved_button:
+        return False
+    return None
+
+
+def export_report(window: "MainWindow", output: Path) -> bool:
+    """Write the report of the open project to ``output`` in a background job.
+
+    The format follows the suffix of ``output`` (``.pdf`` is PDF, anything else HTML).
+    The file dialog has already confirmed overwriting an existing file. Errors are shown
+    in a message box. Returns whether the job started: ``False`` without a project or
+    while another job runs.
+    """
+    path = window._project_path
+    held = window._loaded_project
+    if path is None or held is None or window.is_busy:
+        return False
+    if report_format(output) == "pdf":
+        return window._start_job(
+            JOB_EXPORT_REPORT,
+            partial(background_jobs.render_report_pdf_source, path, held, output),
+            on_success=partial(_write_report_pdf, window),
+            on_failure=partial(_show_export_error, window, output),
+        )
+    return window._start_job(
+        JOB_EXPORT_REPORT,
+        partial(background_jobs.export_report, path, held, output),
+        on_success=partial(_on_report_written, window),
+        on_failure=partial(_show_export_error, window, output),
+    )
+
+
+def _write_report_pdf(window: "MainWindow", result: object) -> None:
+    """Convert the report HTML from the background job to a PDF, on the GUI thread.
+
+    The job (a QThread) only reads the project and renders the HTML, which needs no Qt.
+    The PDF itself is written here, not in the thread: the Qt documentation states that
+    all functions of QTextDocument and QPainter are reentrant
+    (https://doc.qt.io/qt-6/qtextdocument.html, https://doc.qt.io/qt-6/qpainter.html),
+    but the pages of QPdfWriter and QPagedPaintDevice
+    (https://doc.qt.io/qt-6/qpdfwriter.html) say nothing about threads, and the font
+    database behind the text layout belongs to the GUI application. Without a documented
+    guarantee the PDF is made on the GUI thread (a short, bounded step after the slow
+    project read).
+    """
+    assert isinstance(result, tuple)
+    output, html = result
+    assert isinstance(output, Path)
+    assert isinstance(html, str)
+    try:
+        from mrfoundry.app.report_pdf import html_to_pdf_bytes
+
+        write_report_bytes(output, html_to_pdf_bytes(html))
+    except Exception as error:
+        # The thread's part succeeded, the job as a whole did not: job_finished says so.
+        window._job_handler_failed = True
+        _show_export_error(window, output, error)
+        return
+    _on_report_written(window, output)
+
+
+def _on_report_written(window: "MainWindow", output: object) -> None:
+    assert isinstance(output, Path)
+    window._job_done_message = QCoreApplication.translate(
+        "MainWindow", "Report written: {file}"
+    ).format(file=output.name)
+
+
+def _show_export_error(window: "MainWindow", output: Path, error: BaseException) -> None:
+    log_error(_log, f"report {output.name}", error)
+    show_error_dialog(
+        window,
+        QCoreApplication.translate("MainWindow", "Cannot export report"),
+        QCoreApplication.translate(
+            "MainWindow", "The report {name} could not be written:\n{reason}"
+        ).format(name=output.name, reason=describe_error(error)),
+        error,
+    )
