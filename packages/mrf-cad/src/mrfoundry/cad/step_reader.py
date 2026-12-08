@@ -17,13 +17,13 @@ import math
 from pathlib import Path
 from typing import Final
 
-import numpy as np
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 
 from mrfoundry.cad.step_io import StepError, read_step_with_unit
 from mrfoundry.cad.tessellation import TessellationError, tessellate
 from mrfoundry.core.units import length_unit_scale_to_m
+from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
     ReaderRegistry,
@@ -62,6 +62,11 @@ class StepReader:
 
     The length unit comes from the file. OCCT converts it to meters when the file is read;
     the declared unit is reported as ``source_unit`` for provenance.
+
+    The faces are tessellated and their equal vertices merged across the whole shape. Triangles
+    that collapse to a line (at the pole of a sphere, for example) are then removed, and
+    solids that touch along shared edges get their own vertices again, so that each solid is
+    checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`).
     """
 
     name = "step"
@@ -106,14 +111,24 @@ class StepReader:
                     f"{path.name} declares no length unit; millimeters were assumed",
                 )
             )
-        elif not unit.consistent:
-            found.append(
-                ImportWarning(
-                    ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares different length units in different parts; "
-                    f"each part was converted with its own unit, '{unit.name}' is reported",
+        else:
+            if unit.partly_declared:
+                found.append(
+                    ImportWarning(
+                        ImportWarningCode.UNIT_UNKNOWN,
+                        f"{path.name} declares a length unit for some parts only; the parts "
+                        "without one were not converted (their numbers were read as meters, "
+                        f"so they may be 1000 times too large), '{unit.name}' is reported",
+                    )
                 )
-            )
+            if not unit.consistent:
+                found.append(
+                    ImportWarning(
+                        ImportWarningCode.UNIT_UNKNOWN,
+                        f"{path.name} declares different length units in different parts; "
+                        f"each part was converted with its own unit, '{unit.name}' is reported",
+                    )
+                )
         if source_unit is not None and not _same_unit(source_unit, unit.scale_to_m):
             found.append(
                 ImportWarning(
@@ -130,7 +145,8 @@ class StepReader:
             mesh = SurfaceMesh.from_arrays(
                 triangles.vertices_m, triangles.faces, source_unit=unit.name
             )
-            mesh, collapsed = _drop_collapsed_triangles(mesh)
+            mesh, collapsed = drop_collapsed_triangles(mesh)
+            mesh, separated = separate_touching_bodies(mesh)
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(f"cannot tessellate {path}: {exc}") from exc
         found.extend(check_surface_mesh(mesh, source_unit=unit.name))
@@ -145,6 +161,7 @@ class StepReader:
                 "angular_deflection_rad": self.angular_deflection_rad,
                 "relative_linear_deflection": self.relative_linear_deflection,
                 "collapsed_triangles_removed": collapsed,
+                "touching_body_edges_separated": separated,
             },
         )
 
@@ -164,28 +181,6 @@ def _same_unit(source_unit: str, scale_to_m: float) -> bool:
     except ValueError:
         return False
     return math.isclose(requested_m, scale_to_m, rel_tol=_UNIT_MATCH_RTOL)
-
-
-def _drop_collapsed_triangles(mesh: SurfaceMesh) -> tuple[SurfaceMesh, int]:
-    """Remove the triangles whose corners coincide once equal vertices are merged.
-
-    OCCT triangulates a face with a degenerate edge, such as a pole of a sphere, with
-    distinct nodes at the same point, so a triangle along that edge collapses to a line
-    when the vertices are merged. It encloses no area, and its edges would count as
-    unshared, so the closed surface would look open. Returns the mesh and the number of
-    triangles removed.
-    """
-    faces = mesh.faces
-    collapsed = (
-        (faces[:, 0] == faces[:, 1]) | (faces[:, 1] == faces[:, 2]) | (faces[:, 0] == faces[:, 2])
-    )
-    count = int(np.count_nonzero(collapsed))
-    if count == 0 or count == len(faces):
-        return mesh, count
-    kept = SurfaceMesh.from_arrays(
-        mesh.vertices_m, faces[~collapsed], merge_vertices=False, source_unit=mesh.source_unit
-    )
-    return kept, count
 
 
 def _bounding_box_diagonal_m(shape: object) -> float:

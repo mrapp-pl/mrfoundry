@@ -62,6 +62,9 @@ options:
   --force              overwrite the project file if it exists
 ```
 
+`--name` must be a non-blank, single-line text (a usage error otherwise). The `-o` file must differ
+from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
+
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
 length unit is read as millimeters, and a `warning:` on stderr reads
@@ -95,6 +98,10 @@ volume: 0.000384 m3
 ```
 
 The size and volume are printed in meters and cubic meters, the units the project stores.
+There is no volume line when the surface is not watertight, and the line reads
+`volume: not available (see the warnings)` when an import warning says that the volume
+enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
+of one of its bodies, or overlapping bodies.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
 ### `mrf analyze`
@@ -124,7 +131,8 @@ options:
   --no-field            store only the provenance, not the distance field
 ```
 
-`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers.
+`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers, not smaller than the
+smallest normal float (about 2.2e-308); a smaller value is a usage error.
 
 ```text
 $ mrf analyze block.mrcast
@@ -150,7 +158,8 @@ shape-factor values `r/k` are only a comparison, not the modulus. The thinnest w
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
 until it settles; when the grid does not resolve the whole solid it prints
 `not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
-a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help. Warnings do not change the
+a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help (for a closed gap only a
+finer `--spacing-mm` helps). Warnings do not change the
 exit code.
 
 ### `mrf run`
@@ -302,7 +311,9 @@ place for zones yet (schema 4 is pending).
 
 ```text
 $ mrf hot-spots --help
-usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X]
+                     [--convergence] [--riser-zone N]
+                     project
 
 Find the hot spots and feeding zones in the distance field stored in the
 project and print them with their moduli (geometric method, ADR 0011:
@@ -319,6 +330,12 @@ options:
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
                         (default: one voxel diagonal)
+  --convergence         also compare the hot spots at the spacing of the
+                        analysis (h) with those at h/2 (about 8 times as many
+                        voxels: slower, needs more memory)
+  --riser-zone N        also print the feeding routes and the Heuvers check
+                        for a riser at zone N, as numbered in the zone list;
+                        repeat for several risers (no default)
 ```
 
 `--analysis N` is 1-based, as `mrf info` lists the analyses (`analysis 1:`, ...). Without it,
@@ -338,12 +355,47 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
-zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
 necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
+```
+
+`--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
+and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2
+has about eight times as many voxels, so the check runs only when asked. `--riser-zone N` may be
+given more than once and has no default: it prints the feeding route of every other zone to the
+riser zones, with the Heuvers check at each neck (the radius of the neck, the largest hot spot
+behind it and the padding the neck would need, the deficit). A number outside the zone list (1 to
+the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. The
+verdict is the one of the feeding zone panel (`HotSpotComparison.agrees`): every hot spot has a
+counterpart on the other grid and, for every match, the offset (the distance from the position at
+h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
+glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
+largest of each and `result: converged` or `result: not converged: the hot spots depend on the
+grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
+stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
+memory, and says the figures come from one computer only. The
+convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
+`match:` lines refer to that grid, not necessarily to the zone table above. Both
+parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
+For the dumbbell above:
+
+```text
+$ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
+...
+convergence: spacing h = 4 mm, h/2 = 2 mm
+hot spots: 2 at h, 2 at h/2, 2 matched
+match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
+feeding routes: riser zones 1
+route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm
+neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
+unfed zones: none
 ```
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
@@ -422,7 +474,7 @@ file is read back and compared with the solid: it must pass the same validity ch
 same numbers of solids, shells and faces, and agree in volume and area within a relative
 tolerance of 1e-6 (the repository's existing bound for OCCT's numerical volume and area,
 `STEP_VERIFY_RTOL`). The same tolerance, scaled to the size of the solid (bounding-box diagonal,
-and volume times diagonal squared for the inertia matrix), applies to the centre of mass and the
+and volume times diagonal squared for the inertia matrix), applies to the center of mass and the
 inertia matrix, so a solid that comes back moved, mirrored or as a bare shell fails. The check is
 not a proof that the geometry is identical: it compares these integral quantities and counts, not
 every surface. It also adds one STEP parse and some integrations per export. The check
@@ -437,7 +489,7 @@ usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). The new file is read back and compared with
-the solid (validity, numbers of solids, shells and faces, volume, area, centre
+the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
 stored (mrf import warns then). AP242 is written as AP242DIS, the Draft

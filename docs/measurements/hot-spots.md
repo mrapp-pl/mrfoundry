@@ -115,7 +115,9 @@ measured. These are measured peaks polled every 5 ms, so they are lower bounds o
 
 ## Not measured
 
-- Real castings (not in the repository), inside voxel counts of 1.5e7 and above for tilted shapes, and 3e7 at all.
+- Real castings (not in the repository), inside voxel counts of 1e7 and above for tilted shapes, and 3e7 at all.
+- The convergence step above 1e6 inside voxels at h for the tilted shapes and above 3e6 for the block, and
+  the feeding routes on larger zone counts (the G2 section has what was measured).
 - The peak between two polls (5 ms); a native spike shorter than that would be missed.
 - An unloaded machine.
 

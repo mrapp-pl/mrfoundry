@@ -210,12 +210,12 @@
         <translation>Zbieżność gorących węzłów względem siatki (ADR 0011): gorące węzły są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i dopasowywane do tych przy h.</translation>
     </message>
     <message>
-        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm.</source>
-        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm.</translation>
+        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm. Largest offset from the position region at h/2: {offset} mm, limit: {limit} mm.</source>
+        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm. Największe odsunięcie od obszaru położenia przy h/2: {offset} mm, granica: {limit} mm.</translation>
     </message>
     <message>
-        <source>Result: every hot spot has a counterpart on the other grid and its position converged.</source>
-        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne.</translation>
+        <source>Result: every hot spot has a counterpart on the other grid and its position converged: the offset is within its limit. The shift can be larger than the limit where the geometry does not fix one position, for example on the mid-plane of a plate.</source>
+        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>
@@ -254,16 +254,16 @@
         <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size. The check also builds the voxel grids and distance fields at h and h/2 and finds the hot spots at h; those figures do not include that.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s. Sprawdzenie buduje też siatki wokselowe i pola odległości przy h i h/2 oraz szuka gorących węzłów przy h; te wartości tego nie obejmują.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
     </message>
     <message>
         <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
         <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
     </message>
     <message>
-        <source>The memory figure, too, covers only the hot-spot step at h/2; the check also keeps the analysis at h, about 1/8 more.</source>
-        <translation>Wartość pamięci też obejmuje tylko krok szukania gorących węzłów przy h/2; sprawdzenie przechowuje też analizę przy h, czyli około 1/8 więcej.</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
@@ -319,11 +319,11 @@
     </message>
     <message>
         <source>Modulus of the zone, volume divided by cooling surface</source>
-        <translation>Moduł strefy: objętość podzielona przez powierzchnię chłodzenia</translation>
+        <translation>Moduł strefy: objętość podzielona przez powierzchnię oddawania ciepła</translation>
     </message>
     <message>
         <source>Cooling surface (cm²)</source>
-        <translation>Powierzchnia chłodzenia (cm²)</translation>
+        <translation>Powierzchnia oddawania ciepła (cm²)</translation>
     </message>
     <message>
         <source>Casting surface attributed to the zone</source>
@@ -331,11 +331,11 @@
     </message>
     <message>
         <source>Contact area (cm²)</source>
-        <translation>Pole styku (cm²)</translation>
+        <translation>Przekrój styku (cm²)</translation>
     </message>
     <message>
         <source>Area of the sections shared with neighboring zones; not cooling surface</source>
-        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia chłodzenia</translation>
+        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia oddawania ciepła</translation>
     </message>
     <message>
         <source>k = r/M</source>
@@ -481,6 +481,10 @@
         <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -511,6 +515,14 @@
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
         <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+    </message>
+    <message>
+        <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
+        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
+        <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
@@ -1088,6 +1100,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not run</source>
+        <translation>Analiza nie została uruchomiona</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
@@ -1187,8 +1207,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
     </message>
     <message>
-        <source>The surface is closed but its normals point inwards.</source>
-        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+        <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
+        <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
@@ -1333,6 +1353,10 @@ wall [mm]</source>
     <message>
         <source>undefined</source>
         <translation>nieokreślony</translation>
+    </message>
+    <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>

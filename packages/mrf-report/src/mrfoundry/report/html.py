@@ -70,11 +70,22 @@ _HASH_CHUNK_BYTES = 1024**2
 # small formatting helpers so the flag need not be threaded through every section.
 _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 
+# The modulus method version of the program that renders the report, or ``None`` when the caller
+# gave none (the report then has no "older method" note). Set by ``render_html``.
+_CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_current_modulus_version", default=None
+)
 
-def render_project_file(path: str | os.PathLike[str], *, for_print: bool = False) -> str:
+
+def render_project_file(
+    path: str | os.PathLike[str],
+    *,
+    for_print: bool = False,
+    current_modulus_version: str | None = None,
+) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` is passed to :func:`render_html`.
+    ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
@@ -83,10 +94,21 @@ def render_project_file(path: str | os.PathLike[str], *, for_print: bool = False
     """
     source = Path(path)
     project_sha256 = _sha256_file(source)
-    return render_html(load_project(source), project_sha256=project_sha256, for_print=for_print)
+    return render_html(
+        load_project(source),
+        project_sha256=project_sha256,
+        for_print=for_print,
+        current_modulus_version=current_modulus_version,
+    )
 
 
-def render_html(loaded: LoadedProject, *, project_sha256: str, for_print: bool = False) -> str:
+def render_html(
+    loaded: LoadedProject,
+    *,
+    project_sha256: str,
+    for_print: bool = False,
+    current_modulus_version: str | None = None,
+) -> str:
     """Return the HTML report of ``loaded``.
 
     ``project_sha256`` is the SHA-256 (hex) of the ``.mrcast`` file as it is on disk; a
@@ -96,11 +118,18 @@ def render_html(loaded: LoadedProject, *, project_sha256: str, for_print: bool =
     ``<details>`` (a PDF): the exact SI value is printed inline after every converted
     number, the grid provenance sits under a normal heading, and tables carry plain cell
     padding and label widths. The default output (``False``) is unchanged.
+
+    ``current_modulus_version`` is the modulus method version of the calling program. A stored
+    modulus with an older version gets a note to run the analysis again; the report package
+    does not depend on the analysis package, so the caller passes the version. ``None`` (the
+    default) adds no note.
     """
     token = _FOR_PRINT.set(for_print)
+    version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     try:
         return _render(loaded, project_sha256)
     finally:
+        _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
 
@@ -152,6 +181,11 @@ def _summary_section(loaded: LoadedProject) -> str:
         ("Stored analyses", _e(len(project.analyses))),
         ("Warnings in all analyses", _e(total)),
     ]
+    # Only when there is something to count, so a clean project reads as before.
+    if import_codes := _import_warning_codes(loaded):
+        rows.append(("Import warnings", _e(len(import_codes))))
+    if mismatches := sum(_model_hash_mismatch(r, loaded) is not None for r in project.analyses):
+        rows.append(("Analyses with a different model hash", _e(mismatches)))
     return "<h2>Project</h2>" + _table(rows)
 
 
@@ -172,6 +206,9 @@ def _import_section(loaded: LoadedProject) -> str:
     ]
     rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
     out = ["<h2>Model import</h2>", _table(rows)]
+    if import_codes := _import_warning_codes(loaded):
+        items = [f"<li><strong>{_e(code)}</strong></li>" for code in import_codes]
+        out.append(_notice_block("Import warnings", items))
     steps = loaded.provenance.steps
     if steps:
         out.append(
@@ -212,32 +249,47 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Results file", _results_file(record, loaded)),
     ]
     grid_json = json.dumps(record.grid, indent=2, sort_keys=True, ensure_ascii=False)
-    return "\n".join(
-        [
-            f'<h2 id="analysis-{number}">Analysis {number}: {_e(record.name)}</h2>',
-            _warnings_block(record.warnings),
-            _table(rows),
-            _grid_block(grid_json),
-        ]
-    )
+    parts = [
+        f'<h2 id="analysis-{number}">Analysis {number}: {_e(record.name)}</h2>',
+        _warnings_block(record.warnings),
+    ]
+    if hash_block := _model_hash_block(record, loaded):
+        parts.append(hash_block)  # absent when the hashes agree: the default HTML is unchanged
+    parts.extend([_table(rows), _grid_block(grid_json)])
+    return "\n".join(parts)
+
+
+# The inline style is for Qt rich text (the PDF renderer) and has the frame only, no
+# background: when Qt breaks a table, or a cell, across pages it paints a background down to
+# the foot of the page, over the margin and the page number. The browser gets the pink
+# background from the class rule in the stylesheet.
+_WARNINGS_FRAME = "border:3px solid #b00020"
+_WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
 
 
 def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
     items = list(warnings)
     if not items:
         return '<p class="ok">No warnings.</p>'
-    lines = [f'<div class="warnings"><h3>Warnings ({len(items)})</h3><ul>']
+    # A one-cell table, not a div: Qt rich text (the PDF renderer) draws borders on tables and
+    # cells but not on divs. The inline style repeats the class rule for that renderer.
+    lines = [
+        f'<table class="warnings" style="{_WARNINGS_FRAME}">'
+        f'<tr><td style="{_WARNINGS_CELL}">'
+        f"<h3>Warnings ({len(items)})</h3><ul>"
+    ]
     lines.extend(
         f"<li><strong>{_e(w.code)}</strong>: {_e(w.message)}{_warning_values(w)}</li>"
         for w in items
     )
-    lines.append("</ul></div>")
+    lines.append("</ul></td></tr></table>")
     return "".join(lines)
 
 
 def _warning_values(warning: AnalysisWarning) -> str:
     """The values a warning refers to, as stored (SI)."""
-    unit = f" {warning.unit}" if warning.unit else ""
+    # "1" is the stored marker of a dimensionless value: it is not a unit to print.
+    unit = f" {warning.unit}" if warning.unit and warning.unit != "1" else ""
     bits = []
     if warning.quantity is not None:
         bits.append(f"quantity {warning.quantity}")
@@ -252,8 +304,58 @@ def _warning_values(warning: AnalysisWarning) -> str:
     return f'<br><span class="note">{_e("; ".join(bits))}</span>'
 
 
+def _notice_block(title: str, items: list[str]) -> str:
+    """A framed block like the analysis warnings (same frame, for browser and PDF)."""
+    return (
+        f'<table class="warnings" style="{_WARNINGS_FRAME}">'
+        f'<tr><td style="{_WARNINGS_CELL}">'
+        f"<h3>{_e(title)} ({len(items)})</h3><ul>{''.join(items)}</ul></td></tr></table>"
+    )
+
+
+def _import_warning_codes(loaded: LoadedProject) -> list[str]:
+    """Warning codes the stored import step recorded (empty: none, or no import step)."""
+    step = next((s for s in reversed(loaded.provenance.steps) if s.name == _IMPORT_STEP), None)
+    raw = None if step is None else step.parameters.get("warnings")
+    return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
+
+
+def _model_hash_mismatch(record: AnalysisRecord, loaded: LoadedProject) -> tuple[str, str] | None:
+    """``(analysis hash, stored model hash)`` when both name the same file but differ."""
+    reference = loaded.project.casting_model
+    if reference is None or record.input_model.path != reference.path:
+        return None
+    content = loaded.files.get(reference.path)
+    if content is None:
+        return None
+    actual = hashlib.sha256(content).hexdigest()
+    if actual == record.input_model.sha256:
+        return None
+    return record.input_model.sha256, actual
+
+
+def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
+    mismatch = _model_hash_mismatch(record, loaded)
+    if mismatch is None:
+        return ""
+    recorded, actual = mismatch
+    item = (
+        "<li><strong>model_hash_mismatch</strong>: the analysis was run on a model file with a "
+        "different SHA-256 than the model stored in this project now.<br>"
+        f"Analysis input model SHA-256: <code>{_e(recorded)}</code><br>"
+        f"Stored model SHA-256: <code>{_e(actual)}</code></li>"
+    )
+    return _notice_block("Model hash differs", [item])
+
+
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
+# report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
+# quantity constants.
+_UNRESOLVED_SOLID_QUANTITIES = frozenset(
+    {"voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"}
+)
 _Row = tuple[str, str, str, str]
 
 
@@ -325,7 +427,8 @@ def _unit_origin_row(loaded: LoadedProject) -> _Row:
         else:
             text = "declared in the STEP file"
         if "unit_ignored" in codes:
-            text += f"; the requested unit {_e(requested)} was ignored"
+            shown = "" if requested is None else f"{_e(requested)} "
+            text += f"; the requested unit {shown}was ignored"
     else:
         text = _NOT_RECORDED
     return ("Model", what, text, fields)
@@ -561,6 +664,14 @@ def _parting_plane(reference: CastingModelRef) -> str:
 
 
 def _wall(record: AnalysisRecord) -> str:
+    # As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
+    # grid that misses part of the solid, or closes a gap in it, is "not determined", also when
+    # an older record still stores a value. Without such a warning no wall is "not found".
+    lost = record.thinnest_wall_source == "estimated" and any(
+        w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
+    )
+    if lost:
+        return "not determined"
     if record.thinnest_wall_m is None:
         return "not found"
     voxels = record.voxels_across_thinnest_wall
@@ -585,12 +696,23 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
     reference = modulus.reference_volume_m3
+    current = _CURRENT_MODULUS_VERSION.get()
+    note: list[tuple[str, str]] = []
+    if current is not None and modulus.is_older_than(current):
+        note.append(
+            (
+                "Modulus note",
+                f"computed with an older modulus method (v{_e(modulus.version)}, current "
+                f"v{_e(current)}); run the analysis again",
+            )
+        )
     return [
         (
             "Solidification modulus",
             "undefined" if modulus.modulus_m is None else _mm(modulus.modulus_m),
         ),
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
+        *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
@@ -607,7 +729,9 @@ def _timings(record: AnalysisRecord) -> str:
 
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if isinstance(shape, list) and all(isinstance(n, int) for n in shape):
+    if isinstance(shape, list) and all(
+        isinstance(n, int) and not isinstance(n, bool) for n in shape
+    ):
         return " x ".join(str(n) for n in shape)
     return "unknown"
 

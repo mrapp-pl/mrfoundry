@@ -41,7 +41,13 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
@@ -49,7 +55,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
 from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
@@ -57,7 +63,12 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -109,12 +120,44 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
     return text
 
 
+def _voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count in fixed-point notation, with two decimals at least.
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum``.
+    """
+    text = f"{value:.2f}"
+    if minimum is None or not value < minimum:
+        return text
+    for decimals in range(3, 10):
+        if float(text) < minimum:
+            break
+        text = f"{value:.{decimals}f}"
+    return text
+
+
+def _voxels_across_wall_text(value: float, minimum: float | None) -> str:
+    """Return the voxel count of the info line: one decimal, or more below the ``minimum``.
+
+    A count below the minimum is never shown as the minimum itself (3.996 against 4 would read
+    "4.0 (at least 4)"), so it is formatted as in the warning.
+    """
+    if minimum is not None and value < minimum:
+        return _voxel_count_below(value, minimum)
+    return f"{value:.1f}"
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
-    ``decimal_point`` is the decimal separator of the UI language (a dot by default).
+    ``decimal_point`` is the decimal separator of the UI language (a dot by default). A float
+    residue (below :data:`~mrfoundry.core.units.LENGTH_ZERO_BELOW_M`, e.g. the ``-6.9e-18`` m
+    of a layer in the middle of a centered model) and negative zero are shown as ``0``, as the
+    command line does.
     """
-    return localize_number(format_length_mm(length_m), decimal_point)
+    shown_m = display_zero(length_m, LENGTH_ZERO_BELOW_M)
+    return localize_number(format_length_mm(shown_m), decimal_point)
 
 
 def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -314,7 +357,11 @@ class FieldPanel(QDockWidget):
         if analysis.voxels_across_thinnest_wall is not None and not undetermined:
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
-                    count=self.number(f"{analysis.voxels_across_thinnest_wall:.1f}"),
+                    count=self.number(
+                        _voxels_across_wall_text(
+                            analysis.voxels_across_thinnest_wall, analysis.min_voxels_across_wall
+                        )
+                    ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
                 )
             )
@@ -324,6 +371,14 @@ class FieldPanel(QDockWidget):
             )
         )
         lines.append(self.modulus_text(analysis))
+        stored = outdated_modulus_version(analysis.modulus)
+        if stored is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored, current=current_modulus_version())
+            )
         deviation = self.deviation_text(analysis)
         if deviation is not None:
             lines.append(deviation)
@@ -421,8 +476,28 @@ class FieldPanel(QDockWidget):
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "Only {count} voxels across the smallest dimension of the model (at least "
+                "{minimum} are needed); the distance field is unreliable. Give a thinnest "
+                "wall no thicker than the model, or a finer voxel spacing."
+            ).format(
+                count=self.number(_voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
+            extent = warning.valid_max
+            return self.tr(
+                "The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
+                "at its smallest dimension), so it cannot be its thinnest wall. Give the "
+                "thinnest wall of the model itself."
+            ).format(
+                wall=self.mm(warning.value),
+                extent=self.mm(extent) if extent is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
@@ -502,7 +577,7 @@ class FieldPanel(QDockWidget):
                 "{minimum} are needed); its position and its existence depend on the grid. "
                 "Give a finer voxel spacing."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if (

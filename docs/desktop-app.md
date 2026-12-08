@@ -111,7 +111,7 @@ With neither field switched on, the spacing is chosen automatically from the est
 wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
 given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
 must be a positive number of millimeters (a decimal comma is accepted); otherwise the dialog
-says "Invalid length: enter a positive number of millimeters, e.g. 2.5." and stays open. With a
+says "Invalid length: enter a positive number, for example 2.5." and stays open. With a
 project open the dialog starts with the choice of the project's last analysis. If the open
 project has unsaved changes (for example a new mold top), they are saved first and the analysis
 starts after the save. The status bar follows the stages:
@@ -215,7 +215,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
   `mrf analyze`). It reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid, because then no reliable figure exists. The uncertainty is rounded to one or two
+  solid or closes a gap between two parts of it, because then no reliable figure exists. The uncertainty is rounded to one or two
   significant digits and the value to the same decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
@@ -225,7 +225,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "<M> mm (V = <V> cm³, A =
   <A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
-  the surface area of the model, in cm². It is "undefined" when the region touches no casting
+  the surface area of the casting in cm²: the surface of the model without the faces where its
+  separate bodies touch or overlap. It is "undefined" when the region touches no casting
   surface, and "not computed" for analyses stored before the modulus was added.
 - **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
   percent with its sign, with the tolerance. The modulus carries this error.
@@ -268,8 +269,13 @@ Two buttons work on the zones shown; both are disabled without zones and while t
 
 - **Check convergence (h/2)** finds the hot spots again on a grid with half the voxel spacing
   and compares them with the zones shown. The text below the buttons gives the two spacings,
-  the numbers of hot spots, the matched pairs, the largest shift and a result line. When the
-  estimated voxel count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
+  the numbers of hot spots, the matched pairs, the largest shift of a matched hot spot, the
+  largest offset of a hot spot from its position region at h/2 with that region's limit, and
+  a result line. The result is either that every hot spot has a counterpart on the other grid
+  and its position converged (the offset is within its limit; the shift may still exceed the
+  limit where the geometry does not fix one position, for example on the mid-plane of a plate),
+  or that the hot spots depend on the grid. When the estimated voxel count at h/2 reaches
+  5 x 10^6, a question "Check convergence (h/2)" asks first.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
@@ -285,13 +291,21 @@ status bar and in the project list.
 
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
   the length unit); the surface is not watertight; neighboring triangles have opposite
-  orientation; the surface is closed but its normals point inwards; separate bodies overlap; the
-  file declares its own unit and the chosen one was ignored; the file declares no unit or
-  inconsistent units, so an assumption was made.
+  orientation; the surface, or one of its separate bodies, is closed but its normals point
+  inwards; separate bodies overlap; the file declares its own unit and the chosen one was
+  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
+  are checked for watertightness one by one and give no warning; the faces where they touch are
+  not cooling surface in the modulus. An inverted body that shares edges with another body, and
+  two overlapping bodies that share an edge, are still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; no voxel center lies inside the solid; the
+  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
+  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
+  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
   thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a section next to a thicker one is not counted as a wall; the
+  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
+  voxel spacing helps); too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
   modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
@@ -325,12 +339,15 @@ bar says
 Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
 unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
 <name> has unsaved changes that the report would not show. Save them before exporting?" The
-buttons are "Save and export" (the default: the project is saved, then the file is asked for and
-the report is written; if the save fails, its error dialog shows and nothing is exported),
-"Export saved version" (the report shows the file as it was saved) and Cancel. The file dialog
-comes after this question, so cancelling it saves nothing.
+buttons are "Save and export" (the default), "Export saved version" (the report shows the file
+as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
+saves nothing. With "Save and export" the project is saved only after you have chosen the report
+file, and the report is written once the save has succeeded; if the save fails, its error dialog
+shows and nothing is exported.
 
-The report is rendered from the project as it was loaded. If another program replaced the
+The report is rendered from the project file as it is on disk when the export runs, not from the
+copy the window holds. Analyses that another program added to the same casting model since the
+project was opened are therefore part of the report. If another program replaced the
 project file with another casting model since the project was opened, the export is refused
 with "The project file was replaced by another program. Reopen it, then export again." and
 nothing is written.
@@ -358,8 +375,8 @@ Standard version of AP242 that the OCCT library offers. The solid is checked for
 first. The file is written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
-STEP file written could not be confirmed by reading it back, so no file was written and an
-existing file was kept." As with the report, the export is refused with "The project file was
+exported STEP file failed the read-back check, so it was discarded and an existing file was
+kept." As with the report, the export is refused with "The project file was
 replaced by another program. Reopen it, then export again." when another program replaced the
 project file with another casting model since it was opened; nothing is written then.
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
@@ -379,8 +396,9 @@ was not changed gets no second question. Declining writes nothing.
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Save, Export report, Export STEP,
-Quit, the Orientation menu, the Parting plane panel and the analyses list) are
+conflict (New project, Open project, Open model, Analyze, Find hot spots, Save, Export report,
+Export STEP, Quit, the Orientation menu, the Parting plane panel, the analyses list and the
+"Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
 disabled. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
