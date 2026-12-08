@@ -15,6 +15,9 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - "tools/build_app_icon.py"
+      - "tools/bundle_metadata.py"
+      - "tools/check_bundle_packages.py"
+      - "tools/tests/test_check_bundle_packages.py"
       - "tools/check_qt_gpl_only.py"
       - "tools/exe_version_info.py"
       - "tools/native_binaries_inventory.py"
@@ -25,8 +28,15 @@ on:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
   workflow_call:
-    # Optional code-signing inputs (backlog E16). No secret exists today; without them the build
-    # is unsigned, exactly as before. See "Signing" in installer/README.md.
+    # Code signing (backlog E16, "Signing" in installer/README.md). Only release.yml sets `sign`,
+    # and only for a push of a v* tag; every other run (pull requests, pushes to main, manual
+    # runs) is unsigned whatever secrets exist, and its job never sees them.
+    inputs:
+      sign:
+        type: boolean
+        required: false
+        default: false
+        description: Sign the executables and the setup (release.yml, v* tags only)
     secrets:
       WINDOWS_SIGN_PFX_BASE64:
         required: false
@@ -59,6 +69,10 @@ jobs:
     name: onedir + installer (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 60
+    # The signing secrets live in this protected GitHub Environment (required reviewers, v* tags
+    # only; installer/README.md, Signing). The job enters it only for a signed release build;
+    # every other run uses no environment and cannot read its secrets.
+    environment: ${{ (inputs.sign == true && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) && 'windows-signing' || '' }}
     outputs:
       onedir-artifact: mrfoundry-onedir-windows
       setup-artifact: mrfoundry-setup-windows
@@ -85,26 +99,39 @@ jobs:
       MESA_TAG: "26.3.1"
       MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
       INNOSETUP_VERSION: "6.7.1"
+      # "true" only when release.yml asked for signing in a push of a v* tag (see `environment`).
+      # In a workflow_call run github.event_name and github.ref are the caller's.
+      SIGN_REQUESTED: ${{ inputs.sign == true && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Code signing is off until a certificate is configured (backlog E16, installer/README.md
-      # "Signing"). The secrets are read only by this step and by the signing steps below; the
-      # other steps neither see them nor depend on them, so with no secret set the job builds the
-      # same unsigned bundle and setup as before and every signing step is skipped.
+      # Code signing (backlog E16, installer/README.md "Signing") runs only when SIGN_REQUESTED is
+      # "true": release.yml, push of a v* tag. In every other run the secrets are not even
+      # substituted into this step (the expressions below give ''), so a pull request or a push to
+      # main is never signed, whatever secrets exist. The secrets are read only by this step and by
+      # "Import the signing certificate"; no command line gets the PFX or its password. With no
+      # secret set (a run where signing is not requested) the job builds the same unsigned bundle
+      # and setup as before and every signing step is skipped; a v* tag release with empty secrets
+      # fails here instead.
       - name: Detect the code-signing configuration
         id: sign-config
         env:
-          PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
+          PFX_BASE64: ${{ env.SIGN_REQUESTED == 'true' && secrets.WINDOWS_SIGN_PFX_BASE64 || '' }}
+          PFX_PASSWORD: ${{ env.SIGN_REQUESTED == 'true' && secrets.WINDOWS_SIGN_PFX_PASSWORD || '' }}
           TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
         run: |
-          if (-not $env:PFX_BASE64) {
+          if ($env:SIGN_REQUESTED -ne 'true') {
             "enabled=false" >> $env:GITHUB_OUTPUT
-            Write-Host "No WINDOWS_SIGN_PFX_BASE64 secret: this build is not code-signed."
+            Write-Host "Signing not requested ($env:GITHUB_EVENT_NAME, $env:GITHUB_REF): this build is not code-signed and reads no signing secret."
             exit 0
+          }
+          # Here SIGN_REQUESTED is true: a v* tag release. Empty secrets then mean the setup is
+          # wrong (environment, secret name or forwarding), and a green but unsigned release
+          # would hide that, so the job fails.
+          if (-not $env:PFX_BASE64) {
+            throw "Signing was requested for this tag release ($env:GITHUB_REF) but WINDOWS_SIGN_PFX_BASE64 is empty. Check the windows-signing environment and its secrets (installer/README.md, 'When signing runs'); this build is not published unsigned."
           }
           # A certificate without a password or a timestamp server is a misconfiguration, not a
           # reason to ship unsigned files silently.
@@ -136,35 +163,58 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PYI_BUILD_S=$([math]::Round($sw.Elapsed.TotalSeconds, 1))" >> $env:GITHUB_ENV
 
-      - name: Prepare the signing certificate (only when configured)
+      - name: Import the signing certificate (only when configured)
         if: steps.sign-config.outputs.enabled == 'true'
         env:
           PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
         run: |
-          # signtool.exe comes with the Windows SDK (it is not on PATH): take the newest x64 one.
-          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
-            Where-Object { $_.FullName -match '\\x64\\' } | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $tool) { throw "signtool.exe not found in the Windows SDK on this runner" }
-          Write-Host "signtool: $($tool.FullName)"
+          # signtool.exe comes with the Windows SDK (it is not on PATH). Take the x64 one of the
+          # newest SDK: folders bin\<version>\, compared as versions, not as text.
+          $bin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $tool = Get-ChildItem $bin -Directory | Where-Object { $_.Name -as [version] } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } | Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (-not $tool) { throw "signtool.exe not found under $bin\<version>\x64 on this runner" }
+          Write-Host "signtool: $tool"
+          "SIGNTOOL=$tool" >> $env:GITHUB_ENV
+          # The PFX goes into the current user's personal store, with the password as a
+          # SecureString and the private key not exportable (Import-PfxCertificate:
+          # https://learn.microsoft.com/en-us/powershell/module/pki/import-pfxcertificate).
+          # signtool then picks the certificate by its SHA-1 thumbprint (/sha1) in the user's My
+          # store, its default store (https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool),
+          # so neither the PFX path nor its password is on any command line. The file is deleted
+          # right after the import; "Remove the signing certificate" removes the certificates.
           $dir = "$env:RUNNER_TEMP\sign"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          [IO.File]::WriteAllBytes("$dir\cert.pfx", [Convert]::FromBase64String($env:PFX_BASE64))
-          "SIGNTOOL=$($tool.FullName)" >> $env:GITHUB_ENV
-          "SIGN_PFX=$dir\cert.pfx" >> $env:GITHUB_ENV
+          $pfx = "$dir\cert.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+            $password = ConvertTo-SecureString -String $env:PFX_PASSWORD -AsPlainText -Force
+            $imported = @(Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password)
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+          # Every certificate in the PFX is imported (a chain too): remember all for the cleanup.
+          "SIGN_IMPORTED=$(@($imported.Thumbprint) -join ',')" >> $env:GITHUB_ENV
+          $signer = @($imported | Where-Object { $_.HasPrivateKey })
+          if ($signer.Count -ne 1) { throw "expected one certificate with a private key in the PFX, found $($signer.Count)" }
+          Write-Host "signing certificate: $($signer[0].Subject), thumbprint $($signer[0].Thumbprint), valid until $($signer[0].NotAfter)"
+          "SIGN_THUMBPRINT=$($signer[0].Thumbprint)" >> $env:GITHUB_ENV
 
       - name: Sign the executables of the bundle (only when configured)
         if: steps.sign-config.outputs.enabled == 'true'
         env:
-          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
           TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
         run: |
           # Order (installer/README.md, Signing): our files are signed after PyInstaller has written
           # them and before anything is copied into the setup; Inno Setup signs the setup and the
           # uninstaller last. Third-party DLLs are left as the vendors shipped them. /fd and /td
-          # are required by current signtool builds
+          # are required by current signtool builds; /sha1 selects the imported certificate
           # (https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
           foreach ($name in 'mrfoundry.exe', 'mrf.exe') {
-            & $env:SIGNTOOL sign /fd SHA256 /tr $env:TIMESTAMP_URL /td SHA256 /f $env:SIGN_PFX /p $env:PFX_PASSWORD "dist\mrfoundry\$name"
+            & $env:SIGNTOOL sign /fd SHA256 /tr $env:TIMESTAMP_URL /td SHA256 /sha1 $env:SIGN_THUMBPRINT "dist\mrfoundry\$name"
             if ($LASTEXITCODE -ne 0) { throw "signtool sign failed for $name (exit $LASTEXITCODE)" }
           }
 
@@ -343,6 +393,15 @@ jobs:
           $md = Get-Content "$env:RUNNER_TEMP\native-binaries\native-binaries.md" -TotalCount 40
           $md | Add-Content $env:GITHUB_STEP_SUMMARY
 
+      - name: Compare the CPython notices with the native files in the bundle (backlog H9)
+        run: |
+          # Fails on an ownerless .dll/.pyd of the bundle without a CPython notice assignment
+          # (CPYTHON_BUNDLE_FILES in tools/third_party_licenses.py) and on an assignment for a
+          # file that is not shipped. Reads the inventory written by the step above; the
+          # notices go to a temporary folder (the bundled ones were checked earlier).
+          uv run --no-sync python tools/third_party_licenses.py "$env:RUNNER_TEMP\licenses-native-check" --native-inventory "$env:RUNNER_TEMP\native-binaries\native-binaries.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check the bundle for Qt modules available only under the GPL (issue #30)
         run: |
           # The guard also flags Qt Data Visualization (GPL-only, not on Qt's licensing page).
@@ -391,15 +450,22 @@ jobs:
       - name: Check that no dev or build-only package is in the bundle
         run: |
           # The build environment has no dev group (see "Install the workspace and PyInstaller")
-          # and the spec excludes setuptools. Run 47730625657 had jsonschema,
-          # jsonschema_specifications, rpds and setuptools folders in _internal.
-          $names = @('jsonschema', 'jsonschema_specifications', 'referencing', 'rpds', 'setuptools',
-            'pkg_resources', '_distutils_hack', 'pytest', '_pytest', 'hypothesis', 'mypy', 'ruff',
-            'importlinter', 'grimp', 'PyInstaller')
-          $found = @(Get-ChildItem dist\mrfoundry\_internal | Where-Object {
-            $names -contains $_.Name -or ($_.Name -match '^(.+?)-[^-]+\.dist-info$' -and $names -contains ($Matches[1] -replace '-', '_')) })
-          if ($found.Count -gt 0) { throw "dev or build-only packages in the bundle: $($found.Name -join ', ')" }
-          Write-Host "OK: none of $($names -join ', ') is in dist\mrfoundry\_internal"
+          # and the spec excludes setuptools. Checks the folders and *.dist-info in _internal and
+          # the PYZ archive inside mrfoundry.exe and mrf.exe, where pure-Python modules go (run
+          # 47739817206 had 131 setuptools and 2 _distutils_hack entries there). The list of
+          # names is in tools/check_bundle_packages.py; it reads the executables with
+          # PyInstaller's archive reader, so it runs in the build environment.
+          uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test the bundle package check against real PyInstaller archives
+        run: |
+          # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
+          # (the checks job in ci.yml syncs without the installer group and skips them). The
+          # build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment).
+          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -427,7 +493,6 @@ jobs:
       - name: Build the setup .exe (Inno Setup)
         env:
           SIGN_ENABLED: ${{ steps.sign-config.outputs.enabled }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGN_PFX_PASSWORD }}
           TIMESTAMP_URL: ${{ vars.WINDOWS_SIGN_TIMESTAMP_URL }}
         run: |
           $version = uv run --no-sync python -c "from importlib.metadata import version; print(version('mrf-app'))"
@@ -435,13 +500,14 @@ jobs:
           $isccArgs = @('/Q', "/DAppVersion=$version")
           if ($env:SIGN_ENABLED -eq 'true') {
             # SignTool=mrfsign in installer\mrfoundry.iss (under #ifdef SignToolName) needs the tool
-            # defined on the command line as -s<name>=<command>. In the command, $q is a quote, $f
+            # defined on the command line as /S<name>=<command>. In the command, $q is a quote, $f
             # the file to sign and $$ a dollar sign (Inno Setup's own sequences,
-            # https://jrsoftware.org/ishelp/topic_setup_signtool.htm).
+            # https://jrsoftware.org/ishelp/topic_setup_signtool.htm). The command holds no
+            # secret: signtool takes the certificate imported above by its thumbprint (/sha1).
             $q = '$q'
             $file = '$f'
             function ConvertTo-InnoText([string]$text) { $text.Replace('$', '$$') }
-            $command = "$q$(ConvertTo-InnoText $env:SIGNTOOL)$q sign /fd SHA256 /tr $(ConvertTo-InnoText $env:TIMESTAMP_URL) /td SHA256 /f $q$(ConvertTo-InnoText $env:SIGN_PFX)$q /p $q$(ConvertTo-InnoText $env:PFX_PASSWORD)$q $file"
+            $command = "$q$(ConvertTo-InnoText $env:SIGNTOOL)$q sign /fd SHA256 /tr $(ConvertTo-InnoText $env:TIMESTAMP_URL) /td SHA256 /sha1 $env:SIGN_THUMBPRINT $file"
             $isccArgs += @('/DSignToolName=mrfsign', "/Smrfsign=$command")
           }
           & $env:ISCC @isccArgs installer\mrfoundry.iss
@@ -540,6 +606,17 @@ jobs:
       - name: Remove the signing certificate
         if: always() && steps.sign-config.outputs.enabled == 'true'
         run: |
+          # Every certificate the import added, in any CurrentUser store, with its private key
+          # (Remove-Item -DeleteKey of the Certificate provider, PowerShell 7.1+:
+          # https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/about/about_certificate_provider).
+          $thumbs = @("$env:SIGN_IMPORTED".Split(',', [StringSplitOptions]::RemoveEmptyEntries))
+          $left = @(Get-ChildItem Cert:\CurrentUser -Recurse | Where-Object { $_.Thumbprint -and $thumbs -contains $_.Thumbprint })
+          foreach ($cert in $left) {
+            if ($cert.HasPrivateKey) { Remove-Item $cert.PSPath -DeleteKey } else { Remove-Item $cert.PSPath }
+          }
+          Write-Host "removed $($left.Count) imported certificate(s)"
+          $still = @(Get-ChildItem Cert:\CurrentUser -Recurse | Where-Object { $_.Thumbprint -and $thumbs -contains $_.Thumbprint })
+          if ($still.Count -gt 0) { throw "imported certificates still in the store: $($still.Thumbprint -join ', ')" }
           if (Test-Path "$env:RUNNER_TEMP\sign") { Remove-Item "$env:RUNNER_TEMP\sign" -Recurse -Force }
 
       # ---- Installer upgrade, .mrcast association and mrf.exe checks --------------------
@@ -653,10 +730,31 @@ jobs:
           if (-not (Test-Path $lnk)) { throw "no Start-menu shortcut before the uninstall: $lnk" }
           if (-not (Test-Path $uninstallKey)) { throw "no Uninstall key before the uninstall: $uninstallKey" }
           if (-not (Test-Path $appKey)) { throw "no Applications\mrfoundry.exe key before the uninstall" }
+          # Per-user app data (log folder, QSettings key) that the uninstaller must remove, and a
+          # sibling of the shared "mrapp" parent and a user project that it must keep.
+          $dataDir = "$env:LOCALAPPDATA\mrapp\mrFOUNDRY Cast Design"
+          $dataKey = 'HKCU:\Software\mrapp\mrFOUNDRY Cast Design'
+          $otherDir = "$env:LOCALAPPDATA\mrapp\other-mrapp-software"
+          $otherKey = 'HKCU:\Software\mrapp\other-mrapp-software'
+          $project = "$env:RUNNER_TEMP\keep-me.mrcast"
+          New-Item -ItemType Directory "$dataDir\cache" -Force | Out-Null
+          "log" | Set-Content "$dataDir\mrfoundry.log"
+          New-Item -ItemType Directory $otherDir -Force | Out-Null
+          "x" | Set-Content "$otherDir\data.txt"
+          New-Item -Path $otherKey -Force | Out-Null
+          New-ItemProperty -Path $dataKey -Name 'ui' -Value 'x' -Force | Out-Null
+          "project" | Set-Content $project
           $unins = Get-ChildItem "$dir\unins*.exe" | Select-Object -First 1
           $p = Start-Process -FilePath $unins.FullName -PassThru -Wait -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
           if ($p.ExitCode -ne 0) { throw "uninstaller exited with $($p.ExitCode)" }
+          Write-Host "after uninstall: data folder=$(Test-Path $dataDir) settings key=$(Test-Path $dataKey) other folder=$(Test-Path $otherDir) other key=$(Test-Path $otherKey) project=$(Test-Path $project)"
+          if (Test-Path $dataDir) { throw "uninstall left the app data folder in LOCALAPPDATA" }
+          if (Test-Path $dataKey) { throw "uninstall left the QSettings key in HKCU" }
+          if (-not (Test-Path $otherDir)) { throw "uninstall removed the shared mrapp folder content" }
+          if (-not (Test-Path $otherKey)) { throw "uninstall removed the shared mrapp registry key content" }
+          if (-not (Test-Path $project)) { throw "uninstall removed a user project" }
+          Remove-Item $otherDir -Recurse -Force; Remove-Item $otherKey -Recurse -Force; Remove-Item $project
           $prog = Test-Path 'HKCU:\Software\Classes\mrFOUNDRY.Project'
           Write-Host "ProgID key present after uninstall: $prog"
           if ($prog) { throw "uninstall left the ProgID key" }

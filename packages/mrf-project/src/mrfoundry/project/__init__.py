@@ -4,6 +4,7 @@ from mrfoundry.project.archive import (
     DEFAULT_MAX_UNCOMPRESSED_BYTES,
     LoadedProject,
     load_project,
+    load_project_bytes,
     save_project,
 )
 from mrfoundry.project.errors import (
@@ -76,6 +77,7 @@ __all__ = [
     "UnsupportedSchemaVersionError",
     "ZoneConnectionRecord",
     "load_project",
+    "load_project_bytes",
     "migrate_v1_to_v2",
     "migrate_v2_to_v3",
     "migrate_v3_to_v4",

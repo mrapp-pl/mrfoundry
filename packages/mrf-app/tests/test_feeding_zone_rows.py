@@ -5,7 +5,9 @@ import pytest
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
+    MISSING_ASCII,
     POSITION_SEPARATOR,
+    length_mm_text,
     neck_rows,
     zone_row,
     zone_rows,
@@ -149,3 +151,20 @@ def test_neck_rows() -> None:
 @pytest.mark.parametrize("value_m", [float("nan"), float("inf")])
 def test_non_finite_neck_radius_is_missing(value_m: float) -> None:
     assert neck_rows((ZoneConnection(1, 2, value_m),))[0].neck_radius_mm == MISSING
+
+
+def test_ascii_missing_marker_for_the_console() -> None:
+    row = zone_row(
+        _zone(prominence_m=None, modulus_m=None, shape_factor=None), missing=MISSING_ASCII
+    )
+    assert (row.prominence_mm, row.modulus_mm, row.shape_factor) == ("-", "-", "-")
+    neck = neck_rows((ZoneConnection(1, 2, float("nan")),), missing=MISSING_ASCII)[0]
+    assert neck.neck_radius_mm == "-"
+    assert all(cell.isascii() for cell in row.cells())
+
+
+def test_length_mm_text_and_picometre_residue() -> None:
+    assert length_mm_text(0.0069282) == "6.928"
+    assert length_mm_text(None) == MISSING
+    assert length_mm_text(1e-19) == "0"
+    assert zone_row(_zone(position_m=(4.3e-19, -1e-19, 0.1))).position_mm == ("0", "0", "100")

@@ -7,6 +7,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -35,7 +36,7 @@ def tool() -> ModuleType:
 
 def test_every_license_file_is_the_upstream_bytes(ocp: ModuleType) -> None:
     files = [f for c in ocp.COMPONENTS for f in c.files]
-    assert len(files) == 33
+    assert len(files) == 34
     for f in files:
         content = f.content
         assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
@@ -74,7 +75,7 @@ def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
 
 def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
     notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
-    assert len(notices) == len(ocp.COMPONENTS) == 20
+    assert len(notices) == len(ocp.COMPONENTS) == 21
     by_name = {n.name: n for n in notices}
     assert len(by_name) == len(notices)
     occt = by_name["Open CASCADE Technology (in cadquery-ocp-novtk)"]
@@ -321,3 +322,78 @@ def test_conda_field_note_only_where_it_differs(ocp: ModuleType) -> None:
     for c in ocp.COMPONENTS:
         if c.conda_license:
             assert f'"{c.license_expression}"' not in c.conda_license
+
+
+def _installed_wheel(ocp: ModuleType) -> Any:
+    try:
+        dist = distribution(ocp.WHEEL)
+    except PackageNotFoundError:
+        pytest.skip(f"{ocp.WHEEL} is not installed")
+    if dist.version != ocp.WHEEL_VERSION:
+        pytest.skip(f"{ocp.WHEEL} {dist.version} installed, table is for {ocp.WHEEL_VERSION}")
+    return dist
+
+
+def _installed_module(ocp: ModuleType) -> bytes:
+    path = Path(str(_installed_wheel(ocp).locate_file("OCP/OCP.cp313-win_amd64.pyd")))
+    if not path.is_file():
+        pytest.skip("no OCP module (not the Windows wheel)")
+    return path.read_bytes()
+
+
+def test_fmt_is_compiled_into_the_module_with_its_upstream_license(
+    ocp: ModuleType, tool: ModuleType
+) -> None:
+    fmt = next(c for c in ocp.COMPONENTS if c.name == "fmt")
+    assert fmt.version == "12.2.0"
+    assert fmt.dlls == ()
+    assert fmt.compiled_into == "OCP/OCP.cp313-win_amd64.pyd"
+    assert fmt.license_expression == "MIT"
+    (license_file,) = fmt.files
+    assert license_file.url == "https://github.com/fmtlib/fmt/blob/12.2.0/LICENSE"
+    assert license_file.git_blob == "795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17"
+    assert license_file.content.startswith(b"Copyright (c) 2012 - present, Victor Zverovich")
+    notice = next(
+        n
+        for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
+        if n.name == f"fmt (in {ocp.WHEEL})"
+    )
+    assert notice.license_note.startswith("Compiled into OCP/OCP.cp313-win_amd64.pyd")
+
+
+def test_installed_module_has_the_fmt_type_names(ocp: ModuleType) -> None:
+    """The installed OCP module carries the fmt v12 type names the entry rests on."""
+    data = _installed_module(ocp)
+    fmt = next(c for c in ocp.COMPONENTS if c.name == "fmt")
+    assert b".?AVformat_error@v12@fmt@@" in data
+    assert b"format_facet@Vlocale@std@@@v12@fmt@@" in data
+    assert hashlib.sha256(data).hexdigest() in fmt.version_source
+
+
+def test_installed_module_has_no_draco_namespace_or_flex_strings(ocp: ModuleType) -> None:
+    data = _installed_module(ocp).lower()
+    assert b"draco::" not in data
+    assert b"flex scanner" not in data
+    assert b"rapidjson" in data  # the other header-only library the module shows
+
+
+def test_installed_parser_dlls_have_the_flex_and_bison_strings(ocp: ModuleType) -> None:
+    """TKExpress and TKDESTEP carry the generated-parser strings the open notices rest on."""
+    if sys.platform != "win32":
+        pytest.skip("the table describes the Windows wheel")
+    libs = Path(str(_installed_wheel(ocp).locate_file(ocp.LIBS_DIRNAME)))
+    expected = {
+        "TKExpress": (b"memory exhausted", b"fatal flex scanner internal error--end of buffer"),
+        "TKDESTEP": (b"syntax error, unexpected %s", b"fatal flex scanner internal error--no act"),
+    }
+    for name, strings in expected.items():
+        dlls = list(libs.glob(f"{name}-*.dll"))
+        if len(dlls) != 1:
+            pytest.skip(f"no single {name} DLL")
+        data = dlls[0].read_bytes()
+        for text in strings:
+            assert text in data, (name, text)
+    open_items = " ".join(ocp.UNCONFIRMED)
+    assert "Bison 3.7.4" in open_items
+    assert "417ef432378ea937741163be101ee3611c3a7c5a" in open_items
+    assert "TODO(source)" in open_items

@@ -163,7 +163,7 @@ _OPERATIONS = {
     ),
     "export": _Operation(
         kind="export_report",
-        slow_step="write_project_report",
+        slow_step="write_report_bytes",
         status="Exporting the report...",
         error_title="Cannot export report",
         error_text="The report {name} could not be written:\n",
@@ -312,7 +312,7 @@ def test_a_project_that_cannot_be_written_shows_the_project_warning(
     assert _wait_until(lambda: not window.is_busy)
 
     assert shown == [
-        ("Cannot open project", "The project new.mrcast could not be opened:\n" + _OS_ERROR_TEXT)
+        ("Cannot save project", "The project new.mrcast could not be saved:\n" + _OS_ERROR_TEXT)
     ]
     assert window.project_path is None
 
