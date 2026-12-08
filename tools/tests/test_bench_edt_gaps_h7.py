@@ -35,9 +35,9 @@ def tool() -> ModuleType:
 
 
 def test_estimated_bytes_per_voxel_is_the_largest_phase(tool: ModuleType) -> None:
-    # voxelization chunk phase 3 * int64 = 24, parity phase 3 * int64 + bool = 25,
-    # EDT bool + float32 + float64 = 13
-    assert tool.estimated_bytes_per_voxel() == 25
+    # voxelization chunk phase 2 * int64 = 16, parity phase int64 + bool = 9,
+    # EDT bool + float32 + float64 = 13, wall estimate 2 * float64 + 2 * bool = 18
+    assert tool.estimated_bytes_per_voxel() == 18
 
 
 @pytest.mark.parametrize("name", ["cube", "cylinder", "sphere", "plate", "t_junction"])
@@ -163,7 +163,7 @@ def test_estimate_table_marks_memory_threshold(tool: ModuleType) -> None:
     lines = text.splitlines()
     assert "100 x 100 x 100 mm bounding box" in lines[0]
     assert lines[-2].endswith("| yes |")  # 10 mm: a few thousand voxels
-    assert lines[-1].endswith("| no |")  # 0.1 mm: 1e9 voxels at 25 B each is far above 0.5 GB
+    assert lines[-1].endswith("| no |")  # 0.1 mm: 1e9 voxels at 18 B each is far above 0.5 GB
 
 
 def test_main_with_stubbed_child_writes_json(

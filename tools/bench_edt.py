@@ -125,27 +125,32 @@ PATHS = ("fixed", "auto")
 def estimated_bytes_per_voxel() -> int:
     """Approximate peak bytes per voxel of the current voxelization + EDT pipeline.
 
-    Derived from the array data types of ``mrfoundry.mesh.voxelize.voxelize`` and
-    ``mrfoundry.analysis.edt_field.distance_field_m``:
+    Derived from the array data types of ``mrfoundry.mesh.voxelize.voxelize``,
+    ``mrfoundry.analysis.edt_field.distance_field_m`` and the thinnest-wall estimate of
+    ``mrfoundry.mesh.generate_voxel_grid`` (see "Memory" in ``mrfoundry.mesh.generate``):
 
-    * voxelization, chunk phase: the int64 crossing-count array, the int64 per-chunk
-      ``bincount`` result and its int64 copy are alive at the same time;
-    * voxelization, parity phase: the int64 crossing counts, their int64 cumulative sum,
-      the int64 parity array and the boolean mask;
-    * EDT: the boolean mask, the float32 field returned by ``edt`` and its float64 copy.
+    * voxelization, chunk phase: the int64 crossing-count array and the 8-byte bins of one
+      chunk of crossings;
+    * voxelization, parity phase (in place): the int64 crossing counts and the boolean mask;
+    * EDT: the boolean mask, the float32 field returned by ``edt`` and its float64 copy;
+    * thinnest-wall estimate: the float64 field, its float64 maximum filter, the boolean
+      mask and the boolean candidate mask.
 
-    This is a lower bound: it ignores the mesh, the bounded per-chunk candidate arrays and
-    the internal buffers of the ``edt`` package. The measured bytes per voxel in the
-    benchmark table show how close it is.
+    This is a lower bound: it ignores the mesh, the extra crossing layer, the bounded
+    per-chunk candidate arrays, the ridge candidates (up to 32 bytes each; the upper
+    bound is ``mrfoundry.mesh.generate.PEAK_BYTES_PER_CELL``) and the internal buffers of
+    the ``edt`` package. The measured bytes per voxel in the benchmark table show how close
+    it is.
     """
     int64 = np.dtype(np.int64).itemsize
     bool_ = np.dtype(np.bool_).itemsize
     float32 = np.dtype(np.float32).itemsize
     float64 = np.dtype(np.float64).itemsize
-    voxelization_chunks = 3 * int64
-    voxelization_parity = 3 * int64 + bool_
+    voxelization_chunks = 2 * int64
+    voxelization_parity = int64 + bool_
     edt = bool_ + float32 + float64
-    return max(voxelization_chunks, voxelization_parity, edt)
+    wall_estimate = 2 * float64 + 2 * bool_
+    return max(voxelization_chunks, voxelization_parity, edt, wall_estimate)
 
 
 def estimate_grid(bbox_m: Sequence[float], voxel_m: float) -> tuple[tuple[int, int, int], int]:

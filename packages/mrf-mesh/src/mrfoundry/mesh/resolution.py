@@ -104,6 +104,7 @@ seen at all.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -159,6 +160,11 @@ _ESTIMATE_BAND_VOXELS = 0.5
 """Ridge points up to this many voxels above the smallest ridge value are searched for the
 smallest estimate ``D + D_1``. Not a tuning parameter: since ``D_1 >= D - h``, a deeper
 point gives at least ``2 D - h``, more than the at most ``2 D_max`` of the shallowest one."""
+
+_CANDIDATE_BATCH = 262_144
+"""Largest number of ridge candidates whose window half-widths, coordinates and thickness
+estimates are computed at once. It bounds the working memory of the ridge test that does
+not grow with the grid. A numerical parameter, not a physical constant."""
 
 DISTANCE_FIELD_RTOL = 1e-6
 """Relative precision of the distance field, which the ``edt`` package computes in single
@@ -359,30 +365,34 @@ def _window_half_widths(
 
 
 def _across_ridge_values(
-    padded: NDArray[np.float64], points: NDArray[np.int64], spacing_m: tuple[float, float, float]
+    field: NDArray[np.float64], points: NDArray[np.int64], spacing_m: tuple[float, float, float]
 ) -> NDArray[np.float64]:
     """Value ``D_1`` of the neighbor across the ridge at each point (see the module docstring).
 
     Along each grid axis the point has two face neighbors. The axis across the ridge is the
     one on which the distance field falls fastest, measured by the drop to the lower of the
     two neighbors per voxel edge; ``D_1`` is the higher of the two neighbors on that axis.
+    A neighbor outside the grid counts as zero (the grid border is outside the solid).
 
     Args:
-        padded: The distance field with one layer of zeros around it.
-        points: Indices of the points in the unpadded field, one row per point.
+        field: The distance field, C-contiguous.
+        points: Flat (C-order) indices of the points in ``field``.
         spacing_m: Voxel edge per axis.
     """
-    centers = points + 1
-    values = padded[centers[:, 0], centers[:, 1], centers[:, 2]]
+    shape = field.shape
+    flat_field = field.reshape(-1)
+    coords = np.unravel_index(points, shape)
+    strides = (shape[1] * shape[2], shape[2], 1)
+    values = flat_field[points]
     best_slope = np.full(len(points), -np.inf)
     across = np.zeros(len(points))
     for axis in range(3):
-        step = np.zeros(3, dtype=np.int64)
-        step[axis] = 1
-        plus = centers + step
-        minus = centers - step
-        up = padded[plus[:, 0], plus[:, 1], plus[:, 2]]
-        down = padded[minus[:, 0], minus[:, 1], minus[:, 2]]
+        has_up = coords[axis] + 1 < shape[axis]
+        has_down = coords[axis] > 0
+        up = np.where(has_up, flat_field[np.where(has_up, points + strides[axis], points)], 0.0)
+        down = np.where(
+            has_down, flat_field[np.where(has_down, points - strides[axis], points)], 0.0
+        )
         slope = (values - np.minimum(up, down)) / spacing_m[axis]
         steeper = slope > best_slope * (1.0 + _SLOPE_RTOL)
         best_slope = np.where(steeper, slope, best_slope)
@@ -401,6 +411,46 @@ class _Ridges:
     hidden_thickness_m: float | None
 
 
+def _sorted_candidates(
+    field: NDArray[np.float64], mask: NDArray[np.bool_]
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """Flat indices and values of the inside local maxima, in increasing order of value."""
+    is_candidate = np.less_equal(ndimage.maximum_filter(field, size=3, mode="constant"), field)
+    is_candidate &= mask
+    flat = np.flatnonzero(is_candidate)
+    del is_candidate
+    values = field.reshape(-1)[flat]
+    order = np.argsort(values, kind="stable")
+    # One reordered array at a time: at most four arrays of the candidates are alive.
+    flat = flat[order]
+    values = values[order]
+    return flat, values
+
+
+def _window_groups(
+    values: NDArray[np.float64], spacing_m: tuple[float, float, float], margin_m: float
+) -> Iterator[tuple[int, int, NDArray[np.int64]]]:
+    """Runs ``(start, stop, half-widths)`` of sorted candidates with equal window half-widths.
+
+    The half-widths are computed for :data:`_CANDIDATE_BATCH` candidates at a time, and the
+    runs are produced as they are found, so a caller that stops early never computes the
+    rest.
+    """
+    start = 0
+    current: NDArray[np.int64] | None = None
+    for first in range(0, len(values), _CANDIDATE_BATCH):
+        half = _window_half_widths(values[first : first + _CANDIDATE_BATCH], spacing_m, margin_m)
+        if current is None:
+            current = half[0]
+        previous = np.concatenate((current[np.newaxis], half[:-1]))
+        for change in np.flatnonzero(np.any(half != previous, axis=1)):
+            yield start, first + int(change), current
+            start, current = first + int(change), half[change]
+        current = half[-1]
+    assert current is not None  # the global maximum is always a candidate
+    yield start, len(values), current
+
+
 def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
@@ -412,68 +462,77 @@ def _ridges(field: NDArray[np.float64], grid: VoxelGrid) -> _Ridges:
     at every ridge point whose value is at most ``h / 2`` above the smallest ridge value
     (a deeper point cannot give a smaller estimate, since ``D_1 >= D - h``).
 
+    Memory: the candidates are kept as flat indices and values (16 bytes each); everything
+    else per candidate is computed for at most :data:`_CANDIDATE_BATCH` of them at a time.
+    On a plate the whole mid-plane is a candidate, so this is what bounds the memory per
+    grid cell of a plate-like grid (issue #239, finding 4).
+
     Returns:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
         estimate of the shallowest hidden ridge (``None`` when there is none).
     """
-    candidates = grid.mask & (ndimage.maximum_filter(field, size=3, mode="constant") <= field)
-    index = np.nonzero(candidates)
-    values = field[index]
-    order = np.argsort(values, kind="stable")
-    points = np.stack(index, axis=1)[order]
-    values = values[order]
+    field = np.ascontiguousarray(field, dtype=np.float64)
+    shape = field.shape
+    flat, values = _sorted_candidates(field, grid.mask)
     h = grid.max_spacing_m
-    half = _window_half_widths(values, grid.spacing_m, RIDGE_WINDOW_MARGIN_VOXELS * h)
     tolerance = RIDGE_TOLERANCE_VOXELS * h
     hidden_floor = HIDDEN_RIDGE_MIN_VOXELS * h
     hidden: int | None = None
     ridge: float | None = None
-    ridge_points: list[NDArray[np.int64]] = []
-    shape = np.asarray(field.shape)
-    # Group boundaries: the half-widths are non-decreasing along the sorted candidates.
-    change = np.flatnonzero(np.any(np.diff(half, axis=0) != 0, axis=1)) + 1
-    for start, stop in zip(
-        np.concatenate(([0], change)), np.concatenate((change, [len(values)])), strict=True
-    ):
-        group_values = values[start:stop]
-        if ridge is not None and group_values[0] > ridge + _ESTIMATE_BAND_VOXELS * h:
+    thickness = math.inf
+    for start, stop, k in _window_groups(values, grid.spacing_m, RIDGE_WINDOW_MARGIN_VOXELS * h):
+        if ridge is not None and values[start] > ridge + _ESTIMATE_BAND_VOXELS * h:
             break
-        k = half[start]
-        group = points[start:stop]
-        low = np.maximum(group.min(axis=0) - k, 0)
-        high = np.minimum(group.max(axis=0) + k + 1, shape)
+        low = np.array(shape, dtype=np.int64)
+        high = np.zeros(3, dtype=np.int64)
+        for first in range(start, stop, _CANDIDATE_BATCH):
+            coords = np.stack(
+                np.unravel_index(flat[first : min(first + _CANDIDATE_BATCH, stop)], shape)
+            )
+            low = np.minimum(low, coords.min(axis=1))
+            high = np.maximum(high, coords.max(axis=1))
+        low = np.maximum(low - k, 0)
+        high = np.minimum(high + k + 1, shape)
         box = tuple(slice(int(a), int(b)) for a, b in zip(low, high, strict=True))
         window_max = ndimage.maximum_filter(
             field[box], size=tuple(int(2 * v + 1) for v in k), mode="constant"
         )
-        local = group - low
-        peak = window_max[local[:, 0], local[:, 1], local[:, 2]]
-        on_ridge = group_values + tolerance >= peak
+        on_ridge = np.empty(stop - start, dtype=bool)
+        for first in range(start, stop, _CANDIDATE_BATCH):
+            last = min(first + _CANDIDATE_BATCH, stop)
+            i, j, m = np.unravel_index(flat[first:last], shape)
+            peak = window_max[i - low[0], j - low[1], m - low[2]]
+            on_ridge[first - start : last - start] = values[first:last] + tolerance >= peak
+        del window_max
+        group_values = values[start:stop]
         if ridge is None:
             rejected = np.flatnonzero(~on_ridge & (group_values >= hidden_floor))
             if hidden is None and rejected.size:
                 # Values are sorted, so the first rejected one is the smallest.
                 hidden = int(start + rejected[0])
             if on_ridge.any():
-                ridge = float(group_values[on_ridge].min())
+                # Values are sorted, so the first ridge point has the smallest value.
+                ridge = float(group_values[int(np.argmax(on_ridge))])
         if ridge is not None:
-            ridge_points.append(
-                group[on_ridge & (group_values <= ridge + _ESTIMATE_BAND_VOXELS * h)]
-            )
+            limit = ridge + _ESTIMATE_BAND_VOXELS * h
+            for first in range(start, stop, _CANDIDATE_BATCH):
+                last = min(first + _CANDIDATE_BATCH, stop)
+                taken = on_ridge[first - start : last - start] & (values[first:last] <= limit)
+                if not taken.any():
+                    continue
+                points = flat[first:last][taken]
+                at_points = field.reshape(-1)[points]
+                estimates = at_points + _across_ridge_values(field, points, grid.spacing_m)
+                thickness = min(thickness, float(estimates.min()))
     # The global maximum of the field always passes, so a ridge point exists.
     assert ridge is not None
-    padded = np.pad(field, 1)
-    at_ridge = np.concatenate(ridge_points)
-    thickness = float(
-        (field[tuple(at_ridge.T)] + _across_ridge_values(padded, at_ridge, grid.spacing_m)).min()
-    )
     hidden_m: float | None = None
     hidden_thickness: float | None = None
     # Only a rejected maximum clearly below the ridge hides a thinner section.
     if hidden is not None and values[hidden] + tolerance < ridge:
         hidden_m = float(values[hidden])
-        point = points[hidden : hidden + 1]
-        hidden_thickness = hidden_m + float(_across_ridge_values(padded, point, grid.spacing_m)[0])
+        point = flat[hidden : hidden + 1]
+        hidden_thickness = hidden_m + float(_across_ridge_values(field, point, grid.spacing_m)[0])
     return _Ridges(ridge, thickness, hidden_m, hidden_thickness)
 
 
