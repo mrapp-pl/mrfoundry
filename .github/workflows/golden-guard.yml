@@ -1,0 +1,29 @@
+name: golden-guard
+
+# tests/golden/ changes only in its own PR (PLAN.md §5; AGENTS.md rule 9).
+# Own workflow on purpose: ci.yml is shared with other changes.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  golden-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Golden files only in their own PR
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" \
+            | python3 tools/check_golden_pr.py
