@@ -126,9 +126,10 @@ jobs:
           if (-not $setup) { throw "no setup .exe in dist\installer" }
           $target = "$env:RUNNER_TEMP\installed-${{ matrix.variant }}"
           $log = "$env:RUNNER_TEMP\install-${{ matrix.variant }}.log"
-          & $setup.FullName /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- "/DIR=$target" "/LOG=$log"
-          Write-Host "setup exit code: $LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Start-Process -Wait: $LASTEXITCODE stayed empty with the call operator on the runner.
+          $proc = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$target", "/LOG=$log" -Wait -PassThru
+          Write-Host "setup exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "setup exited with $($proc.ExitCode)" }
           Write-Host "install folder exists: $(Test-Path $target)"
           $files = @(Get-ChildItem $target -Recurse -File -ErrorAction SilentlyContinue)
           Write-Host "files installed: $($files.Count)"
