@@ -9,7 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from mrfoundry.core.profile import load_profile, profile_content_hash
+from mrfoundry.core.profile import (
+    ProfileQuery,
+    ProfileResolver,
+    load_profile,
+    profile_content_hash,
+)
 from mrfoundry.core.profile_check import check_profile, main, release_profile
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -115,8 +120,15 @@ EQUIPMENT = Path("process") / "equipment.toml"
             Path("process") / "pour_time.toml",
             'x_quantity = "mass_kg"',
             'x_quantity = "h_eff_m"',
-            "must be a table over mass_kg",
+            "must be a table over mass_kg in 's'",
         ),
+        (
+            Path("process") / "pour_time.toml",
+            'y_unit = "s"',
+            'y_unit = "kg"',
+            "must be a table over mass_kg in 's'",
+        ),
+        (LOSS, "sample_count = 2", "sample_count = 3", "sample_count 3 is above the 2 pour(s)"),
         (
             LOSS,
             'entry_id = "a_loss_coefficient_steel"\n',
@@ -175,6 +187,91 @@ def test_broken_profiles_fail(tmp_path: Path, file: Path, old: str, new: str, me
     edit(profile / file, old, new)
     errors = check(profile)
     assert any(message in error for error in errors), errors
+
+
+SECOND_CHART = """
+[[tables]]
+id = "mass_time_chart"
+entry_id = "a_mass_time_chart_aluminum"
+x_quantity = "h_eff_m"
+x = [0.1, 0.2]
+y = [1.0, 2.0]
+y_unit = "kg"
+applies_to = { alloy_family = "aluminum" }
+description = "FICTITIOUS second chart with other axes."
+confidence = "low"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+def test_tables_of_one_id_share_their_axes(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    chart = profile / "process" / "pour_time.toml"
+    chart.write_text(chart.read_text(encoding="utf-8") + SECOND_CHART, encoding="utf-8")
+    errors = check(profile)
+    assert any(
+        "table mass_time_chart is over h_eff_m in 'kg' here but over mass_kg in 's' in "
+        "'a_mass_time_chart_steel'" in error
+        for error in errors
+    ), errors
+    assert any("every chart table 'mass_time_chart' must be" in error for error in errors), errors
+
+
+def test_vendor_documents_in_materials_cite_the_profile_refs(tmp_path: Path) -> None:
+    bib = tmp_path / "public.bib"
+    bib.write_text(FIXTURE_BIB, encoding="utf-8")
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / "materials" / "fictitious_sleeve_a.toml", "FictitiousVendorA2026", "Fixture2000")
+    report = check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS)
+    assert any(
+        "fictitious_sleeve_a: density_solid_kg_per_m3" in error
+        and "bibtex_key 'Fixture2000' of a vendor document is not in the profile's refs.bib"
+        in error
+        for error in report.errors
+    ), report.errors
+
+
+THIRD_LOSS = """
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "b_loss_coefficient_both"
+value = 0.355
+unit = "1"
+valid_range = { min = 0.3, max = 0.4, unit = "1" }
+applies_to = { system = "unpressurized", filter = "none" }
+description = "FICTITIOUS loss coefficient that is more specific than both others."
+confidence = "low"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+def test_a_third_entry_can_resolve_a_pair(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    loss = profile / LOSS
+    edit(
+        loss,
+        'applies_to = { alloy_family = "cast_steel" }',
+        'applies_to = { system = "unpressurized" }',
+    )
+    edit(
+        loss,
+        'entry_id = "b_loss_coefficient_any"',
+        'entry_id = "b_loss_coefficient_any"\napplies_to = { filter = "none" }',
+    )
+    assert any("neither is more specific" in error for error in check(profile))
+    loss.write_text(loss.read_text(encoding="utf-8") + THIRD_LOSS, encoding="utf-8")
+    assert check(profile) == []
+    resolver = ProfileResolver(load_profile(profile, public_materials_dir=PUBLIC_MATERIALS))
+    query = ProfileQuery(system="unpressurized", filter="none")
+    resolved = resolver.parameter("loss_coefficient", query, unit="1")
+    assert resolved is not None
+    assert resolved.result.value == 0.355
 
 
 def test_ambiguous_entries_are_errors(tmp_path: Path) -> None:
@@ -298,9 +395,57 @@ def test_release_writes_the_hash_and_status(tmp_path: Path) -> None:
     assert loaded.manifest.content_hash == profile_content_hash(profile)
     text = manifest.read_text(encoding="utf-8")
     assert text.startswith("# FICTITIOUS foundry profile")
-    assert text.count("content_hash =") == 1
+    assert text.count(f'content_hash = "{loaded.content_hash}"') == 2
+    assert text.endswith(
+        f'revision = 3\ncontent_hash = "{loaded.content_hash}"\ndate = "2026-12-09"\n'
+        'author = "FX"\nsummary = "FICTITIOUS third revision."\n'
+    )
     assert release(profile) == []
     assert manifest.read_text(encoding="utf-8") == text
+
+
+def test_changed_content_is_not_released_under_the_same_revision(tmp_path: Path) -> None:
+    # Otherwise profile:fictitious_foundry_a@r2#a_loss_coefficient_steel would name 0.155 now
+    # where it named 0.111 before.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, "value = 0.111", "value = 0.155")
+    manifest = profile / "profile.toml"
+    before = manifest.read_text(encoding="utf-8")
+    errors = release(profile)
+    assert any(
+        "not released: revision 2 was released with content hash" in error for error in errors
+    ), errors
+    assert manifest.read_text(encoding="utf-8") == before
+    edit(manifest, "revision = 2\nstatus", "revision = 3\nstatus")
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + '\n[[changelog]]\nrevision = 3\ndate = "2026-12-09"\nauthor = "FX"\n'
+        'summary = "FICTITIOUS third revision: new loss coefficient."\n',
+        encoding="utf-8",
+    )
+    assert release(profile) == []
+    loaded = load_profile(profile, public_materials_dir=PUBLIC_MATERIALS)
+    assert (loaded.revision, loaded.is_draft) == (3, False)
+    entry = loaded.manifest.changelog_entry(3)
+    assert entry is not None
+    assert entry.content_hash == loaded.content_hash
+    old = loaded.manifest.changelog_entry(2)
+    assert old is not None
+    assert old.content_hash is not None
+    assert old.content_hash != loaded.content_hash
+
+
+def test_release_needs_a_changelog_table(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    manifest = profile / "profile.toml"
+    edit(
+        manifest,
+        "authors = [",
+        'changelog = [{ revision = 1, date = "2026-12-09", author = "FX", summary = "S." }]\n'
+        "authors = [",
+    )
+    errors = release(profile)
+    assert any("is not a [[changelog]] table" in error for error in errors), errors
 
 
 def test_release_inserts_a_missing_hash_line(tmp_path: Path) -> None:

@@ -10,21 +10,24 @@ The check fails (exit code 1) when:
 - a data file is not valid TOML, fails the schema of :mod:`mrfoundry.core.profile` (units,
   ranges, origin metadata and confidence ceilings, preset ratio against its system type, ...)
   or holds an entry kind that does not belong in its section,
-- an entry id repeats, or one parameter id is given in two units (or in another unit than the
-  public constant of that id),
+- an entry id repeats, one parameter id is given in two units (or in another unit than the
+  public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
 - a ``bibtex_key`` is neither in the public ``refs.bib`` nor in the profile's ``refs.bib``
-  (a ``vendor_document`` must cite the profile's own ``refs.bib``),
+  (a ``vendor_document``, in a profile entry or in ``materials/``, must cite the profile's own
+  ``refs.bib``),
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
-  tables, ladles, basins, filters, and calibration datasets with their canonical hash,
+  tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
+  their canonical hash and at least ``sample_count`` pours,
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
 
 A draft profile passes with a warning. ``--release`` checks the profile, requires a changelog
-entry for its revision, then writes ``content_hash`` and sets ``status = "released"`` in
-``profile.toml``.
+entry for its revision, then writes ``content_hash`` (at the top and in that changelog entry)
+and sets ``status = "released"`` in ``profile.toml``. A revision whose changelog entry already
+records another hash is not released again: changed content needs a new revision.
 
 Exit code 0 means the profile passed (and, with ``--release``, was released). Exit code 2 means
 wrong command-line arguments.
@@ -46,12 +49,15 @@ from mrfoundry.core.materials import (
     MaterialLoadError,
     MaterialRegistry,
     Origin,
+    load_material_file,
     load_materials,
+    material_files,
 )
 from mrfoundry.core.materials_check import check_materials
 from mrfoundry.core.profile import (
     MANIFEST_FILE,
     MATERIALS_DIR,
+    POUR_TIME_UNIT,
     REFS_FILE,
     AppliesTo,
     ChillRecord,
@@ -195,6 +201,7 @@ def _check_materials(
         report.warnings.extend(materials_report.warnings)
         report.file_count += materials_report.file_count
         report.entry_count += materials_report.entry_count
+        _check_material_vendor_keys(report, materials_dir, profile_keys)
     try:
         if materials_dir.is_dir():
             return load_materials(public_materials_dir, materials_dir)
@@ -204,6 +211,26 @@ def _check_materials(
         if message not in report.errors:
             report.errors.append(message)
         return None
+
+
+def _check_material_vendor_keys(
+    report: CheckReport, materials_dir: Path, profile_keys: frozenset[str]
+) -> None:
+    """A ``vendor_document`` in ``materials/`` cites the profile's ``refs.bib``, as in entries."""
+    for path in material_files(materials_dir):
+        try:
+            material = load_material_file(path)
+        except MaterialLoadError:
+            continue  # reported by the materials checker
+        for entry in material.entries:
+            if entry.origin is not Origin.VENDOR_DOCUMENT:
+                continue
+            for key in entry.source_keys:
+                if key not in profile_keys:
+                    report.errors.append(
+                        f"{path}: {material.id}: {' '.join(entry.key)}: bibtex_key {key!r} of a "
+                        f"vendor document is not in the profile's {REFS_FILE}"
+                    )
 
 
 def _check_entries(context: _Context) -> None:
@@ -259,6 +286,18 @@ def _check_units(context: _Context, constants_dir: Path | None) -> None:
                 report.errors.append(
                     f"{where}: {parameter.id} is in {parameter.unit!r} but the public constant "
                     f"of that id is in {public[parameter.id]!r}"
+                )
+    axes: dict[str, tuple[str, str, str]] = {}
+    for path, parsed in context.files:
+        for table in parsed.tables:
+            where = context.where(path, table.entry_key)
+            first_axes = axes.setdefault(
+                table.id, (table.x_quantity, table.y_unit, table.entry_key)
+            )
+            if first_axes[:2] != (table.x_quantity, table.y_unit):
+                report.errors.append(
+                    f"{where}: table {table.id} is over {table.x_quantity} in {table.y_unit!r} "
+                    f"here but over {first_axes[0]} in {first_axes[1]!r} in {first_axes[2]!r}"
                 )
 
 
@@ -353,6 +392,15 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
             f"{where}: dataset {dataset.file!r} has canonical hash {actual}, not {dataset.hash} "
             "(measurement files referenced by an entry are immutable; put new pours in a new file)"
         )
+    parsed = next((item for file, item in context.files if file.resolve() == path.resolve()), None)
+    if parsed is None:
+        return  # the file did not load; that error is already reported
+    pours = sum(isinstance(record, PourRecord) for record in parsed.records)
+    if parameter.sample_count is not None and parameter.sample_count > pours:
+        context.report.errors.append(
+            f"{where}: sample_count {parameter.sample_count} is above the {pours} pour(s) in "
+            f"dataset {dataset.file!r}"
+        )
 
 
 _ALLOY: frozenset[MaterialKind] = frozenset({MaterialKind.ALLOY})
@@ -362,11 +410,11 @@ _NOT_INTERFACE: frozenset[MaterialKind] = frozenset({MaterialKind.ALLOY, Materia
 
 def _check_references(context: _Context) -> None:
     tables = {table.id for _, parsed in context.files for table in parsed.tables}
-    mass_tables = {
+    not_charts = {
         table.id
         for _, parsed in context.files
         for table in parsed.tables
-        if table.x_quantity == "mass_kg"
+        if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
     for path, parsed in context.files:
         for entry in parsed.entries:
@@ -391,9 +439,10 @@ def _check_references(context: _Context) -> None:
                     context.report.errors.append(
                         f"{where}: table {entry.table!r} is not a table of this profile"
                     )
-                elif entry.table not in mass_tables:
+                elif entry.table in not_charts:
                     context.report.errors.append(
-                        f"{where}: chart table {entry.table!r} must be a table over mass_kg"
+                        f"{where}: every chart table {entry.table!r} must be a table over "
+                        f"mass_kg in {POUR_TIME_UNIT!r}"
                     )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)
@@ -455,8 +504,10 @@ def _check_manifest(context: _Context) -> None:
 # ---------------------------------------------------------------------------
 
 _HEADER_RE = re.compile(r"^\s*\[")
+_CHANGELOG_RE = re.compile(r"^\s*\[\[\s*changelog\s*\]\]\s*(#.*)?$")
 _STATUS_RE = re.compile(r"^\s*status\s*=")
 _HASH_RE = re.compile(r"^\s*content_hash\s*=")
+_REVISION_RE = re.compile(r"^\s*revision\s*=\s*(?P<revision>[0-9]+)\s*(#.*)?$")
 
 
 def _released_manifest_text(text: str, content_hash: str) -> str:
@@ -480,6 +531,41 @@ def _released_manifest_text(text: str, content_hash: str) -> str:
     return "".join(lines)
 
 
+def _changelog_hash_text(text: str, revision: int, content_hash: str) -> str:
+    """``profile.toml`` with ``content_hash`` in the ``[[changelog]]`` table of ``revision``.
+
+    The line is replaced, or inserted after the table's ``revision`` line; nothing else changes.
+    """
+    lines = text.splitlines(keepends=True)
+    starts = [i for i, line in enumerate(lines) if _CHANGELOG_RE.match(line)]
+    for start in starts:
+        end = next(
+            (i for i in range(start + 1, len(lines)) if _HEADER_RE.match(lines[i])), len(lines)
+        )
+        block = range(start + 1, end)
+        revision_at = next(
+            (
+                i
+                for i in block
+                if (match := _REVISION_RE.match(lines[i])) is not None
+                and int(match.group("revision")) == revision
+            ),
+            None,
+        )
+        if revision_at is None:
+            continue
+        hash_line = f'content_hash = "{content_hash}"\n'
+        if not lines[revision_at].endswith("\n"):
+            lines[revision_at] += "\n"
+        hash_at = next((i for i in block if _HASH_RE.match(lines[i])), None)
+        if hash_at is None:
+            lines.insert(revision_at + 1, hash_line)
+        else:
+            lines[hash_at] = hash_line
+        return "".join(lines)
+    raise ValueError(f"the changelog entry of revision {revision} is not a [[changelog]] table")
+
+
 def release_profile(
     profile_dir: Path,
     bibtex_path: Path,
@@ -490,7 +576,10 @@ def release_profile(
     """Check the profile and, if it passes, write its content hash and set it released.
 
     A released profile whose hash still matches is left as it is. The changelog must have an
-    entry for the profile's revision. ``TODO(source)`` entries block a release.
+    entry for the profile's revision; the hash is written to it as well, and a revision whose
+    entry already holds another hash is refused (ADR 0017 section 2: the revision is increased
+    on every released change, so a source key ``profile:<id>@r<revision>#<entry>`` always names
+    one value). ``TODO(source)`` entries block a release.
     """
     report = check_profile(
         profile_dir,
@@ -502,17 +591,26 @@ def release_profile(
     if not report.ok or manifest is None:
         report.errors.append(f"{profile_dir}: not released: the check failed")
         return report
-    if not any(entry.revision == manifest.revision for entry in manifest.changelog):
+    path = profile_dir / MANIFEST_FILE
+    entry = manifest.changelog_entry(manifest.revision)
+    if entry is None:
         report.errors.append(
-            f"{profile_dir / MANIFEST_FILE}: not released: the changelog has no entry for "
-            f"revision {manifest.revision}"
+            f"{path}: not released: the changelog has no entry for revision {manifest.revision}"
         )
         return report
     content_hash = profile_content_hash(profile_dir)
-    path = profile_dir / MANIFEST_FILE
+    if entry.content_hash is not None and entry.content_hash != content_hash:
+        report.errors.append(
+            f"{path}: not released: revision {manifest.revision} was released with content hash "
+            f"{entry.content_hash}; the content has changed since, so increase the revision and "
+            "add a changelog entry for it"
+        )
+        return report
     text = path.read_text(encoding="utf-8")
     try:
-        released = _released_manifest_text(text, content_hash)
+        released = _changelog_hash_text(
+            _released_manifest_text(text, content_hash), manifest.revision, content_hash
+        )
     except ValueError as error:
         report.errors.append(f"{path}: not released: {error}")
         return report

@@ -11,4 +11,6 @@ Real profiles never go into this repository (rule 7). Check a profile with:
 uv run python tools/check_profile.py --path tests/fixtures/profiles/fictitious_foundry_a
 ```
 
-After changing profile A, set `status = "draft"`, increase `revision`, add a changelog entry and run the same command with `--release` to write the new `content_hash`. A changed measurement file also changes the `dataset` hash of the calibrated parameter, which the checker reports with the new value.
+After changing profile A, set `status = "draft"`, increase `revision`, add a changelog entry and run the same command with `--release` to write the new `content_hash` (at the top of `profile.toml` and in the changelog entry of the revision). `--release` refuses changed content under a revision that was already released. A changed measurement file also changes the `dataset` hash of the calibrated parameter, which the checker reports with the new value.
+
+The calibrated loss coefficient of profile A, its spread and its `input_domain` are made up: they are not computed from the pours in its dataset, so a calibration test must not use them as an oracle.

@@ -6,6 +6,7 @@ The profiles it is run on are the fictitious fixtures of ``tests/fixtures/profil
 from __future__ import annotations
 
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,3 +62,31 @@ def test_tool_script_needs_a_path() -> None:
     )
     assert completed.returncode == 2
     assert "--path" in completed.stderr
+
+
+def test_tool_script_refuses_to_release_changed_content_under_one_revision(
+    tmp_path: Path,
+) -> None:
+    profile = tmp_path / "a"
+    shutil.copytree(FIXTURES / "fictitious_foundry_a", profile)
+    manifest = profile / "profile.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace('status = "released"', 'status = "draft"'),
+        encoding="utf-8",
+    )
+    loss = profile / "process" / "loss_coefficient.toml"
+    loss.write_text(
+        loss.read_text(encoding="utf-8").replace("value = 0.111", "value = 0.155", 1),
+        encoding="utf-8",
+    )
+    before = manifest.read_text(encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(TOOL), "--path", str(profile), "--release"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO_ROOT,
+    )
+    assert completed.returncode == 1
+    assert "not released: revision 2 was released with content hash" in completed.stderr
+    assert manifest.read_text(encoding="utf-8") == before

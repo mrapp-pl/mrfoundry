@@ -74,6 +74,7 @@ __all__ = [
     "INPUT_QUANTITIES",
     "MANIFEST_FILE",
     "MATERIALS_DIR",
+    "POUR_TIME_UNIT",
     "PROFILE_ORIGINS",
     "PROFILE_SCHEMA_VERSIONS",
     "REFS_FILE",
@@ -110,6 +111,7 @@ __all__ = [
     "SleeveRecord",
     "Spread",
     "applies_to_conflicts",
+    "canonical_bibtex",
     "canonical_file_hash",
     "canonical_json",
     "choke_element",
@@ -150,6 +152,9 @@ PROFILE_SCHEMA_VERSIONS: Final = frozenset({1})
 MANIFEST_FILE: Final = "profile.toml"
 REFS_FILE: Final = "refs.bib"
 MATERIALS_DIR: Final = "materials"
+
+POUR_TIME_UNIT: Final = "s"
+"""Unit of a pour time, e.g. the values of a ``chart`` method's mass-time table."""
 
 SQRT_MASS_COEFFICIENT_UNIT: Final = "s/kg^0.5"
 """Unit of the pour time coefficient s in tau = s * sqrt(m); such a parameter needs
@@ -387,7 +392,12 @@ class ProfileQuery(_Model):
 
     ``inputs`` holds the values the result depends on (see :data:`INPUT_QUANTITIES`), e.g.
     ``{"mass_kg": 62.5, "h_eff_m": 0.2}``; they are checked against an entry's ``input_domain``,
-    select a ``mass_range_kg`` and are the abscissa of a table.
+    select a ``mass_range_kg`` and are the abscissa of a table. Every input is above 0.
+
+    ``mass_basis`` says which mass ``mass_kg`` is (casting or gross poured) and
+    ``pour_time_definition`` names the pour time method record the calculation uses. A
+    parameter that states either (the pour time coefficient s, a calibrated value) is checked
+    against them: a mismatch is an error, a missing one an ``out_of_range`` warning.
     """
 
     alloy_id: EntryId | None = None
@@ -396,7 +406,9 @@ class ProfileQuery(_Model):
     mold: MoldClass | None = None
     system: SystemType | None = None
     filter: FilterUse | None = None
-    inputs: dict[str, Number] = Field(default_factory=dict)
+    inputs: dict[str, PositiveNumber] = Field(default_factory=dict)
+    mass_basis: MassBasis | None = None
+    pour_time_definition: EntryId | None = None
 
     @field_validator("inputs")
     @classmethod
@@ -781,7 +793,29 @@ class PourRecord(_Record):
             and self.height_above_ingate_m > self.casting_height_m
         ):
             raise ValueError("height_above_ingate_m must not exceed casting_height_m")
+        if self.effective_head_m is not None and not self.effective_head_m > 0.0:
+            raise ValueError(
+                "the effective head H - P^2/(2*C) of sprue_height_m, height_above_ingate_m and "
+                f"casting_height_m is {self.effective_head_m} m; it must be above 0 (ADR 0016)"
+            )
         return self
+
+    @property
+    def effective_head_m(self) -> float | None:
+        """H_eff of the pour: ``h_eff_m`` if given, else H - P^2/(2*C) (ADR 0016 section 3).
+
+        ``None`` only while the head fields are incomplete (validation then fails).
+        """
+        if self.h_eff_m is not None:
+            return self.h_eff_m
+        sprue, above, casting = (
+            self.sprue_height_m,
+            self.height_above_ingate_m,
+            self.casting_height_m,
+        )
+        if sprue is None or above is None or casting is None:
+            return None
+        return sprue - above**2 / (2.0 * casting)
 
 
 class SleeveRecord(_Record):
@@ -953,12 +987,17 @@ class ProfileFile(_Model):
 
 
 class ChangelogEntry(_Model):
-    """One line of the manifest's changelog."""
+    """One line of the manifest's changelog.
+
+    ``content_hash`` is written by ``check_profile --release``: the hash the revision was
+    released with, so changed content cannot be released again under the same revision.
+    """
 
     revision: Annotated[Count, Field(ge=1)]
     date: IsoDate
     author: Text
     summary: Text
+    content_hash: Annotated[str, Field(pattern=_SHA256_PATTERN)] | None = None
 
 
 class Manifest(_Model):
@@ -984,8 +1023,17 @@ class Manifest(_Model):
 
     @model_validator(mode="after")
     def _check_manifest(self) -> Self:
-        if self.status == "released" and self.content_hash is None:
-            raise ValueError("a released profile needs content_hash (run check_profile --release)")
+        if self.status == "released":
+            if self.content_hash is None:
+                raise ValueError(
+                    "a released profile needs content_hash (run check_profile --release)"
+                )
+            entry = self.changelog_entry(self.revision)
+            if entry is None or entry.content_hash != self.content_hash:
+                raise ValueError(
+                    f"a released profile records its content_hash in the changelog entry of "
+                    f"revision {self.revision} (run check_profile --release)"
+                )
         seen: set[int] = set()
         for entry in self.changelog:
             if entry.revision > self.revision:
@@ -997,6 +1045,10 @@ class Manifest(_Model):
                 raise ValueError(f"changelog revision {entry.revision} is given more than once")
             seen.add(entry.revision)
         return self
+
+    def changelog_entry(self, revision: int) -> ChangelogEntry | None:
+        """The changelog entry of a revision, or ``None``."""
+        return next((entry for entry in self.changelog if entry.revision == revision), None)
 
 
 @dataclass(frozen=True)
@@ -1140,6 +1192,8 @@ def _canonical(value: Any) -> Any:
         return [_canonical(item) for item in value]
     if isinstance(value, datetime.date | datetime.time):
         return value.isoformat()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)  # 100.0, 1e2 and 100 are one number
     return value
 
 
@@ -1147,13 +1201,27 @@ def canonical_json(value: Any) -> str:
     """Serialize parsed TOML data to canonical JSON: sorted keys, no blanks, dates as ISO text.
 
     Formatting of the TOML source (whitespace, comments, key order, quoting, number notation)
-    does not change the result. Floats are written in Python's shortest round-trip form.
+    does not change the result: a float with an integral value is written as that integer, so
+    ``100``, ``100.0`` and ``1e2`` are one number; other floats are written in Python's shortest
+    round-trip form. Whether a field must be an integer or a number is checked by the schema,
+    not by the hash.
     """
     return json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def canonical_bibtex(text: str) -> str:
+    """The canonical form of a ``refs.bib`` for the content hash.
+
+    Comment lines (first non-blank character ``%``, as in :mod:`mrfoundry.core.bibtex`) are
+    left out and every run of whitespace becomes one blank, as BibTeX itself reads it, so
+    re-indenting or re-wrapping does not change the hash. The order and text of the entries do.
+    """
+    lines = (line for line in text.splitlines() if not line.lstrip().startswith("%"))
+    return " ".join(" ".join(lines).split())
 
 
 def canonical_file_hash(path: Path) -> str:
@@ -1170,9 +1238,9 @@ def profile_content_hash(directory: Path) -> str:
 
     SHA-256 over the canonical JSON of ``[[relative path, content], ...]`` sorted by path, for
     ``profile.toml`` (without ``content_hash``, ``status`` and ``changelog``, so releasing does
-    not change the hash), ``refs.bib`` (its text with line endings normalized to ``\\n``), every
-    section data file and every ``materials/*.toml``. Each TOML file is parsed first, so
-    formatting does not change the hash.
+    not change the hash), ``refs.bib`` (in :func:`canonical_bibtex` form), every section data
+    file and every ``materials/*.toml``. Each TOML file is parsed and written as
+    :func:`canonical_json`, so formatting does not change the hash.
 
     Raises:
         ProfileLoadError: if a file cannot be read or is not valid TOML.
@@ -1184,8 +1252,7 @@ def profile_content_hash(directory: Path) -> str:
     items.append((MANIFEST_FILE, manifest))
     refs = directory / REFS_FILE
     if refs.is_file():
-        text = refs.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        items.append((REFS_FILE, text))
+        items.append((REFS_FILE, canonical_bibtex(refs.read_text(encoding="utf-8"))))
     paths = [path for _, path in profile_data_files(directory)]
     materials = directory / MATERIALS_DIR
     if materials.is_dir():
@@ -1404,7 +1471,9 @@ def applies_to_conflicts(
     """Find entries of one id that make a resolution depend on file order (checker errors).
 
     Two entries conflict when some query can match both (equal values on their common keys,
-    after implications, and overlapping ``mass_range_kg``) and neither is more specific.
+    after implications, and overlapping ``mass_range_kg``) and neither is more specific, unless
+    a third entry of that id is more specific than both and matches every query that matches
+    both: the resolver then picks the third entry, so the pair is not ambiguous.
     """
     conflicts: list[Conflict] = []
     for index, first in enumerate(entries):
@@ -1416,6 +1485,17 @@ def applies_to_conflicts(
             ):
                 continue
             if not _compatible(first.applies_to, second.applies_to, implications):
+                continue
+            if any(
+                third.id == first.id
+                and type(third) is type(first)
+                and third is not first
+                and third is not second
+                and _resolves_pair(
+                    third.applies_to, first.applies_to, second.applies_to, implications
+                )
+                for third in entries
+            ):
                 continue
             both_mass = (
                 first.applies_to.mass_range_kg is not None
@@ -1431,6 +1511,31 @@ def applies_to_conflicts(
                 )
             conflicts.append(Conflict(first.id, first.entry_key, second.entry_key, message))
     return tuple(conflicts)
+
+
+def _resolves_pair(
+    third: AppliesTo, first: AppliesTo, second: AppliesTo, implications: Implications
+) -> bool:
+    """Whether ``third`` is more specific than both and matches every query matching both.
+
+    A query that matches ``first`` and ``second`` satisfies the keys of both (with their
+    implied family and mold class) and lies in both mass ranges. ``third`` matches it when each
+    of its keys is among those with the same value and its mass range holds their intersection.
+    """
+    if not (_more_specific(third, first) and _more_specific(third, second)):
+        return False
+    known = {**_implied_values(first, implications), **_implied_values(second, implications)}
+    for key in third.keys - {"mass_range_kg"}:
+        if key not in known or known[key] is None or known[key] != getattr(third, key):
+            return False
+    if third.mass_range_kg is None:
+        return True
+    ranges = [item for item in (first.mass_range_kg, second.mass_range_kg) if item is not None]
+    if not ranges:
+        return False
+    low = max(item.min for item in ranges)
+    high = min(item.max for item in ranges)
+    return third.mass_range_kg.min <= low and high <= third.mass_range_kg.max
 
 
 def _compatible(first: AppliesTo, second: AppliesTo, implications: Implications) -> bool:
@@ -1460,7 +1565,10 @@ class ResolutionLayer(StrEnum):
 class ProjectOverride(_Model):
     """A value the engineer sets for one project (stored by the project, never in the profile).
 
-    Without ``source`` the result carries ``missing_source`` (ADR 0012).
+    Without ``source`` the result carries ``missing_source`` (ADR 0012). A value outside the
+    ``valid_range`` of the profile entry or public constant it overrides carries
+    ``out_of_range`` (rule 11). ``confidence`` is the engineer's own statement: ADR 0017 sets no
+    origin and so no confidence ceiling for overrides (an open question for a human).
     """
 
     parameter_id: EntryId
@@ -1559,31 +1667,52 @@ class ProfileResolver:
         """How alloy ids imply families and mold types imply mold classes here."""
         return (self._family_of, self._class_of)
 
+    def _where(self) -> str:
+        profile = self._profile
+        if profile is None:
+            return "the public layer (no foundry profile)"
+        return f"foundry profile {profile.id!r} r{profile.revision}"
+
     def expand(self, query: ProfileQuery) -> ProfileQuery:
         """Fill in the family implied by ``alloy_id`` and the class implied by ``mold_type``.
 
         Raises:
-            ProfileResolutionError: if the query states a family or class that contradicts
-                its alloy or mold type.
+            ProfileResolutionError: if ``alloy_id`` is not an alloy in the materials, or
+                ``mold_type`` is not a mold record of the profile (a typo or another
+                foundry's id must not fall back to a less specific value, rule 11), or the
+                query states a family or class that contradicts its alloy or mold type.
         """
         update: dict[str, object] = {}
         if query.alloy_id is not None:
             family = self._family_of(query.alloy_id)
-            if family is not None:
-                if query.alloy_family not in (None, family):
-                    raise ProfileResolutionError(
-                        f"alloy {query.alloy_id!r} is {family.value}, not "
-                        f"{query.alloy_family.value if query.alloy_family else None}"
-                    )
-                update["alloy_family"] = family
+            if family is None:
+                raise ProfileResolutionError(
+                    f"alloy {query.alloy_id!r} is not an alloy in the materials of {self._where()}"
+                )
+            if query.alloy_family not in (None, family):
+                raise ProfileResolutionError(
+                    f"alloy {query.alloy_id!r} is {family.value}, not "
+                    f"{query.alloy_family.value if query.alloy_family else None}"
+                )
+            update["alloy_family"] = family
         if query.mold_type is not None:
             mold_class = self._class_of(query.mold_type)
-            if mold_class is not None:
-                if query.mold not in (None, mold_class):
-                    raise ProfileResolutionError(
-                        f"mold type {query.mold_type!r} is a {mold_class} mold, not {query.mold}"
-                    )
-                update["mold"] = mold_class
+            if mold_class is None:
+                raise ProfileResolutionError(
+                    f"mold type {query.mold_type!r} is not a mold record of {self._where()}"
+                )
+            if query.mold not in (None, mold_class):
+                raise ProfileResolutionError(
+                    f"mold type {query.mold_type!r} is a {mold_class} mold, not {query.mold}"
+                )
+            update["mold"] = mold_class
+        if query.pour_time_definition is not None:
+            method = self.record(query.pour_time_definition)
+            if not isinstance(method, PourTimeMethodRecord):
+                raise ProfileResolutionError(
+                    f"pour time definition {query.pour_time_definition!r} is not a pour time "
+                    f"method record of {self._where()}"
+                )
         return query.model_copy(update=update) if update else query
 
     @staticmethod
@@ -1682,7 +1811,9 @@ class ProfileResolver:
 
         Raises:
             ProfileResolutionError: if a candidate is not in ``unit``, the query contradicts
-                itself, or the profile is ambiguous for it.
+                itself or names an unknown alloy, mold type or pour time definition, the
+                profile is ambiguous for it, or the chosen entry states another
+                ``mass_basis`` or ``pour_time_definition`` than the query.
         """
         expanded = self.expand(query)
         candidates: list[tuple[ResolutionLayer, Parameter | Constant | ProjectOverride]] = []
@@ -1710,6 +1841,10 @@ class ProfileResolver:
                 )
         layer, entry = candidates[0]
         result, confidence = self._parameter_result(parameter_id, entry, expanded)
+        if isinstance(entry, ProjectOverride) and len(candidates) > 1:
+            result = result.with_warnings(
+                *self._override_range_warnings(parameter_id, entry, candidates[1])
+            )
         result = result.with_warnings(*self._draft_warnings(parameter_id))
         return Resolved(
             id=parameter_id,
@@ -1719,6 +1854,67 @@ class ProfileResolver:
             entry=entry,
             overridden=tuple(candidates[1:]),
         )
+
+    @staticmethod
+    def _override_range_warnings(
+        parameter_id: str,
+        override: ProjectOverride,
+        overridden: tuple[ResolutionLayer, Parameter | Constant | ProjectOverride],
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` when an override leaves the ``valid_range`` of the value it
+        replaces (the profile entry or public constant that would apply without it, rule 11)."""
+        layer, entry = overridden
+        if isinstance(entry, ProjectOverride):  # pragma: no cover - one override per id
+            return ()
+        warning = entry.valid_range.check(override.value, quantity=parameter_id)
+        if warning is None:
+            return ()
+        return (
+            warning.model_copy(
+                update={
+                    "message": (
+                        f"{warning.message} (project override; the range is that of the "
+                        f"{layer.value} value it overrides)"
+                    )
+                }
+            ),
+        )
+
+    @staticmethod
+    def _basis_warnings(
+        parameter_id: str, entry: Parameter, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check the entry's ``mass_basis`` and ``pour_time_definition`` against the query.
+
+        Raises:
+            ProfileResolutionError: if the query states another basis or definition (ADR 0016
+                and ADR 0017 section 6: a value is valid only with the ones it was made for).
+        """
+        found: list[RuleWarning] = []
+        checks = (
+            ("mass_basis", entry.mass_basis, query.mass_basis),
+            ("pour_time_definition", entry.pour_time_definition, query.pour_time_definition),
+        )
+        for name, stated, given in checks:
+            if stated is None:
+                continue
+            if given is None:
+                found.append(
+                    RuleWarning(
+                        code=WarningCode.OUT_OF_RANGE,
+                        quantity=parameter_id,
+                        message=(
+                            f"{parameter_id} is valid only with {name} {stated!r}; {name} was "
+                            "not given, so this was not checked"
+                        ),
+                    )
+                )
+            elif given != stated:
+                raise ProfileResolutionError(
+                    f"{parameter_id} ({entry.entry_key}) is valid only with {name} "
+                    f"{stated!r}, but the query has {given!r}"
+                )
+        return tuple(found)
 
     def _parameter_result(
         self, parameter_id: str, entry: Parameter | Constant | ProjectOverride, query: ProfileQuery
@@ -1758,6 +1954,7 @@ class ProfileResolver:
             *([] if range_warning is None else [range_warning]),
             *entry.provenance_warnings(parameter_id),
             *self._domain_warnings(entry.input_domain, query, parameter_id),
+            *self._basis_warnings(parameter_id, entry, query),
         ]
         result = Result[float](
             value=entry.value,
@@ -1835,14 +2032,17 @@ class ProfileResolver:
 
     # -- tables -----------------------------------------------------------------------------
 
-    def table_value(self, table_id: str, query: ProfileQuery) -> Resolved[float | None] | None:
+    def table_value(
+        self, table_id: str, query: ProfileQuery, *, unit: str
+    ) -> Resolved[float | None] | None:
         """Evaluate the most specific matching table at the query input it is defined over.
 
         Returns ``None`` when the profile has no matching table. Outside the table, or when
         the input is not given, the result has no value and an ``out_of_range`` warning.
 
         Raises:
-            ProfileResolutionError: if the profile is ambiguous for the query.
+            ProfileResolutionError: if a matching table is not in ``unit`` (its ``y_unit``),
+                the query is invalid, or the profile is ambiguous for the query.
         """
         if self._profile is None:
             return None
@@ -1854,6 +2054,12 @@ class ProfileResolver:
         ]
         if not matched:
             return None
+        for table in matched:
+            if table.y_unit != unit:
+                raise ProfileResolutionError(
+                    f"{table_id} ({table.entry_key}) is given in {table.y_unit!r}, but {unit!r} "
+                    "was asked for"
+                )
         chosen, rest = self._most_specific(matched)
         at = expanded.inputs.get(chosen.x_quantity)
         if at is None:

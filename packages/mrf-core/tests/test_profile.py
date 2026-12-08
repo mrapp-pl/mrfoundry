@@ -10,6 +10,7 @@ import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -33,7 +34,9 @@ from mrfoundry.core.profile import (
     ProfileTable,
     ProjectOverride,
     ResolutionLayer,
+    Resolved,
     applies_to_conflicts,
+    canonical_bibtex,
     canonical_file_hash,
     canonical_json,
     choke_element,
@@ -51,6 +54,7 @@ PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 
 STEEL_A = "fictitious_steel_a"
 CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
+METHOD_A = "a_sqrt_mass_stopper_to_riser"
 
 
 def load(directory: Path) -> Profile:
@@ -86,12 +90,14 @@ def edit(path: Path, old: str, new: str) -> None:
 
 
 def steel_query(**inputs: float) -> ProfileQuery:
-    """The query of a filtered unpressurized pour of steel A into green sand."""
+    """The query of a filtered unpressurized pour of steel A into green sand, timed with
+    profile A's sqrt_mass method."""
     return ProfileQuery(
         alloy_id=STEEL_A,
         system="unpressurized",
         filter="required",
         mold_type="a_green_sand",
+        pour_time_definition=METHOD_A,
         inputs=inputs,
     )
 
@@ -176,12 +182,35 @@ def test_content_hash_covers_refs_and_materials(tmp_path: Path) -> None:
     assert profile_content_hash(profile) != after_refs
 
 
+def test_content_hash_ignores_number_notation_and_bib_layout(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    before = profile_content_hash(profile)
+    riser = profile / "process" / "riser_practice.toml"
+    edit(
+        riser,
+        "mass_range_kg = { min = 0.0, max = 100.0 }",
+        "mass_range_kg = { min = 0, max = 1e2 }",
+    )
+    edit(riser, "min = 100.0, max = inf", "min = 100, max = inf")
+    refs = profile / "refs.bib"
+    edit(refs, "@manual{FictitiousVendorA2026,\n  title", "@manual{FictitiousVendorA2026,\n\ttitle")
+    edit(refs, "  year = {2026},", "  % a comment\n      year   =   {2026},")
+    assert profile_content_hash(profile) == before
+    assert not load(profile).is_draft
+    edit(refs, "Catalog A}", "Catalog  B}")
+    assert profile_content_hash(profile) != before
+
+
 def test_canonical_json_and_file_hash(tmp_path: Path) -> None:
     import datetime
 
     assert canonical_json({"b": 1, "a": [datetime.date(2026, 1, 2), 0.5]}) == (
         '{"a":["2026-01-02",0.5],"b":1}'
     )
+    assert (
+        canonical_json([100, 100.0, 1e2, -0.0, 0.25, math.inf]) == "[100,100,100,0,0.25,Infinity]"
+    )
+    assert canonical_bibtex("% c\n@book{K,\n  title = {A  B},\n}\n") == "@book{K, title = {A B}, }"
     first = tmp_path / "first.toml"
     second = tmp_path / "second.toml"
     first.write_text('a = 1.0\nb = "x"\n', encoding="utf-8")
@@ -478,6 +507,14 @@ def record(base: dict[str, object], **changes: object) -> dict[str, object]:
         ({"casting_height_m": None}, "give either"),
         ({"h_eff_m": 0.2, "h_eff_method": "x"}, "give either"),
         ({"height_above_ingate_m": 0.3}, "must not exceed casting_height_m"),
+        (
+            {"sprue_height_m": 0.001, "height_above_ingate_m": 0.05, "casting_height_m": 0.1},
+            "the effective head H - P^2/(2*C)",
+        ),
+        (
+            {"sprue_height_m": 0.05, "height_above_ingate_m": 0.1, "casting_height_m": 0.1},
+            "it must be above 0",
+        ),
         ({"pour_time_s": 0.0}, "must be above 0"),
         ({"bogus_m": 1.0}, "bogus_m"),
     ],
@@ -485,6 +522,16 @@ def record(base: dict[str, object], **changes: object) -> dict[str, object]:
 def test_invalid_pours_are_rejected(changes: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=re.escape(message)):
         ProfileFile.model_validate(record(POUR, **changes))
+
+
+def test_effective_head_of_a_pour() -> None:
+    # ADR 0016 section 3: H_eff = H for P = 0 and H - C/2 for P = C. Fictitious heights.
+    pour = PourRecord.model_validate(POUR)
+    assert pour.effective_head_m == pytest.approx(0.3 - 0.1**2 / (2 * 0.2))
+    top = PourRecord.model_validate({**POUR, "height_above_ingate_m": 0.0})
+    assert top.effective_head_m == 0.3
+    bottom = PourRecord.model_validate({**POUR, "height_above_ingate_m": 0.2})
+    assert bottom.effective_head_m == pytest.approx(0.3 - 0.2 / 2)
 
 
 def test_pour_with_effective_head() -> None:
@@ -683,6 +730,26 @@ MANIFEST = {
         ({"schema_version": 2}, "unknown schema_version 2"),
         ({"schema_version": 1.0}, "schema_version"),
         ({"status": "released"}, "a released profile needs content_hash"),
+        (
+            {"status": "released", "content_hash": "a" * 64},
+            "records its content_hash in the changelog entry of revision 1",
+        ),
+        (
+            {
+                "status": "released",
+                "content_hash": "a" * 64,
+                "changelog": [
+                    {
+                        "revision": 1,
+                        "date": "2026-12-08",
+                        "author": "FX",
+                        "summary": "s",
+                        "content_hash": "b" * 64,
+                    }
+                ],
+            },
+            "records its content_hash in the changelog entry of revision 1",
+        ),
         ({"status": "final"}, "status"),
         ({"authors": []}, "authors"),
         ({"revision": 0}, "revision"),
@@ -711,6 +778,63 @@ def test_invalid_manifests_are_rejected(changes: dict[str, object], message: str
 # ---------------------------------------------------------------------------
 # Resolution
 # ---------------------------------------------------------------------------
+
+
+def test_unknown_ids_in_a_query_are_errors(profile_a: Profile, profile_b: Profile) -> None:
+    resolver_a = ProfileResolver(profile_a)
+    for query, message in (
+        (ProfileQuery(mold_type="no_such_mold"), "'no_such_mold' is not a mold record"),
+        (ProfileQuery(mold_type="a_ladle_1"), "'a_ladle_1' is not a mold record"),
+        (ProfileQuery(alloy_id="does_not_exist"), "'does_not_exist' is not an alloy"),
+        (ProfileQuery(alloy_id="fictitious_green_sand_a"), "is not an alloy"),
+        (ProfileQuery(pour_time_definition="a_ladle_1"), "is not a pour time method record"),
+    ):
+        with pytest.raises(ProfileResolutionError, match=re.escape(message)):
+            resolver_a.parameter("loss_coefficient", query, unit="1")
+    with pytest.raises(ProfileResolutionError, match="of foundry profile 'fictitious_foundry_b'"):
+        ProfileResolver(profile_b).parameter(
+            "loss_coefficient", ProfileQuery(alloy_id=STEEL_A), unit="1"
+        )
+    no_profile = ProfileResolver(None)
+    for query in (ProfileQuery(alloy_id=STEEL_A), ProfileQuery(mold_type="a_green_sand")):
+        with pytest.raises(ProfileResolutionError, match="the public layer"):
+            no_profile.expand(query)
+    public = ProfileResolver(None, public_materials=profile_a.materials)
+    assert public.expand(ProfileQuery(alloy_id=STEEL_A)).alloy_family is AlloyFamily.CAST_STEEL
+
+
+def test_query_inputs_must_be_positive() -> None:
+    for name in ("mass_kg", "h_eff_m", "pouring_temperature_k"):
+        for value in (0.0, -1.0):
+            with pytest.raises(ValueError, match="must be above 0"):
+                ProfileQuery(inputs={name: value})
+
+
+def test_mass_basis_and_pour_time_definition_are_checked(profile_a: Profile) -> None:
+    resolver = ProfileResolver(profile_a)
+    name, unit = "pour_time_coefficient_s_per_kg0_5", "s/kg^0.5"
+    steel = ProfileQuery(alloy_id=STEEL_A, pour_time_definition=METHOD_A)
+    matching = resolver.parameter(
+        name, steel.model_copy(update={"mass_basis": "gross_poured"}), unit=unit
+    )
+    assert matching is not None
+    assert matching.result.value == 1.111
+    assert matching.result.warnings == ()
+    unknown = resolver.parameter(name, steel, unit=unit)
+    assert unknown is not None
+    assert [w.code for w in unknown.result.warnings] == [WarningCode.OUT_OF_RANGE]
+    assert (
+        "mass_basis 'gross_poured'; mass_basis was not given" in unknown.result.warnings[0].message
+    )
+    with pytest.raises(ProfileResolutionError, match="valid only with mass_basis 'gross_poured'"):
+        resolver.parameter(name, steel.model_copy(update={"mass_basis": "casting"}), unit=unit)
+    chart_timed = steel_query(mass_kg=60.0, h_eff_m=0.25).model_copy(
+        update={"pour_time_definition": "a_chart_stopper_to_riser"}
+    )
+    with pytest.raises(
+        ProfileResolutionError, match=f"valid only with pour_time_definition '{METHOD_A}'"
+    ):
+        resolver.parameter("loss_coefficient", chart_timed, unit="1")
 
 
 def test_most_specific_entry_wins(profile_a: Profile) -> None:
@@ -755,8 +879,6 @@ def test_implications_fill_family_and_mold_class(profile_a: Profile) -> None:
     expanded = resolver.expand(ProfileQuery(alloy_id=STEEL_A, mold_type="a_green_sand"))
     assert expanded.alloy_family is AlloyFamily.CAST_STEEL
     assert expanded.mold == "sand"
-    unknown = ProfileQuery(alloy_id="unknown_alloy", mold_type="unknown_mold")
-    assert resolver.expand(unknown) == unknown
     with pytest.raises(ProfileResolutionError, match="is cast_steel, not aluminum"):
         resolver.expand(ProfileQuery(alloy_id=STEEL_A, alloy_family=AlloyFamily.ALUMINUM))
     with pytest.raises(ProfileResolutionError, match="is a sand mold, not permanent"):
@@ -805,7 +927,7 @@ def test_mass_ranges_select_by_casting_mass(profile_a: Profile) -> None:
         resolved = resolver.parameter("riser_modulus_margin", query, unit="1")
         return None if resolved is None else resolved.result.value
 
-    assert margin(0.0) == 1.11
+    assert margin(0.5) == 1.11
     assert margin(99.9) == 1.11
     assert margin(100.0) == 1.22
     assert margin(1e6) == 1.22
@@ -869,13 +991,14 @@ def test_resolution_order(profile_a: Profile) -> None:
     assert public.result.value == 1.44
     assert public.result.source_keys == ("Fixture2000",)
 
+    public_query = ProfileQuery(inputs={"mass_kg": 10.0})
     no_profile = ProfileResolver(None, constants=constants).parameter(
-        "riser_modulus_margin", query, unit="1"
+        "riser_modulus_margin", public_query, unit="1"
     )
     assert no_profile is not None
     assert no_profile.layer is ResolutionLayer.PUBLIC
 
-    assert ProfileResolver(None).parameter("riser_modulus_margin", query, unit="1") is None
+    assert ProfileResolver(None).parameter("riser_modulus_margin", public_query, unit="1") is None
 
 
 def test_override_with_source_and_duplicate_overrides() -> None:
@@ -897,6 +1020,43 @@ def test_override_with_source_and_duplicate_overrides() -> None:
     assert resolved.result.source_keys == ("Fixture2000",)
     with pytest.raises(ProfileResolutionError, match="overridden more than once"):
         ProfileResolver(None, overrides=[override, override])
+
+
+def test_override_outside_the_overridden_range_warns(profile_a: Profile) -> None:
+    def override(value: float) -> ProjectOverride:
+        return ProjectOverride(
+            parameter_id="loss_coefficient",
+            value=value,
+            unit="1",
+            reason="FICTITIOUS.",
+            author="FX",
+            date="2026-12-08",
+            confidence=Confidence.MEDIUM,
+            source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
+        )
+
+    query = ProfileQuery(alloy_id=STEEL_A)
+    for value in (5.0, -1.0):
+        resolved = ProfileResolver(profile_a, overrides=[override(value)]).parameter(
+            "loss_coefficient", query, unit="1"
+        )
+        assert resolved is not None
+        assert resolved.result.value == value
+        assert [w.code for w in resolved.result.warnings] == [WarningCode.OUT_OF_RANGE]
+        assert "the range is that of the profile value it overrides" in (
+            resolved.result.warnings[0].message
+        )
+    inside = ProfileResolver(profile_a, overrides=[override(0.15)]).parameter(
+        "loss_coefficient", query, unit="1"
+    )
+    assert inside is not None
+    assert inside.result.warnings == ()
+    constant = FICTITIOUS_CONSTANT.model_copy(update={"id": "loss_coefficient"})
+    public = ProfileResolver(
+        None, constants={"loss_coefficient": constant}, overrides=[override(5.0)]
+    ).parameter("loss_coefficient", ProfileQuery(), unit="1")
+    assert public is not None
+    assert "public value it overrides" in public.result.warnings[0].message
 
 
 def test_unit_must_match(profile_a: Profile) -> None:
@@ -989,23 +1149,33 @@ def test_table_values(profile_a: Profile) -> None:
     def chart(**inputs: float) -> ProfileQuery:
         return ProfileQuery(alloy_id=STEEL_A, inputs=inputs)
 
-    inside = resolver.table_value("mass_time_chart", chart(mass_kg=55.0))
+    inside = resolver.table_value("mass_time_chart", chart(mass_kg=55.0), unit="s")
     assert inside is not None
     assert inside.result.value == pytest.approx(16.5)
     assert inside.result.unit == "s"
     assert inside.confidence is Confidence.LOW
     assert [w.code for w in inside.result.warnings] == [WarningCode.LOW_CONFIDENCE]
     assert inside.result.source_keys == (profile_a.source_key("a_mass_time_chart_steel"),)
-    outside = resolver.table_value("mass_time_chart", chart(mass_kg=5.0))
+    outside = resolver.table_value("mass_time_chart", chart(mass_kg=5.0), unit="s")
     assert outside is not None
     assert outside.result.value is None
     assert outside.result.warnings[0].code is WarningCode.OUT_OF_RANGE
-    missing = resolver.table_value("mass_time_chart", chart())
+    missing = resolver.table_value("mass_time_chart", chart(), unit="s")
     assert missing is not None
     assert missing.result.value is None
     assert "was not given" in missing.result.warnings[0].message
-    assert resolver.table_value("mass_time_chart", ProfileQuery(inputs={"mass_kg": 55.0})) is None
-    assert ProfileResolver(None).table_value("mass_time_chart", chart(mass_kg=55.0)) is None
+    assert (
+        resolver.table_value("mass_time_chart", ProfileQuery(inputs={"mass_kg": 55.0}), unit="s")
+        is None
+    )
+    assert (
+        ProfileResolver(None).table_value(
+            "mass_time_chart", ProfileQuery(inputs={"mass_kg": 55.0}), unit="s"
+        )
+        is None
+    )
+    with pytest.raises(ProfileResolutionError, match="given in 's', but 'kg' was asked for"):
+        resolver.table_value("mass_time_chart", chart(mass_kg=55.0), unit="kg")
 
 
 def test_records_and_materials(profile_a: Profile) -> None:
@@ -1053,6 +1223,42 @@ def test_static_conflicts() -> None:
     for entries, count in cases:
         found = applies_to_conflicts(entries, implications)  # type: ignore[arg-type]
         assert len(found) == count, entries
+    # A third entry that is more specific than both and matches whenever both match
+    # resolves the pair; one that does not cover every such query does not.
+    pair = [entry("e1", {"alloy_family": "cast_steel"}), entry("e2", {"mold": "sand"})]
+    covered = [*pair, entry("e3", {"alloy_family": "cast_steel", "mold": "sand"})]
+    assert applies_to_conflicts(covered, implications) == ()  # type: ignore[arg-type]
+    via_ids = [
+        entry("e1", {"alloy_id": "steel_x"}),
+        entry("e2", {"mold_type": "green"}),
+        entry("e3", {"alloy_id": "steel_x", "mold_type": "green"}),
+    ]
+    assert applies_to_conflicts(via_ids, implications) == ()  # type: ignore[arg-type]
+    # A query with only the family and the class matches e1 and e2 below but not e3.
+    needs_ids = [*pair, entry("e3", {"alloy_id": "steel_x", "mold_type": "green"})]
+    assert len(applies_to_conflicts(needs_ids, implications)) == 1  # type: ignore[arg-type]
+    narrower = [
+        *pair,
+        entry("e3", {"alloy_family": "cast_steel", "mold": "sand", "filter": "none"}),
+    ]
+    assert len(applies_to_conflicts(narrower, implications)) == 1  # type: ignore[arg-type]
+    other_value = [*pair, entry("e3", {"alloy_family": "aluminum", "mold": "sand"})]
+    assert len(applies_to_conflicts(other_value, implications)) == 1  # type: ignore[arg-type]
+    massed = [
+        entry("e1", {"alloy_family": "cast_steel", "mass_range_kg": {"min": 0.0, "max": 10.0}}),
+        entry("e2", {"mold": "sand", "mass_range_kg": {"min": 5.0, "max": 20.0}}),
+    ]
+    wide: dict[str, object] = {
+        "alloy_family": "cast_steel",
+        "mold": "sand",
+        "mass_range_kg": {"min": 5.0, "max": 10.0},
+    }
+    short = {**wide, "mass_range_kg": {"min": 6.0, "max": 10.0}}
+    assert applies_to_conflicts([*massed, entry("e3", wide)], implications) == ()  # type: ignore[arg-type]
+    assert len(applies_to_conflicts([*massed, entry("e3", short)], implications)) == 1  # type: ignore[arg-type]
+    unmassed = [*pair, entry("e3", short)]
+    assert len(applies_to_conflicts(unmassed, implications)) == 1  # type: ignore[arg-type]
+
     overlap = applies_to_conflicts(cases[6][0], implications)  # type: ignore[arg-type]
     assert overlap[0].message == "overlapping mass_range_kg within one key set"
     other_id = Parameter.model_validate(parameter(id="other", entry_id="c"))
@@ -1064,17 +1270,24 @@ def test_static_conflicts() -> None:
 # ---------------------------------------------------------------------------
 
 
+FOREIGN_IDS: dict[str, dict[str, str]] = {
+    "fictitious_foundry_a": {"alloy_id": "fictitious_steel_b", "mold_type": "b_no_bake"},
+    "fictitious_foundry_b": {"alloy_id": "fictitious_steel_a", "mold_type": "a_green_sand"},
+}
+"""Per profile, ids that exist only in the other fixture profile."""
+
+
 def _queries(profile: Profile) -> Iterator[ProfileQuery]:
     alloys = [None, *(m for m in profile.materials if profile.alloy_family(m) is not None)]
-    alloys += ["fictitious_steel_a", "fictitious_steel_b"]
-    molds = [None, "a_green_sand", "b_no_bake"]
-    for alloy_id in dict.fromkeys(alloys):
+    molds = [None, *(record.id for record in profile.records_of("mold"))]
+    methods = [None, *(record.id for record in profile.records_of("pour_time_method"))]
+    for alloy_id in alloys:
         for mold_type in molds:
             for system in (None, "unpressurized", "pressurized", "naturally_pressurized"):
                 for filter_use in (None, "required", "none"):
                     for mass in (None, 10.0, 60.0, 500.0):
-                        inputs = {} if mass is None else {"mass_kg": mass, "h_eff_m": 0.25}
-                        try:
+                        for method in methods:
+                            inputs = {} if mass is None else {"mass_kg": mass, "h_eff_m": 0.25}
                             yield ProfileResolver(profile).expand(
                                 ProfileQuery(
                                     alloy_id=alloy_id,
@@ -1084,11 +1297,10 @@ def _queries(profile: Profile) -> Iterator[ProfileQuery]:
                                     mold_type=mold_type,
                                     system=system,
                                     filter=filter_use,
+                                    pour_time_definition=method,
                                     inputs=inputs,
                                 )
                             )
-                        except ProfileResolutionError:  # pragma: no cover - none expected
-                            continue
 
 
 @pytest.mark.parametrize(("own", "other"), [("a", "b"), ("b", "a")])
@@ -1113,14 +1325,24 @@ def test_resolving_under_one_profile_never_returns_the_other(
     tables = {table.id for profile in profiles.values() for table in profile.tables}
     presets = {item.id for profile in profiles.values() for item in profile.presets}
     units = {entry.id: entry.unit for profile in profiles.values() for entry in profile.parameters}
+    table_units = {t.id: t.y_unit for profile in profiles.values() for t in profile.tables}
+
+    refused: list[str] = []
+
+    def resolve_all(query: ProfileQuery) -> list[Resolved[Any] | None]:
+        found: list[Resolved[Any] | None] = []
+        for name in ids:
+            try:
+                found.append(resolver.parameter(name, query, unit=units[name]))
+            except ProfileResolutionError as error:
+                refused.append(str(error))
+        found.extend(resolver.table_value(name, query, unit=table_units[name]) for name in tables)
+        found.extend(resolver.preset(name, query) for name in presets)
+        return found
+
     seen = 0
     for query in _queries(mine):
-        found = [
-            *(resolver.parameter(name, query, unit=units[name]) for name in ids),
-            *(resolver.table_value(name, query) for name in tables),
-            *(resolver.preset(name, query) for name in presets),
-        ]
-        for resolved in found:
+        for resolved in resolve_all(query):
             if resolved is None:
                 continue
             seen += 1
@@ -1133,6 +1355,11 @@ def test_resolving_under_one_profile_never_returns_the_other(
         for item in resolver.presets(query):
             assert item in mine.presets
     assert seen > 0
+    # Only a pour time definition the query does not use may refuse a value.
+    assert all("is valid only with pour_time_definition" in message for message in refused)
+    for key, foreign in FOREIGN_IDS[mine.id].items():
+        with pytest.raises(ProfileResolutionError, match="is not a"):
+            resolver.expand(ProfileQuery.model_validate({key: foreign}))
     for kind in ("ladle", "basin", "mold", "pour_time_method", "pour", "sleeve", "filter", "chill"):
         assert all(record.id not in their_entries for record in resolver.records(kind))
     for record_id in their_entries:

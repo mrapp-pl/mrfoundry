@@ -4,7 +4,7 @@ name = "Fictitious Foundry A (test fixture)"
 schema_version = 1
 revision = 2
 status = "released"
-content_hash = "1962e2f0b8e9e29dbbcad847f51baab1b937928b0487bf206565d1f32992e8b5"
+content_hash = "0fcf76736d48a70ab23dccb10ffb7fc23bd244031adb54b8aa979a8a7fab6a5b"
 date = "2026-12-08"
 authors = ["Fixture Author A"]
 
@@ -16,6 +16,7 @@ summary = "FICTITIOUS first revision."
 
 [[changelog]]
 revision = 2
+content_hash = "0fcf76736d48a70ab23dccb10ffb7fc23bd244031adb54b8aa979a8a7fab6a5b"
 date = "2026-12-08"
 author = "Fixture Author A"
 summary = "FICTITIOUS second revision: calibrated loss coefficient."
