@@ -59,6 +59,7 @@ jobs:
       SEEDED: ${{ inputs.seeded }}
       # Same pin as build-windows.yml.
       INNOSETUP_VERSION: "6.7.1"
+      INNOSETUP_SHA256: "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +79,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.13"
           enable-cache: false
 
       # Same as build-windows.yml: runtime dependencies and the installer group only (no dev
@@ -98,15 +100,31 @@ jobs:
       - name: Install Inno Setup
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          choco install innosetup --version=$env:INNOSETUP_VERSION --allow-downgrade --force -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
-          $nuspec = "$env:ChocolateyInstall\lib\innosetup\innosetup.nuspec"
-          $installed = ([xml](Get-Content $nuspec)).package.metadata.version
-          Write-Host "Inno Setup installed by Chocolatey: $installed"
-          if ($installed -ne $env:INNOSETUP_VERSION) {
-            throw "Inno Setup $env:INNOSETUP_VERSION expected, Chocolatey package is $installed"
+          # The setup is checked against the SHA-256 that jrsoftware publishes for this version
+          # (file-hash in https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig). The
+          # file server no longer serves the old .exe, so the same file is taken from the
+          # Chocolatey package (a zip) and run directly: no `choco install`, which would trust
+          # whatever the package contains.
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $nupkg = Join-Path $dir "innosetup.zip"
+          $setup = Join-Path $dir "innosetup-$env:INNOSETUP_VERSION.exe"
+          Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNOSETUP_VERSION" -OutFile $nupkg
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry("tools/innosetup-$env:INNOSETUP_VERSION.exe")
+            if ($null -eq $entry) { throw "tools/innosetup-$env:INNOSETUP_VERSION.exe not found in the package" }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $setup, $true)
+          } finally { $zip.Dispose() }
+          $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Inno Setup $env:INNOSETUP_VERSION installer SHA-256: $actual"
+          if ($actual -ne $env:INNOSETUP_SHA256) {
+            throw "SHA-256 mismatch for the Inno Setup installer: expected $env:INNOSETUP_SHA256, got $actual"
           }
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The Inno Setup installer exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       # Same ISCC call as build-windows.yml without the signing options (no secrets here).
@@ -151,7 +169,7 @@ jobs:
             "python executable: $(uv run --no-sync python -c "import sys; print(sys.executable)")",
             "pyinstaller: $(uv run --no-sync pyinstaller --version)",
             "uv: $(uv --version)",
-            "inno setup (chocolatey package): $env:INNOSETUP_VERSION",
+            "inno setup: $env:INNOSETUP_VERSION (installer sha256 $env:INNOSETUP_SHA256)",
             "PYTHONHASHSEED: $(if ($env:PYTHONHASHSEED) { $env:PYTHONHASHSEED } else { '(not set)' })",
             "SOURCE_DATE_EPOCH: $(if ($env:SOURCE_DATE_EPOCH) { $env:SOURCE_DATE_EPOCH } else { '(not set)' })",
             "commit: $env:GITHUB_SHA"
@@ -204,6 +222,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.13"
           enable-cache: false
 
       - name: Download both bundles and both setups
