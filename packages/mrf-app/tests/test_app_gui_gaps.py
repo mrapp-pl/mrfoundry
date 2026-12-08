@@ -240,7 +240,7 @@ def test_analyze_starts_nothing_when_saving_the_modified_project_fails(
         started.append(args)
         raise AssertionError("no analysis may start")
 
-    monkeypatch.setattr("mrfoundry.app.main_window.analyze_project", job_started)
+    monkeypatch.setattr("mrfoundry.app.main_window_analysis.analyze_project", job_started)
     monkeypatch.setattr(analysis_worker, "run_distance_analysis", job_started)
     monkeypatch.setattr(
         AnalysisResolutionDialog,
@@ -286,7 +286,7 @@ def test_closing_during_an_analysis_is_refused_until_the_job_finishes(
         return real_job(*args)
 
     # ``start_analysis`` builds the job with ``partial(analyze_project, ...)``: gate it.
-    monkeypatch.setattr("mrfoundry.app.main_window.analyze_project", gated)
+    monkeypatch.setattr("mrfoundry.app.main_window_analysis.analyze_project", gated)
     shown: list[bool] = []
     window.analysis_finished.connect(shown.append)
     assert window.start_analysis()
