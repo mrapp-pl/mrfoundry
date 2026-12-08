@@ -17,6 +17,7 @@ From the repository root, on Windows (PowerShell):
 
 ```powershell
 uv sync --all-packages --locked --no-dev --group installer
+uv run --no-sync python -m mrfoundry.app.translation_build
 uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
 dist\mrfoundry\mrfoundry.exe --smoke-test --smoke-test-log smoke.log; Get-Content smoke.log
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.0.0 installer\mrfoundry.iss
@@ -57,9 +58,12 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
 
 - The app and its dependencies found by PyInstaller's import analysis, with the hooks of
   `pyinstaller-hooks-contrib` for PySide6, VTK and pyvista.
-- `mrfoundry/app/i18n/*.qm`: the app's compiled UI translations. They are committed, and CI
-  checks that they are exactly what `pyside6-lrelease` builds from the `.ts` sources
-  (`tools/check_translations.py`), so the bundle never needs a translation build step.
+- `mrfoundry/app/i18n/*.qm`: the app's compiled UI translations. They are not committed:
+  `pyside6-lrelease` builds them from the `.ts` sources. `uv sync` compiles them (the build
+  hook of `mrf-app`, `packages/mrf-app/hatch_build.py`), and the CI builds compile them once
+  more with the locked PySide6 before PyInstaller
+  (`uv run --no-sync python -m mrfoundry.app.translation_build`). The spec stops when a
+  `.qm` file is missing or older than its `.ts` file. The bundle holds no `.ts` file.
   Qt's own translations (`qtbase_*.qm`) come with the PySide6 hook.
 - `mrfoundry/app/resources/mrfoundry-<size>.png`: the window icon images. The same images in
   `mrfoundry.ico` are the icon of `mrfoundry.exe` and `mrf.exe` (`icon=` in the spec, which

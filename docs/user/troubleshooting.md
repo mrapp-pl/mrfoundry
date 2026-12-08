@@ -353,7 +353,7 @@ The desktop app exports the same solid with **File > Export STEP...**; from a te
 | `warning: ... the STEP model is not a closed solid` (during `mrf import`) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py`, `mrf-cad/src/mrfoundry/cad/project_solids.py` |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
-| `error: the STEP file written cannot be read back: ...` or a message that centre of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
+| `error: the STEP file written cannot be read back: ...` or a message that center of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
 
 ## Hot spots in the desktop app

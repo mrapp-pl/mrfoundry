@@ -15,9 +15,9 @@ from mrfoundry.app.languages import (
     LANGUAGE_SETTINGS_KEY,
     SOURCE_LANGUAGE,
     SUPPORTED_LANGUAGES,
+    ensure_translation_binary,
     load_language,
     save_language,
-    translation_binary,
     translation_source,
 )
 
@@ -60,7 +60,7 @@ def test_translations_keep_the_placeholders(language: str) -> None:
 @pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
 def test_compiled_file_matches_the_source_file(language: str) -> None:
     translator = QTranslator()
-    assert translator.load(str(translation_binary(language)))
+    assert translator.load(str(ensure_translation_binary(language)))
     for context, source, translation in _messages(translation_source(language)):
         assert translator.translate(context, source) == translation.text, source
 

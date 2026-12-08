@@ -222,16 +222,26 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
     )
 
 
+_WARNINGS_FRAME = "border:3px solid #b00020;background-color:#fdecea"
+_WARNINGS_CELL = f"{_WARNINGS_FRAME};padding:8px 16px"
+
+
 def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
     items = list(warnings)
     if not items:
         return '<p class="ok">No warnings.</p>'
-    lines = [f'<div class="warnings"><h3>Warnings ({len(items)})</h3><ul>']
+    # A one-cell table, not a div: Qt rich text (the PDF renderer) draws borders on tables and
+    # cells but not on divs. The inline style repeats the class rule for that renderer.
+    lines = [
+        f'<table class="warnings" style="{_WARNINGS_FRAME}">'
+        f'<tr><td style="{_WARNINGS_CELL}">'
+        f"<h3>Warnings ({len(items)})</h3><ul>"
+    ]
     lines.extend(
         f"<li><strong>{_e(w.code)}</strong>: {_e(w.message)}{_warning_values(w)}</li>"
         for w in items
     )
-    lines.append("</ul></div>")
+    lines.append("</ul></td></tr></table>")
     return "".join(lines)
 
 
@@ -254,6 +264,12 @@ def _warning_values(warning: AnalysisWarning) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
+# report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
+# quantity constants.
+_UNRESOLVED_SOLID_QUANTITIES = frozenset(
+    {"voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"}
+)
 _Row = tuple[str, str, str, str]
 
 
@@ -561,6 +577,14 @@ def _parting_plane(reference: CastingModelRef) -> str:
 
 
 def _wall(record: AnalysisRecord) -> str:
+    # As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
+    # grid that misses part of the solid, or closes a gap in it, is "not determined", also when
+    # an older record still stores a value. Without such a warning no wall is "not found".
+    lost = record.thinnest_wall_source == "estimated" and any(
+        w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
+    )
+    if lost:
+        return "not determined"
     if record.thinnest_wall_m is None:
         return "not found"
     voxels = record.voxels_across_thinnest_wall
