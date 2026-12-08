@@ -156,6 +156,12 @@ jobs:
       - name: Install the workspace and PyInstaller
         run: uv sync --all-packages --locked --no-dev --group installer
 
+      # The .qm files are not committed: compile them from the .ts sources with the locked
+      # PySide6 before PyInstaller, which bundles them (installer/mrfoundry.spec fails when
+      # one is missing). Keep in step with build-reproducibility.yml.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run --no-sync python -m mrfoundry.app.translation_build
+
       - name: Build the onedir bundle (PyInstaller)
         run: |
           $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -289,6 +295,8 @@ jobs:
           if (-not $analysis) { throw "$Name smoke test: no analysis line in the log" }
           $step = Select-String -Path $Log -Pattern 'STEP round trip: .*, ([0-9.]+) s$'
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
+          $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
+          if (-not $report) { throw "$Name smoke test: no report line in the log" }
           "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           exit 0

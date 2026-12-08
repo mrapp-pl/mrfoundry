@@ -77,7 +77,9 @@ def test_count_processes_counts_python_and_pytest() -> None:
 def test_own_memory_reports_current_and_peak() -> None:
     current, peak = bench.own_memory()
     assert current > 10 * 1024**2  # an interpreter with numpy is far above 10 MiB
-    assert peak >= current or peak > 0
+    # Peak is a high-water mark, never below the current size. Windows reads both from one
+    # GetProcessMemoryInfo call; Linux reads VmRSS and VmHWM from one /proc/self/status read.
+    assert peak >= current
 
 
 def test_reader_of_a_live_process() -> None:
@@ -150,7 +152,8 @@ def test_other_steps_run_end_to_end(tmp_path: Path, step: str) -> None:
     if step == "convergence":
         assert extra["fine_inside_voxels"] > extra["coarse_inside_voxels"] > 0
     else:
-        assert extra["routes"] >= 0
+        # The block has one zone, the riser: nothing to route (value from a run of this tool).
+        assert extra["routes"] == 0
 
 
 def test_bulbs_row_has_several_zones_and_routes_on_a_tiny_grid(tmp_path: Path) -> None:

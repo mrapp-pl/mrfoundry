@@ -691,3 +691,46 @@ def test_report_refuses_to_overwrite_the_project_itself(tmp_path: Path) -> None:
         assert "must differ from the project file" in result.stderr
         assert project.read_bytes() == before
     assert _mrf("info", project).returncode == 0
+
+
+def test_missing_output_folder_names_the_folder_not_a_temporary_file(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    missing = tmp_path / "nodir"
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", missing / "p.mrcast"),
+        ("report", project, "-o", missing / "r.html"),
+        ("export-step", project, missing / "b.step"),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == f"error: output folder not found: {missing}", args
+    assert not missing.exists()
+
+
+def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    result = _mrf("analyze", project, "--spacing-mm", "1e-307")
+
+    assert result.returncode == 1
+    assert "max_cells=" in result.stderr  # the reason is kept
+    assert result.stderr.count("max_cells") == 1  # but not the advice to raise it
+    assert result.stderr.strip().endswith("use a coarser --spacing-mm")
+
+
+def test_absurd_thinnest_wall_is_printed_in_exponent_form(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    result = _mrf("analyze", project, "--thinnest-wall-mm", "1e308", "--no-field")
+
+    assert result.returncode == 0, result.stderr
+    line = next(ln for ln in result.stdout.splitlines() if ln.startswith("thinnest wall: "))
+    assert line.startswith("thinnest wall: 1e+308 mm"), line
+    assert len(line) < 100
