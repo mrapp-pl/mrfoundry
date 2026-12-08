@@ -31,6 +31,7 @@ PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
 STEEL_A = "fictitious_steel_a"
 STEEL_B = "fictitious_steel_b"
+PRESET_A = "steel_unpressurized_filtered"
 WARNING_TITLE = "Profile not released"
 
 
@@ -94,9 +95,11 @@ def test_resolved_value_row(profile_a: Profile) -> None:
         "<td>0.122</td><td>1</td><td>profile</td>"
         f"<td>{resolved.entry.origin.value}</td>"  # type: ignore[union-attr]
         f"<td>{resolved.confidence.value}</td>"
-        f"<td><code>{key}</code></td></tr>"
+        f"<td><code>{key}</code></td><td><ul>"
     )
     assert row in out
+    for warning in resolved.result.warnings:
+        assert f"<li><code>{warning.code.value}</code>: " in out
 
 
 def test_other_layers_show_no_invented_fields(profile_a: Profile) -> None:
@@ -128,13 +131,44 @@ def test_other_layers_show_no_invented_fields(profile_a: Profile) -> None:
     dash = "\N{EM DASH}"
     assert (
         f"<tr><td><code>loss_coefficient</code></td><td>{dash}</td><td>0.15</td><td>1</td>"
-        f"<td>project_override</td><td>{dash}</td><td>medium</td><td>{dash}</td></tr>"
+        f"<td>project_override</td><td>{dash}</td><td>medium</td><td>{dash}</td><td><ul>"
     ) in out
     assert (
         f"<tr><td><code>fictitious_constant</code></td><td>{dash}</td><td>2.5</td><td>m</td>"
-        f"<td>public</td><td>{dash}</td><td>low</td><td>{dash}</td></tr>"
+        f"<td>public</td><td>{dash}</td><td>low</td><td>{dash}</td><td><ul>"
     ) in out
     assert "profile:" not in out
+    assert out.count("<li><code>missing_source</code>: ") == 2
+
+
+def test_preset_and_table_without_value(profile_a: Profile) -> None:
+    resolver = ProfileResolver(profile_a)
+    query = ProfileQuery(alloy_id=STEEL_A)
+    preset = resolver.preset(PRESET_A, query)
+    table = resolver.table_value("mass_time_chart", query, unit="s")
+    assert preset is not None
+    assert table is not None
+    assert table.result.value is None
+    out = render_profile_section(profile_a, [preset, table])
+    preset_key = profile_source_key("fictitious_foundry_a", 2, PRESET_A)
+    assert "<td>1.0, 1.11, 1.22</td><td>1</td><td>profile</td>" in out
+    assert f"<code>{preset_key}</code>" in out
+    assert "<td>no value</td><td>s</td><td>profile</td>" in out
+    # The reason there is no value is shown with it, never silently dropped (rule 11).
+    assert "<li><code>out_of_range</code>: mass_time_chart is a table over mass_kg" in out
+
+
+def test_value_without_warnings(profile_a: Profile) -> None:
+    value = calibrated_a(profile_a)
+    clean = Resolved(
+        id=value.id,
+        result=value.result.model_copy(update={"warnings": ()}),
+        layer=value.layer,
+        confidence=value.confidence,
+        entry=value.entry,
+    )
+    out = render_profile_section(profile_a, [clean])
+    assert "<td>none</td></tr>" in out
 
 
 def test_value_from_another_profile_is_refused(profile_a: Profile, profile_b: Profile) -> None:

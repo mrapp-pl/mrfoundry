@@ -35,7 +35,17 @@ _ABSENT = "\N{EM DASH}"
 
 _RELEASED = "released"
 
-_COLUMNS = ("Id", "Entry id", "Value", "Unit", "Layer", "Origin", "Confidence", "Source key")
+_COLUMNS = (
+    "Id",
+    "Entry id",
+    "Value",
+    "Unit",
+    "Layer",
+    "Origin",
+    "Confidence",
+    "Source key",
+    "Warnings",
+)
 
 
 def render_profile_section(profile: Profile, resolved: Sequence[Resolved[Any]]) -> str:
@@ -43,7 +53,8 @@ def render_profile_section(profile: Profile, resolved: Sequence[Resolved[Any]]) 
 
     The header names the profile (label, id, revision, status, content hash). A profile
     whose status is not ``released`` gets a visible warning (rule 11: never silent). The
-    table has one row per resolved value, in the given order.
+    table has one row per resolved value, in the given order, with every warning the value
+    carries.
 
     Args:
         profile: the loaded profile the values were resolved against.
@@ -111,8 +122,21 @@ def _row(profile: Profile, resolved: Resolved[Any]) -> str:
         _e(origin if origin is not None else _ABSENT),
         _e(resolved.confidence.value),
         _code_or_absent(source_key),
+        _warnings(resolved),
     )
     return "<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>"
+
+
+def _warnings(resolved: Resolved[Any]) -> str:
+    """Every warning the resolved value carries (rule 11: a value is never shown silently)."""
+    warnings = resolved.result.warnings
+    if not warnings:
+        return "none"
+    items = "".join(
+        f"<li><code>{_e(warning.code.value)}</code>: {_e(warning.message)}</li>"
+        for warning in warnings
+    )
+    return f"<ul>{items}</ul>"
 
 
 def _value(value: object) -> str:
