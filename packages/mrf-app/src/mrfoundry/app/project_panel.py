@@ -28,7 +28,11 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
-from mrfoundry.app.modulus_text import modulus_texts
+from mrfoundry.app.modulus_text import (
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
@@ -36,7 +40,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import VECTOR_COMPONENT_ZERO_BELOW, display_zero, format_significant
 from mrfoundry.project import AnalysisRecord, MoldOrientation, MoldUpAxis, Project
 
 __all__ = ["DATE_FORMAT", "DATE_TIME_FORMAT", "MOLD_TOP_LABELS", "ProjectPanel", "mold_top_label"]
@@ -61,14 +65,18 @@ MOLD_TOP_LABELS: dict[MoldUpAxis, str] = {
 def mold_top_label(orientation: MoldOrientation, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Return the display name of a mold-top direction: its axis, or its vector.
 
-    The components of a vector use ``decimal_point`` (the UI language's).
+    The components of a vector use ``decimal_point`` (the UI language's). A rounding residue
+    (``6.1e-17``) and negative zero are shown as ``0``, as in ``mrf info`` and the report.
     """
     axis = orientation.axis
     if axis is not None:
         return MOLD_TOP_LABELS[axis]
     separator = ", " if decimal_point == C_DECIMAL_POINT else "; "  # a comma would be ambiguous
     parts = (
-        localize_number(format_significant(value, 3), decimal_point) for value in orientation.up
+        localize_number(
+            format_significant(display_zero(value, VECTOR_COMPONENT_ZERO_BELOW), 3), decimal_point
+        )
+        for value in orientation.up
     )
     return f"({separator.join(parts)})"
 
@@ -78,6 +86,7 @@ _COLUMN_COUNT = 5
 _SPACING_COLUMN = 1
 _MODULUS_COLUMN = 3
 _EN_DASH = "\u2013"
+_WARNING_SIGN = "⚠"
 
 
 class ProjectPanel(QDockWidget):
@@ -293,16 +302,30 @@ class ProjectPanel(QDockWidget):
         texts = modulus_texts(record.modulus)
         if texts.modulus_mm is None:
             return self.tr("undefined")
-        return self.number(texts.modulus_mm)
+        number = self.number(texts.modulus_mm)
+        if outdated_modulus_version(record.modulus) is not None:
+            return f"{number} {_WARNING_SIGN}"
+        return number
 
     def modulus_tool_tip(self, record: AnalysisRecord) -> str:
         """Tool tip of the modulus cell: what the modulus is and its V and A."""
         if record.modulus is None:
             return self.tr("Not computed: this analysis was stored before the modulus was added")
         texts = modulus_texts(record.modulus)
-        return self.tr(
+        tip = self.tr(
             "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
         ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        stored = outdated_modulus_version(record.modulus)
+        if stored is not None:
+            tip += "\n" + self.outdated_modulus_text(stored)
+        return tip
+
+    def outdated_modulus_text(self, stored_version: str) -> str:
+        """The notice for a modulus computed with an older method version."""
+        return self.tr(
+            "Computed with an older modulus method (v{stored}, current v{current}); "
+            "run the analysis again."
+        ).format(stored=stored_version, current=current_modulus_version())
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)

@@ -59,13 +59,13 @@ Properties of `save_project` (`archive.py`):
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - `AnalysisInputRef`, `AnalysisWarning`, `ModulusRecord`, `AnalysisRecord`, `MoldOrientation` and `PartingPlane` also reject `NaN` and infinity, so they round-trip through JSON.
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
-- Paths inside the archive use `/`, are relative, and must not contain empty, `.` or `..` components, backslashes, NUL characters or a drive letter (`paths.validate_member_name`).
+- Paths inside the archive use `/`, are relative, and must not contain empty, `.` or `..` components, backslashes, NUL characters or colons, so a drive letter is rejected anywhere in the name (`paths.validate_member_name`).
 
 ## 3. `project.json`: `Project`
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (3) | Version of the project schema. |
+| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (3) | Version of the project schema. The default applies to the model only; a file on disk must have it (see section 6). The JSON Schema requires it and allows 1 to `CURRENT_SCHEMA_VERSION`, the versions `load_project` accepts (older ones are migrated on load). |
 | `name` | str, non-empty | required | Human-readable project name. |
 | `units` | `"SI"` | `"SI"` | Internal unit system. Only `"SI"` is accepted. |
 | `casting_model` | `CastingModelRef` or null | null | The imported casting model, if any. |
@@ -235,7 +235,7 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
-| Entry name that could escape the project (absolute, `..`, backslash, NUL, drive letter) | `UnsafeArchiveError` |
+| Entry name that could escape the project (absolute, `..`, backslash, NUL, colon) | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
 
 The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).

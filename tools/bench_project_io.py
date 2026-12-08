@@ -1,0 +1,548 @@
+"""Benchmark of saving, loading and reporting a ``.mrcast`` project that holds a large field.
+
+Usage::
+
+    uv run python tools/bench_project_io.py [--edge-voxels 32 64 128] [--solid sphere]
+        [--repeat 3] [--out results.json]
+    uv run python tools/bench_project_io.py --limit-demo
+
+For every requested size the tool builds a project through the public API and CLI (an
+STL of a T0 solid, ``mrf import``, ``mrf analyze`` with a fixed voxel size, so the
+distance field is written by the existing workflow code, nothing here writes a results
+file by hand) and then measures, each in a fresh child process:
+
+* ``analyze``: ``mrf analyze`` (grid, distance transform, results file, project save);
+* ``save``: ``mrfoundry.project.save_project`` of the loaded project to a new file;
+* ``load``: ``mrfoundry.project.load_project``;
+* ``field``: ``mrfoundry.workflow.load_distance_field`` of the loaded project (what the
+  desktop app does to show a stored field);
+* ``report``: ``mrf report``;
+* ``info``: ``mrf info``.
+
+For each it reports wall time (median of ``--repeat`` runs) and the peak memory of the
+whole child process, read from the operating system (peak working set on Windows, maximum
+resident set size elsewhere; see ``bench_edt.native_peak_memory``). The peak includes the
+interpreter and the imported libraries; the baseline after the imports is reported too.
+The ``save`` row reports the peak after the project was loaded and the peak after it was
+saved, because the child has to load the project first.
+
+Sizes: ``--edge-voxels`` is the number of voxels along the edge of the cubic bounding box
+of the solid (the grid has two extra padding layers per axis). The solid has a fixed
+bounding box of 200 mm, so the voxel size is ``200 / edge`` mm.
+
+The tool also prints the arithmetic of the size of the field at a casting size
+(``--estimate-bbox-mm``, default 1000 x 800 x 600 mm) and the finest voxel size for which
+the raw float32 field alone reaches the uncompressed-size limit of ``save_project``
+(``DEFAULT_MAX_UNCOMPRESSED_BYTES``), which is an upper bound for the results file because
+deflate does not make the data much larger.
+
+``--limit-demo`` shows what the CLI prints when the limit is reached: it lowers the default
+limit of ``save_project`` inside one child process only (nothing in the package changes)
+and runs ``mrf analyze`` on a small project.
+
+The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
+below the free memory of the machine: check it before each large size.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import io
+import json
+import math
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from collections.abc import Callable, Sequence
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+PHASES = ("analyze", "save", "load", "field", "report", "info")
+"""The measured phases, in the order they run."""
+
+SOLIDS = ("sphere", "cube")
+BOX_MM = 200.0
+"""Edge of the bounding box of the benchmark solid. A benchmark setting, not a constant."""
+
+PADDING_VOXELS = 1
+"""Padding layers per side of the grid (as in ``tools/bench_edt.py``)."""
+
+DEFAULT_BBOX_MM = (1000.0, 800.0, 600.0)
+"""The casting size quoted in PLAN.md (section on the target casting)."""
+
+FLOAT32_BYTES = 4
+"""Size of one stored distance value (the results file stores ``float32``)."""
+
+LIMIT_DEMO_BYTES = 64 * 1024
+"""Limit used by ``--limit-demo`` (64 KiB, below the STL of the demo solid); demo child only."""
+
+_TOOLS_DIR = Path(__file__).resolve().parent
+
+
+# ---------------------------------------------------------------------------
+# Pure arithmetic
+# ---------------------------------------------------------------------------
+
+
+def grid_voxels(bbox_mm: Sequence[float], voxel_mm: float) -> int:
+    """Number of voxels of a grid over ``bbox_mm`` at ``voxel_mm``, with padding layers."""
+    if not (math.isfinite(voxel_mm) and voxel_mm > 0.0):
+        raise ValueError(f"voxel size must be positive and finite, got {voxel_mm!r}")
+    if len(bbox_mm) != 3 or any(not (math.isfinite(e) and e > 0.0) for e in bbox_mm):
+        raise ValueError(f"bounding box must be three positive lengths, got {list(bbox_mm)!r}")
+    count = 1
+    for edge in bbox_mm:
+        count *= max(math.ceil(edge / voxel_mm), 1) + 2 * PADDING_VOXELS
+    return count
+
+
+def finest_voxel_mm_under_limit(
+    bbox_mm: Sequence[float], limit_bytes: int, bytes_per_voxel: float = FLOAT32_BYTES
+) -> float:
+    """Smallest voxel size (mm) whose raw field of ``bbox_mm`` still fits ``limit_bytes``.
+
+    Bisection on :func:`grid_voxels` times ``bytes_per_voxel``.
+    """
+    if limit_bytes <= 0 or bytes_per_voxel <= 0.0:
+        raise ValueError("limit and bytes per voxel must be positive")
+    low, high = 1e-3, max(bbox_mm)  # ``low`` is far too fine, ``high`` is a single voxel
+    if grid_voxels(bbox_mm, high) * bytes_per_voxel > limit_bytes:
+        raise ValueError("even a single voxel layer does not fit the limit")
+    for _ in range(100):
+        middle = math.sqrt(low * high)
+        if grid_voxels(bbox_mm, middle) * bytes_per_voxel > limit_bytes:
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+def bytes_per_voxel(total_bytes: int, voxels: int) -> float:
+    """``total_bytes`` per voxel."""
+    if voxels <= 0:
+        raise ValueError("voxel count must be positive")
+    return total_bytes / voxels
+
+
+def extrapolate_linear(small: tuple[int, float], large: tuple[int, float], voxels: int) -> float:
+    """Value at ``voxels`` on the line through two measured ``(voxels, value)`` points.
+
+    An extrapolation, not a measurement: use it only to say what a bigger field would need.
+    """
+    (v1, y1), (v2, y2) = small, large
+    if v1 == v2:
+        raise ValueError("the two measured sizes must differ")
+    return y1 + (y2 - y1) * (voxels - v1) / (v2 - v1)
+
+
+# ---------------------------------------------------------------------------
+# Child processes
+# ---------------------------------------------------------------------------
+
+
+def _load_bench_edt() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("bench_edt", _TOOLS_DIR / "bench_edt.py")
+    if spec is None or spec.loader is None:
+        raise RuntimeError("cannot load tools/bench_edt.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, module)
+    spec.loader.exec_module(module)
+    return sys.modules[spec.name]
+
+
+def _peak_bytes() -> int | None:
+    peak, _source = _load_bench_edt().native_peak_memory()
+    return int(peak) if peak is not None else None
+
+
+def _run_cli(argv: list[str]) -> tuple[int, str, str]:
+    from mrfoundry.app.cli import main
+
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = main(argv)
+    return code, out.getvalue(), err.getvalue()
+
+
+def _worker(phase: str, project: Path, scratch: Path, spacing_mm: float | None) -> dict[str, Any]:
+    """Run one phase in this (child) process and return its measurements."""
+    from mrfoundry.project import load_project, save_project
+    from mrfoundry.workflow import load_distance_field
+
+    baseline = _peak_bytes()
+    result: dict[str, Any] = {"phase": phase, "baseline_peak_bytes": baseline}
+    start = time.perf_counter()
+    if phase == "analyze":
+        code, _out, err = _run_cli(["analyze", str(project), "--spacing-mm", str(spacing_mm)])
+        result["exit_code"] = code
+        result["stderr"] = err.strip()[-300:]
+    elif phase == "load":
+        load_project(project)
+    elif phase == "field":
+        loaded = load_project(project)
+        result["load_s"] = time.perf_counter() - start
+        record = next(a for a in loaded.project.analyses if a.results_file is not None)
+        start = time.perf_counter()
+        load_distance_field(loaded, record)
+    elif phase == "save":
+        loaded = load_project(project)
+        result["load_s"] = time.perf_counter() - start
+        result["peak_after_load_bytes"] = _peak_bytes()
+        target = scratch / "saved.mrcast"
+        start = time.perf_counter()
+        save_project(loaded.project, target, loaded.files, provenance=loaded.provenance)
+        result["saved_bytes"] = target.stat().st_size
+    elif phase == "report":
+        code, _out, err = _run_cli(
+            ["report", str(project), "-o", str(scratch / "r.html"), "--force"]
+        )
+        result["exit_code"] = code
+        result["stderr"] = err.strip()[-300:]
+        result["html_bytes"] = (scratch / "r.html").stat().st_size
+    elif phase == "info":
+        code, _out, err = _run_cli(["info", str(project)])
+        result["exit_code"] = code
+        result["stderr"] = err.strip()[-300:]
+    else:
+        raise ValueError(f"unknown phase {phase!r}")
+    result["seconds"] = time.perf_counter() - start
+    result["peak_bytes"] = _peak_bytes()
+    return result
+
+
+def _limit_demo(scratch: Path, edge_voxels: int, solid: str) -> dict[str, Any]:
+    """Run ``mrf analyze`` with the save limit lowered in this process only."""
+    import mrfoundry.project.archive as archive
+
+    project = _build_project(scratch, edge_voxels, solid)
+    saved = dict(archive.save_project.__kwdefaults__ or {})
+    archive.save_project.__kwdefaults__ = {**saved, "max_uncompressed_bytes": LIMIT_DEMO_BYTES}
+    try:
+        spacing_mm = BOX_MM / edge_voxels
+        code, out, err = _run_cli(["analyze", str(project), "--spacing-mm", str(spacing_mm)])
+    finally:
+        archive.save_project.__kwdefaults__ = saved
+    from mrfoundry.project import load_project
+
+    loaded = load_project(project)
+    return {
+        "limit_bytes": LIMIT_DEMO_BYTES,
+        "exit_code": code,
+        "stdout": out.strip(),
+        "stderr": err.strip(),
+        "analyses_in_project_after": len(loaded.project.analyses),
+    }
+
+
+def _blob_worker(scratch: Path, blob_mib: int) -> dict[str, Any]:
+    """Save and load a project that holds an incompressible results blob of ``blob_mib`` MiB.
+
+    The worst case for the size limit: random bytes do not compress, so the stored size
+    equals the content size. The blob stands in for a ``.npz`` field of that size.
+    """
+    import os
+
+    from mrfoundry.project import load_project, save_project
+
+    project = _build_project(scratch, 8, "cube")
+    loaded = load_project(project)
+    files = {**loaded.files, "results/blob.npz": os.urandom(blob_mib * 1024**2)}
+    baseline = _peak_bytes()
+    target = scratch / "blob.mrcast"
+    start = time.perf_counter()
+    save_project(loaded.project, target, files, provenance=loaded.provenance)
+    save_s = time.perf_counter() - start
+    save_peak = _peak_bytes()
+    del files
+    start = time.perf_counter()
+    again = load_project(target)
+    load_s = time.perf_counter() - start
+    return {
+        "blob_mib": blob_mib,
+        "mrcast_bytes": target.stat().st_size,
+        "baseline_peak_bytes": baseline,
+        "save_s": save_s,
+        "save_peak_bytes": save_peak,
+        "load_s": load_s,
+        "load_peak_bytes": _peak_bytes(),
+        "blob_read_bytes": len(again.files["results/blob.npz"]),
+    }
+
+
+def _build_project(directory: Path, edge_voxels: int, solid: str) -> Path:
+    """Write the STL of ``solid`` and import it into ``directory/model.mrcast``."""
+    from mrfoundry.geometry import t0
+
+    half_m = BOX_MM / 2000.0
+    t0_solid = t0.sphere(half_m) if solid == "sphere" else t0.cube(2 * half_m)
+    mesh = t0_solid.mesh.to_trimesh()
+    mesh.vertices = mesh.vertices * 1000.0  # STL carries no unit and the CLI assumes mm
+    stl = directory / f"{solid}.stl"
+    mesh.export(stl, file_type="stl")
+    project = directory / "model.mrcast"
+    code, _out, err = _run_cli(["import", str(stl), "-o", str(project), "--force"])
+    if code != 0:
+        raise RuntimeError(f"mrf import failed: {err}")
+    return project
+
+
+def _spawn(args: list[str], timeout_s: float) -> dict[str, Any]:
+    completed = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=timeout_s,
+    )
+    lines = [line for line in completed.stdout.splitlines() if line.startswith("{")]
+    if completed.returncode != 0 or not lines:
+        raise RuntimeError(
+            f"child {args} failed ({completed.returncode}): {completed.stderr[-800:]}"
+        )
+    parsed: dict[str, Any] = json.loads(lines[-1])
+    return parsed
+
+
+# ---------------------------------------------------------------------------
+# Benchmark and report
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class SizeResult:
+    """Measurements for one field size."""
+
+    edge_voxels: int
+    voxel_mm: float
+    shape: list[int] | None
+    voxels: int
+    npz_bytes: int
+    mrcast_bytes: int
+    phases: dict[str, dict[str, Any]]
+
+
+def _results_file_bytes(project: Path) -> tuple[int, int]:
+    """Sizes of the stored results ``.npz`` and of the whole ``.mrcast`` file."""
+    with zipfile.ZipFile(project) as archive:
+        npz = sum(i.file_size for i in archive.infolist() if i.filename.startswith("results/"))
+    return npz, project.stat().st_size
+
+
+def _median(values: Sequence[float]) -> float:
+    return statistics.median(values)
+
+
+def bench_size(
+    edge_voxels: int,
+    solid: str,
+    repeat: int,
+    timeout_s: float,
+    free_memory_gb: Callable[[], float | None],
+) -> SizeResult:
+    """Build the project for one size and measure every phase (one child per run)."""
+    spacing_mm = BOX_MM / edge_voxels
+    with tempfile.TemporaryDirectory(prefix="mrf_bench_io_") as tmp:
+        directory = Path(tmp)
+        free = free_memory_gb()
+        print(
+            f"[{edge_voxels}] free memory before: {free if free is None else round(free, 2)} GB",
+            file=sys.stderr,
+        )
+        _build_project(directory, edge_voxels, solid)
+        project = directory / "model.mrcast"
+        base = [
+            "--worker-project",
+            str(project),
+            "--worker-scratch",
+            str(directory),
+            "--worker-spacing-mm",
+            repr(spacing_mm),
+        ]
+        phases: dict[str, dict[str, Any]] = {}
+        # The first analyze stores the field; later repeats would add more fields, so only
+        # the first run is measured, on a copy of the freshly imported project.
+        phases["analyze"] = _spawn(["--worker", "analyze", *base], timeout_s)
+        if phases["analyze"]["exit_code"] != 0:
+            raise RuntimeError(f"mrf analyze failed: {phases['analyze']['stderr']}")
+        for phase in PHASES[1:]:
+            runs = [_spawn(["--worker", phase, *base], timeout_s) for _ in range(repeat)]
+            merged = dict(runs[-1])
+            merged["seconds"] = _median([r["seconds"] for r in runs])
+            merged["peak_bytes"] = max(r["peak_bytes"] for r in runs)
+            phases[phase] = merged
+            if merged.get("exit_code", 0) != 0:
+                raise RuntimeError(f"{phase} failed: {merged['stderr']}")
+        npz_bytes, mrcast_bytes = _results_file_bytes(project)
+        shape = _field_shape(project)
+    voxels = math.prod(shape) if shape else grid_voxels([BOX_MM] * 3, spacing_mm)
+    return SizeResult(edge_voxels, spacing_mm, shape, voxels, npz_bytes, mrcast_bytes, phases)
+
+
+def _field_shape(project: Path) -> list[int] | None:
+    from mrfoundry.project import load_project
+
+    for record in load_project(project).project.analyses:
+        shape = record.grid.get("shape")
+        if isinstance(shape, list):
+            return [int(str(v)) for v in shape]
+    return None
+
+
+def _mib(value: float | int | None) -> str:
+    return "n/a" if value is None else f"{value / 1024**2:.1f}"
+
+
+def format_table(results: Sequence[SizeResult]) -> str:
+    """Markdown tables of the sizes and of the time and peak memory of every phase."""
+    lines = [
+        "| edge voxels | voxel mm | grid shape | voxels | npz MiB | .mrcast MiB | npz B/voxel |",
+        "|---:|---:|---|---:|---:|---:|---:|",
+    ]
+    for r in results:
+        shape = "x".join(str(v) for v in r.shape) if r.shape else "n/a"
+        lines.append(
+            f"| {r.edge_voxels} | {r.voxel_mm:.3g} | {shape} | {r.voxels} | {_mib(r.npz_bytes)} "
+            f"| {_mib(r.mrcast_bytes)} | {bytes_per_voxel(r.npz_bytes, r.voxels):.3f} |"
+        )
+    lines += [
+        "",
+        "| edge voxels | phase | seconds | peak MiB (process) | baseline MiB |",
+        "|---:|---|---:|---:|---:|",
+    ]
+    for r in results:
+        for phase in PHASES:
+            p = r.phases[phase]
+            lines.append(
+                f"| {r.edge_voxels} | {phase} | {p['seconds']:.3f} | {_mib(p['peak_bytes'])} "
+                f"| {_mib(p['baseline_peak_bytes'])} |"
+            )
+    return "\n".join(lines)
+
+
+def format_estimates(bbox_mm: Sequence[float], voxel_mms: Sequence[float], limit_bytes: int) -> str:
+    """Markdown table of the raw float32 field size at ``bbox_mm`` for each voxel size."""
+    lines = [
+        "| voxel mm | voxels | raw float32 GiB | share of limit |",
+        "|---:|---:|---:|---:|",
+    ]
+    for voxel_mm in voxel_mms:
+        count = grid_voxels(bbox_mm, voxel_mm)
+        raw = count * FLOAT32_BYTES
+        lines.append(
+            f"| {voxel_mm:g} | {count:.4g} | {raw / 1024**3:.2f} | {raw / limit_bytes:.2f} |"
+        )
+    return "\n".join(lines)
+
+
+def _free_memory_gb() -> float | None:
+    if sys.platform != "win32":
+        return None
+    completed = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    try:
+        return float(completed.stdout.strip().replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
+    parser.add_argument("--edge-voxels", type=int, nargs="+", default=[16, 32, 64])
+    parser.add_argument("--solid", choices=SOLIDS, default="sphere")
+    parser.add_argument("--repeat", type=int, default=3, help="runs per phase (median time)")
+    parser.add_argument("--timeout-s", type=float, default=3600.0)
+    parser.add_argument("--out", type=Path, help="write the raw results as JSON")
+    parser.add_argument("--estimate-bbox-mm", type=float, nargs=3, default=list(DEFAULT_BBOX_MM))
+    parser.add_argument("--estimate-voxel-mm", type=float, nargs="+", default=[2.0, 1.5, 1.0, 0.9])
+    parser.add_argument("--limit-demo", action="store_true")
+    parser.add_argument(
+        "--min-free-gb",
+        type=float,
+        default=0.0,
+        help="skip a size when less memory than this is free (Windows only)",
+    )
+    parser.add_argument("--worker", choices=PHASES, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-project", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-scratch", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-spacing-mm", type=float, help=argparse.SUPPRESS)
+    parser.add_argument("--blob-mib", type=int, nargs="+", help="measure incompressible blobs")
+    parser.add_argument("--worker-blob", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--worker-limit-demo", type=Path, help=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the tool and return its exit code."""
+    args = _parser().parse_args(argv)
+    if args.worker is not None:
+        result = _worker(
+            args.worker, args.worker_project, args.worker_scratch, args.worker_spacing_mm
+        )
+        print(json.dumps(result))
+        return 0
+    if args.worker_blob is not None:
+        with tempfile.TemporaryDirectory(prefix="mrf_bench_io_") as tmp:
+            print(json.dumps(_blob_worker(Path(tmp), args.worker_blob)))
+        return 0
+    if args.blob_mib:
+        for mib in args.blob_mib:
+            print(json.dumps(_spawn(["--worker-blob", str(mib)], args.timeout_s)))
+        return 0
+    if args.worker_limit_demo is not None:
+        print(json.dumps(_limit_demo(args.worker_limit_demo, args.edge_voxels[0], args.solid)))
+        return 0
+    if args.limit_demo:
+        with tempfile.TemporaryDirectory(prefix="mrf_bench_io_") as tmp:
+            demo = _spawn(
+                ["--worker-limit-demo", tmp, "--edge-voxels", "16", "--solid", args.solid],
+                args.timeout_s,
+            )
+        print(json.dumps(demo, indent=2))
+        return 0
+
+    from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES
+
+    results: list[SizeResult] = []
+    for edge in args.edge_voxels:
+        free = _free_memory_gb()
+        if free is not None and free < args.min_free_gb:
+            print(f"skipping {edge}: only {free:.2f} GB free", file=sys.stderr)
+            continue
+        results.append(bench_size(edge, args.solid, args.repeat, args.timeout_s, _free_memory_gb))
+        print(format_table(results[-1:]), file=sys.stderr)
+    print(format_table(results))
+    print()
+    print(
+        format_estimates(
+            args.estimate_bbox_mm, args.estimate_voxel_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES
+        )
+    )
+    finest = finest_voxel_mm_under_limit(args.estimate_bbox_mm, DEFAULT_MAX_UNCOMPRESSED_BYTES)
+    print(
+        f"\nFinest voxel size whose raw float32 field fits {DEFAULT_MAX_UNCOMPRESSED_BYTES} "
+        f"bytes at {args.estimate_bbox_mm} mm: {finest:.4f} mm"
+    )
+    if args.out is not None:
+        args.out.write_text(json.dumps([r.__dict__ for r in results], indent=2), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

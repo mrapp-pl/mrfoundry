@@ -37,6 +37,8 @@ _ACTION_TEXTS = [
     ("quit_action", "&Quit"),
     ("analyze_action", "&Analyze"),
     ("about_action", "&About"),
+    ("licenses_action", "&Third-party licenses"),
+    ("about_qt_action", "About &Qt"),
 ]
 _READY_STATUS = "Ready. Showing a demo solid."
 _NOT_SAVED = "Without a project, analysis results are not saved."
@@ -391,7 +393,7 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
 
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(
-        QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text))
+        QMessageBox, "exec", lambda box: warnings.append((box.windowTitle(), box.text()))
     )
     surface_before = window.surface_mesh
     actors_before = list(_plotter(window).renderer.actors) if window.plotter else []
@@ -414,7 +416,8 @@ def test_unreadable_model_file_shows_a_warning_and_keeps_the_view(
         assert window.import_result is None
         if window.plotter is not None:
             assert list(window.plotter.renderer.actors) == actors_before
-    assert "no reader for '.igs' files" in warnings[-1][1]
+    assert warnings[-1][1].endswith("This file format is not supported.")
+    assert "no reader for" not in warnings[-1][1]
     assert len(warnings) == 4
 
 
@@ -470,3 +473,105 @@ def test_window_without_3d_view_shows_why_in_both_languages(
     finally:
         window.set_language("en")
         window.close()
+
+
+def test_third_party_notices_open_the_installed_file(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    from mrfoundry.app import main_window as main_window_module
+
+    notices = tmp_path / "THIRD-PARTY-NOTICES.txt"
+    notices.write_text("notices", encoding="utf-8")
+    opened: list[QUrl] = []
+    monkeypatch.setattr(main_window_module, "notices_file", lambda: notices)
+
+    def fake_open(url: QUrl) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(QDesktopServices, "openUrl", fake_open)
+    window.licenses_action.trigger()
+    assert opened == [QUrl.fromLocalFile(str(notices))]
+
+
+def test_third_party_notices_missing_file_is_explained(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import main_window as main_window_module
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(main_window_module, "notices_file", lambda: None)
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
+    window.licenses_action.trigger()
+    assert len(shown) == 1
+    assert shown[0][0] == "Third-party licenses"
+    assert "not available in this run" in shown[0][1]
+
+
+def test_third_party_notices_open_failure_is_reported(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import main_window as main_window_module
+
+    shown: list[str] = []
+    monkeypatch.setattr(main_window_module, "notices_file", lambda: tmp_path / "x.txt")
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda _url: False)
+    monkeypatch.setattr(
+        QMessageBox, "warning", staticmethod(lambda _parent, _title, text: shown.append(text))
+    )
+    window.licenses_action.trigger()
+    assert shown == [f"The file could not be opened: {tmp_path / 'x.txt'}"]
+
+
+def test_about_qt_action_shows_the_qt_dialog(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    parents: list[object] = []
+    monkeypatch.setattr(QMessageBox, "aboutQt", staticmethod(lambda parent: parents.append(parent)))
+    window.about_qt_action.trigger()
+    assert parents == [window]
+
+
+def test_finding_hot_spots_twice_replaces_the_markers(window: "MainWindow") -> None:
+    """The second analysis removes the first one's sphere and label actors."""
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+    from mrfoundry.geometry import SurfaceMesh, t0
+
+    boxes = (
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.02, 0.02), (0.12, 0.04, 0.04)),
+        ((0.12, 0.0, 0.0), (0.16, 0.04, 0.04)),
+    )
+    mesh = t0.boxes_union_mesh(boxes)
+    window.show_surface(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False))
+    assert window.start_analysis(AnalysisResolution(spacing_mm=5.0))
+    _finish_job(window)
+
+    assert window.find_hot_spots()
+    _finish_job(window)
+    first = window.zone_markers
+    assert first is not None
+    assert first.actor_count > 0
+    actors_after_first = len(_plotter(window).renderer.actors)
+
+    assert window.find_hot_spots()
+    _finish_job(window)
+    second = window.zone_markers
+    assert second is not None
+    assert second is not first
+    assert first.actor_count == 0
+    assert len(_plotter(window).renderer.actors) == actors_after_first

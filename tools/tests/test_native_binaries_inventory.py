@@ -74,6 +74,17 @@ def test_owner_by_path_hash_name_none_and_ambiguous(tool: ModuleType, tmp_path: 
     assert dup.candidates == ["a 1", "b 2"]
 
 
+def test_lists_the_qt_catalogs_with_their_owner(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "b"
+    h = _put(bundle, "_internal/PySide6/translations/qt_pl.qm", b"qm")
+    _put(bundle, "_internal/mrfoundry/app/i18n/mrfoundry_pl.qm", b"app catalog, not Qt's")
+    _put(bundle, "_internal/other/translations/qt_de.qm", b"elsewhere")
+    dists = [tool.DistFiles("PySide6_Essentials", "6.12", {"pyside6/translations/qt_pl.qm": h})]
+    (binary,) = tool.build_inventory(bundle, dists)
+    assert binary.path == "_internal/PySide6/translations/qt_pl.qm"
+    assert (binary.owner, binary.match) == ("PySide6_Essentials 6.12", "path")
+
+
 def test_name_fallback_when_unique(tool: ModuleType, tmp_path: Path) -> None:
     bundle = tmp_path / "b"
     _put(bundle, "_internal/flat.dll", b"x")

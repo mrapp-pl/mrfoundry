@@ -1,0 +1,344 @@
+# Hot spots and feeding zones
+
+This page explains the hot spot and feeding zone analysis: what it computes from the distance
+field of a casting, how to read its table, and what each warning means. It describes what the
+code on `main` does. In the desktop app you start it with **Analysis > Find hot spots** (see
+[In the desktop app](#in-the-desktop-app)); the [`mrf hot-spots`](../cli.md#mrf-hot-spots)
+command prints the same zones, moduli and necks. **The app shows the result but does not store
+it in the project yet** (see [Not yet](#not-yet)).
+
+Terms follow the [glossary](../GLOSSARY.md).
+
+## What the step computes
+
+The step starts from the distance field of the casting, the result of **Analyze** (the distance
+from every voxel inside the casting to the nearest surface, on a voxel grid; see
+[desktop-app.md](../desktop-app.md#the-panels)). It then:
+
+1. **Finds the hot spots.** A hot spot is a prominent local maximum of the distance field: a
+   place farther from the casting surface than everything around it, so the last place to
+   solidify in the geometric approximation. A casting with several thick sections far apart has
+   several.
+2. **Splits the casting into feeding zones.** A feeding zone is the part of the casting that
+   drains toward one hot spot along the steepest rise of the distance field. Every voxel inside
+   the casting belongs to exactly one zone, there is one zone per hot spot, and every zone is
+   connected. Zones are numbered 1, 2, ... in the order of decreasing inscribed radius.
+3. **Measures the necks.** Two zones that touch are joined by a neck. Its radius is the radius
+   of the largest sphere that can move from one zone to the other.
+4. **Computes the modulus of every zone.** The modulus is `M = V / A`, the volume of the zone
+   over its cooling area (the casting surface that belongs to the zone). The necks to
+   neighboring zones are not cooling surface.
+5. **Reports the shape factor** `k = r / M` of every zone, where `r` is the inscribed radius
+   at the hot spot.
+
+The partition into zones is our own method. No literature was found for it, so it still needs
+validation on the project's test castings. Its decision record (ADR 0011) is
+still **proposed**.
+
+## "Geometric method": what is not modeled
+
+The hot spots are found from the geometry alone. The analysis does **not** model overheated
+corners, cores or chills, and it does not simulate heat flow or solidification. A hot spot
+here means "thickest place in the geometric sense". Whatever you decide from it, keep that
+label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
+carries it already (see below).
+
+## How to read the table
+
+For each zone the step gives:
+
+| Quantity | Meaning |
+| --- | --- |
+| Zone | Label 1, 2, ... in the order of decreasing inscribed radius `r`. Ordering by `r` is not ordering by modulus. |
+| Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 55 mm from it. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
+| `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
+| Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
+| Volume | Voxel volume of the zone. |
+| Cooling area | Casting surface attributed to the zone. |
+| Contact area | Area of the sections shared with neighboring zones. Not cooling surface. |
+| `M` | Modulus `V / A` of the zone. Empty when it is undefined, and a warning says why. |
+| `k = r / M` | Shape factor, see below. |
+
+### The shape factor `k` is a number for comparison only
+
+For the ideal solids `k` is exact: 1 for an infinite plate, 2 for an infinite cylinder and 3
+for a sphere. A real zone is none of these, so read `k` as a rough hint of how compact the
+zone is, and only to compare zones with each other. Do not use it to classify a zone as a
+plate, a bar or a block: a finite cylinder has a larger `k` than an infinite one because its
+end faces add cooling area, and a cube has `k = 3` like a sphere. No threshold is applied to
+`k` anywhere in the code, and none is offered here.
+
+`k` also carries the errors of the voxel grid. The inscribed radius `r` is a voxel value and
+lies within one voxel diagonal of the true radius; the sign of the error depends on where the
+grid falls. The modulus carries the voxel-volume error of its zone. The errors shrink in
+proportion to the voxel size. Examples measured by the code's authors at 10 voxels per
+inscribed radius: a sphere of radius 50 mm gave `k = 2.76` against 3.0, and a plate 20 mm
+thick gave `k` exact.
+
+## Settings
+
+There is one setting, the **prominence threshold**: how prominent a maximum must be to count as
+a hot spot. The default is one voxel diagonal, a numerical tolerance tied to the grid and not
+a physical constant. It was checked by measurement: on 120 solids with random orientation the
+largest spurious prominence was 0.45 of the default threshold. A larger threshold gives fewer
+hot spots, and a smaller one risks hot spots that are only grid noise. The value used is
+recorded in the provenance of the result. In [`mrf hot-spots`](../cli.md#mrf-hot-spots) the
+threshold is set with `--min-prominence-mm`, and the value used is printed.
+
+## Warnings
+
+Every result outside what the grid can resolve produces a warning, never a silent number.
+The texts below are the English texts of the app's warning panel.
+
+**A hot spot is too small for the grid.** The inscribed diameter of a hot spot is less than 4
+voxels. "A hot spot has an inscribed diameter of only N voxels (at least 4 are needed); its
+position and its existence depend on the grid. Give a finer voxel spacing."
+
+**A zone holds a maximum just below the threshold.** A maximum whose prominence is above half
+of the threshold, but not above the threshold, is not a hot spot. It may still be a real one
+that the grid does not resolve, for example a thick section joined to an equally thick one by
+a neck only slightly thinner. "A feeding zone holds a local maximum N mm high that is below
+the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat
+the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
+spots.
+
+**The voxel volume does not match the model.** The zone moduli take their volume from voxels
+and their cooling area from the surface. If the voxel volume of all zones together differs
+from the volume enclosed by the surface by more than 8 %, the moduli and `k` are unreliable.
+"The solidification modulus is unreliable: the voxel volume differs from the volume of the
+model by N % (at most 8 % allowed), and the modulus carries this error. Give a finer voxel
+spacing." If the surface is open or inverted, the volume cannot be checked at all: "The moduli
+of the feeding zones cannot be checked: the surface mesh is open or inverted ... Repair the
+model."
+
+**Surface without a zone.** "The solidification modulus may be too large: N % of the casting
+surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer
+voxel spacing." Two further messages say that the modulus is undefined because a zone
+touches no casting surface or contains no voxel.
+
+**A mesh that is not the one of the distance field.** If a voxel inside the casting lies more
+than half a voxel edge outside the bounding box of the mesh, the step stops with an error
+instead of a result ("the mesh is not the one the distance field was computed from"). Check
+the model and its unit.
+
+Where the message says "Give a finer voxel spacing", use the **Analysis > Analyze** dialog (or
+`--spacing-mm` in [`mrf analyze`](../cli.md#mrf-analyze)) to set a smaller spacing and run
+again.
+
+## Convergence: compare h with h/2
+
+Whether the hot spots depend on the grid is tested by finding them on two grids of the same
+casting, with the voxel spacing `h` and with `h / 2`, and comparing the two sets. Matched hot
+spots are paired by position, and the comparison warns in these cases:
+
+- **The number of hot spots changes** when the spacing is halved. "The number of hot spots
+  changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
+  voxel spacing."
+- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing
+  has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel
+  spacing."
+- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where
+  the finer grid places it, more than the two voxel sizes allow; its position depends on the
+  grid. Use the finer voxel spacing."
+
+All three mean the same thing: the result depends on the grid, so **use the finer voxel
+spacing** and check again. A comparison without these warnings means that the set of hot spots
+did not change between `h` and `h / 2`; it does not prove that the hot spots are where a
+casting engineer would put them.
+
+## Feeding routes and the Heuvers check
+
+When some zones carry a riser, a further analysis finds for every other zone the route through
+the zone graph with the widest narrowest neck, and compares the thickness along the route. The
+Heuvers criterion says that the radii of inscribed spheres must grow toward the riser: a
+section can only be fed through a section at least as thick as itself. A riser is given as a
+zone, not as a position, and it is assumed to feed its whole zone from the hot spot. The
+routes are our own choice, with no literature for how to pick the route. The module names the
+criterion but takes no number from the literature. TODO(source): add the reference for the
+Heuvers criterion once its BibTeX key is in `docs/theory/refs.bib`.
+
+It gives two warnings:
+
+- **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
+  of the casting without a riser, so it is not fed. Add a riser to it."
+- **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can
+  only be fed through necks thinner than the hot spot behind them, here by up to N mm of
+  inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers
+  criterion). Give the zone its own riser, pad the necks by that much, or put a chill on
+  it." This warning is given for every fed zone, because two touching zones are always two
+  hot spots whose neck is thinner than the lower one. It is not a pass/fail test; its number
+  is how much padding the weakest neck would need.
+
+## In the desktop app
+
+**Start.** Run **Analyze** first, so that a distance field is shown, then choose
+**Analysis > Find hot spots** (Polish: **Analiza > Znajdź gorące węzły**). The menu item is
+disabled until an analysis is shown and while another job runs. The status bar shows
+"Finding hot spots..." (Polish: "Szukanie gorących węzłów...") and then "Computing the moduli of
+the feeding zones..." ("Obliczanie modułów stref zasilania..."). The prominence threshold is the
+default one; the app has no setting for it, unlike `--min-prominence-mm` of the command.
+
+**A question before a large step.** From 5 x 10^6 inside voxels the app asks first, in a dialog
+titled "Find hot spots" with the buttons Yes and No (No is the default). The text gives the
+number of voxels ("The solid has N voxels."), the time range ("Finding hot spots took about
+L to H s on the measurement computer for grids of this size."), the memory estimate ("The memory
+estimate is about M GiB (the highest measured use per voxel, so it overestimates large
+models)."). Then one more sentence depends on the size: from 5 023 517 up to 10 091 250
+inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
+need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
+these figures are an extrapolation." It ends "The figures come from one computer only and are a rough
+guide. Continue?". The time range is 5.66 to 12.50 s and the memory is 592 bytes per inside
+voxel, both from
+[measurements/hot-spots.md](../measurements/hot-spots.md#for-a-gui-warning-threshold); the
+figures were measured on three shapes between 1 009 714 and 5 023 517 inside voxels; above
+that only a plain block was measured, up to 10 091 250 (the tilted shapes did not fit the
+2.0 GB cap there). Below 5 x 10^6 inside voxels the
+app does not ask. The memory figure is the highest measured per voxel and overestimates large
+models: the measurement itself added 828 MiB at 5.0 x 10^6 voxels.
+
+**The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
+opens at the bottom of the window. It shows:
+
+- the note "Geometric method: hot spots are the local maxima of the distance field, found from
+  the shape of the casting alone. Overheating at corners is not modeled, and neither are cores
+  and chills.";
+- the label "Not stored in the project yet: these results are lost when the analysis changes or
+  the project is closed." (Polish: "Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie
+  analizy lub zamknięciu projektu.");
+- the summary "Feeding zones: N. Minimum prominence of a hot spot: T mm. Computed in S s.";
+  before any run: "No hot spots yet. Use Analysis > Find hot spots.";
+- the check box "Show markers in the 3D view" (on by default);
+- the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Prominence (mm)",
+  "V (cm³)", "M (mm)", "Cooling surface (cm²)", "Contact area (cm²)", "k = r/M" and "Warnings"
+  (the number of warnings of the zone). The columns are those of
+  [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
+  The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
+  "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
+- the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
+  spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
+  zones touch.";
+- the warnings, as "Warnings:" and a list, or "No warnings.".
+
+Numbers have four significant digits; the Polish interface writes the decimal comma.
+
+**Convergence check and feeding routes.** Under the zone and neck tables the panel has a note
+"Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more
+than one); there is no default." and two buttons. Both are disabled while no zones are shown or
+while another job runs. Nothing they compute is stored in the project: the label "Not stored in the
+project yet:
+these results are lost when the analysis changes or the project is closed." appears with each
+result, and a new analysis or new zones drop them.
+
+- **Check convergence (h/2)** (Polish: "Sprawdź zbieżność (h/2)") finds the hot spots again on
+  a grid with half the voxel spacing and compares them with the zones shown, as described in
+  [Convergence: compare h with h/2](#convergence-compare-h-with-h2). The result is a text
+  below the buttons: the two voxel spacings, the numbers of hot spots at `h` and `h/2`, the
+  matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
+  from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
+  counterpart on the other grid and its position converged: the offset is within its limit. ..."
+  or "Result: the hot spots depend on the grid.", and the warnings of the comparison. The
+  shift is the distance between the positions found on the two grids; whether the position
+  converged is decided by the offset (the distance from the position at h to the nearest voxel
+  center of the position region at h/2) against its limit (half the sum of the two voxel
+  diagonals), not by the shift. Where the geometry does not fix one position, for example on
+  the mid-plane of a plate, the shift can be several voxels and the offset still within the
+  limit (for the T0 `l_junction` at h = 5 mm: shift 28.37 mm, offset 2.17 mm, limit 6.50 mm). The status bar shows the stage of the job.
+- **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
+  table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
+  there is no default riser zone, and the button stays disabled with none chosen. The routes
+  and the Heuvers check are those of
+  [Feeding routes and the Heuvers check](#feeding-routes-and-the-heuvers-check). The panel shows
+  a note ("Feeding routes for the riser zones ... (widest path on the zone graph, Heuvers
+  check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck
+  is than the thickest hot spot it has to feed: a value, not a pass/fail check."), the counts
+  ("Zones without a riser: N. Unfed zones: M."), the route table and the warnings. When every
+  zone carries a riser, it says "Every zone carries a riser, so there is no route to check." and
+  shows no table.
+
+The route table has one row for each zone without a riser, with these columns (Polish headers
+in parentheses): Zone (Strefa), Riser zone (Strefa z nadlewem), Route (Droga), "Narrowest neck
+(mm)" (Najwęższe przewężenie (mm)), "Largest deficit (mm)" (Największy niedobór (mm)) and
+"Inversion (mm)" (Odwrócenie (mm)). The header tooltips explain them: the riser zone is the one
+the route ends at, empty for an unfed zone; the route is the zones from this zone to the riser
+zone, written "2 → 1"; the narrowest neck is the radius of the narrowest neck on the route; the
+largest deficit is how much thinner the worst neck of the route is than the thickest hot spot
+it has to feed, the padding it would need; the inversion is how much thicker a zone farther
+from the riser is than a zone nearer to it, empty when the hot spots grow toward the riser. An
+unfed zone shows an em dash in the last five columns.
+
+**A question before a large convergence check.** The check at h/2 builds a grid with about
+eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
+measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
+the comparison) in the table "Result: `--step convergence`" of
+[hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2). The
+app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
+default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
+5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
+times 8, the cube of the refinement factor of the check."; the time range, "The whole check
+took about L to H s on the measurement computer for grids of this size." (4.4 to 20.4 s, the
+rows from 1 x 10^6 inside voxels at h: block 4.41 s, tilted cylinder 18.39 s, tilted plate
+20.37 s, block at 3 x 10^6 14.82 s); the memory estimate, "The memory estimate for the whole
+check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
+more)." (1105 bytes per inside voxel
+at h, from the tilted cylinder at 1.0 x 10^6: 1064 MiB; the measured peaks of the rows from
+10^6 were 475 to 1442 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
+were measured only on a plain block; shapes with many maxima need more time and memory.", and
+above 3 000 000 "The solid is outside the measured sizes, so these figures are an
+extrapolation." (below 625 000 the app does not ask); and "The figures come from one computer only and
+are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
+voxels at h (the block; the tilted shapes up to 10^6).
+
+**Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
+largest inscribed sphere there, and a label with the zone number. The color only tells the zones
+apart. Choosing a row of the table highlights its sphere; with several rows chosen, the sphere of
+the row you clicked or moved to last. The check box switches the markers on
+and off. The markers do not show the extent of a zone, only its hot spot.
+
+**What it does not do.** The results of the step, the convergence check and the feeding routes
+live in memory. It disappears when you analyze again, open
+another project or close the project, and nothing is written to the `.mrcast` file. If the step
+fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
+"The hot spots could not be found:" and the reason.
+
+## Time and memory
+
+Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
+natively on Windows (AMD Ryzen 5 4600H, 16 GB RAM), on a machine shared with other test runs, so
+the times are indicative. Memory is the highest working set polled during the step, so it is
+a lower bound. Full table, conditions and command lines:
+[measurements/hot-spots.md](../measurements/hot-spots.md).
+
+- Block, 1.0e7 inside voxels: 5.66 s, 700 MiB added by the step (73 bytes per inside voxel).
+- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 12.50 s, 752 MiB added
+  (157 bytes per voxel). Tilted cylinder, 5.0e6: 9.65 s, 828 MiB (172 bytes per voxel).
+- The time grows faster than the voxel count when the field has many spurious maxima.
+- Larger sizes were not measured: the grid generation before the step already passed the
+  2 GB cap of the measurement at 1.0e7 inside voxels for the tilted shapes and at 3e7 for the block.
+
+The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell
+(up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement agrees
+roughly with the memory for a plain block and does not agree for tilted shapes or for the time.
+
+## Not yet
+
+The desktop app shows the zones (see [In the desktop app](#in-the-desktop-app)). Not available
+to a user yet:
+
+- **Stored results of the convergence check and the feeding routes.** The panel runs both (see
+  [In the desktop app](#in-the-desktop-app)), but their results are not stored either. The
+  app does not offer to pick a riser by position, only by zone.
+- **The app has no setting for the prominence threshold.** Only
+  [`mrf hot-spots`](../cli.md#mrf-hot-spots) takes `--min-prominence-mm`.
+- **Not stored in the `.mrcast` project.** The project file (schema 3) has no place for hot
+  spots or zones, so a result lives only in memory and is lost when the analysis changes or the
+  project is closed. Storing
+  them needs a schema change.
+- **Not in the report.** [report.md](../report.md) has no section for them, so the "geometric
+  method" label has not been added to a report yet.
+- **No risers.** A function for sizing a cylindrical riser from a zone modulus exists in
+  `mrf-rules`, but it is not connected to the zones or to the app, and riser placement is not
+  done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
+- **No validation against a casting engineer's hot spots** yet: the acceptance of the method
+  (the share of hot spots found where the engineer indicated, within a distance) is still open.
+- **Plate and bar distinction** per zone for feeding-distance rules is not done; it needs
+  thresholds with a source (TODO(source)).

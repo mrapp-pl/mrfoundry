@@ -17,7 +17,6 @@ from PySide6.QtCore import QEvent, QLocale, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QDockWidget,
-    QDoubleSpinBox,
     QLabel,
     QPushButton,
     QSlider,
@@ -25,15 +24,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.numeric_input import DecimalSpinBox
+from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
-from mrfoundry.core.units import m_to_mm, mm_to_m
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
 
 __all__ = ["PartingPlanePanel", "mid_height_m"]
 
 _PANEL_MIN_WIDTH_PX = 260
 _SLIDER_STEPS = 1000
 """Positions of the slider between the ends of the range (display resolution only)."""
-_SPIN_DECIMALS = 2
+_SPIN_DECIMALS = PARTING_HEIGHT_DECIMALS
 _SPIN_STEP_MM = 1.0
 
 
@@ -74,7 +75,7 @@ class PartingPlanePanel(QDockWidget):
         self.offset_slider = QSlider(Qt.Orientation.Horizontal, body)
         self.offset_slider.setRange(0, _SLIDER_STEPS)
         layout.addWidget(self.offset_slider)
-        self.offset_spin = QDoubleSpinBox(body)
+        self.offset_spin = DecimalSpinBox(body)
         self.offset_spin.setDecimals(_SPIN_DECIMALS)
         self.offset_spin.setSingleStep(_SPIN_STEP_MM)
         self.offset_spin.setKeyboardTracking(False)
@@ -96,7 +97,10 @@ class PartingPlanePanel(QDockWidget):
         self.retranslate_ui()
 
     def set_ui_language(self, language: str) -> None:
-        """Show and read the spin box number with the decimal separator of the UI language."""
+        """Show the spin box number with the decimal separator of the UI language.
+
+        Typing accepts both ``.`` and ``,`` (see :class:`DecimalSpinBox`).
+        """
         self.offset_spin.setLocale(QLocale(language))
 
     def commit_pending_input(self) -> None:
@@ -161,7 +165,9 @@ class PartingPlanePanel(QDockWidget):
             if controls is not None:
                 self.offset_spin.setRange(*controls)
             if on and self._offset_m is not None:
-                self.offset_spin.setValue(m_to_mm(self._offset_m))
+                self.offset_spin.setValue(
+                    m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
+                )
                 self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
         finally:
             for widget in widgets:
@@ -213,7 +219,7 @@ class PartingPlanePanel(QDockWidget):
         self.enabled_check.setToolTip(
             self.tr("A flat parting plane perpendicular to the mold-top direction")
         )
-        self.offset_label.setText(self.tr("&Height along the mold top:"))
+        self.offset_label.setText(self.tr("Height along the mold &top:"))
         self.offset_spin.setSuffix(self.tr(" mm"))
         self.offset_spin.setToolTip(
             self.tr("Distance from the model origin to the plane, along the mold-top direction")

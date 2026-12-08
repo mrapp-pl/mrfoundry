@@ -91,8 +91,11 @@ def test_unusual_si_prefix_uses_the_name_from_the_file(tmp_path: Path) -> None:
     assert unit.declared
 
 
-# A second geometric context, in inches, next to the millimeter one of the box.
+# A second geometric context, in inches, next to the millimeter one of the box. A shape
+# representation (#2006, holding only the box's placement #11) uses it: the unit of a context
+# no shape representation references is ignored (#240).
 _INCH_CONTEXT = """\
+#2006 = SHAPE_REPRESENTATION('',(#11),#2001);
 #2001 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3)
 GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#2005)) GLOBAL_UNIT_ASSIGNED_CONTEXT
 ((#2002,#347,#348)) REPRESENTATION_CONTEXT('Context #2','3D Context with UNIT and UNCERTAINTY') );

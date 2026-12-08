@@ -201,11 +201,13 @@ def test_model_panel_shows_area_and_volume_of_the_import(
 ) -> None:
     _open_through_the_dialog(window, monkeypatch, _stl_file(tmp_path / "block.stl"))
     text = window.model_panel.info_text()
+    from mrfoundry.app.model_panel import format_quantity
+
     box_x, box_y, box_z = BOX_M
     volume_cm3 = box_x * box_y * box_z * 1e6
     area_cm2 = 2 * (box_x * box_y + box_x * box_z + box_y * box_z) * 1e4
-    assert f"Volume: {volume_cm3:.4g} cm³" in text
-    assert f"Surface area: {area_cm2:.4g} cm²" in text
+    assert f"Volume: {format_quantity(volume_cm3)} cm³" in text
+    assert f"Surface area: {format_quantity(area_cm2)} cm²" in text
     assert "Triangles: 12" in text
     assert "Watertight: yes" in text
     assert "Mass" not in text  # no density source yet
@@ -247,6 +249,31 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     text = window.model_panel.info_text()
     assert "Volume: not available (see the import warnings)" in text
     assert "cm³" not in text
+
+
+def test_model_panel_withholds_the_volume_of_a_model_with_an_inverted_body(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals;
+    # the panel showed the signed volume, 488 cm3, and no warning.
+    import trimesh
+
+    from mrfoundry.geometry import ImportWarningCode
+
+    cube = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    inverted = trimesh.creation.box(bounds=[[200.0, 0.0, 0.0], [280.0, 80.0, 80.0]])
+    inverted = trimesh.Trimesh(inverted.vertices, inverted.faces[:, ::-1], process=False)
+    path = tmp_path / "mixed.stl"
+    path.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate([cube, inverted])))
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    result = window.import_result
+    assert result is not None
+    assert [w.code for w in result.warnings] == [ImportWarningCode.INVERTED]
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
+    assert "normals point inwards" in window.model_panel.warnings_text()
 
 
 def test_model_panel_withholds_the_volume_of_overlapping_bodies(

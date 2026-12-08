@@ -58,7 +58,14 @@ from scipy.sparse.csgraph import connected_components
 
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
-__all__ = ["Shell", "ShellRole", "ShellStructure", "find_shells", "overlapping_shells"]
+__all__ = [
+    "Shell",
+    "ShellRole",
+    "ShellStructure",
+    "find_shells",
+    "on_material_boundary",
+    "overlapping_shells",
+]
 
 # Numerical tolerances, not physical constants.
 #
@@ -269,6 +276,51 @@ def overlapping_shells(mesh: SurfaceMesh, structure: ShellStructure) -> tuple[in
         ):
             found.update((i, j))
     return tuple(sorted(found))
+
+
+def on_material_boundary(
+    mesh: SurfaceMesh,
+    structure: ShellStructure,
+    points_m: NDArray[np.float64],
+    face_index: NDArray[np.int64],
+) -> NDArray[np.bool_]:
+    """Whether points on the surface lie on the boundary of the material.
+
+    A point on a triangle lies on the boundary when the material count (module docstring)
+    is zero just off the triangle, on the side away from the material of its shell: by the
+    same small offset as the test points. Where bodies overlap, the triangles of one body
+    that lie inside another are not on the boundary of the union, nor is any point of them.
+    Without several shells every point is on the boundary, and so it is for a mesh that is
+    not consistently oriented: the parity rule then decides, and every triangle separates
+    the inside from the outside.
+
+    Args:
+        mesh: The surface mesh the shells were found in.
+        structure: Its shells, from :func:`find_shells`.
+        points_m: Points on the triangles, shape ``(n, 3)``.
+        face_index: Index into :attr:`SurfaceMesh.faces` of the triangle of each point.
+
+    Returns:
+        One flag per point.
+    """
+    points = np.asarray(points_m, dtype=np.float64)
+    weights = structure.face_weights
+    if len(structure.shells) < 2 or weights is None or len(points) == 0:
+        return np.ones(len(points), dtype=bool)
+    triangles = mesh.triangles_m
+    diagonal = mesh.diagonal_m
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+    # A ray that crosses a triangle against its normal adds its weight to the material
+    # count, so the material lies behind the normal times the weight.
+    away = (weights[:, None] * normals / lengths[:, None])[face_index]
+    off = points + _INSIDE_OFFSET_FRACTION * diagonal * away
+    count = np.zeros(len(points), dtype=np.int64)
+    for shell in structure.shells:
+        count += shell.role_sign * _inside(off, triangles[shell.face_indices], diagonal)
+    boundary: NDArray[np.bool_] = count <= 0
+    return boundary
 
 
 def _edge_connected_components(faces: NDArray[np.int64]) -> NDArray[np.int64]:

@@ -7,8 +7,10 @@ file without recomputing it.
 """
 
 import io
+import re
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -329,11 +331,11 @@ def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
     from mrfoundry.project import load_project
 
     model = _stl_file(tmp_path / "block.stl")
-    target = tmp_path / "out" / "block"  # the suffix is added
+    target = tmp_path / "out" / "block"  # the dialog adds the suffix
     target.parent.mkdir()
     asked: list[str] = []
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(model), ""))
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(target), ""))
+    _answer_save_dialog(monkeypatch, str(target) + ".mrcast")
     names = window.stl_unit_names()
 
     def ask_unit(*args: object) -> tuple[str, bool]:
@@ -351,6 +353,102 @@ def test_new_project_through_the_dialogs_asks_for_the_stl_unit(
     assert loaded.project.casting_model is not None
     assert loaded.project.casting_model.original_units == "mm"
     assert loaded.project.analyses == []
+
+
+def _answer_save_dialog(
+    monkeypatch: pytest.MonkeyPatch, answer: str | None
+) -> list[tuple[str, str, str]]:
+    """Make the next save dialogs return ``answer`` (``None`` cancels).
+
+    Returns the ``(title, start, filters)`` the dialogs were opened with.
+    """
+    from PySide6.QtWidgets import QFileDialog
+
+    seen: list[tuple[str, str, str]] = []
+
+    def fake_save(_parent: object, title: str, start: str, filters: str) -> tuple[str, str]:
+        seen.append((title, start, filters))
+        return ("" if answer is None else answer), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fake_save)
+    return seen
+
+
+def test_save_dialog_starts_at_the_model_with_the_project_suffix(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _answer_save_dialog(monkeypatch, None)
+    assert window.ask_project_target(tmp_path / "block.stl") is None
+    assert seen == [
+        (
+            "Save the new project",
+            str(tmp_path / "block.mrcast"),
+            ";;".join(window.project_file_filters()),
+        )
+    ]
+
+
+def test_save_dialog_adds_the_project_suffix_and_asks_before_replacing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[str] = []
+    answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    (tmp_path / "x.mrcast").write_bytes(b"old")
+    _answer_save_dialog(monkeypatch, str(tmp_path / "x"))
+    model = tmp_path / "block.stl"
+
+    assert window.ask_project_target(model) is None
+    assert window.ask_project_target(model) == tmp_path / "x.mrcast"
+    assert asked == ["x.mrcast already exists. Do you want to replace it?"] * 2
+
+    # A name that already has the suffix was confirmed by the dialog: no second question.
+    _answer_save_dialog(monkeypatch, str(tmp_path / "x.mrcast"))
+    assert window.ask_project_target(model) == tmp_path / "x.mrcast"
+    assert len(asked) == 2
+
+
+def test_create_project_does_not_replace_an_unconfirmed_existing_file(
+    window: "MainWindow", step_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
+    )
+    existing = tmp_path / "x.mrcast"
+    existing.write_bytes(b"precious")
+    # "x" was confirmed (if at all) as "x"; the suffix makes it the existing "x.mrcast".
+    assert window.create_project(step_file, None, tmp_path / "x", overwrite=True)
+    _finish_job(window)
+    assert existing.read_bytes() == b"precious"
+    assert shown == [
+        (
+            "Cannot save project",
+            "The project x.mrcast could not be saved:\nThe file already exists.",
+        )
+    ]
+    assert window.project_path is None
+
+
+def test_create_project_replaces_a_confirmed_existing_file(
+    window: "MainWindow", step_file: Path, tmp_path: Path
+) -> None:
+    existing = tmp_path / "x.mrcast"
+    existing.write_bytes(b"old")
+    assert window.create_project(step_file, None, existing, overwrite=True)
+    _finish_job(window)
+    with zipfile.ZipFile(existing) as archive:
+        assert "project.json" in archive.namelist()
+    assert window.project_path == existing
 
 
 def test_save_writes_the_open_project(
@@ -405,7 +503,7 @@ def test_unreadable_project_shows_a_warning(
     broken = tmp_path / "broken.mrcast"
     broken.write_bytes(b"not a zip archive")
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
 
     assert window.open_project(broken)
     _finish_job(window)
@@ -513,7 +611,7 @@ def test_save_refuses_a_file_with_another_casting_model(
     create_project_from_import(other, project, overwrite=True)
     before = project.read_bytes()
     shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
 
     assert window.save_current_project()
     _finish_job(window)
@@ -543,7 +641,7 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
         raise ValueError("the voxel grid would need too many cells")
 
     monkeypatch.setattr(analysis_worker, "run_distance_analysis", failing_analysis)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    monkeypatch.setattr(QMessageBox, "exec", lambda *_args: None)
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
     assert window.start_analysis()
@@ -575,6 +673,82 @@ sizeHint 28, as under offscreen Qt on Windows 11).
 """
 _MAX_LAYOUT_PASSES = 20
 """How many event-loop passes the layout may take to settle (a test limit)."""
+
+
+def _analysis_over_the_size_limit(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    limit_bytes: int,
+) -> tuple[list[tuple[str, str]], Path]:
+    """Analyze with the project size limit lowered; return the dialogs shown and the project."""
+    from functools import partial
+
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.project import save_project
+    from mrfoundry.workflow import distance_analysis
+
+    project = _new_project(window, step_file, tmp_path)
+    monkeypatch.setattr(
+        distance_analysis, "save_project", partial(save_project, max_uncompressed_bytes=limit_bytes)
+    )
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox, "warning", lambda _parent, title, text: shown.append((title, text))
+    )
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [False]
+    return shown, project
+
+
+def test_analysis_over_the_size_limit_says_it_could_not_be_stored(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before_limit = 1_000
+    shown, project = _analysis_over_the_size_limit(
+        window, step_file, tmp_path, wait_until, monkeypatch, before_limit
+    )
+
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == "Analysis could not be stored"
+    assert text.startswith("The analysis finished, but its result is too large to store")
+    assert re.search(r"would hold \d+\.\d+ MB, over the limit of \d+\.\d+ MB", text)
+    assert "coarser analysis resolution" in text
+    assert "could not be computed" not in text
+    assert "e+" not in text
+    from mrfoundry.project import load_project
+
+    assert load_project(project).project.analyses == []  # the project file is unchanged
+
+
+def test_analysis_too_large_to_store_uses_the_polish_decimal_comma(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+) -> None:
+    window.language_actions["pl"].trigger()
+    shown, _project = _analysis_over_the_size_limit(
+        window, step_file, tmp_path, wait_until, monkeypatch, 1_000
+    )
+
+    assert len(shown) == 1
+    title, text = shown[0]
+    assert title == ui_translation("pl", "MainWindow", "Analysis could not be stored")
+    assert re.search(r"zajmowałby \d+,\d+ MB, a limit wynosi \d+,\d+ MB", text)
 
 
 def _settle_layout(qapp: "QApplication", widgets: "list[QWidget]") -> None:
@@ -1298,7 +1472,7 @@ def test_failed_save_goes_on_with_nothing(
     with monkeypatch.context() as patch:
         patch.setattr(background_jobs, "save_project", failing_save)
         shown: list[str] = []
-        patch.setattr(QMessageBox, "warning", lambda _parent, title, _text: shown.append(title))
+        patch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Save)
         went_on: list[bool] = []
         analyses: list[bool] = []
@@ -1393,6 +1567,41 @@ def test_parting_plane_is_refused_while_a_job_runs(window: "MainWindow", tmp_pat
     assert plane is not None
     assert plane.offset_m == pytest.approx(0.0)
     assert not window.is_modified
+
+
+# -- keyboard mnemonics ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
+    window: "MainWindow", language: str
+) -> None:
+    """Docked panels share the Alt+letter scope of the menu bar, so no letter may repeat."""
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QDockWidget, QGroupBox, QLabel
+
+    window.language_actions[language].trigger()
+    owners: dict[str, list[str]] = {}
+
+    def add(text: str) -> None:
+        for match in re.finditer(r"&(?!&)(.)", text):
+            owners.setdefault(match.group(1).casefold(), []).append(text)
+
+    for action in window.menuBar().actions():
+        add(action.text())
+    for dock in window.findChildren(QDockWidget):
+        widget = dock.widget()
+        assert widget is not None
+        for label in widget.findChildren(QLabel):
+            add(label.text())
+        for button in widget.findChildren(QAbstractButton):
+            add(button.text())
+        for group in widget.findChildren(QGroupBox):
+            add(group.title())
+    assert len(owners) >= 9  # menu bar titles plus the panel labels were found
+    duplicates = {letter: texts for letter, texts in owners.items() if len(texts) > 1}
+    assert not duplicates
 
 
 # -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------

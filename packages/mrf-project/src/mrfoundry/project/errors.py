@@ -14,8 +14,25 @@ class UnsafeArchiveError(ProjectFileError):
 
 
 class ArchiveTooLargeError(ProjectFileError):
-    """The archive would expand beyond the configured uncompressed size limit."""
+    """The archive would expand beyond the configured uncompressed size limit.
+
+    Attributes:
+        size_bytes: The uncompressed size that would be written (``save_project``), when
+            the check knows it; else ``None``.
+        limit_bytes: The limit that was exceeded, together with ``size_bytes``.
+    """
+
+    def __init__(
+        self, message: str, *, size_bytes: int | None = None, limit_bytes: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.size_bytes = size_bytes
+        self.limit_bytes = limit_bytes
 
 
 class UnsupportedSchemaVersionError(ProjectFileError):
     """The project schema version is unknown or has no migration path."""
+
+
+class NewerSchemaVersionError(UnsupportedSchemaVersionError):
+    """The project was written by a newer mrFOUNDRY: its schema version is not known yet."""

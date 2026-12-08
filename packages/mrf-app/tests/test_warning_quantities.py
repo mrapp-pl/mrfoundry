@@ -1,9 +1,9 @@
 """Every warning quantity that analysis and mesh code emits has a message in the panel.
 
 The quantity names are read from the ``RuleWarning(quantity=...)`` calls in the source of
-``mrfoundry.mesh`` and ``mrfoundry.analysis``. A new quantity without a case in
-``FieldPanel.warning_message`` would show only its English message in every language, so
-this test fails until it is handled.
+``mrfoundry.mesh``, ``mrfoundry.analysis`` and ``mrfoundry.workflow``. A new quantity
+without a case in ``FieldPanel.warning_message`` would show only its English message in
+every language, so this test fails until it is handled.
 """
 
 import ast
@@ -12,12 +12,13 @@ from typing import TYPE_CHECKING
 
 import mrfoundry.analysis
 import mrfoundry.mesh
+import mrfoundry.workflow
 from mrfoundry.project import AnalysisWarning
 
 if TYPE_CHECKING:
     from mrfoundry.app.field_panel import FieldPanel
 
-_PACKAGES = (mrfoundry.mesh, mrfoundry.analysis)
+_PACKAGES = (mrfoundry.mesh, mrfoundry.analysis, mrfoundry.workflow)
 _SENTINEL = "ENGLISH MESSAGE OF THE ANALYSIS"
 
 
@@ -50,31 +51,93 @@ def _emitted_quantities() -> tuple[set[str], list[str]]:
     """Return the quantity names of all ``RuleWarning`` calls, and the calls it cannot read.
 
     Direct ``RuleWarning(quantity=...)`` calls are the only way these packages build a
-    warning (checked when this test was written): none of them calls
-    ``ValidityRange.check``, ``check_range`` or ``Constant.as_result``, which build
-    warnings in ``mrfoundry.core``. If one starts to, extend this scan.
+    warning: ``test_the_scanned_packages_do_not_build_warnings_in_core`` asserts that none
+    of them calls ``ValidityRange.check``, ``check_range`` or ``Constant.as_result``, which
+    build warnings in ``mrfoundry.core``. If one starts to, extend this scan.
     """
     names: set[str] = set()
     unresolved: list[str] = []
-    for package in _PACKAGES:
-        for source in _package_sources(package):
-            tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
-            constants = _string_constants(tree)
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call):
-                    continue
-                func = node.func
-                called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-                if called != "RuleWarning":
-                    continue
-                quantity = next((k.value for k in node.keywords if k.arg == "quantity"), None)
-                if isinstance(quantity, ast.Constant) and isinstance(quantity.value, str):
-                    names.add(quantity.value)
-                elif isinstance(quantity, ast.Name) and quantity.id in constants:
-                    names.add(constants[quantity.id])
-                else:
-                    unresolved.append(f"{source.name}:{node.lineno}")
+    trees = [
+        (source, ast.parse(source.read_text(encoding="utf-8"), filename=str(source)))
+        for package in _PACKAGES
+        for source in _package_sources(package)
+    ]
+    # A quantity constant may be imported from another scanned module (the workflow reuses
+    # the analysis quantities), so module constants are collected across all of them; a
+    # name with two different values cannot be resolved this way.
+    shared: dict[str, str | None] = {}
+    for _source, tree in trees:
+        for name, value in _string_constants(tree).items():
+            shared[name] = value if shared.get(name, value) == value else None
+    for source, tree in trees:
+        local = _string_constants(tree)
+        constants = {
+            **{name: value for name, value in shared.items() if value is not None},
+            **local,
+        }
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+            if called != "RuleWarning":
+                continue
+            quantity = next((k.value for k in node.keywords if k.arg == "quantity"), None)
+            if isinstance(quantity, ast.Constant) and isinstance(quantity.value, str):
+                names.add(quantity.value)
+            elif isinstance(quantity, ast.Name) and quantity.id in constants:
+                names.add(constants[quantity.id])
+            else:
+                unresolved.append(f"{source.name}:{node.lineno}")
     return names, unresolved
+
+
+def _core_warning_calls(tree: ast.Module) -> list[int]:
+    """Return the lines of calls that build a warning in ``mrfoundry.core``.
+
+    ``check_range`` and ``as_result`` are recognised by name. ``ValidityRange.check`` is
+    recognised by its signature, ``check(value, *, quantity=...)``: the keyword-only
+    ``quantity`` is required, so a call without it cannot be one. This tells it from
+    ``_FillSource.check(filled, thin_section_m)`` in ``mesh/generate.py``, which checks a
+    mesh fill and has no ``quantity`` parameter.
+    """
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        if called in {"check_range", "as_result"} or (
+            isinstance(func, ast.Attribute)
+            and called == "check"
+            and any(k.arg in {"quantity", None} for k in node.keywords)
+        ):
+            lines.append(node.lineno)
+    return lines
+
+
+def test_the_core_call_detector_tells_validity_checks_from_fill_checks() -> None:
+    source = "\n".join(
+        [
+            "rng.check(1.0, quantity='x')",
+            "check_range(1.0, rng, quantity='x')",
+            "mod.check_range(1.0)",
+            "constant.as_result()",
+            "fill_source.check(filled, 0.5)",
+        ]
+    )
+    assert _core_warning_calls(ast.parse(source)) == [1, 2, 3, 4]
+
+
+def test_the_scanned_packages_do_not_build_warnings_in_core() -> None:
+    """Turns the claim in ``_emitted_quantities`` into an assertion."""
+    found = [
+        f"{source.name}:{line}"
+        for package in _PACKAGES
+        for source in _package_sources(package)
+        for line in _core_warning_calls(ast.parse(source.read_text(encoding="utf-8")))
+    ]
+    assert not found, f"warnings built in mrfoundry.core, not read by the scan: {found}"
 
 
 def _panel() -> "FieldPanel":
@@ -163,7 +226,60 @@ def test_a_coordinate_band_just_above_the_limit_differs_from_the_limit() -> None
     assert "is 0.0101 (more than 0.01)" in _panel().warning_message(warning)
 
 
+def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="coordinate_band_voxels",
+        value=0.010004,
+        valid_max=0.01,
+    )
+    panel = _panel()
+
+    assert "is 0.010004 (more than 0.01)" in panel.warning_message(warning)
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    assert QCoreApplication.installTranslator(translator)
+    try:
+        panel.decimal_point = lambda: ","
+        polish = panel.warning_message(warning)
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert "0,010004" in polish
+    assert "0,0100 " not in polish
+
+
 def test_an_unknown_quantity_keeps_the_english_message() -> None:
     warning = AnalysisWarning(code="x", message=_SENTINEL, quantity="not_a_quantity", value=1.0)
 
     assert _panel().warning_message(warning) == _SENTINEL
+
+
+def test_the_model_extent_warnings_show_the_wall_the_extent_and_the_count() -> None:
+    # Issue #327: a 400 mm wall given for a 40 mm thick block.
+    panel = _panel()
+    above = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="given_thinnest_wall_m",
+        value=0.4,
+        valid_min=0.0,
+        valid_max=0.04,
+        unit="m",
+    )
+    assert "400 mm is thicker than the model (40 mm" in panel.warning_message(above)
+    few = AnalysisWarning(
+        code="out_of_range",
+        message=_SENTINEL,
+        quantity="voxels_across_smallest_extent",
+        value=0.5,
+        valid_min=4.0,
+        unit="1",
+    )
+    message = panel.warning_message(few)
+    assert "Only 0.50 voxels across the smallest dimension of the model" in message
+    assert "at least 4 are needed" in message

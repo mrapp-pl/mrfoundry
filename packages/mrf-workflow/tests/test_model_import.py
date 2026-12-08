@@ -144,3 +144,26 @@ def test_create_project_detects_a_changed_source(tmp_path: Path) -> None:
     _write_block_stl(source, "cm")
     with pytest.raises(ValueError, match="changed after it was imported"):
         create_project_from_import(result, tmp_path / "a.mrcast", now=NOW)
+
+
+@pytest.mark.parametrize(
+    ("file_name", "stored"),
+    [("CON.stl", "input/CON_.stl"), ("nul.stl", "input/nul_.stl"), ("com1.stl", "input/com1_.stl")],
+)
+def test_reserved_windows_device_names_get_a_suffix_end_to_end(
+    tmp_path: Path, file_name: str, stored: str
+) -> None:
+    path = _write_block_stl(tmp_path / file_name, "mm")
+    result = import_casting_model(path, "mm", registry=STL_ONLY, now=NOW)
+    project_path = tmp_path / "reserved.mrcast"
+
+    project = create_project_from_import(result, project_path, now=NOW)
+    loaded = load_project(project_path)
+
+    assert project.casting_model is not None
+    assert project.casting_model.path == stored
+    assert loaded.project.casting_model is not None
+    assert loaded.project.casting_model.path == stored
+    assert list(loaded.files) == [stored]
+    again = import_casting_model_from_project(loaded, STL_ONLY, now=NOW)
+    assert again.sha256 == result.sha256

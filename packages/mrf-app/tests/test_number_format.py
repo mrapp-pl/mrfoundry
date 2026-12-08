@@ -25,7 +25,12 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -79,6 +84,8 @@ _WARNINGS = [
     _warning("spacing_m", 0.0125),
     _warning(VOLUME_DEVIATION_QUANTITY, 0.125),
     _warning(UNRESOLVED_SURFACE_QUANTITY, 0.125),
+    _warning(UNRESOLVED_GAP_QUANTITY, 0.125),
+    _warning(THIN_SECTION_QUANTITY, 0.125),
     _warning(HIDDEN_SECTION_QUANTITY, 0.0125),
     _warning(MODULUS_VOLUME_DEVIATION_QUANTITY, 0.125, valid_max=0.025),
     _warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.125),

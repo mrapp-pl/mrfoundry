@@ -21,6 +21,19 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.feeding import (
+    FEEDING_HEUVERS_DEFICIT_QUANTITY,
+    FEEDING_UNFED_ZONE_QUANTITY,
+)
+from mrfoundry.analysis.hot_spot_convergence import (
+    HOT_SPOT_COUNT_CHANGE_QUANTITY,
+    HOT_SPOT_POSITION_OFFSET_QUANTITY,
+    HOT_SPOT_UNMATCHED_QUANTITY,
+)
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    HOT_SPOT_VOXELS_ACROSS_QUANTITY,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -28,7 +41,13 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
@@ -36,11 +55,22 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     wall_not_determined,
 )
-from mrfoundry.core.units import format_significant
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
+from mrfoundry.mesh.fill_check import (
+    THIN_SECTION_QUANTITY,
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
+    HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
+from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 __all__ = [
     "DEFAULT_SLICE_AXIS",
@@ -76,12 +106,47 @@ def _fixed_significant(value: float, digits: int = 2) -> str:
     return f"{value:.{decimals}f}"
 
 
+def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str:
+    """Return ``value`` in fixed-point notation, with enough digits to read as above ``limit``.
+
+    A value just above the limit would round to the limit itself ("0.0100" for a limit of 0.01),
+    so digits are added until the shown number is larger than ``limit``.
+    """
+    text = _fixed_significant(value, digits)
+    for extra in range(1, 7):
+        if not (value > limit) or float(text) > limit:
+            break
+        text = _fixed_significant(value, digits + extra)
+    return text
+
+
+def _voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count in fixed-point notation, with two decimals at least.
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum``.
+    """
+    text = f"{value:.2f}"
+    if minimum is None or not value < minimum:
+        return text
+    for decimals in range(3, 10):
+        if float(text) < minimum:
+            break
+        text = f"{value:.{decimals}f}"
+    return text
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
-    ``decimal_point`` is the decimal separator of the UI language (a dot by default).
+    ``decimal_point`` is the decimal separator of the UI language (a dot by default). A float
+    residue (below :data:`~mrfoundry.core.units.LENGTH_ZERO_BELOW_M`, e.g. the ``-6.9e-18`` m
+    of a layer in the middle of a centered model) and negative zero are shown as ``0``, as the
+    command line does.
     """
-    return localize_number(format_length_mm(length_m), decimal_point)
+    shown_m = display_zero(length_m, LENGTH_ZERO_BELOW_M)
+    return localize_number(format_length_mm(shown_m), decimal_point)
 
 
 def format_spacing_mm(spacing_m: Sequence[float], *, decimal_point: str = C_DECIMAL_POINT) -> str:
@@ -230,7 +295,7 @@ class FieldPanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Distance field"))
-        self.axis_label.setText(self.tr("Slice &axis:"))
+        self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
         self._update_position()
         self.info_label.setText(self.info_text())
@@ -291,6 +356,14 @@ class FieldPanel(QDockWidget):
             )
         )
         lines.append(self.modulus_text(analysis))
+        stored = outdated_modulus_version(analysis.modulus)
+        if stored is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored, current=current_modulus_version())
+            )
         deviation = self.deviation_text(analysis)
         if deviation is not None:
             lines.append(deviation)
@@ -388,8 +461,28 @@ class FieldPanel(QDockWidget):
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."
             ).format(
-                count=self.number(f"{warning.value:.2f}"),
+                count=self.number(_voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "Only {count} voxels across the smallest dimension of the model (at least "
+                "{minimum} are needed); the distance field is unreliable. Give a thinnest "
+                "wall no thicker than the model, or a finer voxel spacing."
+            ).format(
+                count=self.number(_voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
+            extent = warning.valid_max
+            return self.tr(
+                "The given thinnest wall of {wall} mm is thicker than the model ({extent} mm "
+                "at its smallest dimension), so it cannot be its thinnest wall. Give the "
+                "thinnest wall of the model itself."
+            ).format(
+                wall=self.mm(warning.value),
+                extent=self.mm(extent) if extent is not None else "?",
             )
         if warning.quantity == _SPACING_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
@@ -415,6 +508,19 @@ class FieldPanel(QDockWidget):
                 "has no voxel inside the solid nearby, so walls thinner than a voxel are "
                 "missing. Give a finer voxel spacing or the thinnest wall thickness."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == UNRESOLVED_GAP_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
+                "has no voxel outside the solid nearby, so gaps narrower than a voxel are "
+                "closed and the distance field next to them is too large. Give a finer voxel "
+                "spacing."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
+        if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
+            return self.tr(
+                "{share} % of the surface lies on sections with fewer voxels across them than "
+                "required, so the distance field there and the thinnest-wall estimate are "
+                "unreliable. Give a finer voxel spacing or the thinnest wall thickness."
+            ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
             return self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
@@ -431,6 +537,12 @@ class FieldPanel(QDockWidget):
                 deviation=self.number(f"{100.0 * warning.value:+.1f}"),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
+        if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:
+            return self.tr(
+                "The moduli of the feeding zones cannot be checked: the surface mesh is open or "
+                "inverted, so it gives no reference volume for the voxel volume of the zones. "
+                "Repair the model."
+            )
         if warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY and warning.value is not None:
             return self.tr(
                 "The solidification modulus may be too large: {share} % of the casting surface "
@@ -443,6 +555,54 @@ class FieldPanel(QDockWidget):
             )
         if warning.quantity == MODULUS_VOLUME_QUANTITY:
             return self.tr("The solidification modulus is undefined: the region contains no voxel.")
+        if warning.quantity == HOT_SPOT_VOXELS_ACROSS_QUANTITY and warning.value is not None:
+            minimum = warning.valid_min
+            return self.tr(
+                "A hot spot has an inscribed diameter of only {count} voxels (at least "
+                "{minimum} are needed); its position and its existence depend on the grid. "
+                "Give a finer voxel spacing."
+            ).format(
+                count=self.number(_voxel_count_below(warning.value, minimum)),
+                minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
+            )
+        if (
+            warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "A feeding zone holds a local maximum {prominence} mm high that is below the "
+                "hot spot threshold; it may be a separate hot spot that the grid does not "
+                "resolve. Repeat the analysis with a finer voxel spacing."
+            ).format(prominence=self.mm(warning.value))
+        if warning.quantity == FEEDING_UNFED_ZONE_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a "
+                "part of the casting without a riser, so it is not fed. Add a riser to it."
+            ).format(radius=self.mm(warning.value))
+        if warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "A feeding zone without its own riser is an isolated hot spot: it can only be "
+                "fed through necks thinner than the hot spot behind them, here by up to "
+                "{deficit} mm of inscribed radius, so the inscribed spheres do not grow toward "
+                "the riser (Heuvers criterion). Give the zone its own riser, pad the necks by "
+                "that much, or put a chill on it."
+            ).format(deficit=self.mm(warning.value))
+        if warning.quantity == HOT_SPOT_COUNT_CHANGE_QUANTITY:
+            return self.tr(
+                "The number of hot spots changes when the voxel spacing is halved; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_UNMATCHED_QUANTITY:
+            return self.tr(
+                "A hot spot found at one voxel spacing has no counterpart at the other; the "
+                "hot spots depend on the grid. Use the finer voxel spacing."
+            )
+        if warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY and warning.value is not None:
+            return self.tr(
+                "When the voxel spacing is halved, a hot spot lies {offset} mm from where the "
+                "finer grid places it, more than the two voxel sizes allow; its position "
+                "depends on the grid. Use the finer voxel spacing."
+            ).format(offset=self.mm(warning.value))
         if warning.quantity == _COORDINATE_BAND_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(
@@ -453,7 +613,11 @@ class FieldPanel(QDockWidget):
                 "face to the other side of a voxel center, so the same model stored with other "
                 "precision may give a different voxel mask. Move the model nearer the origin."
             ).format(
-                band=self.number(_fixed_significant(warning.value, 3)),
+                band=self.number(
+                    _fixed_significant(warning.value, 3)
+                    if limit is None
+                    else _fixed_significant_above(warning.value, limit)
+                ),
                 limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
             )
         return warning.message

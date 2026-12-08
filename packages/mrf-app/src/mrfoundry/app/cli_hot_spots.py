@@ -1,0 +1,396 @@
+"""``mrf hot-spots``: hot spots and feeding zones of a stored distance analysis.
+
+Usage::
+
+    mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
+                  [--convergence] [--riser-zone N ...]
+
+The command reads the distance field stored in the project (``mrf analyze`` without
+``--no-field``), imports the casting model of the project again for the cooling surface and
+runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). It prints the
+zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
+project: the ``.mrcast`` schema has no place for zones yet.
+
+Two checks run only on request, as in the feeding-zone panel of the window. They print to stdout
+after the zones and store nothing either:
+
+* ``--convergence`` runs :func:`~mrfoundry.app.feeding_zone_extras_job.run_hot_spot_convergence`:
+  the hot spots at the spacing h of the chosen analysis and at h/2, and their comparison. The
+  grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
+  offset and its limit, and a last ``result:`` line gives the verdict of the panel
+  (``HotSpotComparison.agrees``; the shift alone does not decide). From the size where the
+  window asks, a ``note:`` with the indicative cost goes to stderr before the slow run.
+* ``--riser-zone N`` (repeatable, no default) runs
+  :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
+  other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
+  of the analysis (1 to the number of zones) is an invalid command line: exit code 2, before any
+  output.
+
+Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
+The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
+table (four significant digits, no exponent), so both show the same text; a missing value is
+printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
+pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
+a classification. Exit codes as for the other commands: 0 success (warnings allowed), 1 error,
+2 invalid command line. This module does not import Qt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+from typing import Final, TextIO
+
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.app.feeding_zone_rows import (
+    MISSING_ASCII,
+    ZoneRow,
+    length_mm_text,
+    neck_rows,
+    zone_rows,
+)
+from mrfoundry.app.hot_spot_cost import HotSpotCost, convergence_check_cost
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
+from mrfoundry.core.validity import RuleWarning
+from mrfoundry.project import AnalysisRecord, load_project
+from mrfoundry.workflow import (
+    analyze_hot_spots,
+    import_casting_model_from_project,
+    load_distance_field,
+)
+
+__all__ = ["add_hot_spots_parser", "run_hot_spots"]
+
+EXIT_OK: Final = 0
+EXIT_USAGE: Final = 2
+"""Exit codes of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
+
+_BYTES_PER_GIB: Final = 1024**3
+
+_POSITION_SEPARATOR: Final = ", "
+"""Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
+
+
+def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register ``hot-spots`` on the subparsers of the ``mrf`` parser."""
+    parser = commands.add_parser(
+        "hot-spots",
+        help="list the hot spots and feeding zones of a stored analysis (nothing is stored)",
+        description=(
+            "Find the hot spots and feeding zones in the distance field stored in the "
+            "project and print them with their moduli (geometric method, ADR 0011: "
+            "overheated corners, cores and chills are not modeled). The shape factor k is "
+            "a number for comparison only. Nothing is written to the project."
+        ),
+    )
+    parser.add_argument("project", help="the .mrcast project file")
+    parser.add_argument(
+        "--analysis",
+        type=_analysis_number,
+        metavar="N",
+        help=(
+            "number of the stored analysis as 'mrf info' lists it "
+            "(default: the last one that stored a distance field)"
+        ),
+    )
+    parser.add_argument(
+        "--min-prominence-mm",
+        type=_non_negative_length,
+        metavar="X",
+        help="prominence a maximum needs to be a hot spot, in mm (default: one voxel diagonal)",
+    )
+    parser.add_argument(
+        "--convergence",
+        action="store_true",
+        help=(
+            "also compare the hot spots at the spacing of the analysis (h) with those at h/2 "
+            "(about 8 times as many voxels: slower, needs more memory)"
+        ),
+    )
+    parser.add_argument(
+        "--riser-zone",
+        type=_zone_number,
+        action="append",
+        metavar="N",
+        help=(
+            "also print the feeding routes and the Heuvers check for a riser at zone N, as "
+            "numbered in the zone list; repeat for several risers (no default)"
+        ),
+    )
+
+
+def _non_negative_length(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not (math.isfinite(value) and value >= 0.0):
+        raise argparse.ArgumentTypeError(f"must be 0 or more and finite, got {text!r}")
+    return value
+
+
+def _analysis_number(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {text!r}")
+    return value
+
+
+def _zone_number(text: str) -> int:
+    """A whole number; whether it is a zone of the analysis is checked by the routes job."""
+    try:
+        return int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+
+
+def _no_stage(_stage: str) -> None:
+    """Stage reporter of the jobs: the command prints no progress."""
+
+
+def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Run ``mrf hot-spots``; errors are raised as the exceptions ``cli.main`` reports."""
+    path = Path(args.project)
+    if not path.is_file():
+        raise FileNotFoundError(f"project file not found: {path}")
+    loaded = load_project(path)
+    number, record = _select_analysis(loaded.project.analyses, args.analysis)
+    field = load_distance_field(loaded, record)
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    prominence_mm: float | None = args.min_prominence_mm
+    result = analyze_hot_spots(
+        field, mesh, min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm)
+    )
+    riser_zones: list[int] = args.riser_zone or []
+    routes: FeedingAnalysis | None = None
+    if riser_zones:
+        count = len(result.hot_spots.hot_spots)
+        for zone in riser_zones:  # range check: before any output and before the slow convergence
+            if not 1 <= zone <= count:
+                print(
+                    f"error: riser zone {zone} is not a zone label of the analysis (1 to {count})",
+                    file=err,
+                )
+                return EXIT_USAGE
+        from mrfoundry.app.feeding_zone_extras_job import run_feeding_routes
+
+        routes = run_feeding_routes(result.hot_spots, riser_zones, _no_stage)
+    convergence: HotSpotConvergence | None = None
+    if args.convergence:
+        from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
+        from mrfoundry.app.field_analysis import ShownAnalysis
+
+        shown = ShownAnalysis.from_record(record, field)
+        _print_convergence_cost(convergence_check_cost(shown.inside_count), err)
+        convergence = run_hot_spot_convergence(
+            shown,
+            mesh,
+            result.requested_min_prominence_m,
+            _no_stage,
+        )
+
+    print(f"hot spots of {path} (analysis {number}, geometric method)", file=out)
+    print(f"min prominence: {_mm(result.min_prominence_m)} mm", file=out)
+    print(f"zones: {len(result.zones)}", file=out)
+    for row in zone_rows(result.zones, missing=MISSING_ASCII):
+        print(_zone_line(row), file=out)
+    print(f"necks: {len(result.necks)}", file=out)
+    for neck in neck_rows(result.necks, missing=MISSING_ASCII):
+        print(f"neck: zones {neck.zone_a}-{neck.zone_b}, radius {neck.neck_radius_mm} mm", file=out)
+    print("k = r / M is a number for comparison only, not a classification", file=out)
+    print(f"total time: {result.total_time_s:.3f} s", file=out)
+    for warning in result.warnings:
+        print(f"warning: {warning.message}", file=err)
+    if convergence is not None:
+        _print_convergence(convergence, out, err)
+    if routes is not None:
+        _print_routes(routes, out, err)
+    return EXIT_OK
+
+
+def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
+    """The note before a slow check: what the window asks from the same size on."""
+    if not cost.warn:
+        return
+    factor = REFINEMENT_FACTOR**3
+    estimate = f"{round(cost.inside_voxels * factor):,}".replace(",", " ")
+    coarse = f"{cost.inside_voxels:,}".replace(",", " ")
+    parts = [
+        f"note: the convergence check at h/2 runs on about {estimate} inside voxels "
+        f"({coarse} at h times {factor:g})"
+    ]
+    if cost.time_range_s is not None:
+        low_s, high_s = cost.time_range_s
+        parts.append(
+            f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
+            f"computer for grids of this size"
+        )
+    parts.append(
+        f"memory estimate about {cost.memory_estimate_bytes / _BYTES_PER_GIB:.1f} GiB "
+        f"(the highest measured use per voxel)"
+    )
+    if cost.only_block_measured:
+        parts.append(
+            "sizes like this were measured only on a plain block; shapes with many maxima "
+            "need more time and memory"
+        )
+    elif cost.outside_measured_range:
+        parts.append(
+            "the size is outside the measured sizes, so these figures are an extrapolation"
+        )
+    parts.append("the figures come from one computer only and are a rough guide")
+    print("; ".join(parts), file=err)
+
+
+def _print_convergence(result: HotSpotConvergence, out: TextIO, err: TextIO) -> None:
+    comparison = result.comparison
+    coarse_spacing = result.study.coarse.field.grid.spacing_m
+    fine_spacing = result.study.fine.field.grid.spacing_m
+    print(
+        f"convergence: spacing h = {_spacing(coarse_spacing)} mm, "
+        f"h/2 = {_spacing(fine_spacing)} mm",
+        file=out,
+    )
+    print(
+        f"hot spots: {comparison.coarse_count} at h, {comparison.fine_count} at h/2, "
+        f"{len(comparison.matches)} matched",
+        file=out,
+    )
+    for match in comparison.matches:
+        print(
+            f"match: zone {match.coarse_zone} at h = zone {match.fine_zone} at h/2: "
+            f"position ({_position(match.coarse_position_m)}) mm -> "
+            f"({_position(match.fine_position_m)}) mm, shift {_mm(match.shift_m)} mm, "
+            f"offset {_mm(match.offset_m)} mm (limit {_mm(match.offset_limit_m)} mm), "
+            f"r = {_mm(match.coarse_inscribed_radius_m)} -> "
+            f"{_mm(match.fine_inscribed_radius_m)} mm",
+            file=out,
+        )
+    for spot in (*comparison.unmatched_coarse, *comparison.unmatched_fine):
+        grid = "h" if spot.grid == "coarse" else "h/2"
+        print(
+            f"unmatched: zone {spot.zone} at {grid}: position ({_position(spot.position_m)}) mm, "
+            f"r = {_mm(spot.inscribed_radius_m)} mm",
+            file=out,
+        )
+    # the same numbers and the same rule as the feeding zone panel (HotSpotComparison.agrees)
+    offset = max((m.offset_m for m in comparison.matches), default=None)
+    limit = max((m.offset_limit_m for m in comparison.matches), default=None)
+    print(
+        f"largest shift {_mm(comparison.max_shift_m)} mm, largest offset {_mm(offset)} mm, "
+        f"limit {_mm(limit)} mm",
+        file=out,
+    )
+    if comparison.agrees:
+        print(
+            "result: converged: every hot spot has a counterpart on the other grid and its "
+            "position is within its offset limit (the shift can exceed the limit where the "
+            "geometry does not fix one position)",
+            file=out,
+        )
+    else:
+        print("result: not converged: the hot spots depend on the grid", file=out)
+    _print_warnings(result.warnings, err)
+
+
+def _print_routes(result: FeedingAnalysis, out: TextIO, err: TextIO) -> None:
+    risers = ", ".join(str(zone) for zone in result.riser_zones)
+    print(f"feeding routes: riser zones {risers}", file=out)
+    for route in result.routes:
+        print(_route_line(route), file=out)
+        for neck in route.necks:
+            print(
+                f"neck: zones {neck.near_zone}-{neck.far_zone}, "
+                f"radius {_mm(neck.neck_radius_m)} mm, "
+                f"far peak zone {neck.far_peak_zone} r = {_mm(neck.far_peak_radius_m)} mm, "
+                f"deficit {_mm(neck.deficit_m)} mm",
+                file=out,
+            )
+    unfed = ", ".join(str(zone) for zone in result.unfed_zones) or "none"
+    print(f"unfed zones: {unfed}", file=out)
+    _print_warnings(result.warnings, err)
+
+
+def _route_line(route: FeedingRoute) -> str:
+    if route.riser_zone is None:
+        return f"route: zone {route.zone} unfed"
+    path = " -> ".join(str(zone) for zone in route.zones)
+    line = (
+        f"route: zone {route.zone} to riser zone {route.riser_zone} via {path}, "
+        f"bottleneck radius {_mm(route.bottleneck_radius_m)} mm, "
+        f"max deficit {_mm(route.max_deficit_m)} mm"
+    )
+    if route.inversion is not None:
+        farther, nearer = route.inversion
+        line += (
+            f", radius inversion: zone {farther} is {_mm(route.inversion_m)} mm larger "
+            f"than zone {nearer} nearer the riser"
+        )
+    return line
+
+
+def _print_warnings(warnings: tuple[RuleWarning, ...], err: TextIO) -> None:
+    for warning in warnings:
+        print(f"warning: {warning.message}", file=err)
+
+
+def _position(position_m: tuple[float, float, float]) -> str:
+    return _POSITION_SEPARATOR.join(_mm(coordinate) for coordinate in position_m)
+
+
+def _spacing(spacing_m: tuple[float, float, float]) -> str:
+    """One number for a cubic voxel, otherwise the three edges joined by " x " (``mrf analyze``)."""
+    if len(set(spacing_m)) == 1:
+        return _mm(spacing_m[0])
+    return " x ".join(format_significant(m_to_mm(edge)) for edge in spacing_m)
+
+
+def _select_analysis(
+    analyses: list[AnalysisRecord], requested: int | None
+) -> tuple[int, AnalysisRecord]:
+    if not analyses:
+        raise ValueError("the project has no analysis; run 'mrf analyze' first")
+    if requested is None:
+        for number in range(len(analyses), 0, -1):
+            if analyses[number - 1].results_file is not None:
+                return number, analyses[number - 1]
+        raise ValueError(
+            "no analysis of the project stored a distance field (it was run with "
+            "--no-field); run 'mrf analyze' without --no-field"
+        )
+    if requested > len(analyses):
+        noun = "analysis" if len(analyses) == 1 else "analyses"
+        raise ValueError(f"the project has {len(analyses)} {noun}, no analysis {requested}")
+    record = analyses[requested - 1]
+    if record.results_file is None:
+        raise ValueError(
+            f"analysis {requested} stored no distance field (it was run with --no-field)"
+        )
+    return requested, record
+
+
+def _zone_line(row: ZoneRow) -> str:
+    position = _POSITION_SEPARATOR.join(row.position_mm)
+    return (
+        f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
+        f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, "
+        f"A cooling = {row.cooling_area_cm2} cm2, "
+        f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
+        f"warnings: {row.warning_count}"
+    )
+
+
+def _with_unit(text: str, unit: str) -> str:
+    return text if text == MISSING_ASCII else f"{text} {unit}"
+
+
+def _mm(length_m: float | None) -> str:
+    return length_mm_text(length_m, missing=MISSING_ASCII)
