@@ -6,6 +6,81 @@ the figures of the review of #179 (S3), and gives the input for a possible GUI w
 reports numbers; it decides nothing. The convergence step (`hot_spot_convergence`) and the feeding routes are measured
 in their own section below.
 
+## Re-measured after #377 and #378 (2026-12-08)
+
+The tables below ("Result" and "Result: `--step convergence`") were measured on 2026-12-07, before #377 (touching and
+inverted bodies, internal area in `attribute_surface`) and #378 (bounded memory of the fill, the wall estimate and
+the modulus attribution) changed the code that `zone_moduli` and the analysis run. The same commands were run again
+on `origin/main` at e829606 (2026-12-08), same machine (Windows 11 Home 10.0.26300, AMD Ryzen 5 4600H, 16 GB,
+Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1), same method (fresh process per case, 3 runs, working set polled every
+5 ms, memory is `peak +MiB` over the inside voxels). The machine was shared with other agents (4 to 16 `python.exe`,
+0 to 12 running pytest; the `load` column gives the reading at the start of each case), so timings are indicative; the
+memory figures are far less sensitive to load. The number of regional maxima per case equals the earlier run (1, 157,
+27; 1, 51, 44; 2 015, 47), so the models are the same.
+
+Commands (the caps were lowered while the machine was busy, so a case is aborted at the given working set; none was):
+
+```
+uv run python tools/bench_hot_spots.py --shape block tilted_plate tilted_cylinder --voxels 1e6 --min-free-gb 1.8 --limit-gb 1.0
+uv run python tools/bench_hot_spots.py --shape block tilted_plate --voxels 3e6 --min-free-gb 1.6 --limit-gb 1.2
+uv run python tools/bench_hot_spots.py --shape tilted_cylinder --voxels 3e6 --min-free-gb 2.0 --limit-gb 1.5
+uv run python tools/bench_hot_spots.py --shape tilted_plate tilted_cylinder --voxels 5e6 --min-free-gb 2.5 --limit-gb 2.0
+uv run python tools/bench_hot_spots.py --shape block --voxels 1e7 --min-free-gb 2.5 --limit-gb 2.0
+uv run python tools/bench_hot_spots.py --step convergence --shape block tilted_plate tilted_cylinder --voxels 1e5 3e5 1e6 --min-free-gb 2.5 --limit-gb 2.0
+uv run python tools/bench_hot_spots.py --step convergence --shape block --voxels 3e6 --min-free-gb 2.8 --limit-gb 2.0
+```
+
+### Result (step, new)
+
+Time in seconds, median [min-max] of 3 runs, memory in MiB. "Old" columns are the 2026-12-07 values of the tables below.
+
+| Shape | Inside voxels | Cells | Total s | find_hot_spots s | zone_moduli s | Peak +MiB (old) | B/voxel (old) | B/cell | Load at start (python / pytest procs, free MiB) |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---|
+| block | 1 021 650 | 1 086 264 | 1.09 [1.03-1.12] | 0.67 | 0.36 | 37 (137) | 38 (140) | 36 | 13 / 8, 2119 |
+| block | 3 000 000 | 3 131 808 | 2.84 [2.80-3.21] | 1.92 | 0.97 | 105 (296) | 37 (103) | 35 | 16 / 10, 1861 |
+| block | 10 091 250 | 10 385 704 | 4.62 [4.61-4.75] | 3.06 | 1.56 | 351 (700) | 37 (73) | 35 | 6 / 4, 3211 |
+| tilted_plate | 1 009 714 | 4 468 156 | 3.36 [3.27-3.62] | 2.70 | 0.66 | 69 (220) | 72 (228) | 16 | 15 / 8, 2134 |
+| tilted_plate | 3 023 973 | 13 238 784 | 8.47 [8.37-8.89] | 6.96 | 1.61 | 201 (509) | 70 (176) | 16 | 16 / 12, 1840 |
+| tilted_plate | 5 023 517 | 21 917 348 | 10.37 [9.84-10.65] | 8.71 | 1.58 | 335 (752) | 70 (157) | 16 | 6 / 4, 3662 |
+| tilted_cylinder | 1 010 137 | 4 553 440 | 5.57 [5.39-5.66] | 2.47 | 3.07 | 85 (570) | 88 (592) | 20 | 16 / 10, 1970 |
+| tilted_cylinder | 3 023 308 | 13 476 650 | 5.70 [5.40-5.71] | 3.70 | 1.88 | 202 (682) | 70 (237) | 16 | 6 / 4, 5205 |
+| tilted_cylinder | 5 037 498 | 22 365 200 | 8.19 [7.99-8.91] | 6.16 | 2.02 | 334 (828) | 70 (172) | 16 | 6 / 4, 3265 |
+
+Old totals (s) for the same rows, in the same order: 0.87, 1.80, 5.66, 2.13, 5.75, 12.50, 4.42, 8.55, 9.65. Memory fell to
+between 0.26 and 0.5 of the old value (block 1.0e6: 37 against 137 MiB) and the highest B/voxel fell from 592 to 88.2
+(tilted cylinder, 1.0e6). The times of the two runs differ in both directions (block 1.0e7 4.62 against 5.66 s,
+plate 5.0e6 10.37 against 12.50 s, but block 1.0e6 1.09 against 0.87 s); the machine load differed, so no change of
+time is claimed. The highest B/voxel of the table is now 88.2 and the time range of the rows at or above 5e6 inside
+voxels is 4.62 to 10.37 s (block 1.0e7 4.62 s, cylinder 5.0e6 8.19 s, plate 5.0e6 10.37 s). B/voxel is now nearly
+constant per shape (block 36.5 to 37.8, tilted 69.6 to 71.9 except the cylinder at 1.0e6, 88.2), so a single figure
+is a far better guide than before; the app still uses the highest measured value. All figures stay lower bounds of
+the true peak (5 ms poll). Peak +MiB of the three runs was not recorded per run for this re-measurement; the medians
+are in the table. The "Not run" cases below (tilted shapes at 1e7, block at 3e7) were not re-run.
+
+### Result: `--step convergence` (new)
+
+| Shape | Inside voxels at h | Inside voxels at h/2 | Total s (old) | Peak +MiB (old) | B/voxel at h | Load at start (python / pytest procs, free MiB) |
+|---|---:|---:|---|---:|---:|---|
+| block | 105 105 | 813 345 | 0.81 [0.77-0.82] (0.61) | 49 (42) | 486 | 6 / 4, 3140 |
+| block | 305 970 | 2 421 720 | 1.92 [1.88-2.04] (1.56) | 139 (140) | 477 | 6 / 4, 3039 |
+| block | 1 021 650 | 8 076 178 | 6.13 [5.98-6.48] (4.41) | 485 (475) | 497 | 6 / 4, 2913 |
+| block | 3 000 000 | 24 000 000 | 20.73 [17.37-21.62] (14.82) | 1434 (1442) | 501 | 2 / 0, 3302 |
+| tilted_plate | 102 383 | 807 648 | 2.36 [2.30-2.38] (2.12) | 116 (114) | 1184 | 6 / 4, 2913 |
+| tilted_plate | 304 249 | 2 404 430 | 6.02 [5.96-6.18] (5.65) | 271 (268) | 933 | 6 / 4, 3147 |
+| tilted_plate | 1 009 714 | 8 052 394 | 22.59 [20.30-23.53] (20.37) | 886 (896) | 920 | 6 / 4, 3353 |
+| tilted_cylinder | 101 913 | 809 839 | 2.30 [2.24-2.49] (1.98) | 103 (185) | 1061 | 4 / 2, 2950 |
+| tilted_cylinder | 306 621 | 2 420 132 | 6.04 [5.78-6.49] (4.94) | 269 (431) | 920 | 4 / 2, 3122 |
+| tilted_cylinder | 1 010 137 | 8 028 595 | 22.47 [21.66-31.18] (18.39) | 900 (1064) | 934 | 4 / 2, 2952 |
+
+Every case: 1 hot spot at h and at h/2, 1 matched, no warning. The convergence check does not call `zone_moduli`
+(`median_hot_spots_s` and `median_zone_moduli_s` are 0 in the tool for this step), so #377/#378 changed its memory
+little (the block rows are within 3 %); only the tilted cylinder fell (1064 to 900 MiB at 1.0e6). The times are
+higher than before in 9 of 10 rows on a differently loaded machine, so they are indicative only. From 1.0e6 inside voxels
+at h: 6.13 to 22.59 s and at most 934 B per inside voxel at h (tilted cylinder 1.0e6). Not re-run: the `--step routes`
+and `--step zones` rows of the section "Convergence step h vs h/2 and feeding routes (G2)" on `bulbs_row` and the
+`routes` rows of the three shapes (they time sub-second calls and were not changed by #377/#378 in the part measured; this is
+not verified, so their figures stay as of 2026-12-07).
+
 ## How to read it
 
 - **What is timed.** Only `analyze_hot_spots`, with the distance-field analysis (`analyze_casting_model`) already
@@ -38,6 +113,8 @@ in their own section below.
   not starved.
 
 ## Result
+
+Measured on 2026-12-07, **before #377 and #378**; see the section "Re-measured after #377 and #378" above for the current figures.
 
 Time in seconds, median [min-max] of 3 runs, memory in MiB.
 
@@ -152,6 +229,8 @@ sections above are unchanged. This section reports numbers only; it states no co
   processes, those of them running pytest, and the free physical memory (read by the tool itself). Timings are indicative.
 
 ### Result: `--step convergence`
+
+Measured on 2026-12-07, before #377 and #378; the re-measurement is in the section "Re-measured after #377 and #378" at the top of the page.
 
 | Shape | Inside voxels at h | Inside voxels at h/2 | Cells at h/2 | Hot spots at h / h/2 (matched) | Total s | Peak +MiB | Process peak MiB | Load at start (python / pytest procs, free MiB) |
 |---|---:|---:|---:|---|---|---:|---:|---|
