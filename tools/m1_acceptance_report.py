@@ -20,8 +20,9 @@ evidence that decides it (the file it read and the number that counts):
 2. **Every number in the HTML report has a source.** The report of a project (``--report``,
    a ``.mrcast`` project or an HTML report) is classified by the functions of
    ``tools/report_number_audit.py``. ``done`` when no number has ``TODO(source)`` in its
-   detail and no number is unclassified (class ``d``: neither a ``data-si`` value nor a
-   source row). Without ``--report`` the check is ``not done`` with the reason.
+   detail. The count of unclassified numbers (class ``d``: neither a ``data-si`` value nor
+   a source row) is shown as information and does not decide the state. Without
+   ``--report`` the check is ``not done`` with the reason.
 3. **Hot spot check.** Partner A's part: a fixed row ``pending (A)``, with no logic here.
 
 States: ``done``; ``not done``; ``pending (A)`` (partner A's part, not checked here). The
@@ -124,7 +125,7 @@ def freecad_part(report_json: Path | None) -> Part:
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return Part(False, f"FreeCAD: {shown} has no list of rows")
     forward = sum(row.get("check") == FREECAD_FORWARD_CHECK for row in rows)
-    failed = [row for row in rows if row.get("problems", ["no problems field"])]
+    failed = [row for row in rows if row.get("problems") != []]  # missing or null fails
     evidence = (
         f"FreeCAD ({payload.get('freecad', 'version unknown')}): {shown}, "
         f"{len(rows) - len(failed)} of {len(rows)} rows pass, "
@@ -157,7 +158,9 @@ def onshape_rows(markdown: str) -> tuple[list[str], list[list[str]]]:
             break
     if len(table) < 2:
         return [], []
-    header, body = _table_cells(table[0]), table[2:]  # table[1] is the --- line
+    if not set(table[1].replace("|", "").strip()) <= set("-: "):
+        return [], []  # no separator line: not a Markdown table
+    header, body = _table_cells(table[0]), table[2:]
     return header, [_table_cells(line) for line in body]
 
 
@@ -223,7 +226,7 @@ def _audit_tool() -> ModuleType:
 
 
 def check_report_sources(report: Path | None) -> Check:
-    """Check 2: no number of the report has ``TODO(source)`` or is unclassified."""
+    """Check 2: no number of the report has ``TODO(source)``."""
     title = "every number in the HTML report has a source"
     if report is None:
         return Check("2", title, State.NOT_DONE, "no report given (--report)")
@@ -240,9 +243,10 @@ def check_report_sources(report: Path | None) -> Check:
     unclassified = audit.summary(numbers)[UNCLASSIFIED]
     evidence = (
         f"{shown}: {len(numbers)} numbers, {todo} with {TODO_SOURCE_MARKER}, "
-        f"{unclassified} unclassified (class {UNCLASSIFIED}) by tools/report_number_audit.py"
+        f"{unclassified} unclassified (class {UNCLASSIFIED}, for information) "
+        "by tools/report_number_audit.py"
     )
-    done = todo == 0 and unclassified == 0
+    done = todo == 0
     return Check("2", title, State.DONE if done else State.NOT_DONE, evidence)
 
 

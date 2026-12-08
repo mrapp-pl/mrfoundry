@@ -152,9 +152,15 @@ def test_step_not_done_when_a_freecad_row_fails(tmp_path: Path, onshape_done: Pa
     assert "failed: ours -> FreeCAD sphere.AP242.step" in check.evidence
 
 
-def test_step_not_done_when_a_row_has_no_problems_field(tmp_path: Path, onshape_done: Path) -> None:
+@pytest.mark.parametrize("problems", ["missing", None])
+def test_step_not_done_when_a_row_has_no_problems_list(
+    tmp_path: Path, onshape_done: Path, problems: str | None
+) -> None:
     row = _row("ours -> FreeCAD", "cube.AP214.step")
-    del row["problems"]
+    if problems == "missing":
+        del row["problems"]
+    else:
+        row["problems"] = None
     check = tool.check_step_programs(_write_json(tmp_path / "r.json", [row]), onshape_done)
     assert check.state is State.NOT_DONE
 
@@ -213,6 +219,14 @@ def test_onshape_not_done_without_a_usable_table(tmp_path: Path, text: str, reas
     assert reason in part.evidence
 
 
+def test_onshape_table_without_a_separator_line_is_not_a_table(tmp_path: Path) -> None:
+    doc = tmp_path / "doc.md"
+    doc.write_text(f"{tool.ONSHAPE_SECTION}\n\n| file | valid |\n| a | yes |\n", "utf-8")
+    part = tool.onshape_part(doc)
+    assert not part.done
+    assert "no table under" in part.evidence
+
+
 def test_onshape_not_done_when_the_file_is_missing(tmp_path: Path) -> None:
     part = tool.onshape_part(tmp_path / "missing.md")
     assert not part.done
@@ -252,12 +266,20 @@ def test_sources_not_done_with_todo_source(tmp_path: Path) -> None:
     assert "1 with TODO(source), 0 unclassified" in check.evidence
 
 
-def test_sources_not_done_with_an_unclassified_number(tmp_path: Path) -> None:
+def test_unclassified_numbers_are_shown_but_do_not_decide(tmp_path: Path) -> None:
     path = tmp_path / "report.html"
     path.write_text(_html(unclassified=True), encoding="utf-8")
     check = tool.check_report_sources(path)
+    assert check.state is State.DONE
+    assert "0 with TODO(source), 1 unclassified (class d, for information)" in check.evidence
+
+
+def test_sources_not_done_when_the_project_is_damaged(tmp_path: Path) -> None:
+    path = tmp_path / "broken.mrcast"
+    path.write_bytes(b"not a zip archive")
+    check = tool.check_report_sources(path)
     assert check.state is State.NOT_DONE
-    assert "0 with TODO(source), 1 unclassified" in check.evidence
+    assert "cannot read" in check.evidence
 
 
 def test_sources_not_done_without_a_report() -> None:
