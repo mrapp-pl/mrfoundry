@@ -263,19 +263,41 @@ def test_report_check_logs_the_html_and_pdf_sizes() -> None:
     )
 
 
-def test_report_check_fails_the_run_without_fonts(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """``PdfFontsMissingError`` is not swallowed: exit code 1 and the error in the log."""
-    from PySide6.QtGui import QFontDatabase
+def _run_report_check_without_fonts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+) -> tuple[int, str]:
+    from PySide6.QtGui import QFontDatabase, QGuiApplication
 
     _Watchdog(monkeypatch)
     for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
         monkeypatch.setattr(smoke_test, name, lambda *_a: None)
     monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a: []))
+    monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: platform_name))
     log_path = tmp_path / "smoke.log"
-    assert run_smoke_test(["mrf-app"], log_path) == 1
-    assert "FAILED: PdfFontsMissingError" in log_path.read_text(encoding="utf-8")
+    code = run_smoke_test(["mrf-app"], log_path)
+    return code, log_path.read_text(encoding="utf-8")
+
+
+def test_report_check_fails_the_run_without_fonts_on_a_native_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``PdfFontsMissingError`` is not swallowed: exit code 1 and the error in the log."""
+    code, log = _run_report_check_without_fonts(monkeypatch, tmp_path, "windows")
+    assert code == 1
+    assert "FAILED: PdfFontsMissingError" in log
+
+
+@pytest.mark.parametrize("platform_name", ["offscreen", "minimal"])
+def test_report_check_skips_the_pdf_without_fonts_on_a_windowless_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+) -> None:
+    code, log = _run_report_check_without_fonts(monkeypatch, tmp_path, platform_name)
+    assert code == 0
+    assert re.search(
+        rf"report: HTML \d+ bytes, PDF skipped \(no fonts on the {platform_name} platform\)\n",
+        log,
+    )
+    assert "FAILED" not in log
 
 
 def test_report_check_rejects_a_file_that_is_not_a_pdf(monkeypatch: pytest.MonkeyPatch) -> None:

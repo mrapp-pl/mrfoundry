@@ -238,6 +238,11 @@ smoke test then logs `3D view SKIPPED` with the reason and still passes. The sam
 request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
 graphics driver).
 
+The smoke test also renders the HTML and PDF report. A Qt platform without native windows
+(`QT_QPA_PLATFORM=offscreen` or `minimal`) may have no fonts; there the PDF is skipped and the
+log says `report: HTML N bytes, PDF skipped (no fonts on the <platform> platform)` while the
+HTML report is still checked. On a native platform missing fonts fail the run.
+
 CI runs the smoke test on the bundle four ways: with the runner's own OpenGL (no GPU
 driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has it), with
 Mesa's llvmpipe software OpenGL (`opengl32.dll` from
