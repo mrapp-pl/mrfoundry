@@ -49,11 +49,11 @@ T4 is all planar faces, so its mesh is exact; the "-0.000" is a deviation below 
 
 ## What the numbers show
 
-- At the default tolerance the volume is 0.16 to 0.51 % low for the curved cases (sphere -0.506 %, the largest). The review measured -0.32 % for its T0 cylinder and -0.51 % for its sphere; my sphere matches, and my cylinder (-0.225 %) differs, as expected for different cylinder dimensions (the review's are not stated in the issue).
+- At the default tolerance the volume is 0.16 to 0.51 % low for the curved cases (sphere -0.506 %, the largest). The review measured -0.32 % for its T0 cylinder and -0.51 % for its sphere; my sphere matches, and my cylinder (-0.225 %) differs; the review's cylinder dimensions are not stated in the issue, and this measurement does not explain the difference.
 - Making the relative tolerance 3.3 times smaller (1e-3 to 3e-4) cut the volume deviation by roughly 3.3 (sphere -0.506 to -0.151 %), and 1e-4 (10 times smaller) by roughly 10 (-0.051 %). The cost for the sphere is 2834, 9710 and 29084 triangles.
 - The tube of #240 reproduces the review exactly: deflection 0.6633 mm and a smallest wall of 3.676 mm, 8.11 % below the exact 4 mm, while its volume is only 0.162 % low. The volume deviation does not reveal the wall error. At 3e-4 the wall is 2.45 % thin and at 1e-4 0.83 %.
 - The wall error does **not** fall monotonically with the tolerance: the tube with 250 mm radius is only -0.18 % at the default, but -2.73 % at 3e-4 and -0.92 % at 1e-4. The error depends on how the outer and inner facets line up (the review saw the same for aligned facets), so the volume or the tolerance alone does not bound it.
-- Area deviations are about half the volume deviations for the curved solids.
+- Area deviations are about half the volume deviations for the cylinder, sphere and T1 (ratios 0.50 to 0.65 in the table). For the two tubes the ratio varies from 0.26 to 0.85, so no fixed factor holds there.
 - Times are small (below 0.4 s except the 29084-triangle sphere at 1.1 s) and indicative only (see caveats).
 
 Not measured: assemblies, STEP files from other CAD programs, the angular deflection, hollow spheres, and walls that are curved in two directions. Shapes and sizes were chosen by me, so these numbers do not bound real castings.
