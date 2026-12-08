@@ -120,7 +120,8 @@ def _check_resolved_wall(generated: GeneratedVoxelGrid, thickness_m: float) -> N
 
 
 def test_t0_solids_at_the_minimum_resolution_are_resolved() -> None:
-    # The measurement behind VOLUME_DEVIATION_RTOL and UNRESOLVED_SURFACE_TOLERANCE.
+    # The measurement behind VOLUME_DEVIATION_RTOL and UNRESOLVED_SURFACE_TOLERANCE (for the
+    # surface and the gap share).
     largest_deviation = 0.0
     for solid, thickness_m in T0_SOLIDS:
         for rotation in [None, *ROTATIONS]:
@@ -132,6 +133,7 @@ def test_t0_solids_at_the_minimum_resolution_are_resolved() -> None:
                 fill = generated.fill_check
                 assert fill is not None
                 assert fill.unresolved_surface_fraction == 0.0
+                assert fill.unresolved_gap_fraction == 0.0
                 assert not _fill_warnings(generated)
                 largest_deviation = max(largest_deviation, abs(fill.volume_deviation))
     assert largest_deviation == pytest.approx(MEASURED_MAX_VOLUME_DEVIATION, abs=STATED_PRECISION)

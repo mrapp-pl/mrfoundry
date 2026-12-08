@@ -1,7 +1,10 @@
 """Tests of the grid layout: integer cell counts, padding and alignment."""
 
+import warnings
+
 import numpy as np
 import pytest
+from numpy.typing import ArrayLike
 
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import (
@@ -189,3 +192,27 @@ def test_alignment_provenance() -> None:
             }
         ],
     }
+
+
+@pytest.mark.parametrize(
+    ("bounds", "spacing_m", "alignment"),
+    [
+        # A spacing far below the box: the cell count overflows.
+        (BOUNDS, 1e-310, Alignment.none()),
+        (BOUNDS, 1e-310, Alignment.with_bounding_box()),
+        (BOUNDS, 1e-310, Alignment.with_bounding_box(ReferencePlane("mid", "x", 0.0))),
+        (BOUNDS, 1e-310, Alignment.reference_planes(ReferencePlane("mid", "x", 0.0))),
+        # A plane, or a box, too far away to count in voxels of an ordinary spacing.
+        (BOUNDS, 1e-3, Alignment.reference_planes(ReferencePlane("far", "x", 1e308))),
+        ([[-1e308, 0.0, 0.0], [1e308, 0.1, 0.1]], 1e-3, Alignment.with_bounding_box()),
+    ],
+)
+def test_uncountable_cells_are_a_clear_value_error(
+    bounds: ArrayLike, spacing_m: float, alignment: Alignment
+) -> None:
+    # Issue #239 finding 6: such inputs gave "cannot convert float NaN to integer", an
+    # OverflowError or a numpy overflow warning.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="too many voxels"):
+            layout_voxel_grid(bounds, spacing_m, alignment)

@@ -19,6 +19,7 @@ import html
 import json
 import os
 from collections.abc import Iterable
+from contextvars import ContextVar
 from importlib import metadata
 from pathlib import Path
 
@@ -65,9 +66,15 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 
 _HASH_CHUNK_BYTES = 1024**2
 
+# True while a print rendering (``render_html(for_print=True)``) is being built; read by the
+# small formatting helpers so the flag need not be threaded through every section.
+_FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 
-def render_project_file(path: str | os.PathLike[str]) -> str:
+
+def render_project_file(path: str | os.PathLike[str], *, for_print: bool = False) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
+
+    ``for_print`` is passed to :func:`render_html`.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
@@ -76,15 +83,28 @@ def render_project_file(path: str | os.PathLike[str]) -> str:
     """
     source = Path(path)
     project_sha256 = _sha256_file(source)
-    return render_html(load_project(source), project_sha256=project_sha256)
+    return render_html(load_project(source), project_sha256=project_sha256, for_print=for_print)
 
 
-def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
+def render_html(loaded: LoadedProject, *, project_sha256: str, for_print: bool = False) -> str:
     """Return the HTML report of ``loaded``.
 
     ``project_sha256`` is the SHA-256 (hex) of the ``.mrcast`` file as it is on disk; a
     loaded project does not know the bytes of its own file.
+
+    ``for_print`` selects a variant for renderers without tooltips, ``data-si`` or
+    ``<details>`` (a PDF): the exact SI value is printed inline after every converted
+    number, the grid provenance sits under a normal heading, and tables carry plain cell
+    padding and label widths. The default output (``False``) is unchanged.
     """
+    token = _FOR_PRINT.set(for_print)
+    try:
+        return _render(loaded, project_sha256)
+    finally:
+        _FOR_PRINT.reset(token)
+
+
+def _render(loaded: LoadedProject, project_sha256: str) -> str:
     project = loaded.project
     parts = [
         "<!DOCTYPE html>",
@@ -93,9 +113,7 @@ def render_html(loaded: LoadedProject, *, project_sha256: str) -> str:
         f"<style>{_CSS}</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
-        "the stored records of the project and are not recomputed. Lengths are shown in "
-        "millimeters; the exact SI value (meters) is in the <code>data-si</code> attribute "
-        "and the tooltip of each value.</p>",
+        "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
         _summary_section(loaded),
         _import_section(loaded),
     ]
@@ -157,7 +175,9 @@ def _import_section(loaded: LoadedProject) -> str:
     steps = loaded.provenance.steps
     if steps:
         out.append(
-            "<h3>Workflow steps</h3><table><tr><th>Step</th><th>Time</th><th>Details</th></tr>"
+            "<h3>Workflow steps</h3>"
+            + _table_open()
+            + "<tr><th>Step</th><th>Time</th><th>Details</th></tr>"
         )
         for step in steps:
             params = ", ".join(f"{k}={v!r}" for k, v in step.parameters.items())
@@ -197,8 +217,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
             f'<h2 id="analysis-{number}">Analysis {number}: {_e(record.name)}</h2>',
             _warnings_block(record.warnings),
             _table(rows),
-            "<details><summary>Grid provenance (stored, SI)</summary>"
-            f"<pre>{_e(grid_json)}</pre></details>",
+            _grid_block(grid_json),
         ]
     )
 
@@ -273,7 +292,7 @@ def _assumptions_section(loaded: LoadedProject) -> str:
             for who, what, value, field in rows
         )
         out.append(
-            "<table><tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
+            _table_open() + "<tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
             f"<th>Stored field</th></tr>{body}</table>"
         )
     else:
@@ -382,7 +401,7 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     ]
     if rows:
         out.append(
-            "<table><tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
+            _table_open() + "<tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
             "<th>Method and validation</th><th>Validity range</th></tr>"
             + "".join(rows)
             + "</table>"
@@ -462,17 +481,60 @@ def _e(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
+def _table_open() -> str:
+    attributes = ' cellpadding="4" cellspacing="0"' if _FOR_PRINT.get() else ""
+    return f"<table{attributes}>"
+
+
+def _units_note() -> str:
+    if _FOR_PRINT.get():
+        return (
+            "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact "
+            "stored SI value (m, m2 or m3) of each converted number is printed in "
+            "parentheses after it."
+        )
+    return (
+        "Lengths are shown in millimeters; the exact SI value (meters) is in the "
+        "<code>data-si</code> attribute and the tooltip of each value."
+    )
+
+
+def _grid_block(grid_json: str) -> str:
+    if _FOR_PRINT.get():
+        return f"<h4>Grid provenance (stored, SI)</h4><pre>{_e(grid_json)}</pre>"
+    return (
+        "<details><summary>Grid provenance (stored, SI)</summary>"
+        f"<pre>{_e(grid_json)}</pre></details>"
+    )
+
+
 def _table(rows: list[tuple[str, str]]) -> str:
     """Rows are ``(label, html)``: labels are plain text (escaped here), values are HTML."""
+    if _FOR_PRINT.get():
+        # Attributes, not CSS: QTextDocument ignores ``th{width}`` but honors these.
+        body = "".join(
+            f'<tr><th width="35%" align="left">{_e(key)}</th><td>{value}</td></tr>'
+            for key, value in rows
+        )
+        return f'<table width="100%" cellpadding="4" cellspacing="0">{body}</table>'
     body = "".join(f"<tr><th>{_e(key)}</th><td>{value}</td></tr>" for key, value in rows)
     return f"<table>{body}</table>"
 
 
+def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
+    """A converted value with its exact stored SI value.
+
+    Normally in ``data-si`` and the tooltip; for print, inline in parentheses.
+    """
+    si = f"{value_si!r} {unit_si}"
+    text = f"{format_significant(shown)} {unit}"
+    if _FOR_PRINT.get():
+        return f"{_e(text)} ({_e(si)})"
+    return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
+
+
 def _mm(length_m: float) -> str:
-    si = _e(f"{length_m!r} m")
-    return (
-        f'<span data-si="{si}" title="{si}">{_e(format_significant(m_to_mm(length_m)))} mm</span>'
-    )
+    return _scaled(length_m, m_to_mm(length_m), "m", "mm")
 
 
 def _orientation(reference: CastingModelRef) -> str:
@@ -508,12 +570,6 @@ def _wall(record: AnalysisRecord) -> str:
     if uncertainty is not None:
         value = f"{value} ± {_mm(uncertainty)}"
     return f"{value} ({_e(record.thinnest_wall_source)}{_e(across)})"
-
-
-def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
-    """A converted value with its exact stored SI value in ``data-si`` and the tooltip."""
-    si = _e(f"{value_si!r} {unit_si}")
-    return f'<span data-si="{si}" title="{si}">{_e(format_significant(shown))} {unit}</span>'
 
 
 def _volume(volume_m3: float) -> str:

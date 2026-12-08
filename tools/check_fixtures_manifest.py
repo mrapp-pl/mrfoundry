@@ -1,0 +1,102 @@
+"""Guard for ``tests/fixtures/geometry/``: every fixture file needs a row in ``MANIFEST.csv``.
+
+PLAN.md ("tests/fixtures/geometry/ STL/STEP (Git LFS) + MANIFEST.csv with license") requires a
+licence per geometry fixture. Columns checked (the CI rule agreed in the P5 backlog item is
+"each file has a row with a licence and a SHA-256"):
+
+* ``file``    path relative to the fixtures directory (forward slashes);
+* ``license`` non-empty, not a ``TODO`` placeholder;
+* ``sha256``  64 hex digits; must equal the SHA-256 of the file content. For a Git LFS pointer
+  file (checkout without LFS) the ``oid sha256:`` of the pointer is used instead.
+
+Any further columns are ignored (TODO(source): PLAN.md does not define source/author columns).
+An absent or empty fixtures directory passes.
+
+Usage: uv run python tools/check_fixtures_manifest.py [DIR]
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DIR = REPO_ROOT / "tests" / "fixtures" / "geometry"
+MANIFEST_NAME = "MANIFEST.csv"
+REQUIRED_COLUMNS = ("file", "license", "sha256")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_LFS_OID = re.compile(rb"^oid sha256:([0-9a-f]{64})$", re.MULTILINE)
+_LFS_MAGIC = b"version https://git-lfs.github.com/spec/"
+
+
+def file_sha256(path: Path) -> str:
+    """SHA-256 of the file content, or the ``oid`` of a Git LFS pointer file."""
+    data = path.read_bytes()
+    if data.startswith(_LFS_MAGIC) and len(data) < 1024:
+        match = _LFS_OID.search(data)
+        if match:
+            return match.group(1).decode("ascii")
+    return hashlib.sha256(data).hexdigest()
+
+
+def check(directory: Path) -> list[str]:
+    """Return a list of problems (empty when the directory is consistent)."""
+    if not directory.is_dir():
+        return []
+    manifest = directory / MANIFEST_NAME
+    files = sorted(
+        p.relative_to(directory).as_posix()
+        for p in directory.rglob("*")
+        if p.is_file() and p != manifest
+    )
+    if not manifest.is_file():
+        if files:
+            return [f"{MANIFEST_NAME} is missing but fixtures exist: {', '.join(files)}"]
+        return []
+
+    problems: list[str] = []
+    with manifest.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        missing = [c for c in REQUIRED_COLUMNS if c not in (reader.fieldnames or [])]
+        if missing:
+            return [f"{MANIFEST_NAME}: missing column(s): {', '.join(missing)}"]
+        seen: set[str] = set()
+        for number, row in enumerate(reader, start=2):
+            name = (row["file"] or "").strip()
+            where = f"{MANIFEST_NAME}:{number} ({name or '?'})"
+            if not name:
+                problems.append(f"{where}: empty file name")
+                continue
+            if name in seen:
+                problems.append(f"{where}: duplicate row")
+            seen.add(name)
+            licence = (row["license"] or "").strip()
+            if not licence or licence.upper().startswith("TODO"):
+                problems.append(f"{where}: license is empty or a TODO")
+            digest = (row["sha256"] or "").strip().lower()
+            valid = _SHA256.fullmatch(digest) is not None
+            if not valid:
+                problems.append(f"{where}: sha256 is not 64 hex digits")
+            path = directory / name
+            if not path.is_file():
+                problems.append(f"{where}: file does not exist")
+            elif valid and file_sha256(path) != digest:
+                problems.append(f"{where}: sha256 does not match the file")
+    problems.extend(f"{name}: no row in {MANIFEST_NAME}" for name in files if name not in seen)
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    directory = Path(args[0]) if args else DEFAULT_DIR
+    problems = check(directory)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

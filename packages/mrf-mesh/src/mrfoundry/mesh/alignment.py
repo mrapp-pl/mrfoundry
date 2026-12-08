@@ -116,7 +116,10 @@ def coordinate_band_voxels(
     """
     spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
     band_m = COORDINATE_BAND_ULPS * FLOAT32_EPS * abs(float(max_abs_coordinate))
-    band = band_m / spacing
+    # An absurdly fine spacing (1e-310 m) overflows the quotient: an infinite band is
+    # capped like any wide one, or reported as too wide, so the overflow is expected.
+    with np.errstate(over="ignore"):
+        band = band_m / spacing
     return np.minimum(band, MAX_COORDINATE_BAND_VOXELS) if capped else band
 
 
@@ -274,9 +277,24 @@ def _spacing_vector(spacing_m: ArrayLike) -> tuple[float, float, float]:
     return x, y, z
 
 
+def _in_voxels(length_m: float, spacing_m: float, what: str) -> float:
+    """``length_m / spacing_m``; a ValueError when the quotient overflows to infinity.
+
+    A finite spacing far below the length (e.g. 1e-310 m for a 0.05 m box) would otherwise
+    fail later with an unrelated message (a NaN or infinity converted to an integer).
+    """
+    voxels = length_m / spacing_m
+    if not math.isfinite(voxels):
+        raise ValueError(
+            f"the {what} of {length_m!r} m is too many voxels of {spacing_m!r} m to count; "
+            "use a coarser spacing"
+        )
+    return voxels
+
+
 def _cells_to_cover(extent_m: float, spacing_m: float, band_voxels: float) -> int:
     """Whole cells that cover the extent; an overshoot within the band does not count."""
-    cells = extent_m / spacing_m
+    cells = _in_voxels(extent_m, spacing_m, "bounding-box extent")
     return max(math.ceil(cells - max(cells * COUNT_RTOL, band_voxels)), 1)
 
 
@@ -311,7 +329,8 @@ def _layout_axis(
         first = _cells_to_cover(extent, spacing, band_voxels)
         for cells in range(first, _MAX_REFINEMENT_FACTOR * first + 2):
             step = extent / cells
-            if _is_whole((plane.coordinate_m - lo) / step - offset, band_voxels):
+            position = _in_voxels(plane.coordinate_m - lo, step, "reference plane distance")
+            if _is_whole(position - offset, band_voxels):
                 return lo, step, cells
         raise ValueError(
             f"reference plane {plane.name!r} at {plane.axis} = {plane.coordinate_m} m cannot "
@@ -322,7 +341,9 @@ def _layout_axis(
 
     # Grid faces lie at phase + k * spacing.
     phase = plane.coordinate_m - offset * spacing
-    steps = math.floor((lo - phase) / spacing + max(COUNT_RTOL, band_voxels))
+    steps = math.floor(
+        _in_voxels(lo - phase, spacing, "reference plane distance") + max(COUNT_RTOL, band_voxels)
+    )
     start = phase + steps * spacing
     cells = _cells_to_cover(hi - start, spacing, band_voxels)
     return start, spacing, cells
@@ -348,8 +369,10 @@ def layout_voxel_grid(
         The grid layout.
 
     Raises:
-        ValueError: For an invalid bounding box, spacing or padding, or an alignment that
-            cannot be satisfied.
+        ValueError: For an invalid bounding box, spacing or padding, a spacing so much
+            finer than the bounding box (or than the distance to a reference plane) that
+            the number of voxels overflows a float, or an alignment that cannot be
+            satisfied.
     """
     bounds = np.asarray(bounds_m, dtype=np.float64)
     if bounds.shape != (2, 3) or not np.all(np.isfinite(bounds)):

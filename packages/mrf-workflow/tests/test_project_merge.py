@@ -14,6 +14,7 @@ from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     MODEL_IDENTITY_FIELDS,
     ProjectMismatchError,
+    check_same_model,
     create_project_from_import,
     import_casting_model,
     load_distance_field,
@@ -139,3 +140,15 @@ def test_another_casting_model_is_not_merged(plate_project: Path, tmp_path: Path
     other = _project(tmp_path, "cube", t0.cube(0.02))
     with pytest.raises(ProjectMismatchError, match="another casting model"):
         merge_stored_analyses(load_project(other), load_project(plate_project))
+
+
+def test_check_same_model_accepts_the_same_model_and_rejects_another(
+    plate_project: Path, tmp_path: Path
+) -> None:
+    held = load_project(plate_project)
+    _analyze(plate_project, COARSE_SPACING_M, LATER)
+    check_same_model(load_project(plate_project), held)  # extra analyses are not a mismatch
+
+    other = _project(tmp_path, "cube", t0.cube(0.02))
+    with pytest.raises(ProjectMismatchError, match="another casting model"):
+        check_same_model(load_project(other), held)
