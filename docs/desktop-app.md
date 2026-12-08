@@ -215,7 +215,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
   `mrf analyze`). It reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid, because then no reliable figure exists. The uncertainty is rounded to one or two
+  solid or closes a gap between two parts of it, because then no reliable figure exists. The uncertainty is rounded to one or two
   significant digits and the value to the same decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
@@ -291,7 +291,9 @@ status bar and in the project list.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
   cell limit forces a coarser voxel spacing; no voxel center lies inside the solid; the
   thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a section next to a thicker one is not counted as a wall; the
+  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
+  voxel spacing helps); too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
   modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
