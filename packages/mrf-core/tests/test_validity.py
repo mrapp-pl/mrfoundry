@@ -178,3 +178,10 @@ def test_gating_warning_codes_keep_their_adr_0016_names(code: WarningCode, value
     # ADR 0016 names these codes; results and reports will carry the strings unchanged.
     assert code.value == value
     assert WarningCode(value) is code
+
+
+@pytest.mark.parametrize(
+    ("unit", "suffix"), [("m", " m"), ("W/(m2*K)", " W/(m2*K)"), ("1", "")], ids=str
+)
+def test_unit_suffix_leaves_out_the_dimensionless_unit(unit: str, suffix: str) -> None:
+    assert ValidityRange(min=0.0, max=1.0, unit=unit).unit_suffix() == suffix

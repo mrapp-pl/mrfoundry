@@ -94,10 +94,14 @@ class ValidityRange(BaseModel):
         The dimensionless unit ``"1"`` is left out, because it would read as a digit
         (``[1.0, inf] 1``). An open side prints as ``-inf`` or ``inf``.
         """
-        return f"[{self.min}, {self.max}]{self._unit_suffix()}"
+        return f"[{self.min}, {self.max}]{self.unit_suffix()}"
 
-    def _unit_suffix(self) -> str:
-        """Return ``" unit"`` to write after a number, or ``""`` for the unit ``"1"``."""
+    def unit_suffix(self) -> str:
+        """Return ``" unit"`` to write after a number in :attr:`unit`, or ``""`` for ``"1"``.
+
+        Messages that print a value next to :meth:`format_bounds` use it, so the value
+        and the range follow the same rule.
+        """
         return "" if self.unit == _DIMENSIONLESS_UNIT else f" {self.unit}"
 
     def check(self, value: float, *, quantity: str) -> RuleWarning | None:
@@ -111,7 +115,7 @@ class ValidityRange(BaseModel):
             value: value to check, in :attr:`unit`.
             quantity: name of the checked quantity for the message, e.g. ``"modulus_m"``.
         """
-        suffix = self._unit_suffix()
+        suffix = self.unit_suffix()
         if not math.isfinite(value):
             return RuleWarning(
                 code=WarningCode.NON_FINITE,
