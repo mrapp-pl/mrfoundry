@@ -6,14 +6,18 @@ the format. None of it may be copied into ``data/`` or into a real profile.
 """
 
 import math
+import os
 import re
 import shutil
+import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, Confidence, Constant
 from mrfoundry.core.materials import AlloyFamily, MaterialKind, Origin
 from mrfoundry.core.profile import (
@@ -43,6 +47,7 @@ from mrfoundry.core.profile import (
     load_profile,
     profile_content_hash,
     profile_source_key,
+    read_profile_refs,
 )
 from mrfoundry.core.validity import WarningCode
 
@@ -288,6 +293,124 @@ def test_missing_profile_or_manifest(tmp_path: Path) -> None:
         load(tmp_path / "missing")
     with pytest.raises(ProfileLoadError, match="cannot read file"):
         load(tmp_path)
+
+
+# Not valid UTF-8: a UTF-16 byte order mark in front of an entry.
+NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
+
+# A dangling symbolic link cannot be read either; symbolic links may need privileges on Windows.
+DANGLING_SYMLINK = pytest.param(
+    "dangling_symlink",
+    marks=pytest.mark.skipif(sys.platform == "win32", reason="symbolic links on Windows"),
+)
+
+
+def make_unreadable(refs: Path, kind: str) -> None:
+    """Put bytes that are not UTF-8, a directory or a dangling symbolic link at ``refs``."""
+    refs.unlink(missing_ok=True)
+    if kind == "not_utf8":
+        refs.write_bytes(NOT_UTF8_BIB)
+    elif kind == "directory":
+        refs.mkdir()
+    else:
+        refs.symlink_to(refs.parent / "no_such_file.bib")
+
+
+def checker_line(refs: Path) -> str:
+    """The line the checkers report for an unreadable ``refs`` (``bibtex_read_error``)."""
+    try:
+        load_bibtex_keys(refs)
+    except BIBTEX_READ_ERRORS as error:
+        return bibtex_read_error(refs, error)
+    pytest.fail(f"{refs} is readable")
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", DANGLING_SYMLINK])
+@pytest.mark.parametrize("draft", [True, False])
+def test_load_reports_an_unreadable_refs_bib_like_the_checkers(
+    tmp_path: Path, kind: str, draft: bool
+) -> None:
+    """Not the raw UnicodeDecodeError, and a directory is not silently taken for no refs.bib.
+
+    A released profile reports the unreadable refs.bib, not a content hash mismatch.
+    """
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=draft)
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    with pytest.raises(ProfileLoadError) as raised:
+        load(profile)
+    assert raised.value.path == refs
+    assert str(raised.value) == checker_line(refs)
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", DANGLING_SYMLINK])
+def test_content_hash_reports_an_unreadable_refs_bib_like_the_checkers(
+    tmp_path: Path, kind: str
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    with pytest.raises(ProfileLoadError) as raised:
+        profile_content_hash(profile)
+    assert raised.value.path == refs
+    assert str(raised.value) == checker_line(refs)
+
+
+@pytest.mark.parametrize("kind", ["directory", DANGLING_SYMLINK])
+def test_content_hash_can_leave_out_a_refs_bib_that_is_not_a_file(
+    tmp_path: Path, kind: str
+) -> None:
+    """What the checker compares a released hash with: as if there were no refs.bib."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    refs.unlink()
+    without_refs = profile_content_hash(profile)
+    make_unreadable(refs, kind)
+    assert profile_content_hash(profile, omit_refs_not_a_file=True) == without_refs
+
+
+def test_content_hash_cannot_leave_out_a_refs_bib_that_is_not_utf8(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unreadable(refs, "not_utf8")
+    with pytest.raises(ProfileLoadError) as raised:
+        profile_content_hash(profile, omit_refs_not_a_file=True)
+    assert str(raised.value) == checker_line(refs)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_named_pipe_refs_bib_fails_to_load_and_is_not_opened(tmp_path: Path) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    refs.unlink()
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(refs)
+    errors: list[BaseException] = []
+
+    def load_and_record() -> None:
+        try:
+            load(profile)
+        except ProfileLoadError as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=load_and_record, daemon=True)
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "load_profile hangs on a named pipe refs.bib"
+    assert [str(error) for error in errors] == [
+        f"{refs}: cannot read BibTeX file: not a regular file"
+    ]
+
+
+def test_read_profile_refs(tmp_path: Path) -> None:
+    """The text of a readable refs.bib, or None when the profile has none."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    assert read_profile_refs(profile) == refs.read_text(encoding="utf-8")
+    refs.unlink()
+    assert read_profile_refs(profile) is None
+    assert load(profile).bibtex_keys == frozenset()
 
 
 # ---------------------------------------------------------------------------

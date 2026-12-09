@@ -51,7 +51,7 @@ from pydantic import (
     model_validator,
 )
 
-from mrfoundry.core.bibtex import parse_bibtex_keys
+from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_message, parse_bibtex_keys
 from mrfoundry.core.constants import TODO_SOURCE, Confidence, Constant, SourceRef
 from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
@@ -121,6 +121,7 @@ __all__ = [
     "profile_data_files",
     "profile_source_key",
     "read_profile_file",
+    "read_profile_refs",
     "unexpected_profile_paths",
 ]
 
@@ -1233,7 +1234,29 @@ def canonical_file_hash(path: Path) -> str:
     return _sha256(canonical_json(_read_toml(path, ProfileLoadError)))
 
 
-def profile_content_hash(directory: Path) -> str:
+def read_profile_refs(directory: Path) -> str | None:
+    """The text of the profile's optional ``refs.bib``, or ``None`` when there is none.
+
+    A ``refs.bib`` that is there but cannot be read (a directory, a dangling symbolic link, not
+    valid UTF-8, ...) raises with the line the checkers report for it
+    (:func:`mrfoundry.core.bibtex.bibtex_read_error`). Anything else that is not a regular file
+    (a named pipe, a device, ...) is not opened, since reading it could wait forever.
+
+    Raises:
+        ProfileLoadError: if ``refs.bib`` is there but cannot be read.
+    """
+    refs = directory / REFS_FILE
+    if not refs.exists() and not refs.is_symlink():
+        return None
+    if refs.exists() and not refs.is_file() and not refs.is_dir():
+        raise ProfileLoadError(refs, bibtex_read_message(OSError("not a regular file")))
+    try:
+        return refs.read_text(encoding="utf-8")
+    except BIBTEX_READ_ERRORS as error:
+        raise ProfileLoadError(refs, bibtex_read_message(error)) from error
+
+
+def profile_content_hash(directory: Path, *, omit_refs_not_a_file: bool = False) -> str:
     """The content hash of a profile (ADR 0017 section 2).
 
     SHA-256 over the canonical JSON of ``[[relative path, content], ...]`` sorted by path, for
@@ -1242,17 +1265,28 @@ def profile_content_hash(directory: Path) -> str:
     file and every ``materials/*.toml``. Each TOML file is parsed and written as
     :func:`canonical_json`, so formatting does not change the hash.
 
+    ``omit_refs_not_a_file`` leaves out a ``refs.bib`` that is not a regular file (a directory,
+    a dangling symbolic link, ...) as if there were none, instead of raising. The checker uses
+    it to still compare a released hash after it has reported that ``refs.bib`` once.
+
     Raises:
-        ProfileLoadError: if a file cannot be read or is not valid TOML.
+        ProfileLoadError: if a file cannot be read or is not valid TOML, or ``refs.bib`` cannot
+            be read (:func:`read_profile_refs`).
     """
+    if omit_refs_not_a_file and not (directory / REFS_FILE).is_file():
+        return _content_hash(directory, None)
+    return _content_hash(directory, read_profile_refs(directory))
+
+
+def _content_hash(directory: Path, refs_text: str | None) -> str:
+    """:func:`profile_content_hash` with the text of ``refs.bib`` already read (``None``: none)."""
     items: list[tuple[str, Any]] = []
     manifest = _read_toml(directory / MANIFEST_FILE, ProfileLoadError)
     for name in _HASH_EXCLUDED_MANIFEST_FIELDS:
         manifest.pop(name, None)
     items.append((MANIFEST_FILE, manifest))
-    refs = directory / REFS_FILE
-    if refs.is_file():
-        items.append((REFS_FILE, canonical_bibtex(refs.read_text(encoding="utf-8"))))
+    if refs_text is not None:
+        items.append((REFS_FILE, canonical_bibtex(refs_text)))
     paths = [path for _, path in profile_data_files(directory)]
     materials = directory / MATERIALS_DIR
     if materials.is_dir():
@@ -1361,7 +1395,8 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
 
     Raises:
         ProfileLoadError: if the manifest or a data file is invalid, a file looks like profile
-            data but would not load, an entry key repeats, the materials do not load on top of
+            data but would not load, an entry key repeats, ``refs.bib`` is there but cannot be
+            read (:func:`read_profile_refs`), the materials do not load on top of
             ``public_materials_dir``, or a released profile's content does not match its
             ``content_hash``.
     """
@@ -1380,7 +1415,8 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
                 "give each entry a unique id (entry_id for parameters and tables)",
             )
         paths[entry.entry_key] = path
-    content_hash = profile_content_hash(directory)
+    refs_text = read_profile_refs(directory)
+    content_hash = _content_hash(directory, refs_text)
     if manifest.status == "released" and manifest.content_hash != content_hash:
         raise ProfileLoadError(
             directory / MANIFEST_FILE,
@@ -1388,10 +1424,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
             f"content_hash (content changed after release: increase the revision, set status "
             f'= "draft", then release again)',
         )
-    refs = directory / REFS_FILE
-    bibtex_keys = (
-        parse_bibtex_keys(refs.read_text(encoding="utf-8")) if refs.is_file() else frozenset()
-    )
+    bibtex_keys = frozenset() if refs_text is None else parse_bibtex_keys(refs_text)
     materials_dir = directory / MATERIALS_DIR
     try:
         materials = (

@@ -85,6 +85,7 @@ from mrfoundry.core.profile import (
     profile_content_hash,
     profile_data_files,
     read_profile_file,
+    read_profile_refs,
     unexpected_profile_paths,
 )
 
@@ -162,7 +163,7 @@ def check_profile(
         public_keys = load_bibtex_keys(bibtex_path)
     except BIBTEX_READ_ERRORS as error:
         report.errors.append(bibtex_read_error(bibtex_path, error))
-    profile_keys = _read_profile_keys(report, profile_dir / REFS_FILE)
+    profile_keys = _read_profile_keys(report, profile_dir)
     for path in unexpected_profile_paths(profile_dir):
         report.errors.append(f"{path}: looks like profile data but is not in a profile section")
 
@@ -192,24 +193,20 @@ def check_profile(
     return report
 
 
-def _read_profile_keys(report: CheckReport, refs: Path) -> frozenset[str] | None:
+def _read_profile_keys(report: CheckReport, profile_dir: Path) -> frozenset[str] | None:
     """The keys of the profile's optional ``refs.bib``: none when it is absent.
 
     A ``refs.bib`` that is there but cannot be read (a directory, a dangling symbolic link, not
     valid UTF-8, ...) is one error, and ``None`` is returned so that no key is checked against
     it. Anything else that is not a regular file (a named pipe, a device, ...) is not opened,
-    since reading it could wait forever.
+    since reading it could wait forever (:func:`~mrfoundry.core.profile.read_profile_refs`).
     """
-    if not refs.exists() and not refs.is_symlink():
-        return frozenset()
-    if refs.exists() and not refs.is_file() and not refs.is_dir():
-        report.errors.append(bibtex_read_error(refs, OSError("not a regular file")))
-        return None
     try:
-        return parse_bibtex_keys(refs.read_text(encoding="utf-8"))
-    except BIBTEX_READ_ERRORS as error:
-        report.errors.append(bibtex_read_error(refs, error))
+        text = read_profile_refs(profile_dir)
+    except ProfileLoadError as error:
+        report.errors.append(str(error))
         return None
+    return frozenset() if text is None else parse_bibtex_keys(text)
 
 
 def _check_materials(
@@ -525,13 +522,13 @@ def _check_manifest(context: _Context) -> None:
     where = context.directory / MANIFEST_FILE
     actual: str | None = None
     try:
-        actual = profile_content_hash(context.directory)
+        # A refs.bib that is not a regular file is left out of the hash, as if it were absent.
+        actual = profile_content_hash(context.directory, omit_refs_not_a_file=True)
     except ProfileLoadError as error:
-        context.report.errors.append(str(error))
-        return
-    except UnicodeDecodeError:
-        # The hash covers refs.bib, which is not valid UTF-8 (reported once): not compared.
-        pass
+        if error.path != context.directory / REFS_FILE:
+            context.report.errors.append(str(error))
+            return
+        # The hash covers refs.bib, which cannot be read (reported once): not compared.
     if manifest.status == "released":
         if actual is not None and manifest.content_hash != actual:
             context.report.errors.append(
