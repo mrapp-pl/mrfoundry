@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import itertools
+import json
 import math
 import sys
 from pathlib import Path
@@ -115,7 +116,7 @@ def test_markdown_has_two_tables_with_a_row_per_result(tmp_path: Path) -> None:
     mesh_table, analysis_table = text.split("\n\n")
     assert len(mesh_table.splitlines()) == 2 + 4
     assert len(analysis_table.splitlines()) == 2 + 4
-    assert mesh_table.splitlines()[2].startswith("| cube | reference |")
+    assert mesh_table.splitlines()[2].startswith("| cube | 1 | reference |")
     assert mesh_table.splitlines()[-1].endswith("| -0.05 |")
 
 
@@ -125,3 +126,153 @@ def test_main_rejects_bad_arguments() -> None:
         tool.main(["--ratios", "-1"])
     with pytest.raises(SystemExit):
         tool.main(["--spacing-factor", "0"])
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, math.nan])
+def test_surface_shift_rejects_non_finite_volumes(bad: float) -> None:
+    tool = _load_tool()
+    with pytest.raises(ValueError, match="finite"):
+        tool.surface_shift_voxels(bad, 1.0, 0.06, 0.002)
+    with pytest.raises(ValueError, match="finite"):
+        tool.surface_shift_voxels(1.0, bad, 0.06, 0.002)
+
+
+def test_relative_deflection_rejects_an_underflow() -> None:
+    tool = _load_tool()
+    with pytest.raises(ValueError, match="underflow"):
+        tool.relative_deflection_for(1e-300, 1e-300, 1e300)
+
+
+def test_rows_carry_the_requested_ratio_and_the_spacing_factor(tmp_path: Path) -> None:
+    tool = _load_tool()
+    rows = tool.measure_case("cube", [1.0], tmp_path, spacing_factor=0.5)
+    assert [r.requested_ratio for r in rows] == [tool.REFERENCE_RATIO, None, 1.0]
+    assert {r.spacing_factor for r in rows} == {0.5}
+
+
+def test_ratio_notes_name_rows_whose_measured_ratio_differs(tmp_path: Path) -> None:
+    tool = _load_tool()
+    reference, default, ratio = tool.measure_case("cube", [1.0], tmp_path)
+    clamped = dataclasses.replace(ratio, requested_ratio=1e-6, deflection_over_spacing=7e-6)
+    assert tool.ratio_notes([reference, default, ratio]) == []
+    notes = tool.ratio_notes([reference, default, clamped])
+    assert len(notes) == 1
+    assert "cube" in notes[0]
+    assert "1e-06" in notes[0]
+    assert "7e-06" in notes[0]
+
+
+def _summary_rows(tool: ModuleType, tmp_path: Path) -> list[object]:
+    reference, default, ratio = tool.measure_case("cube", [1.0], tmp_path)
+
+    def at(requested: float, modulus_change: float, factor: float) -> object:
+        return dataclasses.replace(
+            ratio,
+            requested_ratio=requested,
+            deflection_over_spacing=requested,
+            modulus_change_percent=modulus_change,
+            mesh_area_deviation_percent=-modulus_change,
+            spacing_factor=factor,
+        )
+
+    coarse_reference = dataclasses.replace(reference, modulus_deviation_percent=0.3)
+    fine_reference = dataclasses.replace(
+        reference, modulus_deviation_percent=-2.5, spacing_factor=0.5
+    )
+    return [
+        coarse_reference,
+        # The default row is not one of the requested ratios: it is left out.
+        dataclasses.replace(default, modulus_change_percent=50.0),
+        at(0.003, 0.03, 1.0),
+        at(0.01, -0.09, 1.0),
+        at(0.03, 0.33, 1.0),
+        fine_reference,
+        at(0.01, 0.02, 0.5),
+    ]
+
+
+def test_summary_takes_the_worst_case_up_to_a_ratio_over_all_grids(tmp_path: Path) -> None:
+    tool = _load_tool()
+    rows = _summary_rows(tool, tmp_path)
+    (small,) = tool.summarize(rows, 0.01)
+    assert small.case == "cube"
+    assert small.max_ratio == 0.01
+    assert small.spacing_factors == (1.0, 0.5)
+    assert small.rows == 3
+    assert small.modulus_change_percent == pytest.approx(0.09)
+    assert small.mesh_area_deviation_percent == pytest.approx(0.09)
+    # The voxel error is the largest over the grids, not the one of a single grid.
+    assert small.modulus_error_percent == pytest.approx(2.5)
+    assert small.mesh_wall_error_voxels is None
+    (large,) = tool.summarize(rows, 0.03)
+    assert large.rows == 4
+    assert large.modulus_change_percent == pytest.approx(0.33)
+
+
+def test_summary_markdown_has_a_row_per_case_and_ratio(tmp_path: Path) -> None:
+    tool = _load_tool()
+    rows = _summary_rows(tool, tmp_path)
+    text = tool.render_summary_markdown([*tool.summarize(rows, 0.01), *tool.summarize(rows, 0.03)])
+    lines = text.splitlines()
+    assert len(lines) == 2 + 2
+    assert lines[2].startswith("| cube | 0.01 |")
+    assert lines[3].startswith("| cube | 0.03 |")
+
+
+def test_run_skips_a_case_whose_grid_is_too_large(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    from mrfoundry.mesh import CellLimitError
+
+    measured = tool.measure_case
+
+    def measure(name: str, ratios: list[float], work_dir: Path, factor: float = 1.0) -> object:
+        if factor < 1.0:
+            raise CellLimitError("too many cells")
+        return measured(name, ratios, work_dir, factor)
+
+    monkeypatch.setattr(tool, "measure_case", measure)
+    rows, skipped = tool.run(["cube"], [1.0], [1.0, 0.5])
+    assert len(rows) == 3
+    assert len(skipped) == 1
+    assert "cube" in skipped[0]
+    assert "0.5" in skipped[0]
+    assert "too many cells" in skipped[0]
+
+
+def test_tube_mesh_wall_gets_thinner_at_a_coarse_deflection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    assert tool.CASES["tube_r100_w4"].tube is not None
+    # The path of tube_r100_w4 on a small tube with the same 4 mm wall, to keep the test fast.
+    spec = tool._BENCH_TESSELLATION.TubeSpec(0.02, 0.016, 0.02)
+    small = tool.Case(lambda: tool._BENCH_TESSELLATION.make_tube(spec), spec.wall_m, spec)
+    monkeypatch.setitem(tool.CASES, "small_tube", small)
+    reference, _default, coarse = tool.measure_case("small_tube", [1.0], tmp_path)
+    assert reference.mesh_wall_m is not None
+    assert coarse.mesh_wall_m is not None
+    assert reference.mesh_wall_error_voxels == pytest.approx(0.0, abs=0.01)
+    # The coarse mesh is thinner than the exact wall and than the reference mesh.
+    assert coarse.mesh_wall_error_voxels is not None
+    assert coarse.mesh_wall_error_voxels < -0.02
+    assert coarse.mesh_wall_m < reference.mesh_wall_m
+
+
+def test_main_writes_the_results_as_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    out = tmp_path / "results.json"
+    args = ["--cases", "cube", "--ratios", "1", "--worst-up-to", "1", "--out", str(out)]
+    assert tool.main([*args, "--markdown"]) == 0
+    printed = capsys.readouterr().out
+    assert "| cube | 1 | reference |" in printed
+    assert "| cube | 1 |" in printed
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["meta"]["spacing_factors"] == [1.0]
+    assert data["meta"]["skipped"] == []
+    assert [r["label"] for r in data["rows"]] == ["reference", "default", "ratio"]
+    assert data["rows"][2]["requested_ratio"] == 1.0
+    assert len(data["summary"]) == 1

@@ -3,8 +3,8 @@
 Usage::
 
     uv run python tools/step_tessellation_tolerance.py [--cases cube cylinder ...]
-        [--ratios 0.003 0.01 0.03 0.1 0.3 1 3] [--spacing-factor 1] [--out results.json]
-        [--markdown]
+        [--ratios 0.003 0.005 ...] [--spacing-factor 1 0.5 ...] [--worst-up-to 0.01 ...]
+        [--out results.json] [--markdown]
 
 The STEP import (:class:`mrfoundry.cad.StepReader`) tessellates the exact B-rep solid with a
 linear deflection of ``relative_linear_deflection x bounding-box diagonal`` and an angular
@@ -24,7 +24,7 @@ For every case (see :data:`CASES`) the tool
 
 1. builds the exact B-rep solid and writes it to a temporary STEP file;
 2. reads it with the default ``StepReader`` and generates the voxel grid with automatic
-   spacing, as ``mrf analyze`` does today. Its requested spacing, times ``--spacing-factor``
+   spacing, as ``mrf analyze`` does today. Its requested spacing, times the spacing factor
    (1 by default; below 1 for a finer grid), is the requested spacing of every later grid
    of the case, and ``h`` is the largest voxel edge of that grid on the default mesh;
 3. reads the file again for every ratio, with
@@ -34,6 +34,17 @@ For every case (see :data:`CASES`) the tool
    bounding box of each mesh, as in the analysis);
 4. compares every row with the exact solid and with the reference row, the one at
    :data:`REFERENCE_RATIO`, whose tessellation error is far below every other row's.
+
+Several spacing factors (``--spacing-factor 1 0.5 0.333333``) repeat steps 2 to 4 on other
+grids. A grid also moves with the bounding box of each mesh, so the voxel volume and the
+modulus of one grid jump by a small amount whenever the mesh changes at all: one grid is one
+sample of that jitter, and of the voxel error. A case whose grid has too many cells at a
+factor is skipped and reported (``CellLimitError``). ``--worst-up-to R`` adds a summary per
+case (:func:`summarize`): the worst change over every requested ratio up to ``R`` and every
+grid, next to the largest voxel error of the reference rows over the grids. A row whose
+measured ``deflection / h`` differs from the requested ratio by more than
+:data:`RATIO_NOTE_TOLERANCE` (the reader clamps the deflection to OCCT's
+``Precision::Confusion``; the grid of a coarser mesh can have another ``h``) gets a note.
 
 Changes are given in voxels, so they can be compared with the voxel error itself:
 
@@ -66,7 +77,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from OCP.TopoDS import TopoDS_Shape
 
@@ -79,7 +90,7 @@ from mrfoundry.cad.step_reader import (
 from mrfoundry.core.units import m_to_mm, mm_to_m
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
+from mrfoundry.mesh import CellLimitError, GeneratedVoxelGrid, generate_voxel_grid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -89,12 +100,18 @@ _BENCH_TESSELLATION = importlib.import_module("bench_tessellation")
 __all__ = [
     "CASES",
     "DEFAULT_RATIOS",
+    "RATIO_NOTE_TOLERANCE",
     "REFERENCE_RATIO",
     "Case",
     "Row",
+    "Summary",
     "measure_case",
+    "ratio_notes",
     "relative_deflection_for",
     "render_markdown",
+    "render_summary_markdown",
+    "run",
+    "summarize",
     "surface_shift_voxels",
 ]
 
@@ -111,14 +128,29 @@ TUBE_WALL_MM = 4.0
 ``docs/measurements/step-tessellation.md``)."""
 
 TUBE_HEIGHT_MM = 100.0
-"""Tube height, chosen here (#240 used 600 mm) to keep the grid small; the wall does not
-depend on it."""
+"""Tube height, chosen here (#240 and #399 used 600 mm) to keep the grid small. The exact
+wall does not depend on it, but the ``default`` row does: the default deflection is a
+fraction of the bounding-box diagonal (300 mm here, 663 mm at 600 mm)."""
 
 REFERENCE_RATIO = 0.001
 """Deflection over voxel spacing of the reference row. A measurement setting."""
 
-DEFAULT_RATIOS = (0.003, 0.01, 0.03, 0.1, 0.3, 1.0, 3.0)
-"""Deflections over voxel spacing that are measured. Measurement settings."""
+DEFAULT_RATIOS = (0.003, 0.005, 0.007, 0.01, 0.012, 0.015, 0.02, 0.03, 0.1, 0.3, 1.0, 3.0)
+"""Deflections over voxel spacing that are measured, dense around 0.01. Measurement
+settings."""
+
+RATIO_NOTE_TOLERANCE = 0.01
+"""Relative difference between the measured and the requested ``deflection / h`` above which
+a row gets a note (:func:`ratio_notes`). A reporting setting."""
+
+
+class TubeLike(Protocol):
+    """What the tool needs of a ``TubeSpec`` of ``tools/bench_tessellation.py``."""
+
+    @property
+    def wall_m(self) -> float:
+        """The exact wall thickness."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -131,7 +163,7 @@ class Case:
 
     build: Callable[[], TopoDS_Shape]
     exact_wall_m: float
-    tube: Any = None
+    tube: TubeLike | None = None
 
 
 def _t0_case(solid: Callable[[], t0.T0Solid], wall_m: float) -> Case:
@@ -170,12 +202,19 @@ def relative_deflection_for(ratio: float, spacing_m: float, diagonal_m: float) -
     ``StepReader`` multiplies the relative deflection by the bounding-box diagonal.
 
     Raises:
-        ValueError: A value is not positive and finite.
+        ValueError: A value is not positive and finite, or the result is not (an underflow
+            or an overflow).
     """
     for name, value in (("ratio", ratio), ("spacing_m", spacing_m), ("diagonal_m", diagonal_m)):
         if not (math.isfinite(value) and value > 0.0):
             raise ValueError(f"{name} must be positive and finite, got {value!r}")
-    return ratio * spacing_m / diagonal_m
+    relative = ratio * spacing_m / diagonal_m
+    if not (math.isfinite(relative) and relative > 0.0):
+        raise ValueError(
+            f"the relative deflection {relative!r} of ratio {ratio!r}, spacing {spacing_m!r} m "
+            f"and diagonal {diagonal_m!r} m is not positive and finite (underflow or overflow)"
+        )
+    return relative
 
 
 def surface_shift_voxels(
@@ -187,8 +226,12 @@ def surface_shift_voxels(
     whole surface would have to move along its normal to change the volume that much.
 
     Raises:
-        ValueError: The area or the spacing is not positive and finite.
+        ValueError: A volume is not finite, or the area or the spacing is not positive and
+            finite.
     """
+    for name, value in (("volume_m3", volume_m3), ("exact_volume_m3", exact_volume_m3)):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value!r}")
     for name, value in (("exact_area_m2", exact_area_m2), ("spacing_m", spacing_m)):
         if not (math.isfinite(value) and value > 0.0):
             raise ValueError(f"{name} must be positive and finite, got {value!r}")
@@ -200,11 +243,15 @@ class Row:
     """Measured values of one case at one deflection (SI units; shifts in voxels).
 
     ``label`` is ``"reference"``, ``"default"`` (the reader's default relative deflection)
-    or ``"ratio"`` (one of the measured ratios). Changes are against the reference row.
+    or ``"ratio"`` (one of the measured ratios). Changes are against the reference row of
+    the same case and spacing factor. ``requested_ratio`` is the ratio asked for (``None``
+    for the default row); ``deflection_over_spacing`` is the one measured.
     """
 
     case: str
     label: str
+    spacing_factor: float
+    requested_ratio: float | None
     relative_linear_deflection: float
     linear_deflection_m: float
     spacing_m: float
@@ -297,15 +344,15 @@ def measure_case(
         return _Measured(relative, deflection, mesh, grid, modulus.modulus_m, elapsed)
 
     reference = run(relative_deflection_for(REFERENCE_RATIO, spacing, diagonal))
-    measured = [
-        ("reference", reference),
-        ("default", run(DEFAULT_RELATIVE_LINEAR_DEFLECTION)),
-        *(("ratio", run(relative_deflection_for(r, spacing, diagonal))) for r in ratios),
+    measured: list[tuple[str, float | None, _Measured]] = [
+        ("reference", REFERENCE_RATIO, reference),
+        ("default", None, run(DEFAULT_RELATIVE_LINEAR_DEFLECTION)),
+        *(("ratio", r, run(relative_deflection_for(r, spacing, diagonal))) for r in ratios),
     ]
     reference_wall = _wall(reference.grid)
     exact_modulus = exact_volume / exact_area
     rows = []
-    for label, m in measured:
+    for label, requested_ratio, m in measured:
         grid = m.grid.grid
         wall = _wall(m.grid)
         mesh_wall = (
@@ -319,6 +366,8 @@ def measure_case(
             Row(
                 case=name,
                 label=label,
+                spacing_factor=spacing_factor,
+                requested_ratio=requested_ratio,
                 relative_linear_deflection=m.relative,
                 linear_deflection_m=m.deflection_m,
                 spacing_m=grid.max_spacing_m,
@@ -370,13 +419,112 @@ def measure_case(
     return rows
 
 
-def run(cases: Sequence[str], ratios: Sequence[float], spacing_factor: float = 1.0) -> list[Row]:
-    """Measure every case (see :func:`measure_case`)."""
+def run(
+    cases: Sequence[str], ratios: Sequence[float], spacing_factors: Sequence[float] = (1.0,)
+) -> tuple[list[Row], list[str]]:
+    """Measure every case at every spacing factor (see :func:`measure_case`).
+
+    Returns the rows and, for every case skipped because its grid has too many cells at a
+    factor (``CellLimitError``), a line that says so.
+    """
     rows: list[Row] = []
+    skipped: list[str] = []
     with tempfile.TemporaryDirectory(prefix="step_tessellation_tolerance_") as tmp:
-        for name in cases:
-            rows.extend(measure_case(name, ratios, Path(tmp), spacing_factor))
-    return rows
+        for factor in spacing_factors:
+            for name in cases:
+                try:
+                    rows.extend(measure_case(name, ratios, Path(tmp), factor))
+                except CellLimitError as error:
+                    skipped.append(f"{name} at spacing factor {factor:g} skipped: {error}")
+    return rows, skipped
+
+
+def ratio_notes(rows: Sequence[Row]) -> list[str]:
+    """A note for every row whose measured ``deflection / h`` is not the requested ratio.
+
+    The difference counts when it is more than :data:`RATIO_NOTE_TOLERANCE` of the request.
+    """
+    notes = []
+    for r in rows:
+        requested = r.requested_ratio
+        if requested is None:
+            continue
+        if abs(r.deflection_over_spacing - requested) > RATIO_NOTE_TOLERANCE * requested:
+            notes.append(
+                f"{r.case} at spacing factor {r.spacing_factor:g}: requested deflection / h "
+                f"{requested:.3g}, measured {r.deflection_over_spacing:.3g}"
+            )
+    return notes
+
+
+@dataclass(frozen=True)
+class Summary:
+    """The worst case of one case over all requested ratios up to ``max_ratio`` and all grids.
+
+    The changes are the largest absolute values over the ``rows`` ratio rows with a requested
+    ratio of at most ``max_ratio`` (the default row is not one of them), on every grid of
+    ``spacing_factors``. The voxel errors are the largest absolute values of the reference
+    rows over the same grids. Units as in :class:`Row`.
+    """
+
+    case: str
+    max_ratio: float
+    spacing_factors: tuple[float, ...]
+    rows: int
+    mesh_shift_voxels: float
+    mesh_area_deviation_percent: float
+    voxel_change_voxels: float
+    modulus_change_percent: float | None
+    wall_change_voxels: float | None
+    mesh_wall_error_voxels: float | None
+    voxel_shift_error_voxels: float
+    modulus_error_percent: float | None
+    wall_error_voxels: float | None
+
+
+def _worst(values: Sequence[float | None]) -> float | None:
+    present = [abs(v) for v in values if v is not None]
+    return max(present) if present else None
+
+
+def summarize(rows: Sequence[Row], max_ratio: float) -> list[Summary]:
+    """One :class:`Summary` per case of ``rows``, in the order the cases first appear.
+
+    A case without a ratio row up to ``max_ratio`` or without a reference row is left out.
+    """
+    summaries = []
+    for case in dict.fromkeys(r.case for r in rows):
+        own = [r for r in rows if r.case == case]
+        ratio_rows = [
+            r
+            for r in own
+            if r.label == "ratio"
+            and r.requested_ratio is not None
+            and r.requested_ratio <= max_ratio
+        ]
+        references = [r for r in own if r.label == "reference"]
+        if not ratio_rows or not references:
+            continue
+        summaries.append(
+            Summary(
+                case=case,
+                max_ratio=max_ratio,
+                spacing_factors=tuple(dict.fromkeys(r.spacing_factor for r in own)),
+                rows=len(ratio_rows),
+                mesh_shift_voxels=max(abs(r.mesh_shift_voxels) for r in ratio_rows),
+                mesh_area_deviation_percent=max(
+                    abs(r.mesh_area_deviation_percent) for r in ratio_rows
+                ),
+                voxel_change_voxels=max(abs(r.voxel_change_voxels) for r in ratio_rows),
+                modulus_change_percent=_worst([r.modulus_change_percent for r in ratio_rows]),
+                wall_change_voxels=_worst([r.wall_change_voxels for r in ratio_rows]),
+                mesh_wall_error_voxels=_worst([r.mesh_wall_error_voxels for r in ratio_rows]),
+                voxel_shift_error_voxels=max(abs(r.voxel_shift_voxels) for r in references),
+                modulus_error_percent=_worst([r.modulus_deviation_percent for r in references]),
+                wall_error_voxels=_worst([r.wall_error_voxels for r in references]),
+            )
+        )
+    return summaries
 
 
 def _signed(value: float | None, places: int) -> str:
@@ -390,29 +538,30 @@ def _mm(value_m: float | None, places: int) -> str:
 def render_markdown(rows: Sequence[Row]) -> str:
     """The rows as two Markdown tables: the surface mesh, then what the analysis uses.
 
-    Lengths are in millimeters, shifts and wall changes in voxels of the case's grid.
+    Lengths are in millimeters, shifts and wall changes in voxels of the case's grid;
+    *factor* is the spacing factor of the grid.
     """
     mesh_table = [
-        "| case | row | deflection mm | h mm | deflection / h | triangles "
+        "| case | factor | row | deflection mm | h mm | deflection / h | triangles "
         "| mesh volume dev % | mesh area dev % | mesh shift vox | mesh wall error vox |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     analysis_table = [
-        "| case | row | deflection / h | voxel volume dev % | voxel shift vox "
+        "| case | factor | row | deflection / h | voxel volume dev % | voxel shift vox "
         "| voxel change vox | modulus dev % | modulus change % | wall estimate mm "
         "| wall error vox | wall change vox |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
         mesh_table.append(
-            f"| {r.case} | {r.label} | {m_to_mm(r.linear_deflection_m):.4g} "
+            f"| {r.case} | {r.spacing_factor:g} | {r.label} | {m_to_mm(r.linear_deflection_m):.4g} "
             f"| {_mm(r.spacing_m, 3)} | {r.deflection_over_spacing:.3g} | {r.triangles} "
             f"| {_signed(r.mesh_volume_deviation_percent, 3)} "
             f"| {_signed(r.mesh_area_deviation_percent, 3)} "
             f"| {_signed(r.mesh_shift_voxels, 4)} | {_signed(r.mesh_wall_error_voxels, 2)} |"
         )
         analysis_table.append(
-            f"| {r.case} | {r.label} | {r.deflection_over_spacing:.3g} "
+            f"| {r.case} | {r.spacing_factor:g} | {r.label} | {r.deflection_over_spacing:.3g} "
             f"| {_signed(r.voxel_volume_deviation_percent, 3)} "
             f"| {_signed(r.voxel_shift_voxels, 3)} | {_signed(r.voxel_change_voxels, 3)} "
             f"| {_signed(r.modulus_deviation_percent, 3)} "
@@ -420,6 +569,30 @@ def render_markdown(rows: Sequence[Row]) -> str:
             f"| {_signed(r.wall_error_voxels, 2)} | {_signed(r.wall_change_voxels, 2)} |"
         )
     return "\n".join([*mesh_table, "", *analysis_table])
+
+
+def _abs(value: float | None, places: int) -> str:
+    return "" if value is None else f"{value:.{places}f}"
+
+
+def render_summary_markdown(summaries: Sequence[Summary]) -> str:
+    """The summaries as a Markdown table: worst changes, then the largest voxel errors."""
+    lines = [
+        "| case | ratios up to | grids | rows | mesh shift vox | mesh area dev % "
+        "| voxel change vox | modulus change % | wall change vox | mesh wall error vox "
+        "| voxel shift error vox | modulus error % | wall error vox |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for s in summaries:
+        lines.append(
+            f"| {s.case} | {s.max_ratio:g} | {len(s.spacing_factors)} | {s.rows} "
+            f"| {s.mesh_shift_voxels:.4f} | {s.mesh_area_deviation_percent:.3f} "
+            f"| {s.voxel_change_voxels:.4f} | {_abs(s.modulus_change_percent, 3)} "
+            f"| {_abs(s.wall_change_voxels, 3)} | {_abs(s.mesh_wall_error_voxels, 3)} "
+            f"| {s.voxel_shift_error_voxels:.3f} | {_abs(s.modulus_error_percent, 3)} "
+            f"| {_abs(s.wall_error_voxels, 2)} |"
+        )
+    return "\n".join(lines)
 
 
 def _git_commit() -> str:
@@ -449,20 +622,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--spacing-factor",
+        nargs="+",
         type=float,
-        default=1.0,
-        help="voxel spacing as a multiple of the automatic one (below 1: a finer grid)",
+        default=[1.0],
+        help=(
+            "voxel spacing as a multiple of the automatic one (below 1: a finer grid); several "
+            "values measure on several grids. A case whose grid gets too many cells is skipped "
+            "(tube_r100_w4 needs a factor of at least 0.5)"
+        ),
+    )
+    parser.add_argument(
+        "--worst-up-to",
+        nargs="+",
+        type=float,
+        default=[],
+        metavar="RATIO",
+        help="also summarize the worst case per case over the ratios up to each RATIO",
     )
     parser.add_argument("--out", type=Path, help="also write the results as JSON")
-    parser.add_argument("--markdown", action="store_true", help="print a Markdown table")
+    parser.add_argument("--markdown", action="store_true", help="print Markdown tables")
     args = parser.parse_args(argv)
-    for value in args.ratios:
+    for value in [*args.ratios, *args.worst_up_to]:
         if not (math.isfinite(value) and value > 0.0):
             parser.error(f"a ratio must be positive and finite, got {value!r}")
-    if not (math.isfinite(args.spacing_factor) and args.spacing_factor > 0.0):
-        parser.error(f"the spacing factor must be positive and finite, got {args.spacing_factor!r}")
+    for value in args.spacing_factor:
+        if not (math.isfinite(value) and value > 0.0):
+            parser.error(f"a spacing factor must be positive and finite, got {value!r}")
 
-    rows = run(args.cases, args.ratios, args.spacing_factor)
+    rows, skipped = run(args.cases, args.ratios, args.spacing_factor)
+    notes = ratio_notes(rows)
+    summaries = [s for bound in args.worst_up_to for s in summarize(rows, bound)]
     meta: dict[str, Any] = {
         "commit": _git_commit(),
         "python": sys.version.split()[0],
@@ -471,17 +660,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         "default_relative_linear_deflection": DEFAULT_RELATIVE_LINEAR_DEFLECTION,
         "default_angular_deflection_rad": DEFAULT_ANGULAR_DEFLECTION_RAD,
         "reference_ratio": REFERENCE_RATIO,
-        "spacing_factor": args.spacing_factor,
+        "spacing_factors": args.spacing_factor,
+        "skipped": skipped,
+        "notes": notes,
     }
     if args.out is not None:
-        args.out.write_text(
-            json.dumps({"meta": meta, "rows": [asdict(r) for r in rows]}, indent=2),
-            encoding="utf-8",
-        )
-    print(render_markdown(rows) if args.markdown else json.dumps(meta, indent=2))
-    if not args.markdown:
+        results = {
+            "meta": meta,
+            "rows": [asdict(r) for r in rows],
+            "summary": [asdict(s) for s in summaries],
+        }
+        args.out.write_text(json.dumps(results, indent=2), encoding="utf-8")
+    if args.markdown:
+        parts = [render_markdown(rows)]
+        if summaries:
+            parts.append(render_summary_markdown(summaries))
+        if skipped or notes:
+            parts.append("\n".join(f"- {line}" for line in [*skipped, *notes]))
+        print("\n\n".join(parts))
+    else:
+        print(json.dumps(meta, indent=2))
         for r in rows:
             print(json.dumps(asdict(r)))
+        for s in summaries:
+            print(json.dumps(asdict(s)))
     return 0
 
 
