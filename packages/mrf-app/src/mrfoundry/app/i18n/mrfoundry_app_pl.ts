@@ -612,6 +612,10 @@
         <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
         <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
     </message>
+    <message>
+        <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>

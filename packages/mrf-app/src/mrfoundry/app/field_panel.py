@@ -26,6 +26,7 @@ from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -619,5 +620,15 @@ class FieldPanel(QDockWidget):
                 value=self.number(format_significant(warning.value)),
                 low=self.number(format_significant(low)) if low is not None else "?",
                 high=self.number(format_significant(high)) if high is not None else "?",
+            )
+        if warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY and warning.value is not None:
+            height = warning.valid_max
+            return self.tr(
+                "The reference gate level lies outside the casting: the casting height above "
+                "it is {value} mm, outside 0 to {height} mm (the casting height), so it was "
+                "clamped to that range. Check the gate level."
+            ).format(
+                value=self.mm(warning.value),
+                height=self.mm(height) if height is not None else "?",
             )
         return warning.message
