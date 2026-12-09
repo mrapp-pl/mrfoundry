@@ -52,7 +52,16 @@ settings, next to the chosen language. Whether a panel is shown still depends on
 a new window starts with its panels hidden and the tool bar shown. A stored layout that cannot be
 read is ignored and the window opens at its default size.
 
+**Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
+own, at its contents page. It works offline: the pages are part of the installed app. **Back**,
+**Forward** and **Contents** move between the pages, and a link to another page of the guide
+opens it (at the heading the link names, if any). A link to a page outside the guide (such as this reference page) is not followed: the
+window says the page is not available offline. A link to a network address is never opened; the
+window shows the address instead. The entry stays available while an analysis or another job
+runs.
+
 **Help > About** shows the version and, when the app could write one, the path of its log file.
+**Help > Third-party licenses** opens the license notices installed with the app.
 
 ## Language
 
