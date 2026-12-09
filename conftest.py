@@ -3,6 +3,9 @@
 Tests marked ``gui`` are skipped automatically when no usable Qt platform is available,
 for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY`` or
 ``QT_QPA_PLATFORM`` (set ``QT_QPA_PLATFORM=offscreen`` to run them headless).
+
+It also holds the fixtures shared by the test packages, such as ``qapp``, ``pdf_fonts`` and
+``dispose_window``.
 """
 
 import gc
