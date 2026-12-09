@@ -2,9 +2,10 @@
 
 The check fails (exit code 1) when:
 
-- the profile directory, its ``profile.toml`` or the public BibTeX file is missing, or the
-  manifest fails its schema (unknown ``schema_version``, a released profile without
-  ``content_hash``, ...),
+- the profile directory, its ``profile.toml`` or the public BibTeX file is missing, the public
+  BibTeX file or the profile's optional ``refs.bib`` cannot be read (not a file, not valid
+  UTF-8: one error each, and the keys it would hold are not checked), or the manifest fails
+  its schema (unknown ``schema_version``, a released profile without ``content_hash``, ...),
 - a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
   not be loaded (rule 11),
 - a data file is not valid TOML, fails the schema of :mod:`mrfoundry.core.profile` (units,
@@ -41,7 +42,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from mrfoundry.core.bibtex import load_bibtex_keys, parse_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_read_error,
+    load_bibtex_keys,
+    parse_bibtex_keys,
+)
 from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants
 from mrfoundry.core.materials import (
     AlloyFamily,
@@ -110,7 +116,9 @@ class _Context:
     report: CheckReport
     public_keys: frozenset[str] | None
     """Keys of the public BibTeX file; ``None`` when it could not be read (reported once)."""
-    profile_keys: frozenset[str]
+    profile_keys: frozenset[str] | None
+    """Keys of the profile's ``refs.bib`` (none when it is absent); ``None`` when it exists but
+    could not be read (reported once)."""
     materials: MaterialRegistry | None
     files: list[tuple[Path, ProfileFile]]
     allow_todo: bool
@@ -151,12 +159,9 @@ def check_profile(
     public_keys: frozenset[str] | None = None
     try:
         public_keys = load_bibtex_keys(bibtex_path)
-    except OSError as error:
-        report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
-    refs = profile_dir / REFS_FILE
-    profile_keys = (
-        parse_bibtex_keys(refs.read_text(encoding="utf-8")) if refs.is_file() else frozenset()
-    )
+    except BIBTEX_READ_ERRORS as error:
+        report.errors.append(bibtex_read_error(bibtex_path, error))
+    profile_keys = _read_profile_keys(report, profile_dir / REFS_FILE)
     for path in unexpected_profile_paths(profile_dir):
         report.errors.append(f"{path}: looks like profile data but is not in a profile section")
 
@@ -186,32 +191,50 @@ def check_profile(
     return report
 
 
+def _read_profile_keys(report: CheckReport, refs: Path) -> frozenset[str] | None:
+    """The keys of the profile's optional ``refs.bib``: none when it is absent.
+
+    A ``refs.bib`` that exists but cannot be read (a directory, not valid UTF-8, ...) is one
+    error, and ``None`` is returned so that no key is checked against it.
+    """
+    if not refs.exists():
+        return frozenset()
+    try:
+        return parse_bibtex_keys(refs.read_text(encoding="utf-8"))
+    except BIBTEX_READ_ERRORS as error:
+        report.errors.append(bibtex_read_error(refs, error))
+        return None
+
+
 def _check_materials(
     report: CheckReport,
     profile_dir: Path,
     bibtex_path: Path,
     public_keys: frozenset[str] | None,
     public_materials_dir: Path,
-    profile_keys: frozenset[str],
+    profile_keys: frozenset[str] | None,
     allow_todo: bool,
 ) -> MaterialRegistry | None:
     materials_dir = profile_dir / MATERIALS_DIR
     if materials_dir.is_dir():
-        # The public BibTeX file was read once above, and a read error reported once.
+        # The public BibTeX file was read once above, and a read error reported once. A key
+        # missing from it may be in the profile's refs.bib, so no key is checked when that
+        # file could not be read (also reported once).
         materials_report = check_materials_with_keys(
             materials_dir,
             bibtex_path,
-            public_keys,
+            public_keys if profile_keys is not None else None,
             allow_todo=allow_todo,
             public_layer=False,
             public_dir=public_materials_dir,
-            extra_bibtex_keys=profile_keys,
+            extra_bibtex_keys=profile_keys or frozenset(),
         )
         report.errors.extend(materials_report.errors)
         report.warnings.extend(materials_report.warnings)
         report.file_count += materials_report.file_count
         report.entry_count += materials_report.entry_count
-        _check_material_vendor_keys(report, materials_dir, profile_keys)
+        if profile_keys is not None:
+            _check_material_vendor_keys(report, materials_dir, profile_keys)
     try:
         if materials_dir.is_dir():
             return load_materials(public_materials_dir, materials_dir)
@@ -260,6 +283,8 @@ def _check_entries(context: _Context) -> None:
             if entry.needs_source:
                 message = f"{where}: source is {TODO_SOURCE}"
                 (report.warnings if context.allow_todo else report.errors).append(message)
+            if context.profile_keys is None:
+                continue  # the profile's refs.bib could not be read; that is reported once
             for key in entry.source_keys:
                 if entry.origin is Origin.VENDOR_DOCUMENT:
                     if key not in context.profile_keys:
@@ -492,13 +517,16 @@ def _check_manifest(context: _Context) -> None:
     if manifest is None:
         return
     where = context.directory / MANIFEST_FILE
-    try:
-        actual = profile_content_hash(context.directory)
-    except ProfileLoadError as error:
-        context.report.errors.append(str(error))
-        return
+    actual: str | None = None
+    if context.profile_keys is not None:
+        # The hash covers refs.bib: without a readable one (reported once) it is not compared.
+        try:
+            actual = profile_content_hash(context.directory)
+        except ProfileLoadError as error:
+            context.report.errors.append(str(error))
+            return
     if manifest.status == "released":
-        if manifest.content_hash != actual:
+        if actual is not None and manifest.content_hash != actual:
             context.report.errors.append(
                 f"{where}: released profile r{manifest.revision} does not match its content_hash "
                 f'(content changed after release: increase the revision, set status = "draft", '
@@ -509,7 +537,7 @@ def _check_manifest(context: _Context) -> None:
         f"{where}: profile {manifest.id!r} r{manifest.revision} is a draft; every result that "
         "uses it carries a warning"
     )
-    if manifest.content_hash is not None and manifest.content_hash != actual:
+    if actual is not None and manifest.content_hash not in (None, actual):
         context.report.warnings.append(f"{where}: content_hash is stale (draft)")
 
 
