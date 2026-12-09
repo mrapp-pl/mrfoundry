@@ -1,0 +1,14 @@
+# FICTITIOUS pouring temperature of foundry B's own alloy.
+[[parameters]]
+id = "pouring_temperature_target_k"
+entry_id = "b_pouring_temperature_steel_b"
+value = 1866.0
+unit = "K"
+valid_range = { min = 1800.0, max = 1900.0, unit = "K" }
+applies_to = { alloy_id = "fictitious_steel_b" }
+description = "FICTITIOUS target pouring temperature of the fictitious steel B."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."
