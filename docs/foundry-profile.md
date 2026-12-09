@@ -116,4 +116,4 @@ CI (`.github/workflows/ci.yml`) runs `tools/check_profile.py` on both fictitious
 
 ## Not implemented (as of this page)
 
-No `mrf` command other than `mrf profile` takes a profile. The app has functions that store a profile directory in its settings (`mrfoundry.app.profile_setting`), but no menu or dialog uses them yet, so the app has no profile selection.
+No `mrf` command other than `mrf profile` takes a profile. The desktop app lets the user choose a profile directory (**File > Foundry profile**, `mrfoundry.app.main_window_profile`; see [desktop-app.md](desktop-app.md#foundry-profile)), stores it in its settings (`mrfoundry.app.profile_setting`), and shows in the status bar whether the profile loads and whether it is a draft. Nothing in the app uses the profile's values yet.
