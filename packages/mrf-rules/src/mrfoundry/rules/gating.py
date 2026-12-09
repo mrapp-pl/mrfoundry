@@ -33,13 +33,14 @@ with no key is used, but the result carries a ``missing_source`` warning
 (:mod:`mrfoundry.rules.sources`). ``g`` is a parameter, not a constant, until its entry in
 ``data/constants/`` has a source.
 
-Inputs are checked to be finite and in range, and so are the computed values: inputs at
-the edges of the floating-point range that make a result overflow, underflow to zero or
-become subnormal raise :class:`ValueError` instead of returning it silently.
+Inputs are checked to be finite, normal floats and in range, and so are the computed
+values: a subnormal input, or inputs at the edges of the floating-point range that make a
+result (or a partial product inside one formula) overflow, underflow to zero or become
+subnormal, raise :class:`ValueError` instead of returning it silently. A "positive finite
+number" in the Raises sections below is also a normal float: a subnormal one is rejected.
 """
 
 import math
-import sys
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Final, NamedTuple
@@ -47,7 +48,13 @@ from typing import Final, NamedTuple
 from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.core.tables import PiecewiseLinearTable
-from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.core.validity import (
+    Result,
+    RuleWarning,
+    ValidityRange,
+    WarningCode,
+    is_normal_positive,
+)
 from mrfoundry.rules.sources import (
     SourceKeys,
     check_finite,
@@ -255,6 +262,11 @@ def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
         raise ValueError(f"{name} = {value} must be positive")
+    if not is_normal_positive(number):
+        raise ValueError(
+            f"{name} = {value} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
     return number
 
 
@@ -263,9 +275,7 @@ def _computed(value: float, *, name: str) -> float:
     # and finite in exact arithmetic. Only inputs at the edges of the float range overflow
     # to inf, underflow to zero, or give a subnormal float (a nonzero value below the
     # smallest normal float, which has lost precision); never return that.
-    # sys.float_info.min is the smallest normal float, a property of the float type and not
-    # a physical constant, so it is not a magic number under rule 2 of AGENTS.md.
-    if math.isfinite(value) and value >= sys.float_info.min:
+    if is_normal_positive(value):
         return value
     raise ValueError(
         f"{name} = {value} is outside the normal floating-point range: the inputs are too "
@@ -286,6 +296,21 @@ def _quotient(numerator: float, denominator: float, *, name: str) -> float:
     # The denominator is a product of positive inputs; it can underflow or overflow.
     divisor = _computed(denominator, name=f"denominator of {name}")
     return _computed(numerator / divisor, name=name)
+
+
+def _denominator(*factors: tuple[str, float], name: str) -> float:
+    """Return the product of ``factors`` (symbol, value), the denominator of ``name``.
+
+    The factors are multiplied from left to right, and every partial product before the
+    full one is checked: one that underflows to a subnormal float has lost precision, and
+    a later large factor would bring the product back into the normal range with that
+    error hidden. :func:`_quotient` checks the full product.
+    """
+    symbol, product = factors[0]
+    for next_symbol, factor in factors[1:-1]:
+        symbol = f"{symbol} {next_symbol}"
+        product = _computed(product * factor, name=f"{symbol} in the denominator of {name}")
+    return product * factors[-1][1]
 
 
 def _count(value: int, *, name: str) -> int:
@@ -486,8 +511,8 @@ def pour_time_chart_s(
 
     Raises:
         ValueError: if ``m`` is not a positive finite number, the chart has other units or
-            a time that is not positive, a mass basis is unknown, the two mass bases
-            differ, or a source key is invalid.
+            a time that is not positive or is subnormal, a mass basis is unknown, the two
+            mass bases differ, or a source key is invalid.
         TypeError: if ``m`` is not a number or the source keys are a string.
     """
     mass = _positive(mass_kg, name="mass_kg")
@@ -497,6 +522,11 @@ def pour_time_chart_s(
         )
     if min(chart.y) <= 0.0:
         raise ValueError(f"a pour time chart must have positive times, got {min(chart.y)} s")
+    if not all(is_normal_positive(time) for time in chart.y):
+        raise ValueError(
+            "a pour time chart must have normal times, not subnormal ones (below the "
+            f"smallest normal float), got {min(chart.y)} s"
+        )
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
     result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)
@@ -587,7 +617,8 @@ def choke_area_m2(
     Raises:
         ValueError: if an input is not a positive finite number, ``mu`` is above 1, the
             mold class is unknown, the range unit is not ``"1"``, a source key is invalid,
-            or the result overflows or underflows.
+            or the result or a partial product of its denominator (``rho_l mu``,
+            ``rho_l mu t``) overflows or underflows.
         TypeError: if an input is not a number or source keys are a string.
     """
     mass = _positive(poured_mass_kg, name="poured_mass_kg")
@@ -631,7 +662,10 @@ def choke_area_m2(
         )
 
     speed = _torricelli_speed_m_per_s(gravity, head)
-    area = _quotient(mass, density * mu * time * speed, name="choke_area_m2")
+    denominator = _denominator(
+        ("rho_l", density), ("mu", mu), ("t", time), ("sqrt(2 g H)", speed), name="choke_area_m2"
+    )
+    area = _quotient(mass, denominator, name="choke_area_m2")
     return Result[float](
         value=area, unit="m2", warnings=tuple(warnings), source_keys=_merge(mu_keys, gravity_keys)
     )
@@ -1354,7 +1388,8 @@ def loss_coefficient_from_pour(
 
     Raises:
         ValueError: if an input is not a positive finite number, a source key is invalid,
-            or ``mu_i`` overflows or underflows.
+            or ``mu_i`` or a partial product of its denominator (``rho_l A_ch``,
+            ``rho_l A_ch t``) overflows or underflows.
         TypeError: if an input is not a number or the source keys are a string.
     """
     mass = _positive(poured_mass_kg, name="poured_mass_kg")
@@ -1366,7 +1401,14 @@ def loss_coefficient_from_pour(
     gravity_keys = check_source_keys(gravity_source_keys, parameter="gravity_m_per_s2")
 
     speed = _torricelli_speed_m_per_s(gravity, head)
-    mu = _quotient(mass, density * area * time * speed, name="loss_coefficient")
+    denominator = _denominator(
+        ("rho_l", density),
+        ("A_ch", area),
+        ("t", time),
+        ("sqrt(2 g H)", speed),
+        name="loss_coefficient",
+    )
+    mu = _quotient(mass, denominator, name="loss_coefficient")
     warnings: list[RuleWarning] = []
     limit_warning = LOSS_COEFFICIENT_LIMITS.check(mu, quantity=LOSS_COEFFICIENT_QUANTITY)
     if limit_warning is not None:

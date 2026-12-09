@@ -7,6 +7,7 @@ rather than imported from ``mrfoundry.rules``, which ``mrf-analysis`` does not d
 from __future__ import annotations
 
 import math
+import sys
 from typing import get_args
 
 import pytest
@@ -403,6 +404,114 @@ def test_the_loss_coefficient_rejects_non_numbers() -> None:
             poured_masses_kg=[1.0, 2.0],
             effective_heads_m=[0.1, 0.2],
         )
+
+
+# ---------------------------------------------------------------------------
+# Subnormal values (issue #504)
+# ---------------------------------------------------------------------------
+
+SUBNORMALS = [
+    math.ulp(0.0),  # the smallest subnormal float, 5e-324
+    1e-310,
+    math.nextafter(sys.float_info.min, 0.0),  # the largest subnormal float
+]
+
+NOT_SUBNORMAL = r"\[1\] = .* must be a normal float, not subnormal"
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+def test_the_summary_rejects_subnormal_values(subnormal: float) -> None:
+    with pytest.raises(ValueError, match=f"mu{NOT_SUBNORMAL}"):
+        summarize_sample([0.5, subnormal, 0.6], name="mu")
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+@pytest.mark.parametrize(
+    ("argument", "name"),
+    [("times", "pour_times_s"), ("masses", "masses_kg"), ("heads", "effective_heads_m")],
+)
+def test_the_pour_time_fit_rejects_subnormal_inputs(
+    subnormal: float, argument: str, name: str
+) -> None:
+    values = {"times": [10.0, 20.0], "masses": [16.0, 64.0], "heads": [0.2, 0.3]}
+    values[argument] = [values[argument][0], subnormal]
+    with pytest.raises(ValueError, match=f"{name}{NOT_SUBNORMAL}"):
+        calibrate_pour_time_coefficient(
+            values["times"],
+            masses_kg=values["masses"],
+            mass_basis="casting",
+            effective_heads_m=values["heads"],
+        )
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+def test_the_loss_coefficient_rejects_subnormal_masses_and_heads(subnormal: float) -> None:
+    with pytest.raises(ValueError, match=f"poured_masses_kg{NOT_SUBNORMAL}"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6], poured_masses_kg=[1.0, subnormal], effective_heads_m=[0.1, 0.2]
+        )
+    with pytest.raises(ValueError, match=f"effective_heads_m{NOT_SUBNORMAL}"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6], poured_masses_kg=[1.0, 2.0], effective_heads_m=[0.1, subnormal]
+        )
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+def test_a_subnormal_loss_coefficient_is_excluded_like_a_non_positive_one(
+    subnormal: float,
+) -> None:
+    result = calibrate_loss_coefficient(
+        [0.4, subnormal, 0.6], poured_masses_kg=[1.0, 2.0, 3.0], effective_heads_m=[0.1, 0.2, 0.3]
+    )
+    calibration = result.value
+    assert calibration.excluded == (ExcludedPour(index=1, loss_coefficient=subnormal),)
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.quantity == LOSS_COEFFICIENT_QUANTITY
+    assert warning.value == subnormal
+    assert "pour 1" in warning.message
+    assert "subnormal" in warning.message
+    assert "excluded" in warning.message
+    assert calibration.loss_coefficient == pytest.approx(0.5, rel=1e-15)
+    assert calibration.spread.count == 2
+    assert (calibration.input_domain.mass_kg.min, calibration.input_domain.mass_kg.max) == (
+        1.0,
+        3.0,
+    )
+
+
+def test_only_subnormal_loss_coefficients_leave_no_pours() -> None:
+    # The example of issue #504: the mean of these was the subnormal 1e-310.
+    with pytest.raises(ValueError, match="after excluding 5 pour"):
+        calibrate_loss_coefficient(
+            [1e-310] * 5, poured_masses_kg=[1.0] * 5, effective_heads_m=[0.1] * 5
+        )
+
+
+def test_the_smallest_normal_loss_coefficient_is_kept() -> None:
+    result = calibrate_loss_coefficient(
+        [sys.float_info.min, sys.float_info.min],
+        poured_masses_kg=[1.0, 2.0],
+        effective_heads_m=[0.1, 0.2],
+    )
+    assert result.value.excluded == ()
+    assert result.value.loss_coefficient == sys.float_info.min
+
+
+@pytest.mark.parametrize(
+    ("name", "times_s", "masses_kg"),
+    [
+        # s_0 = 1e-300 / sqrt(1e20) = 1e-310.
+        (r"pour_time_coefficient\[0\]", [1e-300, 10.0], [1e20, 16.0]),
+        # t_0 sqrt(m_0) = 1e-300 * 1e-15 is subnormal; s_0 = 1e-285 and the sum are normal.
+        (r"t_i \* sqrt\(m_i\)\[0\]", [1e-300, 10.0], [1e-30, 16.0]),
+    ],
+)
+def test_the_pour_time_fit_rejects_subnormal_results(
+    name: str, times_s: list[float], masses_kg: list[float]
+) -> None:
+    with pytest.raises(ValueError, match=f"{name} = .* is outside the normal floating-point range"):
+        calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg, mass_basis="casting")
 
 
 # ---------------------------------------------------------------------------

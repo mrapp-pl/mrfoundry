@@ -14,7 +14,8 @@ Loss coefficient
 
 :func:`calibrate_loss_coefficient` takes the ``mu_i`` of the pours with their gross poured
 masses and effective heads. A ``mu_i`` outside ``(0, 1]`` (:data:`LOSS_COEFFICIENT_BOUNDS`)
-means inconsistent pour data: the pour is excluded, listed in
+means inconsistent pour data, and a subnormal ``mu_i`` (positive but below the smallest
+normal float) has lost precision: the pour is excluded, listed in
 :attr:`LossCoefficientCalibration.excluded` and reported by an ``out_of_range`` warning
 (rule 11 in AGENTS.md), never dropped silently. The calibrated ``mu`` is the mean of the
 remaining ``mu_i``; their spread is the sample standard deviation, minimum and maximum.
@@ -48,7 +49,8 @@ Inputs
 ------
 
 The sequences are lists or tuples of Python ``int`` or ``float`` values, one per pour, in the
-same order. Other number types (NumPy arrays and scalars other than ``float64``,
+same order. A positive input must be a normal float: a subnormal one is rejected like a
+non-positive one. Other number types (NumPy arrays and scalars other than ``float64``,
 ``Decimal``, ``Fraction``) raise ``TypeError``, as the rules' input checks do; convert them
 with ``list(map(float, values))`` first.
 
@@ -67,7 +69,13 @@ from typing import Final, get_args
 from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT, MassBasis
-from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.core.validity import (
+    Result,
+    RuleWarning,
+    ValidityRange,
+    WarningCode,
+    is_normal_positive,
+)
 
 __all__ = [
     "LOSS_COEFFICIENT_BOUNDS",
@@ -149,7 +157,7 @@ class ExcludedPour(BaseModel):
 
     Attributes:
         index: Position of the pour in the input sequences.
-        loss_coefficient: Its ``mu_i``, outside ``(0, 1]``.
+        loss_coefficient: Its ``mu_i``, outside ``(0, 1]`` or subnormal.
     """
 
     model_config = _MODEL_CONFIG
@@ -165,7 +173,8 @@ class LossCoefficientCalibration(BaseModel):
         loss_coefficient: The calibrated ``mu``, the mean of the kept ``mu_i``.
         spread: Summary of the kept ``mu_i``; ``spread.count`` is the sample count.
         input_domain: Span of the gross poured masses and effective heads of the kept pours.
-        excluded: The pours whose ``mu_i`` is outside ``(0, 1]``, in input order.
+        excluded: The pours whose ``mu_i`` is outside ``(0, 1]`` or subnormal, in input
+            order.
     """
 
     model_config = _MODEL_CONFIG
@@ -217,6 +226,11 @@ def _positive(value: object, *, name: str) -> float:
     number = _finite(value, name=name)
     if number <= 0.0:
         raise ValueError(f"{name} = {value} must be positive")
+    if not is_normal_positive(number):
+        raise ValueError(
+            f"{name} = {value} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
     return number
 
 
@@ -250,12 +264,14 @@ def _enough(count: int, *, name: str, excluded: int = 0) -> None:
 
 def _computed(value: float, *, name: str) -> float:
     # With positive finite inputs every computed value is positive and finite in exact
-    # arithmetic; only inputs at the edges of the float range overflow or underflow.
-    if math.isfinite(value) and value > 0.0:
+    # arithmetic. Only inputs at the edges of the float range overflow to inf, underflow
+    # to zero, or give a subnormal float (a nonzero value below the smallest normal float,
+    # which has lost precision); never return that.
+    if is_normal_positive(value):
         return value
     raise ValueError(
-        f"{name} = {value} is outside the floating-point range: the inputs are too large or "
-        "too small to compute it"
+        f"{name} = {value} is outside the normal floating-point range: the inputs are too "
+        "large or too small to compute it"
     )
 
 
@@ -314,7 +330,8 @@ def calibrate_loss_coefficient(
 
     The sequences hold one value per pour, in the same order. A pour whose ``mu_i`` is
     outside ``(0, 1]`` is excluded from the mean, the spread and the input domain, listed
-    in the result and reported by an ``out_of_range`` warning.
+    in the result and reported by an ``out_of_range`` warning; so is a pour whose ``mu_i``
+    is subnormal (positive but below the smallest normal float), which has lost precision.
 
     Args:
         loss_coefficients: ``mu_i`` of each pour, from the choke formula solved for ``mu``.
@@ -327,8 +344,9 @@ def calibrate_loss_coefficient(
         value is sourced by its dataset, which the caller records.
 
     Raises:
-        ValueError: if a value is not finite, a mass or head is not positive, the sequences
-            differ in length, or fewer than :data:`MIN_SAMPLE_COUNT` pours remain.
+        ValueError: if a value is not finite, a mass or head is not positive or is
+            subnormal, the sequences differ in length, or fewer than
+            :data:`MIN_SAMPLE_COUNT` pours remain.
         TypeError: if an argument is not a sequence of numbers.
     """
     name = "loss_coefficients"
@@ -342,11 +360,24 @@ def calibrate_loss_coefficient(
     _same_length(len(mus), heads, name="effective_heads_m", reference=name)
 
     bounds = LOSS_COEFFICIENT_BOUNDS
-    kept = [index for index, mu in enumerate(mus) if bounds.min < mu <= bounds.max]
+
+    def within_bounds(mu: float) -> bool:
+        return bounds.min < mu <= bounds.max
+
+    def why_excluded(mu: float) -> str:
+        if within_bounds(mu):
+            # Inside (0, 1] but subnormal.
+            return "is subnormal (below the smallest normal float), so it has lost precision"
+        return f"is outside ({bounds.min}, {bounds.max}], so its data are inconsistent"
+
+    def is_kept(mu: float) -> bool:
+        return within_bounds(mu) and is_normal_positive(mu)
+
+    kept = [index for index, mu in enumerate(mus) if is_kept(mu)]
     excluded = tuple(
         ExcludedPour(index=index, loss_coefficient=mu)
         for index, mu in enumerate(mus)
-        if not bounds.min < mu <= bounds.max
+        if not is_kept(mu)
     )
     _enough(len(kept), name=name, excluded=len(excluded))
 
@@ -357,9 +388,9 @@ def calibrate_loss_coefficient(
             value=pour.loss_coefficient,
             valid_range=bounds,
             message=(
-                f"pour {pour.index}: {LOSS_COEFFICIENT_QUANTITY} = {pour.loss_coefficient} is "
-                f"outside ({bounds.min}, {bounds.max}], so its data are inconsistent; the "
-                "pour is excluded from the calibration"
+                f"pour {pour.index}: {LOSS_COEFFICIENT_QUANTITY} = {pour.loss_coefficient} "
+                f"{why_excluded(pour.loss_coefficient)}; the pour is excluded from the "
+                "calibration"
             ),
         )
         for pour in excluded
@@ -404,7 +435,7 @@ def calibrate_pour_time_coefficient(
     Raises:
         ValueError: if a value is not a positive finite number, the sequences differ in
             length, there are fewer than :data:`MIN_SAMPLE_COUNT` pours, or a computed
-            value is outside the floating-point range, or ``mass_basis`` is not a mass basis.
+            value is outside the normal floating-point range, or ``mass_basis`` is not a mass basis.
         TypeError: if an argument is not a sequence of numbers.
     """
     if mass_basis not in get_args(MassBasis):
@@ -426,8 +457,13 @@ def calibrate_pour_time_coefficient(
         _computed(time / root, name=f"pour_time_coefficient[{index}]")
         for index, (time, root) in enumerate(zip(times, roots, strict=True))
     ]
+    # A product t_i sqrt(m_i) that underflows to a subnormal float has lost precision
+    # that the sum would hide; check each one.
     numerator = _sum(
-        [time * root for time, root in zip(times, roots, strict=True)],
+        [
+            _computed(time * root, name=f"t_i * sqrt(m_i)[{index}]")
+            for index, (time, root) in enumerate(zip(times, roots, strict=True))
+        ],
         name="sum of t_i * sqrt(m_i)",
     )
     denominator = _sum(masses, name="sum of m_i")

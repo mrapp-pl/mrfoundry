@@ -1,6 +1,7 @@
 """Tests for mrfoundry.core.validity: ranges, warnings and results (rule 11)."""
 
 import math
+import sys
 
 import pytest
 from hypothesis import given
@@ -13,6 +14,7 @@ from mrfoundry.core.validity import (
     ValidityRange,
     WarningCode,
     check_range,
+    is_normal_positive,
 )
 
 UNIT_RANGE = ValidityRange(min=0.0, max=1.0, unit="m")
@@ -155,3 +157,32 @@ def test_gating_warning_codes_keep_their_adr_0016_names(code: WarningCode, value
     # ADR 0016 names these codes; results and reports will carry the strings unchanged.
     assert code.value == value
     assert WarningCode(value) is code
+
+
+@pytest.mark.parametrize(
+    "value",
+    [sys.float_info.min, 1e-300, 1.0, 1e300, sys.float_info.max],
+)
+def test_positive_normal_floats_are_normal_positive(value: float) -> None:
+    assert is_normal_positive(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        math.nextafter(sys.float_info.min, 0.0),  # the largest subnormal float
+        1e-310,
+        math.ulp(0.0),  # the smallest subnormal float, 5e-324
+        0.0,
+        -0.0,
+        -sys.float_info.min,
+        -1.0,
+        math.inf,
+        -math.inf,
+        math.nan,
+    ],
+)
+def test_subnormal_zero_negative_and_non_finite_floats_are_not_normal_positive(
+    value: float,
+) -> None:
+    assert not is_normal_positive(value)

@@ -6,6 +6,9 @@ arithmetic, not literature values. The source keys are made up and are not real 
 
 import math
 import random
+import re
+import sys
+from collections.abc import Callable
 
 import pytest
 from hypothesis import given
@@ -554,7 +557,7 @@ def test_size_rejects_invalid_numbers(modulus_m: float, ratio: float) -> None:
     [
         (1e120, 1.0),  # D^2 H overflows the volume to inf
         (0.02, 1e-300),  # D is about 1e298: D**2 raised OverflowError
-        (1e-300, 1e-3),  # D H underflows: no float step reaches the modulus
+        (1e-300, 1e-3),  # D H underflows to zero
     ],
 )
 def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float) -> None:
@@ -781,9 +784,9 @@ def test_feed_volume_without_sources_warns() -> None:
     riser_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
     fed_volume_m3=st.floats(min_value=1e-6, max_value=1.0),
     efficiency=st.floats(min_value=0.01, max_value=1.0),
-    # No shrinkage, or a physical one. A tiny positive shrinkage such as 5e-324
-    # makes the required volume underflow to zero, which the rule refuses
-    # (test_feed_volume_refuses_an_underflowing_required_volume).
+    # No shrinkage, or a physical one. A subnormal shrinkage such as 5e-324 is rejected
+    # (test_subnormal_inputs_are_rejected), and a tiny normal one can make the required
+    # volume underflow to zero (test_feed_volume_refuses_an_underflowing_required_volume).
     shrinkage=st.one_of(st.just(0.0), st.floats(min_value=1e-6, max_value=0.2)),
 )
 def test_feed_volume_balance_agrees_with_minimum(
@@ -813,14 +816,16 @@ def test_feed_volume_balance_agrees_with_minimum(
 
 
 def test_feed_volume_refuses_an_underflowing_required_volume() -> None:
-    # 5e-324 is the smallest subnormal: shrinkage * (V_C + V_R) rounds to zero.
-    with pytest.raises(ValueError, match="floating-point range"):
+    # shrinkage * (V_C + V_R) = 1e-200 * 2e-200 rounds to zero.
+    with pytest.raises(
+        ValueError, match=r"required_m3 = 0\.0 is outside the normal floating-point"
+    ):
         riser_feed_volume_check(
-            1e-3,
-            1e-2,
+            1e-200,
+            1e-200,
             feed_efficiency=0.5,
             feed_efficiency_source_keys=KEY,
-            shrinkage=5e-324,
+            shrinkage=1e-200,
             shrinkage_source_keys=KEY,
         )
 
@@ -865,3 +870,134 @@ def test_feed_volume_rejects_invalid_numbers(
             shrinkage=shrinkage,
             shrinkage_source_keys=KEY,
         )
+
+
+# ---------------------------------------------------------------------------
+# Subnormal values (issue #504)
+# ---------------------------------------------------------------------------
+
+
+def _feed(
+    riser_volume_m3: float = 1e-3,
+    fed_volume_m3: float = 1e-2,
+    *,
+    efficiency: float = 0.5,
+    shrinkage: float = 0.05,
+) -> FeedVolumeCheck:
+    return riser_feed_volume_check(
+        riser_volume_m3,
+        fed_volume_m3,
+        feed_efficiency=efficiency,
+        feed_efficiency_source_keys=KEY,
+        shrinkage=shrinkage,
+        shrinkage_source_keys=KEY,
+    ).value
+
+
+def _size(modulus_m: float = 0.02, *, ratio: float = 1.0) -> CylindricalRiser:
+    return size_cylindrical_riser(
+        modulus_m,
+        height_to_diameter=ratio,
+        height_to_diameter_source_keys=KEY,
+        top_cools=False,
+        bottom_cools=False,
+    ).value
+
+
+def _required(
+    zone_modulus_m: float = 0.02, *, margin: float = 1.2, exponent: float | None = None
+) -> float:
+    return required_riser_modulus_m(
+        zone_modulus_m,
+        margin=margin,
+        basis="modulus" if exponent is None else "time",
+        source_keys=KEY,
+        chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=() if exponent is None else EXPONENT_KEY,
+    ).value
+
+
+def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
+    # Normal inputs whose result, or a partial product inside one formula, is a subnormal
+    # float: a nonzero value below sys.float_info.min that has lost precision. At least
+    # one call per rule.
+    return [
+        # The example of issue #504: M = D / 4 for H = 1 and two cooling end faces.
+        (
+            "modulus_m",
+            lambda: cylinder_modulus_m(5e-308, 1.0, top_cools=True, bottom_cools=True),
+        ),
+        # D H = 1e-320 is subnormal, M = D H / (4 H) = 2.5e-161 is normal again.
+        (
+            "D H in modulus_m",
+            lambda: cylinder_modulus_m(1e-160, 1e-160, top_cools=False, bottom_cools=False),
+        ),
+        ("required_modulus_m", lambda: _required(1e-300, margin=1e-10)),
+        # margin^(1/n) = (1e-155)^2 is subnormal, times M_C = 1e10 it is normal again.
+        (
+            "margin^(1/n) in required_modulus_m",
+            lambda: _required(1e10, margin=1e-155, exponent=0.5),
+        ),
+        # D = H = 4e-160: D H is subnormal, the modulus D / 4 is normal.
+        ("D H in modulus_m", lambda: _size(1e-160)),
+        # H = 4e140, D = 4e-160: pi D^2 is subnormal, the volume pi D^2 H / 4 is normal.
+        ("pi D^2 in volume_m3", lambda: _size(1e-160, ratio=1e300)),
+        ("available_m3", lambda: _feed(1e-300, efficiency=1e-10)),
+        ("required_m3", lambda: _feed(1e-3, 1e-3, shrinkage=3e-308)),
+        # beta V_C = 1e-310 is subnormal; divided by eta - beta = 1e-300 it is normal.
+        (
+            "beta V_C in minimum_riser_volume_m3",
+            lambda: _feed(1.0, 1e-10, efficiency=2e-300, shrinkage=1e-300),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("name", "call"), _subnormal_calls())
+def test_subnormal_results_are_rejected(name: str, call: Callable[[], object]) -> None:
+    pattern = f"{re.escape(name)} = .* is outside the normal floating-point range"
+    with pytest.raises(ValueError, match=pattern):
+        call()
+
+
+def test_the_smallest_normal_result_is_returned() -> None:
+    # sys.float_info.min itself is a normal float and is kept.
+    assert _required(sys.float_info.min, margin=1.0) == sys.float_info.min
+
+
+def _input_calls() -> list[tuple[str, Callable[[float], object]]]:
+    return [
+        ("diameter_m", lambda x: cylinder_modulus_m(x, 1.0, top_cools=True, bottom_cools=True)),
+        ("height_m", lambda x: cylinder_modulus_m(1.0, x, top_cools=True, bottom_cools=True)),
+        ("zone_modulus_m", lambda x: _required(x)),
+        ("margin", lambda x: _required(margin=x)),
+        ("chvorinov_exponent", lambda x: _required(exponent=x)),
+        ("required_modulus_m", lambda x: _size(x)),
+        ("height_to_diameter", lambda x: _size(ratio=x)),
+        ("riser_volume_m3", lambda x: _feed(x)),
+        ("fed_volume_m3", lambda x: _feed(fed_volume_m3=x)),
+        ("feed_efficiency", lambda x: _feed(efficiency=x)),
+        ("shrinkage", lambda x: _feed(shrinkage=x)),
+    ]
+
+
+SUBNORMALS = [
+    math.ulp(0.0),  # the smallest subnormal float, 5e-324
+    1e-310,
+    math.nextafter(sys.float_info.min, 0.0),  # the largest subnormal float
+]
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+@pytest.mark.parametrize(("name", "call"), _input_calls())
+def test_subnormal_inputs_are_rejected(
+    name: str, call: Callable[[float], object], subnormal: float
+) -> None:
+    with pytest.raises(ValueError, match=f"{name} = .* must be a normal float, not subnormal"):
+        call(subnormal)
+
+
+def test_zero_shrinkage_is_still_allowed() -> None:
+    check = _feed(shrinkage=0.0)
+    assert check.required_m3 == 0.0
+    assert check.minimum_riser_volume_m3 == 0.0
+    assert check.sufficient
