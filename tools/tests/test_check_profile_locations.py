@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import runpy
 import subprocess
 import sys
@@ -35,9 +36,13 @@ def _make_repo(tmp_path: Path, tracked: list[str], untracked: tuple[str, ...] = 
     return repo
 
 
-def _run(repo: Path) -> subprocess.CompletedProcess[str]:
+def _run(repo: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(TOOL), str(repo)], capture_output=True, text=True, check=False
+        [sys.executable, str(TOOL), str(repo)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
     )
 
 
@@ -98,9 +103,19 @@ def test_subdirectory_argument_checks_the_whole_repository(tmp_path: Path) -> No
 def test_not_a_git_repository_fails_with_a_clear_message(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
-    completed = _run(plain)
+    # Stop git from finding a work tree above tmp_path (for example a basetemp inside a repo).
+    env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(tmp_path)}
+    completed = _run(plain, env=env)
     assert completed.returncode == 1
     assert "check_profile_locations: ERROR: git rev-parse failed" in completed.stderr
+    assert "Traceback" not in completed.stderr
+
+
+def test_missing_directory_fails_with_a_clear_message(tmp_path: Path) -> None:
+    completed = _run(tmp_path / "missing")
+    assert completed.returncode == 1
+    assert "is not a directory" in completed.stderr
+    assert "cannot run git" not in completed.stderr
     assert "Traceback" not in completed.stderr
 
 

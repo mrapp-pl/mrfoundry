@@ -1,9 +1,7 @@
 """Guard: a foundry ``profile.toml`` may only live under ``tests/fixtures/profiles/<id>/``.
 
-ADR 0017 section 3 ("Storage and privacy"): "Public repo: only format documentation and
-fictitious fixtures in `tests/fixtures/profiles/`. Proposal for B: a CI guard against a
-`profile.toml` anywhere else (rule 7)." Rule 7 of AGENTS.md: this repo is public and holds no
-foundry data. Real profiles belong in the private ``mrfoundry-data`` repo.
+Foundry profiles are private foundry data (ADR 0017 section 3, AGENTS.md rule 7): this public
+repo may only hold the fictitious fixtures, so any other tracked ``profile.toml`` is an error.
 
 Only files tracked by git are checked (``git ls-files``); untracked files are ignored. The file
 name is compared case-insensitively. Exit status 0 when every ``profile.toml`` is in an allowed
@@ -50,6 +48,8 @@ def tracked_files(root: Path) -> list[str]:
 
     ``root`` may be any directory inside the work tree; the whole repository is listed.
     """
+    if not root.is_dir():
+        raise GitError(f"{root} is not a directory")
     top = Path(_git_stdout(root, "rev-parse", "--show-toplevel").strip())
     return [p for p in _git_stdout(top, "ls-files", "-z").split("\0") if p]
 
