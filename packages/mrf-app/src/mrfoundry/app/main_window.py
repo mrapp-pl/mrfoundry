@@ -67,6 +67,7 @@ from mrfoundry.app import (
     main_window_analysis,
     main_window_drop,
     main_window_mold,
+    main_window_profile,
     main_window_report,
     main_window_save_as,
     main_window_step,
@@ -118,6 +119,7 @@ from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
+from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.recent_projects import (
     add_recent_project,
@@ -309,6 +311,14 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
+        # The foundry profile in use (File > Foundry profile): a permanent label, so the
+        # messages of the status bar do not hide it.
+        self._profile_check: ProfileSettingCheck | None = None
+        self.profile_label = QLabel(self)
+        self.profile_label.setObjectName(main_window_profile.PROFILE_LABEL_OBJECT_NAME)
+        # A profile name, path or error may contain "<": never read it as rich text.
+        self.profile_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.statusBar().addPermanentWidget(self.profile_label)
 
         self.plotter: QtInteractor | None = None
         self.view_unavailable_label: QLabel | None = None
@@ -364,6 +374,17 @@ class MainWindow(QMainWindow):
         self.open_model_action = QAction(self)
         self.open_model_action.triggered.connect(self.open_model_dialog)
         self.file_menu.addAction(self.open_model_action)
+        self.file_menu.addSeparator()
+        # The foundry profile is a data source opened from a directory, like a project or a
+        # model, and is kept for the next start like Open recent; the app has no settings menu.
+        self.profile_menu = QMenu(self)
+        self.choose_profile_action = QAction(self)
+        self.choose_profile_action.triggered.connect(self.choose_profile_dialog)
+        self.profile_menu.addAction(self.choose_profile_action)
+        self.forget_profile_action = QAction(self)
+        self.forget_profile_action.triggered.connect(self.forget_profile_dir)
+        self.profile_menu.addAction(self.forget_profile_action)
+        self.file_menu.addMenu(self.profile_menu)
         self.file_menu.addSeparator()
         self.quit_action = QAction(self)
         self.quit_action.setShortcuts(quit_shortcuts())
@@ -433,6 +454,7 @@ class MainWindow(QMainWindow):
         restore_window_layout(settings, self)  # after the default size and all docks
         self._update_recent_menu()
         self._update_actions()
+        self.check_profile()
         self.retranslate_ui()
 
     # -- language ----------------------------------------------------------------------
@@ -506,6 +528,16 @@ class MainWindow(QMainWindow):
                 "analysis results are not saved"
             )
         )
+        self.profile_menu.setTitle(self.tr("Foundry pro&file"))
+        self.choose_profile_action.setText(self.tr("&Choose directory..."))
+        self.choose_profile_action.setStatusTip(
+            self.tr("Choose the directory of the foundry profile to work with")
+        )
+        self.forget_profile_action.setText(self.tr("&Forget directory"))
+        self.forget_profile_action.setStatusTip(
+            self.tr("Stop using the chosen foundry profile directory")
+        )
+        main_window_profile.update_profile_status(self)
         self.quit_action.setText(self.tr("&Quit"))
         self.analysis_menu.setTitle(self.tr("A&nalysis"))
         self.analyze_action.setText(self.tr("&Analyze"))
@@ -1067,6 +1099,24 @@ class MainWindow(QMainWindow):
         """Save the open project, or the model opened without a project, to ``target``."""
         return main_window_save_as.save_project_as(self, target)
 
+    # -- foundry profile ---------------------------------------------------------------
+
+    def check_profile(self) -> ProfileSettingCheck | None:
+        """Check the stored foundry profile directory and show the result in the status bar."""
+        return main_window_profile.check_profile(self)
+
+    def choose_profile_dialog(self) -> bool:
+        """Ask for a foundry profile directory, store it and check it."""
+        return main_window_profile.choose_profile_dialog(self)
+
+    def set_profile_dir(self, directory: Path) -> ProfileSettingCheck | None:
+        """Store ``directory`` as the foundry profile directory and check it."""
+        return main_window_profile.set_profile_dir(self, directory)
+
+    def forget_profile_dir(self) -> None:
+        """Forget the stored foundry profile directory."""
+        main_window_profile.forget_profile_dir(self)
+
     def _on_project_saved(self, path: Path, loaded: object) -> None:
         assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
@@ -1572,6 +1622,7 @@ class MainWindow(QMainWindow):
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
+        self.profile_menu.menuAction().setEnabled(idle)
         # Only the camera moves, so the view can be reset while a job runs.
         self.reset_view_action.setEnabled(self.has_shown_model)
         self.project_panel.analyses_list.setEnabled(idle)
