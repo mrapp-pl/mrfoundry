@@ -318,6 +318,30 @@
       "title": "AnalysisWarning",
       "type": "object"
     },
+    "CasterRemark": {
+      "additionalProperties": false,
+      "description": "One free-text remark of the caster, with the time it was written (UTC).",
+      "properties": {
+        "created_at": {
+          "description": "When the remark was written, in UTC.",
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "text": {
+          "description": "The remark, free text; shown escaped in reports.",
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "created_at"
+      ],
+      "title": "CasterRemark",
+      "type": "object"
+    },
     "CastingModelRef": {
       "additionalProperties": false,
       "description": "Reference to the imported casting model stored under ``input/``.",
@@ -836,6 +860,15 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
+    },
+    "remarks": {
+      "default": [],
+      "description": "Remarks of the caster, oldest first; empty in projects stored before schema version 4.",
+      "items": {
+        "$ref": "#/$defs/CasterRemark"
+      },
+      "title": "Remarks",
+      "type": "array"
     },
     "schema_version": {
       "description": "Version of the project schema. Required: load_project refuses a file without it. Allowed: 1 to 4. Files older than 4 are migrated in memory when loaded; this schema describes the current layout (version 4). A newer version is refused as unsupported.",

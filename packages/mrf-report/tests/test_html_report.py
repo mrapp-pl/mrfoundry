@@ -287,7 +287,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # own html.py renders the same fixture to this hash, so for_print still changes nothing here.
 # Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
 # main's html.py at 4b4d8f1 renders the fixture to this hash too.
-_DEFAULT_REPORT_SHA256 = "afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa"
+# Re-taken after the Remarks section (#277) joined the report: with that one empty section
+# ("No remarks of the caster ...") taken out again, the report still hashes to
+# afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa (main's value).
+_DEFAULT_REPORT_SHA256 = "5515679af637943dca35b03c4e1d297d05aa07971d3717b4251209f1dad2a914"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:

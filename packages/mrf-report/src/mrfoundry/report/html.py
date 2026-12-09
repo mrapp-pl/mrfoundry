@@ -40,6 +40,7 @@ from mrfoundry.project import (
     ModulusRecord,
     load_project,
 )
+from mrfoundry.report.remarks import remarks_section
 
 __all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
 
@@ -155,6 +156,7 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
     parts.extend(
         [
+            remarks_section(project),
             _assumptions_section(loaded),
             _sources_section(project.analyses),
             _versions_section(loaded),

@@ -101,8 +101,18 @@ Properties of `save_project` (`archive.py`):
 | `created_at` | datetime with timezone | required | When the project was created. |
 | `modified_at` | datetime with timezone | required | When the project was last modified. |
 | `analyses` | list of `AnalysisRecord` | `[]` | Analyses run on the project, oldest first. |
+| `remarks` | list of `CasterRemark` | `[]` | Remarks of the caster, oldest first. Added in schema 4; empty in migrated projects. |
 
 The code does not check that `modified_at` is not earlier than `created_at`, nor that the analyses are in fact ordered by `created_at`.
+
+### 3.0.1 `CasterRemark` (schema 4)
+
+One free-text remark of the caster. The remarks are shown, escaped, in the "Remarks" section of the HTML report; the report does not compute anything from them.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `text` | str, non-empty, not blank | The remark. Stored as given (no trimming); any Unicode text. |
+| `created_at` | datetime with timezone, UTC | When the remark was written. Supplied by the caller; must have a zero UTC offset. |
 
 ### 3.1 `CastingModelRef`
 
@@ -281,7 +291,7 @@ The code does not validate that `outputs` are existing archive paths.
 | 1 | First released schema. | none |
 | 2 | Adds the `analyses` list to `project.json`. | `migrate_v1_to_v2`: `setdefault("analyses", [])`. Nothing else changes. |
 | 3 | Adds `mold_orientation` and `parting_plane` to `casting_model`. | `migrate_v2_to_v3`: if `casting_model` is an object, sets both to `null` unless already present; if there is no model, nothing changes. |
-| 4 (draft, Milestone 1) | Adds `feeding_zones` to every `AnalysisRecord` (and the zone label file, section 1.2). | `migrate_v3_to_v4`: for every analysis that is an object, sets `feeding_zones` to `null` unless already present; nothing else changes. |
+| 4 (draft, Milestone 1) | Adds `feeding_zones` to every `AnalysisRecord` (and the zone label file, section 1.2), and `remarks` to `project.json`. | `migrate_v3_to_v4`: sets `remarks` to `[]` unless already present; for every analysis that is an object, sets `feeding_zones` to `null` unless already present; nothing else changes. |
 
 `provenance.json` is untouched by all migrations. The code does not say which schema version introduced the `results/` directory, and the exact set of version 1 fields is not recorded beyond what the models and tests imply.
 
