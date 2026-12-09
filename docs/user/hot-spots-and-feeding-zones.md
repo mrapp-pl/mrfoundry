@@ -50,7 +50,7 @@ For each zone the step gives:
 | Quantity | Meaning |
 | --- | --- |
 | Zone | Label 1, 2, ... in the order of decreasing inscribed radius `r`. Ordering by `r` is not ordering by modulus. |
-| Position | The reported place of the hot spot: the core voxel nearest to the core centroid. The core is the set of voxels of the zone that cannot be told from the peak on this grid (within the prominence threshold of the peak). On a plate or the axis of a bar the single highest voxel is arbitrary, which is why a core is used. |
+| Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 55 mm from it. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
 | `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
 | Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
 | Volume | Voxel volume of the zone. |
@@ -279,9 +279,9 @@ took about L to H s on the measurement computer for grids of this size." (4.4 to
 rows from 1 x 10^6 inside voxels at h: block 4.41 s, tilted cylinder 18.39 s, tilted plate
 20.37 s, block at 3 x 10^6 14.82 s); the memory estimate, "The memory estimate for the whole
 check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
-more)." (1105 bytes per inside voxel
-at h, from the tilted cylinder at 1.0 x 10^6: 1064 MiB; the measured peaks of the rows from
-10^6 were 475 to 1442 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
+more)." (977 bytes per inside voxel
+at h, the highest figure from 1.0 x 10^6 inside voxels at h in the re-measurement after #377
+and #378: tilted plate at 1 009 714, 941 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (below 625 000 the app does not ask); and "The figures come from one computer only and

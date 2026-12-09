@@ -251,6 +251,31 @@ def test_model_panel_withholds_the_volume_of_an_inconsistently_oriented_surface(
     assert "cm³" not in text
 
 
+def test_model_panel_withholds_the_volume_of_a_model_with_an_inverted_body(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals;
+    # the panel showed the signed volume, 488 cm3, and no warning.
+    import trimesh
+
+    from mrfoundry.geometry import ImportWarningCode
+
+    cube = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    inverted = trimesh.creation.box(bounds=[[200.0, 0.0, 0.0], [280.0, 80.0, 80.0]])
+    inverted = trimesh.Trimesh(inverted.vertices, inverted.faces[:, ::-1], process=False)
+    path = tmp_path / "mixed.stl"
+    path.write_bytes(trimesh.exchange.stl.export_stl(trimesh.util.concatenate([cube, inverted])))
+    _open_through_the_dialog(window, monkeypatch, path)
+
+    result = window.import_result
+    assert result is not None
+    assert [w.code for w in result.warnings] == [ImportWarningCode.INVERTED]
+    text = window.model_panel.info_text()
+    assert "Volume: not available (see the import warnings)" in text
+    assert "cm³" not in text
+    assert "normals point inwards" in window.model_panel.warnings_text()
+
+
 def test_model_panel_withholds_the_volume_of_overlapping_bodies(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

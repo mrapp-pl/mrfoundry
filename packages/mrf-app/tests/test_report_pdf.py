@@ -11,11 +11,12 @@ import numpy as np
 import pytest
 import trimesh
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QSize
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase
 from PySide6.QtPdf import QPdfDocument
 
 from mrfoundry.app import cli
 from mrfoundry.app.report_export import report_format
+from mrfoundry.app.report_pdf import html_to_pdf_bytes
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -24,6 +25,7 @@ from mrfoundry.project import (
     Project,
     save_project,
 )
+from mrfoundry.report.html import _warnings_block
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 
@@ -47,7 +49,11 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _open_pdf(path: Path) -> tuple[QPdfDocument, QBuffer]:
-    data = QByteArray(path.read_bytes())
+    return _open_pdf_bytes(path.read_bytes())
+
+
+def _open_pdf_bytes(raw: bytes) -> tuple[QPdfDocument, QBuffer]:
+    data = QByteArray(raw)
     buffer = QBuffer()
     buffer.setData(data)
     buffer.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -56,11 +62,10 @@ def _open_pdf(path: Path) -> tuple[QPdfDocument, QBuffer]:
     return document, buffer
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_suffix_writes_a_pdf_with_pages_and_the_project_name(
     project: Path, tmp_path: Path
 ) -> None:
-    if not QFontDatabase.families():
-        pytest.skip("no fonts installed: the PDF report refuses to render (tested elsewhere)")
     output = tmp_path / "report.pdf"
     assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
     assert output.read_bytes().startswith(b"%PDF")
@@ -71,6 +76,7 @@ def test_pdf_suffix_writes_a_pdf_with_pages_and_the_project_name(
     buffer.close()
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_follows_the_overwrite_convention_of_the_html_report(
     project: Path, tmp_path: Path
 ) -> None:
@@ -81,6 +87,7 @@ def test_pdf_follows_the_overwrite_convention_of_the_html_report(
     assert [p.name for p in tmp_path.iterdir()] == ["report.pdf"]
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_explicit_format_overrides_the_suffix_and_html_stays_the_default(
     project: Path, tmp_path: Path
 ) -> None:
@@ -103,41 +110,42 @@ def test_report_format_rules() -> None:
     assert report_format(Path("a.pdf"), "html") == "html"
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_separates_labels_from_values_and_prints_exact_si(
     project: Path, tmp_path: Path
 ) -> None:
     output = tmp_path / "report.pdf"
     assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
     document, buffer = _open_pdf(output)
-    if QFontDatabase.families():
-        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
-        # A label may wrap onto two lines with the wider fonts of Linux: compare words only.
-        text = " ".join(" ".join(pages).split())
-        assert "Warnings in all analyses" in text
-        index = text.index("Warnings in all analyses") + len("Warnings in all analyses")
-        assert text[index] in " \t\r\n"
-        assert "(0.04 m)" in text
-        assert "data-si" not in text
-        assert "Grid provenance (stored, SI)" in text
+    pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+    # A label may wrap onto two lines with the wider fonts of Linux: compare words only.
+    text = " ".join(" ".join(pages).split())
+    assert "Warnings in all analyses" in text
+    index = text.index("Warnings in all analyses") + len("Warnings in all analyses")
+    assert text[index] in " \t\r\n"
+    assert "(0.04 m)" in text
+    assert "data-si" not in text
+    assert "Grid provenance (stored, SI)" in text
     buffer.close()
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_keeps_the_assumptions_and_the_sources_section(project: Path, tmp_path: Path) -> None:
     output = tmp_path / "report.pdf"
     assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
-    if QFontDatabase.families():
-        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
-        text = " ".join(" ".join(pages).split())
-        assert "Assumptions" in text
-        assert "Sources and validity ranges" in text
-        # A row of the sources table: the validity-range column of every method result.
-        assert "none recorded" in text
-        assert "Software and schema versions" in text
+    pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+    text = " ".join(" ".join(pages).split())
+    assert "Assumptions" in text
+    assert "Sources and validity ranges" in text
+    # A row of the sources table: the validity-range column of every method result.
+    assert "none recorded" in text
+    assert "Software and schema versions" in text
     buffer.close()
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_renders_a_project_with_a_cad_solid(tmp_path: Path) -> None:
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
@@ -149,15 +157,15 @@ def test_pdf_renders_a_project_with_a_cad_solid(tmp_path: Path) -> None:
     assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
-    if QFontDatabase.families():
-        pages = (document.getAllText(page).text() for page in range(document.pageCount()))
-        text = " ".join(" ".join(pages).split())
-        assert "cad/part.step" in text
-        # The 64-hex digest may wrap in the PDF: compare without whitespace.
-        assert hashlib.sha256(cad).hexdigest() in text.replace(" ", "")
+    pages = (document.getAllText(page).text() for page in range(document.pageCount()))
+    text = " ".join(" ".join(pages).split())
+    assert "cad/part.step" in text
+    # The 64-hex digest may wrap in the PDF: compare without whitespace.
+    assert hashlib.sha256(cad).hexdigest() in text.replace(" ", "")
     buffer.close()
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_prints_the_warning_block_of_an_analysis_with_a_warning(tmp_path: Path) -> None:
     now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
     reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
@@ -200,35 +208,97 @@ def test_pdf_prints_the_warning_block_of_an_analysis_with_a_warning(tmp_path: Pa
     assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
     document, buffer = _open_pdf(output)
     assert document.status() == QPdfDocument.Status.Ready
-    if QFontDatabase.families():
-        # Qt prints the page number at the foot of every page: drop it, so that a block that
-        # lands on a page break cannot get a number into the middle of the message.
-        pages = (
-            re.sub(r"\s*\d+\s*$", "", document.getAllText(page).text())
-            for page in range(document.pageCount())
-        )
-        text = " ".join(" ".join(pages).split())
-        # The heading with the count, the code, the message and the stored values (SI).
-        assert "Warnings (1)" in text
-        assert "out_of_range" in text
-        assert "the voxel spacing is outside the validity range" in text
-        assert "quantity spacing_m" in text
-        assert "value 0.0125 m" in text
-        assert "valid range [0.0005, 0.01] m" in text
-        assert "No warnings." not in text
-        # The frame: Qt draws it for a table cell, not for a div. Look for a long horizontal
-        # run of the frame's red (#b00020) on page 1; the red heading text has no such run.
-        image = document.render(0, QSize(1240, 1754))
-        longest = 0
-        for y in range(image.height()):
-            run = 0
-            for x in range(image.width()):
-                color = image.pixelColor(x, y)
-                is_red = color.red() > 140 and color.green() < 60 and color.blue() < 80
-                run = run + 1 if is_red else 0
-                longest = max(longest, run)
-        assert longest > 300, longest
+    # Qt prints the page number at the foot of every page: drop it, so that a block that
+    # lands on a page break cannot get a number into the middle of the message.
+    pages = (
+        re.sub(r"\s*\d+\s*$", "", document.getAllText(page).text())
+        for page in range(document.pageCount())
+    )
+    text = " ".join(" ".join(pages).split())
+    # The heading with the count, the code, the message and the stored values (SI).
+    assert "Warnings (1)" in text
+    assert "out_of_range" in text
+    assert "the voxel spacing is outside the validity range" in text
+    assert "quantity spacing_m" in text
+    assert "value 0.0125 m" in text
+    assert "valid range [0.0005, 0.01] m" in text
+    assert "No warnings." not in text
+    # The frame: Qt draws it for a table cell, not for a div. Look for a long horizontal
+    # run of the frame's red (#b00020) on page 1; the red heading text has no such run.
+    image = document.render(0, QSize(1240, 1754))
+    longest = 0
+    for y in range(image.height()):
+        run = 0
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            is_red = color.red() > 140 and color.green() < 60 and color.blue() < 80
+            run = run + 1 if is_red else 0
+            longest = max(longest, run)
+    assert longest > 300, longest
     buffer.close()
+
+
+def _is_pink(color: QColor) -> bool:
+    # The warning background, #fdecea.
+    return color.red() > 245 and 225 < color.green() < 245 and 225 < color.blue() < 242
+
+
+def _is_frame_red(color: QColor) -> bool:
+    # The frame, #b00020.
+    return color.red() > 140 and color.green() < 60 and color.blue() < 80
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_warning_block_at_a_page_break_stays_inside_its_frame() -> None:
+    # Qt paints a background set on a table that breaks across pages down to the foot of the
+    # page (and from the top of the next one), over the margin and the page number. Slide the
+    # block over the page break with filler lines; on every page, the pink must stay between
+    # the first and the last row of the red frame.
+    warnings = [
+        AnalysisWarning(
+            code=f"out_of_range_{i}",
+            message="the voxel spacing is outside the validity range " * 2,
+            quantity="spacing_m",
+            value=0.0125,
+            valid_min=0.0005,
+            valid_max=0.01,
+            unit="m",
+        )
+        for i in range(4)
+    ]
+    size = QSize(620, 877)  # A4 at about 75 dpi
+    split_seen = False
+    for filler in range(24, 31):
+        html = (
+            "<html><body><h1>T</h1>"
+            + "".join(f"<p>filler line {i}</p>" for i in range(filler))
+            + _warnings_block(warnings)
+            + "<p>after</p></body></html>"
+        )
+        document, buffer = _open_pdf_bytes(html_to_pdf_bytes(html))
+        pages_with_block = 0
+        for page in range(document.pageCount()):
+            image = document.render(page, size)
+            pink_rows: set[int] = set()
+            red_rows: set[int] = set()
+            for y in range(size.height()):
+                for x in range(0, size.width(), 6):
+                    color = image.pixelColor(x, y)
+                    if _is_pink(color):
+                        pink_rows.add(y)
+                    elif _is_frame_red(color):
+                        red_rows.add(y)
+            if not red_rows:
+                assert not pink_rows, (filler, page, "pink without a frame")
+                continue
+            pages_with_block += 1
+            if pink_rows:
+                assert min(red_rows) <= min(pink_rows), (filler, page, "pink above the frame")
+                assert max(pink_rows) <= max(red_rows), (filler, page, "pink below the frame")
+        split_seen = split_seen or pages_with_block >= 2
+        buffer.close()
+    # Guard: the filler range really put the frame on a page break at least once.
+    assert split_seen
 
 
 def test_a_pdf_without_a_running_app_leaves_a_qapplication_behind() -> None:

@@ -710,6 +710,39 @@ def test_missing_output_folder_names_the_folder_not_a_temporary_file(tmp_path: P
     assert not missing.exists()
 
 
+def test_output_path_that_is_a_folder_is_reported_plainly(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    folder = tmp_path / "outdir"
+    folder.mkdir()
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", folder),
+        ("report", project, "-o", folder, "--force"),
+        ("export-step", project, folder),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == f"error: output path is a folder: {folder}", args
+    assert list(folder.iterdir()) == []  # no temporary file was left behind
+
+
+def test_empty_output_path_is_reported_as_no_file_given(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", ""),
+        ("report", project, "-o", ""),
+        ("export-step", project, ""),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == "error: no output file given", args
+
+
 def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:
     model = _block_stl(tmp_path / "block.stl", 1000.0)
     project = tmp_path / "block.mrcast"

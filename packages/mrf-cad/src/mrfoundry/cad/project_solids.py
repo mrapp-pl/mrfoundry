@@ -23,7 +23,8 @@ from pathlib import Path, PurePosixPath
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import is_closed_solid
-from mrfoundry.cad.step_io import StepError, StepSchema, read_step, write_step
+from mrfoundry.cad.step_io import StepError, StepSchema, read_step_with_unit, write_step
+from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.project import CAD_DIR, LoadedProject, validate_cad_file_name
 
 __all__ = [
@@ -60,16 +61,23 @@ def shape_to_step_bytes(shape: TopoDS_Shape, schema: StepSchema = "AP214") -> by
         return path.read_bytes()
 
 
-def shape_from_step_bytes(content: bytes) -> TopoDS_Shape:
+def shape_from_step_bytes(content: bytes, *, assumed_unit: str | None = None) -> TopoDS_Shape:
     """Read the bytes of a STEP file and return its geometry as one shape in meters.
+
+    Args:
+        content: the bytes of the STEP file.
+        assumed_unit: the length unit the coordinates are taken in when the file declares
+            none; ``None`` means millimeters (see :func:`~mrfoundry.cad.read_step_with_unit`).
 
     Raises:
         StepError: the content cannot be parsed or contains no transferable shape.
+        ValueError: the file declares no length unit and ``assumed_unit`` is not a known
+            length unit.
     """
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / _TEMP_STEP_NAME
         path.write_bytes(content)
-        return read_step(path)
+        return read_step_with_unit(path, assumed_unit=assumed_unit)[0]
 
 
 def _check_step_name(name: str) -> None:
@@ -129,10 +137,12 @@ def casting_model_to_cad(
 ) -> tuple[str, dict[str, bytes]]:
     """Export the solid of the imported STEP casting model into the project's ``cad/``.
 
-    The model file under ``input/`` is read with :func:`~mrfoundry.cad.read_step`, which
-    uses the length unit declared in the file, the same as the STEP import
+    The model file under ``input/`` is read with :func:`~mrfoundry.cad.read_step_with_unit`,
+    which uses the length unit declared in the file, the same as the STEP import
     (:class:`~mrfoundry.cad.StepReader`), and written again with
-    :func:`~mrfoundry.cad.write_step`.
+    :func:`~mrfoundry.cad.write_step`. A file that declares no length unit is read in the
+    project's recorded ``original_units`` (the unit requested at import, or millimeters), so
+    the solid has the size of the imported surface.
 
     Args:
         loaded: The project, as returned by :func:`mrfoundry.project.load_project`.
@@ -161,7 +171,8 @@ def casting_model_to_cad(
         )
         raise ValueError(msg)
     target = name if name is not None else f"{CAD_DIR}{source.name}"
-    shape = shape_from_step_bytes(loaded.files[model.path])
+    assumed = model.original_units if model.original_units in LENGTH_UNITS else None
+    shape = shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed)
     if not is_closed_solid(shape):
         raise NotClosedSolidError("the STEP model is not a closed solid")
     return target, add_cad_solid(loaded.files, target, shape, schema)

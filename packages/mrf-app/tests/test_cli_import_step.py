@@ -130,7 +130,9 @@ def test_step_import_of_a_solid_failing_the_validity_check_warns_and_export_step
     # input/; the real write_step then raises InvalidShapeError.
     invalid = _invalid_solid()
     assert not is_valid(invalid)
-    monkeypatch.setattr(project_solids, "shape_from_step_bytes", lambda content: invalid)
+    monkeypatch.setattr(
+        project_solids, "shape_from_step_bytes", lambda content, **_options: invalid
+    )
     # The shell of this solid is open, which the closed-solid check would refuse first.
     monkeypatch.setattr(project_solids, "is_closed_solid", lambda shape: True)
     project = tmp_path / "casting.mrcast"

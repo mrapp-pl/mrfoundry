@@ -167,7 +167,7 @@ The app (and Qt) write three per-user things at run time (code references are in
 | What | Path (Windows, per-user) | Where it comes from |
 | --- | --- | --- |
 | Log file `mrfoundry.log` plus rotated copies `mrfoundry.log.1` to `.3` | `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\` (`C:\Users\<USER>\AppData\Local\mrapp\mrFOUNDRY Cast Design`) | Folder: `QStandardPaths.AppLocalDataLocation` (`main.py:40-43`, used at `main.py:127`), with organization `mrapp` (`main.py:27`, `main.py:35`) and application name `mrFOUNDRY Cast Design` (`main_window.py:119`, `main.py:36`). File name: `logging_setup.py:40`; rotation: `logging_setup.py:45,48,74-76` |
-| Settings (UI language, key `ui/language`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`) | `QSettings()` with no arguments (`main.py:83`): user scope, native format, names as above. Key: `languages.py:38` |
+| Settings (UI language, key `ui/language`; recent projects, key `files/recent_projects`) | registry key `HKEY_CURRENT_USER\Software\mrapp\mrFOUNDRY Cast Design` (the key `ui/language` is the value `language` under the subkey `ui`; the key `files/recent_projects` is the value `recent_projects` under the subkey `files`) | `QSettings()` with no arguments (`main.py:83`), passed on to the main window: user scope, native format, names as above. Keys: `LANGUAGE_SETTINGS_KEY` in `languages.py` and `RECENT_PROJECTS_SETTINGS_KEY` in `recent_projects.py` |
 | Qt shader cache, folder `cache\qtshadercache-*` (seen: `cache\qtshadercache-x86_64-little_endian-llp64`) | inside the same folder: `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\cache\` | Written by Qt itself (OpenGL program-binary cache), not by our code; it uses the same organization and application name. Seen on a development machine, not derived from Qt documentation |
 
 The folder and key names were also checked by running the code on Windows
@@ -203,8 +203,9 @@ generates the resource with `tools/exe_version_info.py` and PyInstaller's `versi
 the "Check the version resource of the executables" step of `build-windows.yml` compares it
 with the expected version.
 
-`release.yml` is triggered by any tag `v*` and starts with `tools/check_release_version.py`,
-which fails the run, before anything is built, when the tag version differs from that
+`release.yml` is triggered by any tag `v*`. Its first job, `check-version`, runs two checks
+before anything is built: first that the tagged commit is on `main` (see below), then
+`tools/check_release_version.py`, which fails the run when the tag version differs from that
 `version`. Only canonical `vX.Y.Z` tags (digits only, no leading zeros) are releases; the
 `version` must be written the same way. Anything else, such as a pre-release tag like
 `v0.1.0-rc1`, fails at `check-version` (there is no pre-release support). Release steps:
@@ -214,8 +215,17 @@ which fails the run, before anything is built, when the tag version differs from
    fails on a stale lockfile), then merge the pull request.
 2. Tag the merge commit `vX.Y.Z` and push the tag.
 
-The check lives in `release.yml` only (`build-windows.yml` does not contain it) and its
-steps run only for a tag; in the pull request dry run they are skipped. Locally: `python tools/check_release_version.py v0.1.0`.
+A release tag is only built from a commit that is already on `main`. The `check-version` job
+(step "Check that the tagged commit is on main") runs `git merge-base --is-ancestor` against
+`origin/main` and fails with `tag $TAG points to commit $GITHUB_SHA, which is not on main. Release
+tags must be pushed on a commit that is already merged into main: merge the change first, then
+tag the merge commit (or delete this tag and push the right one).` To fix it, merge the change
+first and tag the merge commit, or delete the wrong tag and push the right one. The job checks
+out the full history (`fetch-depth: 0`) so that `origin/main` is present for this check.
+
+The on-main check (like the version check) lives in `release.yml` only (`build-windows.yml`
+does not contain it) and its steps run only for a tag; in the pull request dry run they are skipped.
+Locally, the version check runs as `python tools/check_release_version.py v0.1.0`.
 
 ## Smoke test
 
@@ -239,6 +249,11 @@ Windows built-in OpenGL 1.1) the app starts without the 3D view and says why in 
 smoke test then logs `3D view SKIPPED` with the reason and still passes. The same happens on
 request with the environment variable `MRF_APP_DISABLE_3D_VIEW=1` (a workaround for a broken
 graphics driver).
+
+The smoke test also renders the HTML and PDF report. A Qt platform without native windows
+(`QT_QPA_PLATFORM=offscreen` or `minimal`) may have no fonts; there the PDF is skipped and the
+log says `report: HTML N bytes, PDF skipped (no fonts on the <platform> platform)` while the
+HTML report is still checked. On a native platform missing fonts fail the run.
 
 CI runs the smoke test on the bundle four ways: with the runner's own OpenGL (no GPU
 driver), with `QT_OPENGL=software` (Qt's `opengl32sw.dll`, when the bundle has it), with

@@ -2,6 +2,77 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AlloyDialog</name>
+    <message>
+        <source>Alloy of the project</source>
+        <translation>Stop projektu</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Family</source>
+        <translation>Rodzina</translation>
+    </message>
+    <message>
+        <source>Confidence</source>
+        <translation>Wiarygodność</translation>
+    </message>
+    <message>
+        <source>Layers</source>
+        <translation>Warstwy</translation>
+    </message>
+    <message>
+        <source>Origins</source>
+        <translation>Pochodzenie</translation>
+    </message>
+    <message>
+        <source>Sources</source>
+        <translation>Źródła</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded.</source>
+        <translation>Nie ma stopu do wyboru: ta instalacja nie ma publicznych materiałów, więc nie można wczytać profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: no foundry profile is loaded. Choose one with File &gt; Foundry profile.</source>
+        <translation>Nie ma stopu do wyboru: nie wczytano profilu odlewni. Wybierz go w menu Plik &gt; Profil odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: the loaded materials hold no alloy.</source>
+        <translation>Nie ma stopu do wyboru: wczytane materiały nie zawierają żadnego stopu.</translation>
+    </message>
+    <message>
+        <source>This foundry profile is a draft: it has not been released. Its alloys may still change.</source>
+        <translation>Ten profil odlewni jest wersją roboczą: nie został wydany. Jego stopy mogą się jeszcze zmienić.</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: not set</source>
+        <translation>Stop projektu: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy} (not in the loaded materials)</source>
+        <translation>Stop projektu: {alloy} (nie ma go we wczytanych materiałach)</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy}</source>
+        <translation>Stop projektu: {alloy}</translation>
+    </message>
+    <message>
+        <source>none cited</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>no entries</source>
+        <translation>brak wpisów</translation>
+    </message>
+</context>
+<context>
     <name>AnalysisResolutionDialog</name>
     <message>
         <source>Invalid length: enter a positive number, for example 2.5.</source>
@@ -481,6 +552,10 @@
         <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -511,6 +586,14 @@
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
         <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+    </message>
+    <message>
+        <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
+        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
+        <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
@@ -596,6 +679,45 @@
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
+    <message>
+        <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
+        <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
+    </message>
+    <message>
+        <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
+    </message>
+</context>
+<context>
+    <name>HelpViewer</name>
+    <message>
+        <source>This link leads to {address}, which is not part of the offline user guide. The guide does not open it; copy the address into a web browser to see it.</source>
+        <translation>Ten odnośnik prowadzi do {address}, poza podręcznikiem użytkownika dostępnym offline. Podręcznik go nie otwiera; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
+    </message>
+    <message>
+        <source>This link leads to {address}, a page outside the user guide. It is not available offline.</source>
+        <translation>Ten odnośnik prowadzi do {address}, strony spoza podręcznika użytkownika. Nie jest ona dostępna offline.</translation>
+    </message>
+    <message>
+        <source>This page of the user guide is missing: {address}</source>
+        <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Wstecz</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <translation>Dalej</translation>
+    </message>
+    <message>
+        <source>Contents</source>
+        <translation>Spis treści</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -606,6 +728,14 @@
     <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
+    </message>
+    <message>
+        <source>&amp;Reset view</source>
+        <translation>&amp;Resetuj widok</translation>
+    </message>
+    <message>
+        <source>Show the whole model in the 3D view</source>
+        <translation>Pokaż cały model w widoku 3D</translation>
     </message>
     <message>
         <source>A&amp;nalysis</source>
@@ -710,12 +840,32 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz projekt (.mrcast)</translation>
     </message>
     <message>
+        <source>Open &amp;recent</source>
+        <translation>Otwórz &amp;ostatnie</translation>
+    </message>
+    <message>
+        <source>&amp;Clear list</source>
+        <translation>&amp;Wyczyść listę</translation>
+    </message>
+    <message>
+        <source>Remove all projects from this list</source>
+        <translation>Usuń wszystkie projekty z tej listy</translation>
+    </message>
+    <message>
         <source>&amp;Save</source>
         <translation>Zapi&amp;sz</translation>
     </message>
     <message>
         <source>Save the open project</source>
         <translation>Zapisz otwarty projekt</translation>
+    </message>
+    <message>
+        <source>Save &amp;as...</source>
+        <translation>Zapisz j&amp;ako...</translation>
+    </message>
+    <message>
+        <source>Save the open project to a new file, or create a project from the model opened without a project</source>
+        <translation>Zapisz otwarty projekt do nowego pliku albo utwórz projekt z modelu otwartego bez projektu</translation>
     </message>
     <message>
         <source>&amp;Export report...</source>
@@ -760,6 +910,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The mold top is in the {direction} direction of the model</source>
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
+    </message>
+    <message>
+        <source>Mat&amp;erial</source>
+        <translation>Mat&amp;eriał</translation>
+    </message>
+    <message>
+        <source>&amp;Alloy...</source>
+        <translation>&amp;Stop...</translation>
+    </message>
+    <message>
+        <source>Choose the alloy of the open project from the alloys of the foundry profile</source>
+        <translation>Wybierz stop otwartego projektu spośród stopów profilu odlewni</translation>
+    </message>
+    <message>
+        <source>&amp;User guide</source>
+        <translation>&amp;Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Read the user guide (works offline)</source>
+        <translation>Czytaj podręcznik użytkownika (działa offline)</translation>
     </message>
     <message>
         <source>&amp;Third-party licenses</source>
@@ -862,6 +1032,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>The user guide is missing: {path}</source>
+        <translation>Brak podręcznika użytkownika: {path}</translation>
+    </message>
+    <message>
         <source>Third-party licenses</source>
         <translation>Licencje innych firm</translation>
     </message>
@@ -888,6 +1066,38 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Open project</source>
         <translation>Otwórz projekt</translation>
+    </message>
+    <message>
+        <source>Project not found</source>
+        <translation>Nie znaleziono projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} no longer exists at {path}. It was removed from the list of recent projects.</source>
+        <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then drop the file.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem upuść plik.</translation>
+    </message>
+    <message>
+        <source>Drop one file at a time.</source>
+        <translation>Upuść jeden plik naraz.</translation>
+    </message>
+    <message>
+        <source>Only files on this computer can be opened.</source>
+        <translation>Można otworzyć tylko pliki z tego komputera.</translation>
+    </message>
+    <message>
+        <source>Only files can be dropped here.</source>
+        <translation>Tutaj można upuścić tylko pliki.</translation>
+    </message>
+    <message>
+        <source>{name} is not a file.</source>
+        <translation>{name} nie jest plikiem.</translation>
+    </message>
+    <message>
+        <source>{name} is neither a project (.mrcast) nor a casting model in STL or STEP format.</source>
+        <translation>{name} nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP.</translation>
     </message>
     <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>
@@ -1088,6 +1298,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not run</source>
+        <translation>Analiza nie została uruchomiona</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
@@ -1110,6 +1328,84 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Open a project to choose the mold top.</source>
         <translation>Otwórz projekt, aby wybrać górę formy.</translation>
+    </message>
+    <message>
+        <source>Save project as</source>
+        <translation>Zapisz projekt jako</translation>
+    </message>
+    <message>
+        <source>Analyses not merged</source>
+        <translation>Analizy nie zostały scalone</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses another program may have added to it are not in {new}:
+{reason}</source>
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Foundry pro&amp;file</source>
+        <translation>Profil o&amp;dlewni</translation>
+    </message>
+    <message>
+        <source>&amp;Choose directory...</source>
+        <translation>&amp;Wybierz katalog...</translation>
+    </message>
+    <message>
+        <source>Choose the directory of the foundry profile to work with</source>
+        <translation>Wybierz katalog profilu odlewni, z którym chcesz pracować</translation>
+    </message>
+    <message>
+        <source>&amp;Forget directory</source>
+        <translation>&amp;Zapomnij katalog</translation>
+    </message>
+    <message>
+        <source>Stop using the chosen foundry profile directory</source>
+        <translation>Przestań używać wybranego katalogu profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose foundry profile directory</source>
+        <translation>Wybierz katalog profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Foundry profile not loaded: this installation has no public materials</source>
+        <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
+    </message>
+    <message>
+        <source>DRAFT foundry profile: {name} (r{revision}), not released</source>
+        <translation>WERSJA ROBOCZA profilu odlewni: {name} (r{revision}), niewydana</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>Foundry profile directory not found: {directory}</source>
+        <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile path is not a directory: {directory}</source>
+        <translation>Ścieżka profilu odlewni nie jest katalogiem: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile cannot be loaded: {message}</source>
+        <translation>Nie można wczytać profilu odlewni: {message}</translation>
+    </message>
+    <message>
+        <source>No foundry profile</source>
+        <translation>Brak profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose a foundry profile directory with File &gt; Foundry profile</source>
+        <translation>Wybierz katalog profilu odlewni w menu Plik &gt; Profil odlewni</translation>
+    </message>
+    <message>
+        <source>Directory: {directory}</source>
+        <translation>Katalog: {directory}</translation>
+    </message>
+    <message>
+        <source>This profile is a draft: it has not been released.</source>
+        <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
     </message>
 </context>
 <context>
@@ -1187,8 +1483,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
     </message>
     <message>
-        <source>The surface is closed but its normals point inwards.</source>
-        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+        <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
+        <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
@@ -1319,6 +1615,14 @@ wall [mm]</source>
         <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
+        <source>Alloy: not set</source>
+        <translation>Stop: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
         <source>No analyses yet. Use Analyze to run one.</source>
         <translation>Brak analiz. Użyj polecenia Analizuj, aby wykonać analizę.</translation>
     </message>
@@ -1335,12 +1639,115 @@ wall [mm]</source>
         <translation>nieokreślony</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>WorkflowStepsPanel</name>
+    <message>
+        <source>Workflow steps</source>
+        <translation>Kroki pracy</translation>
+    </message>
+    <message>
+        <source>The state of each step as stored in the project file (read only).</source>
+        <translation>Stan każdego kroku zapisany w pliku projektu (tylko do odczytu).</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Krok</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Stan</translation>
+    </message>
+    <message>
+        <source>Reason</source>
+        <translation>Powód</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>Orientacja</translation>
+    </message>
+    <message>
+        <source>Parting</source>
+        <translation>Podział formy</translation>
+    </message>
+    <message>
+        <source>Alloy and mold</source>
+        <translation>Stop i forma</translation>
+    </message>
+    <message>
+        <source>Modulus analysis</source>
+        <translation>Analiza modułu krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>STEP</source>
+        <translation>STEP</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Raport</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Zrobione</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>Nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Not available yet</source>
+        <translation>Jeszcze niedostępne</translation>
+    </message>
+    <message>
+        <source>Not tracked</source>
+        <translation>Nieśledzone</translation>
+    </message>
+    <message>
+        <source>No alloy is set in the project.</source>
+        <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>The program does not size risers yet.</source>
+        <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
+    </message>
+    <message>
+        <source>The program does not design the gating system yet.</source>
+        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The yield needs the risers and the gating system.</source>
+        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>A report is not saved in the project file, so its state is unknown.</source>
+        <translation>Raport nie jest zapisywany w pliku projektu, więc jego stan jest nieznany.</translation>
     </message>
 </context>
 </TS>

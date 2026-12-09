@@ -31,7 +31,11 @@ _MM_PER_M = 1000.0
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -44,8 +48,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     qapp.processEvents()
     yield main_window
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.fixture
@@ -246,6 +249,42 @@ def test_dialog_shows_the_initial_choice(qapp: "QApplication") -> None:
     only_wall = AnalysisResolutionDialog(initial=AnalysisResolution(thinnest_wall_mm=_WALL_MM))
     assert only_wall.wall_check.isChecked()
     assert not only_wall.spacing_check.isChecked()
+
+
+@pytest.mark.parametrize("decimal_point", [".", ","])
+@pytest.mark.parametrize("value_mm", [1e-16, 1e16])
+def test_dialog_prefills_only_text_its_parser_accepts(
+    qapp: "QApplication", value_mm: float, decimal_point: str
+) -> None:
+    """A stored length that would need an exponent leaves that option on automatic (#531)."""
+    from mrfoundry.app.analysis_resolution import (
+        AnalysisResolution,
+        AnalysisResolutionDialog,
+        parse_length_mm,
+    )
+
+    for initial in (
+        AnalysisResolution(spacing_mm=value_mm, thinnest_wall_mm=_WALL_MM),
+        AnalysisResolution(spacing_mm=_SPACING_MM, thinnest_wall_mm=value_mm),
+    ):
+        dialog = AnalysisResolutionDialog(initial=initial, decimal_point=decimal_point)
+        for check, edit in (
+            (dialog.wall_check, dialog.wall_edit),
+            (dialog.spacing_check, dialog.spacing_edit),
+        ):
+            if check.isChecked():
+                parse_length_mm(edit.text())
+            else:
+                assert edit.text() == ""
+                assert not edit.isEnabled()
+        # The other, ordinary value is still prefilled, so the dialog accepts its own start.
+        assert dialog.wall_check.isChecked() != (initial.thinnest_wall_mm == value_mm)
+        assert dialog.spacing_check.isChecked() != (initial.spacing_mm == value_mm)
+        dialog.accept()
+        assert dialog.resolution == AnalysisResolution(
+            spacing_mm=None if initial.spacing_mm == value_mm else initial.spacing_mm,
+            thinnest_wall_mm=None if initial.thinnest_wall_mm == value_mm else _WALL_MM,
+        )
 
 
 def test_dialog_remembers_the_last_choice_of_the_project(

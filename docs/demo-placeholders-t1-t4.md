@@ -95,7 +95,7 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (2.605, 2.499, 52.5) mm, r = 47.14 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.822, warnings: 0
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 47.14 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.822, warnings: 0
 necks: 0
 k = r / M is a number for comparison only, not a classification
 ```
@@ -105,7 +105,7 @@ solid to STEP:
 
 ```console
 $ uv run mrf report demo-placeholders/t1.mrcast -o demo-placeholders/t1.html
-$ uv run mrf export-step demo-placeholders/t1.mrcast demo-placeholders/t1-out.step
+$ uv run mrf export-step demo-placeholders/t1.mrcast -o demo-placeholders/t1-out.step
 ```
 
 ```text
@@ -145,12 +145,12 @@ warnings: 0
 ```console
 $ uv run mrf hot-spots demo-placeholders/t4.mrcast
 $ uv run mrf report demo-placeholders/t4.mrcast -o demo-placeholders/t4.html
-$ uv run mrf export-step demo-placeholders/t4.mrcast demo-placeholders/t4-out.step
+$ uv run mrf export-step demo-placeholders/t4.mrcast -o demo-placeholders/t4-out.step
 ```
 
 ```text
 zones: 1
-zone 1: position (-2.5, -2.5, 17.5) mm, r = 20 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.598, warnings: 0
+zone 1: position (-2.5, -62.5, 17.5) mm, r = 20 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.598, warnings: 0
 wrote demo-placeholders/t4.html
 wrote demo-placeholders/t4-out.step
 solid: cad/t4_placeholder.step
