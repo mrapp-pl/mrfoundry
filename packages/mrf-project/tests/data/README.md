@@ -27,6 +27,40 @@ a current-schema file and the test meaningless).
 - The timestamps and timings in the file are those of the generating run (2026-12-08), so
   regenerating gives different values; the test holds literals copied from this file.
 
-This path is outside `tests/fixtures/geometry/` and `tests/golden/`, so the manifest guard
-(`tools/check_fixtures_manifest.py`) and the golden-file rule do not apply. The model is
+## `v1_cube_import.mrcast`
+
+A real project file written by the schema-1 code: an imported casting model and no
+analysis. `test_mrcast_stored_v1.py` loads it with the current code, so the whole migration
+chain from schema 1 runs on it. Like the schema-2 file, it is committed as generated and
+must never be rewritten by current code.
+
+- Source commit: `ff470412bf66f11d1925fa364cd357ed85436417` (`CURRENT_SCHEMA_VERSION = 1`;
+  its child `a317a47` raised the schema to 2). The commit is not in the history of `main`,
+  whose first commit (`9d575a7`, a squash) already writes schema 2; it is reachable from
+  the remote branches `feat/app-orientation` and `integration/b-gui-stack`.
+- No analysis: the schema-1 command-line tool had only `mrf import` and `mrf info`, and
+  `project.json` of schema 1 has no `analyses` list. The test checks the fields it did
+  store: the project, the casting model reference, the import provenance step and the
+  model file.
+- Content: the same 20 mm ASCII STL cube as in `v2_with_analysis.mrcast`
+  (`input/cube_20mm.stl`, byte-for-byte the same file, SHA-256 `89e9e458...b8000c`),
+  `project.json` (schema version 1, name "Cube 20 mm", original unit `mm`, scale 0.001 m)
+  and `provenance.json` (one `import` step). About 1 kB.
+- Generated in a throwaway worktree of the source commit; nothing from it is committed:
+
+  ```
+  git worktree add --detach <dir> ff47041
+  cd <dir>
+  uv sync --all-packages --locked
+  # copy input/cube_20mm.stl out of v2_with_analysis.mrcast as cube_20mm.stl
+  uv run mrf import cube_20mm.stl --unit mm --name "Cube 20 mm" -o v1_cube.mrcast
+  ```
+
+  `mrf import` exits with code 0. The file was generated as `v1_cube.mrcast` and renamed
+  when it was copied here; the name is not stored in the file.
+- The timestamps in the file are those of the generating run (2026-12-09), so regenerating
+  gives different values; the test holds literals copied from this file.
+
+These paths are outside `tests/fixtures/geometry/` and `tests/golden/`, so the manifest guard
+(`tools/check_fixtures_manifest.py`) and the golden-file rule do not apply. The models are
 synthetic (a cube), so there is no license question.
