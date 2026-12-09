@@ -721,6 +721,46 @@ jobs:
           }
           Write-Host "installed STEP import and export-step check passed (AP214 and AP242)"
 
+      - name: "[installer checks] installed mrf.exe: main CLI flow (analyze, run, info, set-mold, hot-spots, report)"
+        run: |
+          # mrf.exe has its own PYZ archive and the --smoke-test run drives mrfoundry.exe, so the
+          # CLI modules mrf imports lazily (hot-spots, and the PDF report with PySide6) only run
+          # in the frozen CLI here. The input STEP comes from the dev environment as above; every
+          # command runs with the INSTALLED mrf.exe. Commands and options follow docs/cli.md.
+          # mrf profile is left out: no profile data is bundled.
+          $dir = "$env:RUNNER_TEMP\installed"
+          $work = "$env:RUNNER_TEMP\cli-flow-check"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          uv run --no-sync python -c "import sys; from mrfoundry.cad import make_box_with_cylinder, write_step; write_step(make_box_with_cylinder(), sys.argv[1])" "$work\input.step"
+          if ($LASTEXITCODE -ne 0) { throw "could not generate the input STEP file" }
+          function Invoke-Mrf {
+            $label = "mrf $($args -join ' ')"
+            $out = & "$dir\mrf.exe" @args 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host "${label}: $_" }
+            Write-Host "installed $label -> exit code $code"
+            if ($code -ne 0) { throw "installed $label exited with $code" }
+          }
+          $project = "$work\flow.mrcast"
+          Invoke-Mrf import "$work\input.step" -o $project
+          Invoke-Mrf analyze $project
+          Invoke-Mrf run $project
+          Invoke-Mrf info $project
+          Invoke-Mrf set-mold $project --top +z --parting-height 20
+          Invoke-Mrf hot-spots $project
+          Invoke-Mrf report $project -o "$work\flow.html"
+          $html = Get-Content "$work\flow.html" -Raw
+          Write-Host "HTML report: $((Get-Item "$work\flow.html").Length) bytes"
+          if (-not $html -or $html -notmatch '<html') { throw "the HTML report has no <html element" }
+          Invoke-Mrf report $project -o "$work\flow.pdf"
+          $pdf = "$work\flow.pdf"
+          if (-not (Test-Path $pdf)) { throw "the PDF report was not written" }
+          $bytes = [IO.File]::ReadAllBytes($pdf)
+          $head = [Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
+          Write-Host "PDF report: $($bytes.Length) bytes, header '$head'"
+          if ($head -ne '%PDF-') { throw "the PDF report does not start with %PDF-" }
+          Write-Host "installed main CLI flow check passed (analyze, run, info, set-mold, hot-spots, report HTML and PDF)"
+
       - name: "[installer checks] upgrade removes stale files from _internal and licenses"
         run: |
           $dir = "$env:RUNNER_TEMP\installed"
