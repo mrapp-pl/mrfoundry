@@ -4,8 +4,8 @@ PLAN.md section 8 ("Casting engineer's workflow", the table of ten steps) lists 
 steps from import to report. :func:`workflow_status` answers one question for a loaded
 project: for each of the ten steps, what does the project file itself say?
 
-This module is groundwork for a later GUI panel. It has no Qt, no ``tr()`` and no UI
-text: steps, states and reasons are identifiers, and the panel maps them to words.
+This module has no Qt, no ``tr()`` and no UI text: steps, states and reasons are
+identifiers, and :mod:`mrfoundry.app.workflow_steps_panel` maps them to words.
 
 The answer is read only from what the ``.mrcast`` file stores (see
 :class:`~mrfoundry.project.LoadedProject`). Nothing is guessed from the session, so a
@@ -47,14 +47,10 @@ class StepState(StrEnum):
 
 
 class StepReason(StrEnum):
-    """Why a step is not available yet or not tracked."""
+    """Why a step is not done: not set (step 4 only), not available yet or not tracked."""
 
-    NEEDS_MATERIAL_DATA = "needs_material_data"
-    """PLAN section 8, step 4: no alloy and mold data library with confidence levels yet.
-
-    The project stores only ``alloy_id``, a placeholder until the alloy catalog exists,
-    and no mold profile.
-    """
+    ALLOY_NOT_SET = "alloy_not_set"
+    """PLAN section 8, step 4: the project stores no alloy (``Project.alloy_id``)."""
     NEEDS_RISER_RULES = "needs_riser_rules"
     """PLAN section 8, step 6: the riser rules (modulus method, feeding distance, neck)."""
     NEEDS_GATING_RULES = "needs_gating_rules"
@@ -73,7 +69,8 @@ class StepStatus:
     step: WorkflowStep
     state: StepState
     reason: StepReason | None = None
-    """Set for ``NOT_AVAILABLE_YET`` and ``NOT_TRACKED``; ``None`` for the other states."""
+    """Set for ``NOT_AVAILABLE_YET`` and ``NOT_TRACKED``, and for step 4 when it is
+    ``NOT_SET``; ``None`` for the other states."""
 
 
 def _stored(done: bool) -> StepState:
@@ -90,18 +87,22 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
     1. Import: a casting model is stored (``Project.casting_model``).
     2. Orientation: the mold top is stored (``CastingModelRef.mold_orientation``).
     3. Parting: the parting plane is stored (``CastingModelRef.parting_plane``).
+    4. Alloy and mold: an alloy is stored (``Project.alloy_id``, not blank). Otherwise the
+       step is ``NOT_SET`` with the reason ``ALLOY_NOT_SET``. The mold is not stored in
+       the project yet, so only the alloy counts.
     5. Modulus analysis: at least one analysis is stored (``Project.analyses``).
     9. STEP: at least one exported solid is stored under ``cad/``
        (``LoadedProject.cad_files``).
 
-    Steps 4, 6, 7 and 8 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
-    holds: the program lacks the data or rules for them (``alloy_id`` is only a
-    placeholder). Step 10 is ``NOT_TRACKED``: the report is not stored in the project
-    file, so no state is claimed for it.
+    Steps 6, 7 and 8 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
+    holds: the program lacks the rules for them. Step 10 is ``NOT_TRACKED``: the report
+    is not stored in the project file, so no state is claimed for it.
     """
     model = loaded.project.casting_model if loaded is not None else None
     analyses = loaded.project.analyses if loaded is not None else []
     cad_files = loaded.cad_files if loaded is not None else {}
+    alloy_id = loaded.project.alloy_id if loaded is not None else None
+    alloy_set = alloy_id is not None and alloy_id.strip() != ""
     return [
         StepStatus(WorkflowStep.IMPORT, _stored(model is not None)),
         StepStatus(
@@ -114,8 +115,8 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
         ),
         StepStatus(
             WorkflowStep.ALLOY_AND_MOLD,
-            StepState.NOT_AVAILABLE_YET,
-            StepReason.NEEDS_MATERIAL_DATA,
+            _stored(alloy_set),
+            None if alloy_set else StepReason.ALLOY_NOT_SET,
         ),
         StepStatus(WorkflowStep.MODULUS_ANALYSIS, _stored(bool(analyses))),
         StepStatus(WorkflowStep.RISERS, StepState.NOT_AVAILABLE_YET, StepReason.NEEDS_RISER_RULES),
