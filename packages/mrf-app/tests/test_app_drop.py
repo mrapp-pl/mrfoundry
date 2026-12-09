@@ -1,0 +1,448 @@
+"""Dropping a file on the main window opens a project or starts a new one (BN14c).
+
+The drag and drop events are synthesized (``QDragEnterEvent`` and ``QDropEvent`` with
+``QMimeData`` URLs) and sent to the window's handlers. The STL models are generated in
+``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
+"""
+
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QMimeData, Qt
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+_BOX_MM = (100.0, 80.0, 50.0)
+_TITLE_SUFFIX = " - mrFOUNDRY Cast Design"
+
+
+@pytest.fixture
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main import create_main_window
+
+    windows: list[MainWindow] = []
+
+    def make() -> "MainWindow":
+        settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+        window = create_main_window(qapp, settings, language="en")
+        # As in test_app_projects.py: the Windows CI runners cannot create the VTK OpenGL
+        # context, so there the tests check the unshown window.
+        if sys.platform != "win32":
+            window.show()
+        qapp.processEvents()
+        windows.append(window)
+        return window
+
+    yield make
+    # A test may leave unsaved changes: answer the "Unsaved changes" question with Discard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            window.set_language("en")
+            dispose_window(qapp, window)
+
+
+@pytest.fixture
+def window(make_window: Callable[[], "MainWindow"]) -> "MainWindow":
+    return make_window()
+
+
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job has ended."""
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
+def _stl_file(path: Path) -> Path:
+    import trimesh
+
+    trimesh.creation.box(extents=list(_BOX_MM)).export(path, file_type="stl")
+    return path
+
+
+def _stl_project(window: "MainWindow", tmp_path: Path) -> Path:
+    project = tmp_path / "block.mrcast"
+    assert window.create_project(_stl_file(tmp_path / "block.stl"), "mm", project)
+    _finish_job(window)
+    assert window.project_path == project
+    return project
+
+
+def _mime(*urls: str | Path) -> "QMimeData":
+    """Mime data with the URLs of a drag: a ``Path`` is a local file, a ``str`` any URL."""
+    from PySide6.QtCore import QMimeData, QUrl
+
+    data = QMimeData()
+    data.setUrls(
+        [QUrl.fromLocalFile(str(url)) if isinstance(url, Path) else QUrl(url) for url in urls]
+    )
+    return data
+
+
+def _drag_enter(
+    window: "MainWindow", data: "QMimeData", actions: "Qt.DropAction | None" = None
+) -> "QDragEnterEvent":
+    """Send a drag-enter event to the window; return it (accepted or not)."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QDragEnterEvent
+
+    event = QDragEnterEvent(
+        QPointF(10.0, 10.0),
+        Qt.DropAction.CopyAction if actions is None else actions,
+        data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    # Accepted beforehand, so a handler that leaves it as it is does not pass as a refusal.
+    event.accept()
+    window.dragEnterEvent(event)
+    return event
+
+
+def _drop(
+    window: "MainWindow", data: "QMimeData", actions: "Qt.DropAction | None" = None
+) -> "QDropEvent":
+    """Send a drop event to the window and process the events it posts; return it."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QDropEvent
+    from PySide6.QtWidgets import QApplication
+
+    event = QDropEvent(
+        QPointF(10.0, 10.0),
+        Qt.DropAction.CopyAction if actions is None else actions,
+        data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    event.accept()
+    window.dropEvent(event)
+    QApplication.processEvents()  # the accepted drop is handled after the event
+    return event
+
+
+def _no_dialogs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Fail on any question or file dialog; record the message boxes instead of showing them."""
+    from PySide6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+
+    shown: list[str] = []
+
+    def unexpected(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("no dialog expected")
+
+    for owner, name in (
+        (QFileDialog, "getOpenFileName"),
+        (QFileDialog, "getSaveFileName"),
+        (QInputDialog, "getItem"),
+        (QMessageBox, "question"),
+        (QMessageBox, "warning"),
+        (QMessageBox, "information"),
+    ):
+        monkeypatch.setattr(owner, name, unexpected)
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
+    return shown
+
+
+def test_the_window_takes_drops_and_the_3d_view_does_not(window: "MainWindow") -> None:
+    assert window.acceptDrops()
+    # pyvistaqt's own handler would add a dropped mesh file to the scene.
+    if window.plotter is not None:
+        assert not window.plotter.acceptDrops()
+
+
+def test_a_project_drag_is_accepted_and_the_drop_opens_it(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _stl_project(make_window(), tmp_path)
+    window = make_window()
+    assert window.project_path is None
+    shown = _no_dialogs(monkeypatch)
+
+    assert _drag_enter(window, _mime(project)).isAccepted()
+    assert _drop(window, _mime(project)).isAccepted()
+    _finish_job(window)
+
+    assert window.project_path == project
+    assert window.windowTitle() == "block.mrcast" + _TITLE_SUFFIX
+    assert window.recent_projects == [project.resolve()]
+    assert shown == []
+
+
+def test_a_project_drop_asks_about_unsaved_changes_first(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    first = _stl_project(window, tmp_path)
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    second = _stl_project(window, other_dir)
+    assert window.open_project(first)
+    _finish_job(window)
+    window.mold_top_actions["+y"].trigger()  # an unsaved change
+    asked: list[str] = []
+
+    def cancel(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+
+    _drop(window, _mime(second))
+
+    # Cancel keeps the open project and its change, as File > Open project does.
+    assert asked == ["Unsaved changes"]
+    assert not window.is_busy
+    assert window.project_path == first
+    assert window.is_modified
+
+
+def test_an_stl_drop_starts_the_new_project_flow(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    model = _stl_file(tmp_path / "part.STL")
+    target = tmp_path / "part-project.mrcast"
+    asked: list[str] = []
+
+    def answer_unit(
+        _parent: object, title: str, label: str, items: list[str], *_args: object
+    ) -> tuple[str, bool]:
+        asked.append(f"{title}: {label}")
+        return items[0], True
+
+    def answer_save(_parent: object, title: str, start: str, _filters: str) -> tuple[str, str]:
+        asked.append(f"{title}: {Path(start).name}")
+        return str(target), ""
+
+    monkeypatch.setattr(QInputDialog, "getItem", answer_unit)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", answer_save)
+
+    assert _drag_enter(window, _mime(model)).isAccepted()
+    assert _drop(window, _mime(model)).isAccepted()
+    _finish_job(window)
+
+    # The questions of File > New project from model, then the new project is open.
+    assert asked == [
+        "STL unit: Length unit of the coordinates in part.STL:",
+        "Save the new project: part.mrcast",
+    ]
+    assert window.project_path == target
+    assert target.is_file()
+    assert window.recent_projects == [target.resolve()]
+
+
+def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QInputDialog
+
+    model = _stl_file(tmp_path / "part.stl")
+    asked: list[str] = []
+
+    def cancel(_parent: object, title: str, *_args: object) -> tuple[str, bool]:
+        asked.append(title)
+        return "", False
+
+    monkeypatch.setattr(QInputDialog, "getItem", cancel)
+
+    _drop(window, _mime(model))
+
+    assert asked == ["STL unit"]
+    assert not window.is_busy
+    assert window.project_path is None
+    assert window.import_result is None
+    assert not (tmp_path / "part.mrcast").exists()
+
+
+@pytest.mark.parametrize(
+    ("make_urls", "message"),
+    [
+        pytest.param(
+            lambda tmp: (_stl_file(tmp / "a.stl"), _stl_file(tmp / "b.stl")),
+            "Drop one file at a time.",
+            id="two-files",
+        ),
+        pytest.param(lambda tmp: (tmp,), "{name} is not a file.", id="folder"),
+        pytest.param(
+            lambda tmp: (tmp / "missing.stl",), "missing.stl is not a file.", id="missing-file"
+        ),
+        pytest.param(
+            lambda tmp: ("https://example.com/part.stl",),
+            "Only files on this computer can be opened.",
+            id="web-url",
+        ),
+        pytest.param(
+            lambda tmp: (_text_file(tmp / "notes.txt"),),
+            "notes.txt is neither a project (.mrcast) nor a casting model in STL or STEP format.",
+            id="unknown-suffix",
+        ),
+        pytest.param(lambda tmp: (), "Only files can be dropped here.", id="no-url"),
+    ],
+)
+def test_a_refused_drag_shows_no_drop_cursor_and_its_drop_changes_nothing(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_urls: Callable[[Path], tuple[str | Path, ...]],
+    message: str,
+) -> None:
+    shown = _no_dialogs(monkeypatch)
+    urls = make_urls(tmp_path)
+
+    assert not _drag_enter(window, _mime(*urls)).isAccepted()
+    assert not _drop(window, _mime(*urls)).isAccepted()
+
+    assert not window.is_busy
+    assert window.project_path is None
+    assert window.import_result is None
+    assert window.statusBar().currentMessage() == message.format(name=tmp_path.name)
+    assert shown == []
+
+
+def _text_file(path: Path) -> Path:
+    path.write_text("not a model", encoding="utf-8")
+    return path
+
+
+_BUSY_TEXT = "Please wait until the current operation has finished, then drop the file."
+
+
+@contextmanager
+def _running_job(window: "MainWindow") -> Iterator[None]:
+    """Run a background job that lasts until the ``with`` block ends."""
+    release = threading.Event()
+
+    def job(_report: object) -> None:
+        assert release.wait(_WAIT_TIMEOUT_S)
+
+    assert window._start_job(
+        "test_job", job, on_success=lambda _result: None, on_failure=lambda _error: None
+    )
+    try:
+        yield
+    finally:
+        release.set()
+        _finish_job(window)
+
+
+def test_a_drop_while_a_job_runs_is_refused(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _stl_project(window, tmp_path)
+    model = _stl_file(tmp_path / "other.stl")
+    shown = _no_dialogs(monkeypatch)
+
+    with _running_job(window):
+        assert not _drag_enter(window, _mime(project)).isAccepted()
+        assert not _drag_enter(window, _mime(model)).isAccepted()
+        assert not _drop(window, _mime(model)).isAccepted()
+        assert window.statusBar().currentMessage() == _BUSY_TEXT
+
+    assert window.project_path == project
+    assert not (tmp_path / "other.mrcast").exists()
+    assert shown == []
+
+
+def test_a_drop_is_ignored_when_a_job_starts_before_it_is_handled(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.main_window_drop import DropKind, DroppedFile, open_dropped_file
+
+    model = _stl_file(tmp_path / "part.stl")
+    shown = _no_dialogs(monkeypatch)
+
+    with _running_job(window):
+        assert not open_dropped_file(window, DroppedFile(model, DropKind.MODEL))
+        assert window.statusBar().currentMessage() == _BUSY_TEXT
+
+    assert window.project_path is None
+    assert shown == []
+
+
+def test_drop_suffixes_come_from_the_project_suffix_and_the_reader_registry(
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.app.main_window_drop import DropKind, DroppedFile, Refusal, dropped_file
+
+    files = {
+        name: _text_file(tmp_path / name)
+        for name in ("a.MRCAST", "b.stl", "c.STEP", "d.stp", "e.obj")
+    }
+
+    assert dropped_file(_mime(files["a.MRCAST"])) == DroppedFile(
+        files["a.MRCAST"], DropKind.PROJECT
+    )
+    for name in ("b.stl", "c.STEP", "d.stp"):
+        assert dropped_file(_mime(files[name])) == DroppedFile(files[name], DropKind.MODEL)
+    assert dropped_file(_mime(files["e.obj"])) is Refusal.UNKNOWN_SUFFIX
+
+
+def test_the_polish_refusal_texts_are_translated(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _no_dialogs(monkeypatch)
+    window.set_language("pl")
+    QApplication.processEvents()  # the LanguageChange event Qt posts resets the status bar
+
+    _drop(window, _mime(_stl_file(tmp_path / "a.stl"), _stl_file(tmp_path / "b.stl")))
+    assert window.statusBar().currentMessage() == "Upuść jeden plik naraz."
+    _drop(window, _mime(_text_file(tmp_path / "notes.txt")))
+    assert window.statusBar().currentMessage() == (
+        "notes.txt nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP."
+    )
+
+
+def test_a_drop_is_taken_as_a_copy_and_a_move_only_drag_is_refused(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+
+    # The window only reads the file: a proposed move must not make the source drop it.
+    project = _stl_project(window, tmp_path)
+    shown = _no_dialogs(monkeypatch)
+    both = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction
+    data = _mime(project)
+    data_drop = _mime(project)
+
+    enter = _drag_enter(window, data, both)
+    assert enter.isAccepted()
+    assert enter.dropAction() == Qt.DropAction.CopyAction
+    assert not _drag_enter(window, _mime(project), Qt.DropAction.MoveAction).isAccepted()
+    assert not _drop(window, _mime(project), Qt.DropAction.MoveAction).isAccepted()
+    assert not window.is_busy
+
+    dropped = _drop(window, data_drop, both)
+    assert dropped.isAccepted()
+    assert dropped.dropAction() == Qt.DropAction.CopyAction
+    _finish_job(window)
+    assert window.project_path == project
+    assert shown == []
