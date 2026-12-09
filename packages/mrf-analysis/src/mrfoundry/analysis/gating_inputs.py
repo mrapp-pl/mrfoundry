@@ -30,8 +30,9 @@ The heights come from the mesh vertices, not from a voxel grid, so they carry no
 error. For a faceted model of a curved surface they are those of the facets.
 
 A level may be zero or negative, but a nonzero level must be a normal float, and so must
-the casting height ``C``: a subnormal float (nonzero but below the smallest normal float)
-has lost precision and is rejected, with the same message as in the gating rules.
+the casting height ``C`` and a nonzero height ``P`` above the gate level (checked before
+the clamp): a subnormal float (nonzero but below the smallest normal float) has lost
+precision and is rejected, as in the gating rules.
 
 Ingate snapping
 ---------------
@@ -367,7 +368,9 @@ def casting_heights(
     Raises:
         ValueError: ``up`` is not a finite unit vector of 3 components, neither level is
             given, a given level is not finite or is a nonzero subnormal float, the
-            casting has no extent along ``up``, or that extent is a subnormal float.
+            casting has no extent along ``up``, that extent is a subnormal float, or the
+            height of the top above the gate level (``P`` before the clamp) is a nonzero
+            subnormal float.
         TypeError: ``mesh`` is not a :class:`SurfaceMesh` or a level is not a number.
     """
     surface = _mesh(mesh)
@@ -394,6 +397,10 @@ def casting_heights(
     _computed(height, name="casting_height_m")
 
     above = top - level
+    if above != 0.0:
+        # As in the gating rules, P may be zero but not a nonzero subnormal float; the
+        # unclamped value is checked, so neither P nor its warning carries one.
+        _not_subnormal(above, name="unclamped_height_above_gate_m")
     clamped = min(max(above, 0.0), height)
     warnings: tuple[RuleWarning, ...] = ()
     if clamped != above:

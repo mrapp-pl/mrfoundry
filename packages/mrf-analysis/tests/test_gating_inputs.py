@@ -262,6 +262,32 @@ def test_a_casting_height_that_is_subnormal_is_rejected() -> None:
         casting_heights(thin, UP_Z, gate_level_m=0.0)
 
 
+@pytest.mark.parametrize("gate_factor", [2.0, 3.0])
+def test_a_height_above_the_gate_that_is_subnormal_is_rejected(gate_factor: float) -> None:
+    # The top lies at 2.5 times the smallest normal float and the gate level at 2 or 3
+    # times it: both are normal floats, but the top lies a subnormal distance above or
+    # below the gate level. The gating rules reject a nonzero subnormal P, so this
+    # function must not return one, and not a subnormal unclamped value either.
+    smallest = sys.float_info.min
+    mesh = SurfaceMesh.from_arrays(
+        [[0.0, 0.0, -1.0], [1.0, 0.0, -1.0], [0.0, 1.0, 2.5 * smallest]], [[0, 1, 2]]
+    )
+
+    with pytest.raises(
+        ValueError, match=rf"unclamped_height_above_gate_m = .* {SUBNORMAL_MESSAGE}"
+    ):
+        casting_heights(mesh, UP_Z, gate_level_m=gate_factor * smallest)
+
+
+def test_a_gate_level_at_the_top_gives_a_zero_height_above_it() -> None:
+    # Zero is a valid P: only a nonzero subnormal one is rejected.
+    result = casting_heights(_box(), UP_Z, gate_level_m=BOX_MAX[2])
+
+    assert result.value.casting_height_above_gate_m == 0.0
+    assert result.value.unclamped_height_above_gate_m == 0.0
+    assert result.warnings == ()
+
+
 # ---------------------------------------------------------------------------
 # Ingate snapping
 # ---------------------------------------------------------------------------
