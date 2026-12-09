@@ -84,13 +84,13 @@ def demo_solid() -> pv.PolyData:
         add(foot_index[k], head_index[n], head_index[k], axis_point)
         add(cap_center, head_index[k], head_index[n], axis_point)
     # The top face of the box: the ring between its rectangle and the cylinder's foot.
-    face_up = (0.0, 0.0, -1.0)
+    below_top_face = (0.0, 0.0, -1.0)
     for a, b, c in _ring_between(corner_xy, ring_xy):
         add(
             top_corner[a] if a >= 0 else foot_index[-a - 1],
             top_corner[b] if b >= 0 else foot_index[-b - 1],
             top_corner[c] if c >= 0 else foot_index[-c - 1],
-            face_up,
+            below_top_face,
         )
 
     faces = np.hstack([np.full((len(triangles), 1), 3), np.array(triangles)]).ravel()

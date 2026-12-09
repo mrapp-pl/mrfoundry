@@ -1,0 +1,172 @@
+"""Side panel with the ten workflow steps of the open project and their state.
+
+The panel is read only. It lists the steps of PLAN.md section 8 in table order, one row
+each: the step number and name, its state (done, not set, not available yet, not tracked)
+and, where :func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason.
+The states and reasons come from what the ``.mrcast`` project stores (see
+:mod:`mrfoundry.app.workflow_status`); this module only maps them to translated words.
+
+The window calls :meth:`WorkflowStepsPanel.set_project` whenever the open project
+changes: when a project is opened, created or saved, after an analysis is stored, and
+after a change such as the mold top or the parting plane.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDockWidget,
+    QLabel,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
+from mrfoundry.app.workflow_status import (
+    StepReason,
+    StepState,
+    StepStatus,
+    WorkflowStep,
+    workflow_status,
+)
+from mrfoundry.project import LoadedProject
+
+__all__ = ["WorkflowStepsPanel"]
+
+_COLUMN_COUNT = 3
+_STATE_COLUMN = 1
+_REASON_COLUMN = 2
+
+
+class WorkflowStepsPanel(QDockWidget):
+    """Dock widget with the state of the ten workflow steps of the open project.
+
+    Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("workflowStepsPanel")
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        self._statuses: list[StepStatus] = workflow_status(None)
+
+        body = QWidget(self)
+        layout = QVBoxLayout(body)
+        self.note_label = QLabel(body)
+        self.note_label.setWordWrap(True)
+        layout.addWidget(self.note_label)
+        self.steps_list = QTreeWidget(body)
+        self.steps_list.setColumnCount(_COLUMN_COUNT)
+        self.steps_list.setRootIsDecorated(False)
+        self.steps_list.setUniformRowHeights(True)
+        self.steps_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.steps_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for _status in self._statuses:
+            self.steps_list.addTopLevelItem(QTreeWidgetItem())
+        layout.addWidget(self.steps_list, 1)
+        self.scroll_area = set_scrollable_body(self, body)
+        self.retranslate_ui()
+
+    # -- state -------------------------------------------------------------------------
+
+    def set_project(self, loaded: LoadedProject | None) -> None:
+        """Show the state of the workflow steps of ``loaded`` (``None``: no project)."""
+        self._statuses = workflow_status(loaded)
+        self.retranslate_ui()
+
+    @property
+    def statuses(self) -> list[StepStatus]:
+        """The shown state of each step, in table order."""
+        return list(self._statuses)
+
+    def row_texts(self, step: WorkflowStep) -> list[str]:
+        """Return the texts of the row of ``step``: step, state and reason."""
+        item = self.steps_list.topLevelItem(int(step) - 1)
+        if item is None:
+            raise IndexError(f"no row for step {step}")
+        return [item.text(column) for column in range(_COLUMN_COUNT)]
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Workflow steps"))
+        self.note_label.setText(
+            self.tr("The state of each step as stored in the project file (read only).")
+        )
+        self.steps_list.setHeaderLabels([self.tr("Step"), self.tr("State"), self.tr("Reason")])
+        for index, status in enumerate(self._statuses):
+            item = self.steps_list.topLevelItem(index)
+            if item is None:
+                continue
+            reason = self.reason_text(status.reason) if status.reason is not None else ""
+            item.setText(0, self.step_text(status.step))
+            item.setText(_STATE_COLUMN, self.state_text(status.state))
+            item.setText(_REASON_COLUMN, reason)
+            for column in range(_COLUMN_COUNT):
+                item.setToolTip(column, reason)
+        self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        """Size each column to its header and contents, and the list to all columns."""
+        tree = self.steps_list
+        header = tree.header()
+        width = 2 * tree.frameWidth() + tree.verticalScrollBar().sizeHint().width()
+        for column in range(_COLUMN_COUNT):
+            tree.resizeColumnToContents(column)
+            width += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
+        tree.setMinimumWidth(width)
+        fit_width_to_body(self.scroll_area)
+
+    def step_text(self, step: WorkflowStep) -> str:
+        """Return the number and name of ``step``, for example "1. Import"."""
+        names = {
+            WorkflowStep.IMPORT: self.tr("Import"),
+            WorkflowStep.ORIENTATION: self.tr("Orientation"),
+            WorkflowStep.PARTING: self.tr("Parting"),
+            WorkflowStep.ALLOY_AND_MOLD: self.tr("Alloy and mold"),
+            WorkflowStep.MODULUS_ANALYSIS: self.tr("Modulus analysis"),
+            WorkflowStep.RISERS: self.tr("Risers"),
+            WorkflowStep.GATING: self.tr("Gating system"),
+            WorkflowStep.YIELD: self.tr("Yield"),
+            WorkflowStep.STEP_EXPORT: self.tr("STEP"),
+            WorkflowStep.REPORT: self.tr("Report"),
+        }
+        return f"{int(step)}. {names[step]}"  # the same form in every language
+
+    def state_text(self, state: StepState) -> str:
+        """Return the translated name of ``state``."""
+        texts = {
+            StepState.DONE: self.tr("Done"),
+            StepState.NOT_SET: self.tr("Not set"),
+            StepState.NOT_AVAILABLE_YET: self.tr("Not available yet"),
+            StepState.NOT_TRACKED: self.tr("Not tracked"),
+        }
+        return texts[state]
+
+    def reason_text(self, reason: StepReason) -> str:
+        """Return the translated reason why a step is not done."""
+        texts = {
+            StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
+            StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
+            StepReason.NEEDS_GATING_RULES: self.tr(
+                "The program does not design the gating system yet."
+            ),
+            StepReason.NEEDS_RISERS_AND_GATING: self.tr(
+                "The yield needs the risers and the gating system."
+            ),
+            StepReason.REPORT_NOT_STORED: self.tr(
+                "A report is not saved in the project file, so its state is unknown."
+            ),
+        }
+        return texts[reason]

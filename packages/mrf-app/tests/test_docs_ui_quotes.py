@@ -44,6 +44,7 @@ DOCS = (
     "docs/desktop-app.md",
     "docs/user/getting-started.md",
     "docs/user/troubleshooting.md",
+    "docs/user/workflow-steps.md",
 )
 
 # Quotes that are deliberately not a single app string. Each needs a reason.
