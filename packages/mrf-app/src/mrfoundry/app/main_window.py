@@ -5,7 +5,8 @@ casting model (STL, STEP) through ``mrfoundry.workflow`` and creates a project f
 File > Open project opens one, and File > Save writes it. File > Open model shows a model
 without a project; its analysis results are then not saved. File > Save as writes the
 project to a new file, or creates a project from a model opened without one
-(:mod:`mrfoundry.app.main_window_save_as`).
+(:mod:`mrfoundry.app.main_window_save_as`). Dropping a project or a casting model file on the
+window opens it as these File menu actions do (:mod:`mrfoundry.app.main_window_drop`).
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
@@ -38,7 +39,15 @@ from typing import Final
 
 import pyvista as pv
 from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDesktopServices, QKeySequence
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QCloseEvent,
+    QDesktopServices,
+    QDragEnterEvent,
+    QDropEvent,
+    QKeySequence,
+)
 from PySide6.QtWidgets import (
     QFileDialog,
     QInputDialog,
@@ -56,6 +65,7 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 from mrfoundry.app import (
     background_jobs,
     main_window_analysis,
+    main_window_drop,
     main_window_mold,
     main_window_report,
     main_window_save_as,
@@ -295,6 +305,9 @@ class MainWindow(QMainWindow):
         if view_3d:
             self.plotter = QtInteractor(self)
             self.plotter.installEventFilter(self)
+            # pyvistaqt's own drop handler would add any dropped mesh file to the scene;
+            # drops go to the window instead (see dropEvent).
+            self.plotter.setAcceptDrops(False)
             self.setCentralWidget(self.plotter)
             self.plotter.renderer.add_axes()
         else:
@@ -399,6 +412,7 @@ class MainWindow(QMainWindow):
         self.about_qt_action.triggered.connect(self.show_about_qt)
         self.help_menu.addAction(self.about_qt_action)
 
+        self.setAcceptDrops(True)
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         self._update_recent_menu()
         self._update_actions()
@@ -695,25 +709,37 @@ class MainWindow(QMainWindow):
         path, _selected_filter = QFileDialog.getOpenFileName(
             self, self.tr("New project from model"), "", ";;".join(self.model_file_filters())
         )
-        if not path:
-            return
-        model = Path(path)
+        if path:
+            self.new_project_from_model(Path(path))
+
+    def new_project_from_model(self, model: Path) -> bool:
+        """Ask for the unit of an STL file and the project file, then create the project.
+
+        This is File > New project from model after the casting model ``model`` was chosen
+        (also by dropping it on the window). Returns whether the creation goes on: ``False``
+        when the format is unknown (after a dialog), the user cancels a question, or another
+        job runs.
+        """
+        if self.is_busy:
+            return False
         try:
             model_format = model_format_for(model)  # without building the registry
         except ModelImportError as error:
             self._show_import_error(model, error)
-            return
+            return False
         unit = None
         if not model_format.declares_units:
             unit = self.ask_stl_unit(model.name)
             if unit is None:
-                return
+                return False
         target = self.ask_project_target(model)
         if target is None:
-            return
+            return False
         # An existing file was confirmed: by the dialog for the name it returned, or by
         # ``_ask_save_path`` when the suffix ``.mrcast`` was added to that name.
-        self.maybe_save_changes(partial(self.create_project, model, unit, target, overwrite=True))
+        return self.maybe_save_changes(
+            partial(self.create_project, model, unit, target, overwrite=True)
+        )
 
     def ask_project_target(self, model: Path) -> Path | None:
         """Ask where to save the new project of ``model``; return the path or ``None``.
@@ -1564,6 +1590,14 @@ class MainWindow(QMainWindow):
     def shown_legend_title(self) -> str | None:
         """Return the title drawn on the color legend, or ``None`` without a legend."""
         return main_window_analysis.shown_legend_title(self)
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        """Accept a drag of one project or casting model file while no job runs."""
+        main_window_drop.drag_enter(self, event)
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        """Open a dropped project, or start a new project from a dropped casting model."""
+        main_window_drop.drop(self, event)
 
     def close_refused_text(self) -> str:
         """Return the status bar message when the window cannot close while a job runs."""

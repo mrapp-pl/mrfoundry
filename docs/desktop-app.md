@@ -99,6 +99,27 @@ The submenu is disabled while the list is empty and while the app is working (se
 [Closing while the app works](#closing-while-the-app-works)). The list is kept in the app's
 settings, next to the chosen language, so it is there again at the next start.
 
+### Drag and drop
+
+Dropping a file on the window opens it as the File menu does:
+
+- A project (`.mrcast`) opens as with **File > Open project...**: unsaved changes of the open
+  project are offered for saving first ("Unsaved changes"), "Cannot open project" says why a
+  project cannot be opened, and the project goes to [Open recent](#open-recent).
+- A casting model (STL or STEP, by the same suffixes as the "Casting models" file filter)
+  starts **File > New project from model...** with that file: the [STL unit
+  question](#stl-unit-question) for an STL file, then "Save the new project".
+
+The window takes exactly one file on this computer. Several files, a folder, a web address and
+any other suffix are refused: the pointer shows that the window does not take the drop. If such
+a drop arrives all the same, nothing changes and the status bar says why, for example "Drop one
+file at a time." or "<file name> is neither a project (.mrcast) nor a casting model in STL or
+STEP format."
+
+While the app is working (see [Closing while the app works](#closing-while-the-app-works)),
+drops are refused too; the status bar says "Please wait until the current operation has
+finished, then drop the file."
+
 ### STL unit question
 
 An STL file stores coordinates without a unit, so for an STL file the app asks, in a dialog
@@ -445,7 +466,7 @@ background, one at a time. While one runs, the progress bar is shown and the act
 conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
 Save as, Export report, Export STEP, Quit, the Orientation menu, the Parting plane panel, the
 analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
-disabled. A job cannot be interrupted.
+disabled, and files dropped on the window are refused. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

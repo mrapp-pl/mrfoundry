@@ -930,6 +930,30 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
     </message>
     <message>
+        <source>Please wait until the current operation has finished, then drop the file.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem upuść plik.</translation>
+    </message>
+    <message>
+        <source>Drop one file at a time.</source>
+        <translation>Upuść jeden plik naraz.</translation>
+    </message>
+    <message>
+        <source>Only files on this computer can be opened.</source>
+        <translation>Można otworzyć tylko pliki z tego komputera.</translation>
+    </message>
+    <message>
+        <source>Only files can be dropped here.</source>
+        <translation>Tutaj można upuścić tylko pliki.</translation>
+    </message>
+    <message>
+        <source>{name} is not a file.</source>
+        <translation>{name} nie jest plikiem.</translation>
+    </message>
+    <message>
+        <source>{name} is neither a project (.mrcast) nor a casting model in STL or STEP format.</source>
+        <translation>{name} nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP.</translation>
+    </message>
+    <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>
         <translation>Pliki STEP (*.step *.STEP *.stp *.STP)</translation>
     </message>
