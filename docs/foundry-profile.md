@@ -1,6 +1,6 @@
 # Foundry profile format
 
-> Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`). The decisions behind it are ADR 0016 (gating system calculation) and ADR 0017 (foundry profile). This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
+> Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`, and the `mrf profile` command in `packages/mrf-app/src/mrfoundry/app/cli_profile.py`). The decisions behind it are ADR 0016 (gating system calculation) and ADR 0017 (foundry profile). This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
 
 A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1394`). It is never found on a search path.
 
@@ -93,12 +93,27 @@ A profile value reaches a rule with the source key `profile:<id>@r<revision>#<en
 
 ## Checker
 
+The installed app checks a profile with `mrf profile check` and shows it with `mrf profile show` (`packages/mrf-app/src/mrfoundry/app/cli_profile.py`; options, output and examples in [cli.md](cli.md#mrf-profile)):
+
+```sh
+mrf profile show DIR
+mrf profile check DIR [--public-materials DIR] [--constants-dir DIR] [--bib FILE] [--allow-todo]
+```
+
+- `mrf profile check` runs the same check as `tools/check_profile.py` (`check_profile` in `profile_check.py`). From a source checkout it checks against the checkout's `data/materials` and `data/constants`. The Windows bundle does not include `data/`, so there both directories must be given with `--public-materials` and `--constants-dir`. Exit code 0 means success (warnings allowed), 1 means an error.
+- `mrf profile show` prints `id`, `revision`, `status`, the content hash as computed now and the number of entries per section. It validates only the manifest and the section files; everything else is left to `check`.
+- `mrf` cannot release a profile: `--release` stays in `tools/check_profile.py`.
+
+In a source checkout the same check runs as a tool:
+
 ```sh
 uv run python tools/check_profile.py --path DIR [--bib FILE] [--public-materials DIR] [--constants-dir DIR] [--allow-todo] [--release]
 ```
 
 Documented in its module docstring, `profile_check.py:1-36`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
 
+CI (`.github/workflows/ci.yml`) runs `tools/check_profile.py` on both fictitious profiles, `tests/fixtures/profiles/fictitious_foundry_a` and `fictitious_foundry_b`. It also runs `tools/check_profile_locations.py`, which fails when a tracked `profile.toml` lies outside `tests/fixtures/profiles/`.
+
 ## Not implemented (as of this page)
 
-CI does not run `check_profile`; `mrf` has no `--profile` option; the app has no profile selection.
+No `mrf` command other than `mrf profile` takes a profile. The app has functions that store a profile directory in its settings (`mrfoundry.app.profile_setting`), but no menu or dialog uses them yet, so the app has no profile selection.
