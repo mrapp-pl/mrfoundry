@@ -7,6 +7,8 @@ Commands::
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
     mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
+    mrf set-alloy <project.mrcast> --alloy ID (--profile DIR | --materials DIR)
+                  [--public-materials DIR]
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
@@ -54,9 +56,17 @@ model origin along the mold top, as the panel shows it, within the range of the 
 along the mold top (the range of the panel's controls); ``--no-parting-plane`` removes the
 plane.
 
+``mrf set-alloy`` stores the alloy of the project (workflow step 4) in ``alloy_id``. The
+alloys come from the public material layer with the ``materials/`` of a foundry profile
+(``--profile``) or a materials directory (``--materials``) on top, as
+:mod:`mrfoundry.app.alloy_choice` lists them; an id that is not an alloy there is an error.
+It updates ``modified_at`` and nothing else, as ``mrf set-mold`` does. The public layer is the
+one of the source checkout, or the one given with ``--public-materials``.
+
 ``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
 (ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
-No other command takes a profile yet.
+``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
+but uses only its materials.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -88,10 +98,16 @@ from typing import Final, TextIO
 
 import numpy as np
 
+from mrfoundry.app.alloy_choice import (
+    AlloyChoice,
+    UnknownAlloyError,
+    load_alloy_registry,
+    require_alloy,
+)
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
+from mrfoundry.app.cli_profile import manifest_warnings, public_layer, run_profile
 from mrfoundry.app.cli_profile import register as add_profile_parser
-from mrfoundry.app.cli_profile import run_profile
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import (
@@ -115,6 +131,9 @@ from mrfoundry.app.wall_text import (
     voxel_count_below,
     wall_not_determined,
 )
+from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.core.materials import MaterialLoadError
+from mrfoundry.core.profile import ProfileLoadError, load_profile
 from mrfoundry.core.units import (
     LENGTH_UNITS,
     LENGTH_ZERO_BELOW_M,
@@ -189,6 +208,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(args, sys.stdout, sys.stderr)
         if args.command == "set-mold":
             return _set_mold(args, sys.stdout, sys.stderr)
+        if args.command == "set-alloy":
+            return _set_alloy(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
         if args.command == "hot-spots":
@@ -295,6 +316,35 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
+
+    set_alloy = commands.add_parser(
+        "set-alloy",
+        help="set the alloy of a .mrcast project from the alloys of a profile or materials",
+        description=(
+            "Set the alloy of the project to an alloy of the public material layer with a "
+            "foundry profile's materials/ (--profile) or a materials directory (--materials) "
+            "on top. An id that is not an alloy there is an error. Nothing else in the "
+            "project changes."
+        ),
+    )
+    set_alloy.add_argument("project", help="the .mrcast project file")
+    set_alloy.add_argument("--alloy", required=True, metavar="ID", help="the alloy id")
+    layer = set_alloy.add_mutually_exclusive_group(required=True)
+    layer.add_argument(
+        "--profile", type=Path, metavar="DIR", help="a foundry profile directory (ADR 0017)"
+    )
+    layer.add_argument(
+        "--materials",
+        type=Path,
+        metavar="DIR",
+        help="a materials directory loaded on top of the public layer (ADR 0010)",
+    )
+    set_alloy.add_argument(
+        "--public-materials",
+        type=Path,
+        metavar="DIR",
+        help="the public data/materials (default: the one of the source checkout)",
+    )
 
     add_hot_spots_parser(commands)
 
@@ -704,6 +754,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"units: {project.units}", file=out)
     print(f"created: {project.created_at.isoformat()}", file=out)
     print(f"modified: {project.modified_at.isoformat()}", file=out)
+    print(f"alloy: {project.alloy_id if project.alloy_id is not None else 'not set'}", file=out)
     reference = project.casting_model
     if reference is None:
         print("casting model: none", file=out)
@@ -777,6 +828,65 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
     print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
     return EXIT_OK
+
+
+def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    path = Path(args.project)
+    public_dir: Path | None = args.public_materials
+    if public_dir is None:
+        layer = public_layer()
+        if layer is None:
+            raise ValueError(
+                "public material layer not bundled: this installation has no data/materials; "
+                "give it with --public-materials"
+            )
+        public_dir = layer.materials_dir
+    warnings: list[str] = []
+    try:
+        if args.profile is not None:
+            # Loaded here, not in load_alloy_registry, for the manifest: a draft profile warns.
+            profile = load_profile(args.profile, public_materials_dir=public_dir)
+            registry = profile.materials
+            warnings = manifest_warnings(profile.manifest, profile.content_hash)
+        else:
+            registry = load_alloy_registry(public_dir, materials_dir=args.materials)
+    except (MaterialLoadError, ProfileLoadError) as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
+    for warning in warnings:  # before any error below, so a draft never goes unnoticed
+        print(f"warning: {warning}", file=err)
+    try:
+        choice = require_alloy(registry, args.alloy)
+    except UnknownAlloyError as exc:
+        raise ValueError(f"unknown alloy: {exc}") from exc
+    loaded = load_project(path)
+    changed = loaded.project.alloy_id != choice.alloy_id
+    if changed:
+        project = loaded.project.model_copy(
+            update={"alloy_id": choice.alloy_id, "modified_at": datetime.now(UTC)}
+        )
+        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+        # As in _set_mold: an analysis stored while this command ran is kept.
+        merged = merge_stored_analyses(load_project(path), held)
+        save_project(merged.project, path, merged.files, provenance=merged.provenance)
+    print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
+    print(f"alloy: {choice.alloy_id}", file=out)
+    for line in _alloy_lines(choice):
+        print(f"  {line}", file=out)
+    return EXIT_OK
+
+
+def _alloy_lines(choice: AlloyChoice) -> list[str]:
+    """The alloy's family, confidence and sources, as the material registry gives them."""
+    sources = ", ".join(choice.source_keys) or "none cited"
+    if choice.needs_source:
+        sources += f" ({TODO_SOURCE} in an entry)"
+    return [
+        f"family: {choice.family if choice.family is not None else 'not given'}",
+        f"confidence: {choice.confidence if choice.confidence is not None else 'no entries'}",
+        f"layers: {', '.join(choice.layers) or 'none'}",
+        f"origins: {', '.join(choice.origins) or 'none'}",
+        f"sources: {sources}",
+    ]
 
 
 def _check_parting_range(
