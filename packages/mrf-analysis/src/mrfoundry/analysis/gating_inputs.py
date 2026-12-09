@@ -36,12 +36,21 @@ Ingate snapping
 of the surface mesh and reports the snap distance. The nearest point of each triangle is
 the closest-point-on-triangle routine of Ericson (2005, *Real-Time Collision Detection*,
 section 5.1.5, ``ClosestPtPointTriangle``), the exact point-to-triangle distance that
-ADR 0015 prescribes for the distance to the surface. It is not reimplemented here: the
-routine is ``trimesh.triangles.closest_point`` of the ``trimesh`` package (MIT license)
-that :mod:`mrfoundry.geometry` already depends on. Every triangle is tested (brute force),
-so the result is the exact nearest surface point up to floating-point rounding; with a
-handful of ingates this costs one pass over the triangles per ingate. Of several equally
-near triangles the one with the lowest index is reported.
+ADR 0015 (a draft under review) proposes for the distance to the surface. No package of
+the repository has that routine yet: the distance field is still the voxel EDT, and the
+only Ericson implementation, ``point_triangle_distances_m`` in
+``tools/bench_tessellation.py``, is a benchmark script that a package cannot import. So
+the routine used is ``trimesh.triangles.closest_point`` of the ``trimesh`` package (MIT
+license) that :mod:`mrfoundry.geometry` already depends on. Every triangle is tested
+(brute force), so the result is the exact nearest surface point up to floating-point
+rounding; with a handful of ingates this costs one pass over the triangles per ingate. Of
+several equally near triangles the one with the lowest index is reported.
+
+TODO: once the exact point-to-triangle kernel of ADR 0015 exists in ``mrf-mesh``, switch
+:func:`snap_ingates` to it, so that the repository keeps one production implementation.
+
+The level of a snapped ingate along ``up`` (``dot(up, snapped_point_m)``), which ADR 0016
+needs to warn about ingates at several levels, is left to the caller (``mrf-workflow``).
 
 Mass balance
 ------------
@@ -77,13 +86,14 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from numbers import Real
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import numpy as np
 import trimesh
 from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.surface_mesh import (
@@ -303,7 +313,8 @@ def casting_heights(
     Returns:
         :class:`CastingHeights` in ``"m"``. When the gate level lies outside the casting,
         ``P`` is clamped to ``[0, C]`` and the result carries an ``out_of_range`` warning
-        on :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` with the unclamped value.
+        on :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` with the unclamped value. Any clamp
+        warns, even one of a rounding residue: a tolerance would be an unsourced number.
 
     Raises:
         ValueError: ``up`` is not a finite unit vector of 3 components, neither level is
@@ -344,9 +355,11 @@ def casting_heights(
                 value=above,
                 valid_range=ValidityRange(min=0.0, max=height, unit="m"),
                 message=(
-                    f"the reference gate level {level} m lies {side} of the casting, so the "
-                    f"casting height above it, {above} m, is outside [0, {height}] m (the "
-                    f"casting height) and was clamped to {clamped} m"
+                    f"the reference gate level {format_significant(level)} m lies {side} of "
+                    f"the casting, so the casting height above it, "
+                    f"{format_significant(above)} m, is outside "
+                    f"[0, {format_significant(height)}] m (the casting height) and was "
+                    f"clamped to {format_significant(clamped)} m"
                 ),
             ),
         )
@@ -428,6 +441,28 @@ def snap_ingates(mesh: SurfaceMesh, points_m: ArrayLike) -> Result[tuple[Snapped
 # ---------------------------------------------------------------------------
 
 
+def _riser_volume_items(riser_volumes_m3: object) -> list[object]:
+    """Return the riser volumes as a list of items, each checked later by :func:`_positive`.
+
+    A NumPy array must be one-dimensional; its items become Python scalars. Any other
+    sequence except a string is taken item by item.
+    """
+    if isinstance(riser_volumes_m3, np.ndarray):
+        if riser_volumes_m3.ndim != 1:
+            raise ValueError(
+                "riser_volumes_m3 must be one-dimensional, got an array of shape "
+                f"{riser_volumes_m3.shape}"
+            )
+        items: list[object] = riser_volumes_m3.tolist()
+        return items
+    if isinstance(riser_volumes_m3, str | bytes) or not isinstance(riser_volumes_m3, Sequence):
+        raise TypeError(
+            "riser_volumes_m3 must be a sequence of numbers or a one-dimensional array, got "
+            f"{type(riser_volumes_m3).__name__}"
+        )
+    return list(riser_volumes_m3)
+
+
 def enclosed_volume_m3(mesh: SurfaceMesh) -> float:
     """Return the volume enclosed by a closed, consistently oriented surface mesh.
 
@@ -465,7 +500,7 @@ def mass_balance(
     mesh: SurfaceMesh,
     *,
     density_solid_kg_per_m3: float,
-    riser_volumes_m3: Sequence[float],
+    riser_volumes_m3: Sequence[float] | NDArray[np.floating[Any]],
     gating_mass_kg: float,
 ) -> Result[MassBalance]:
     """Return the casting, riser, gating and gross poured masses and the yield.
@@ -478,7 +513,8 @@ def mass_balance(
         mesh: Closed surface mesh of the casting, in meters (:func:`enclosed_volume_m3`).
         density_solid_kg_per_m3: Solid density of the alloy (``density_solid_kg_per_m3``
             of its material record, ADR 0010), used for the casting and the risers.
-        riser_volumes_m3: Volume of every riser, in m3; may be empty.
+        riser_volumes_m3: Volume of every riser, in m3: a sequence of numbers or a
+            one-dimensional NumPy array; may be empty.
         gating_mass_kg: Mass of the gating system, as entered; may be 0.
 
     Returns:
@@ -487,23 +523,26 @@ def mass_balance(
 
     Raises:
         ValueError: The density or a riser volume is not a positive finite number, the
-            gating mass is negative or not finite, or the surface mesh does not enclose
-            the casting volume.
+            riser volumes are an array that is not one-dimensional, the gating mass is
+            negative or not finite, the surface mesh does not enclose the casting volume,
+            or the casting mass is not positive or the gross mass not finite in floating
+            point (a density so small or so large that the product leaves the float range).
         TypeError: An input has the wrong type.
     """
     density = _positive(density_solid_kg_per_m3, name="density_solid_kg_per_m3")
-    if isinstance(riser_volumes_m3, str | bytes) or not isinstance(riser_volumes_m3, Sequence):
-        raise TypeError(
-            f"riser_volumes_m3 must be a sequence of numbers, got {type(riser_volumes_m3).__name__}"
-        )
     risers = tuple(
         _positive(volume, name=f"riser_volumes_m3[{index}]")
-        for index, volume in enumerate(riser_volumes_m3)
+        for index, volume in enumerate(_riser_volume_items(riser_volumes_m3))
     )
     gating = _non_negative(gating_mass_kg, name="gating_mass_kg")
     volume = enclosed_volume_m3(mesh)
 
     casting_mass = density * volume
+    if not casting_mass > 0.0:
+        raise ValueError(
+            f"the casting mass is not positive: density_solid_kg_per_m3 = {density} times "
+            f"the volume {volume} m3 rounds to {casting_mass} kg"
+        )
     riser_masses = tuple(density * riser for riser in risers)
     try:
         gross = math.fsum((casting_mass, *riser_masses, gating))

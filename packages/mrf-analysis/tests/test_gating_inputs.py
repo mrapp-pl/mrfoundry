@@ -153,6 +153,21 @@ def test_a_gate_level_outside_the_casting_is_clamped_with_a_warning(
     assert "clamped" in warning.message
 
 
+def test_the_warning_message_shows_rounded_numbers() -> None:
+    # 0.1 + 0.2 is 0.30000000000000004 in floating point, a rounding residue above the top:
+    # any clamp warns (a tolerance would be an unsourced number), but the message shows the
+    # numbers to six significant digits.
+    level = 0.1 + 0.2
+    assert level > BOX_MAX[2]
+
+    result = casting_heights(_box(), UP_Z, gate_level_m=level)
+
+    (warning,) = result.warnings
+    assert repr(level) not in warning.message
+    assert "0.3 m lies above the top" in warning.message
+    assert "[0, 0.3] m" in warning.message
+
+
 def test_the_quantity_matches_the_gating_rules() -> None:
     gating = pytest.importorskip("mrfoundry.rules.gating")
 
@@ -292,6 +307,64 @@ def test_snapping_to_the_side_of_a_hexagonal_prism() -> None:
     assert snapped.snap_distance_m == pytest.approx(2.0 * radius - apothem)
 
 
+def _segment_closest(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Nearest point to ``p`` on the segment ``ab``."""
+    t = float(np.dot(p - a, b - a)) / float(np.dot(b - a, b - a))
+    return np.asarray(a + min(max(t, 0.0), 1.0) * (b - a))
+
+
+def _triangle_closest(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """Nearest point to ``p`` on the triangle ``abc``, by a method other than Ericson's.
+
+    The projection of ``p`` on the plane of the triangle when it lies inside the triangle
+    (all barycentric weights >= 0), otherwise the nearest of the nearest points of the
+    three sides.
+    """
+    normal = np.cross(b - a, c - a)
+    area = float(np.dot(normal, normal))
+    projected = p - float(np.dot(p - a, normal)) / area * normal
+    weights = (
+        float(np.dot(np.cross(c - b, projected - b), normal)),
+        float(np.dot(np.cross(a - c, projected - c), normal)),
+        float(np.dot(np.cross(b - a, projected - a), normal)),
+    )
+    if min(weights) >= 0.0:
+        return np.asarray(projected)
+    sides = [_segment_closest(p, a, b), _segment_closest(p, b, c), _segment_closest(p, c, a)]
+    return min(sides, key=lambda q: float(np.dot(q - p, q - p)))
+
+
+def test_snap_distances_match_a_brute_force_oracle_on_a_hexagonal_prism() -> None:
+    # Random points inside, outside and around the prism, rotated off the axes; every
+    # triangle tested with the oracle above. The prism's slanted sides exercise the face,
+    # edge and vertex regions of non-axis-aligned triangles.
+    rng = np.random.default_rng(4520)
+    prism = cylinder(0.05, 0.2, sections=6).mesh
+    angle = 0.3
+    rotation = np.array(
+        [
+            [1.0, 0.0, 0.0],
+            [0.0, math.cos(angle), -math.sin(angle)],
+            [0.0, math.sin(angle), math.cos(angle)],
+        ]
+    )
+    rotated = SurfaceMesh.from_arrays(prism.vertices_m @ rotation.T, prism.faces)
+    points = rng.uniform(-0.15, 0.15, size=(60, 3))
+
+    result = snap_ingates(rotated, points)
+
+    for snapped, point in zip(result.value, points, strict=True):
+        distances = [
+            float(np.linalg.norm(_triangle_closest(point, *triangle) - point))
+            for triangle in rotated.triangles_m
+        ]
+        assert snapped.snap_distance_m == pytest.approx(min(distances), abs=1e-12)
+        assert snapped.snap_distance_m == pytest.approx(
+            float(np.linalg.norm(np.array(snapped.snapped_point_m) - point)), abs=1e-15
+        )
+        assert _on_triangle(rotated, snapped.triangle_index, snapped.snapped_point_m)
+
+
 def test_snapping_works_over_several_triangle_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
     import mrfoundry.analysis.gating_inputs as gating_inputs
 
@@ -378,6 +451,42 @@ def test_hexagonal_prism_mass_balance_by_hand() -> None:
     assert balance.riser_masses_kg == pytest.approx((1.4,))
     assert balance.gross_poured_mass_kg == pytest.approx(casting + 1.4 + 2.0)
     assert balance.yield_fraction == pytest.approx(casting / (casting + 3.4))
+
+
+def test_riser_volumes_may_be_a_numpy_array() -> None:
+    balance = mass_balance(
+        _box(),
+        density_solid_kg_per_m3=DENSITY,
+        riser_volumes_m3=np.array([0.001, 0.0005]),
+        gating_mass_kg=7.5,
+    ).value
+
+    assert balance.riser_volumes_m3 == (0.001, 0.0005)
+    assert all(type(volume) is float for volume in balance.riser_volumes_m3)
+    assert balance.riser_masses_kg == pytest.approx((7.0, 3.5))
+    assert balance.yield_fraction == pytest.approx(0.7)
+
+
+def test_riser_volumes_must_be_one_dimensional() -> None:
+    with pytest.raises(ValueError, match="one-dimensional"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=DENSITY,
+            riser_volumes_m3=np.array([[0.001, 0.0005]]),
+            gating_mass_kg=0.0,
+        )
+
+
+@pytest.mark.parametrize("gating_mass_kg", [0.0, 1.0])
+def test_a_casting_mass_that_underflows_to_zero_is_rejected(gating_mass_kg: float) -> None:
+    # A positive but subnormal density times 0.006 m3 rounds to a mass of 0 kg.
+    with pytest.raises(ValueError, match="casting mass is not positive"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=5e-324,
+            riser_volumes_m3=(),
+            gating_mass_kg=gating_mass_kg,
+        )
 
 
 def test_the_enclosed_volume_of_a_closed_box() -> None:
