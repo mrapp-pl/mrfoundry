@@ -124,11 +124,18 @@ column):
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
-- "The file declares no length unit or inconsistent units; an assumption was made." (STEP)
-  Millimeters were assumed. Check "Size" in the Casting model panel.
-- "The file declares a length unit for some parts only; the parts without one were not converted."
-  (STEP) The numbers of the parts without a unit were read as meters, so those parts may be 1000
-  times too large if the author meant millimeters. Check their size in CAD.
+- "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
+  panel shows this one text for three cases. The tooltip of the warnings and the command line
+  (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
+  - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
+    panel.
+  - `<file> declares a length unit for some parts only; ...`: the numbers of the parts without a
+    unit were read as meters, so those parts may be 1000 times too large if the author meant
+    millimeters. Check their size in CAD.
+  - `<file> declares different length units in different parts; ...`: each part was converted
+    with its own unit.
+
+  One file can give both of the last two cases; the panel then shows the text twice.
 
 ## Opening and saving a project
 
