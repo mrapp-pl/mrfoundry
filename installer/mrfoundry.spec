@@ -68,6 +68,14 @@ datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.
 # The bibliography the app checks user-supplied source keys against, at the path
 # mrfoundry.app.source_keys.refs_bib_path looks for it.
 datas += [(str(REPO_ROOT / "docs/theory/refs.bib"), "docs/theory")]
+# The offline user guide of Help > User guide, at the path mrfoundry.app.help_viewer looks for
+# it. Only docs/user/: the viewer shows links outside it as not available offline.
+_USER_GUIDE_PAGES = sorted((REPO_ROOT / "docs/user").glob("*.md"))
+if not _USER_GUIDE_PAGES:
+    raise SystemExit("no user guide pages in docs/user")
+datas += [(str(page), "docs/user") for page in _USER_GUIDE_PAGES]
+if (REPO_ROOT / "docs/user/images").is_dir():
+    datas += [(str(REPO_ROOT / "docs/user/images"), "docs/user/images")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
 # The provenance of a project records the versions of these distributions with

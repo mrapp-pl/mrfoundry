@@ -618,6 +618,37 @@
     </message>
 </context>
 <context>
+    <name>HelpViewer</name>
+    <message>
+        <source>This link leads to {address}. The guide does not open network addresses; copy the address into a web browser to see it.</source>
+        <translation>Ten odnośnik prowadzi do {address}. Podręcznik nie otwiera adresów sieciowych; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
+    </message>
+    <message>
+        <source>This link leads to {address}, a page outside the user guide. It is not available offline.</source>
+        <translation>Ten odnośnik prowadzi do {address}, strony spoza podręcznika użytkownika. Nie jest ona dostępna offline.</translation>
+    </message>
+    <message>
+        <source>This page of the user guide is missing: {address}</source>
+        <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Wstecz</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <translation>Dalej</translation>
+    </message>
+    <message>
+        <source>Contents</source>
+        <translation>Spis treści</translation>
+    </message>
+</context>
+<context>
     <name>MainWindow</name>
     <message>
         <source>&amp;File</source>
@@ -810,6 +841,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>&amp;User guide</source>
+        <translation>&amp;Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Read the user guide (works offline)</source>
+        <translation>Czytaj podręcznik użytkownika (działa offline)</translation>
+    </message>
+    <message>
         <source>&amp;Third-party licenses</source>
         <translation>Licencje &amp;innych firm</translation>
     </message>
@@ -908,6 +947,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>The user guide is missing: {path}</source>
+        <translation>Brak podręcznika użytkownika: {path}</translation>
     </message>
     <message>
         <source>Third-party licenses</source>
