@@ -43,9 +43,11 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
         main_window.show()
     qapp.processEvents()
     yield main_window
+    sys.path.insert(0, str(Path(__file__).parent))
+    from gui_window_cleanup import dispose_window
+
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.fixture
