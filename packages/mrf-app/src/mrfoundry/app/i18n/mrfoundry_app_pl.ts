@@ -618,6 +618,37 @@
     </message>
 </context>
 <context>
+    <name>HelpViewer</name>
+    <message>
+        <source>This page of the user guide is missing: {target}</source>
+        <translation>Brak tej strony podręcznika użytkownika: {target}</translation>
+    </message>
+    <message>
+        <source>This page is not part of the offline user guide: {target}. It is in the documentation of the source code.</source>
+        <translation>Ta strona nie należy do podręcznika użytkownika dostępnego bez sieci: {target}. Jest w dokumentacji kodu źródłowego.</translation>
+    </message>
+    <message>
+        <source>The user guide does not open links to the network: {target}</source>
+        <translation>Podręcznik użytkownika nie otwiera odnośników do sieci: {target}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>&amp;Back</source>
+        <translation>&amp;Wstecz</translation>
+    </message>
+    <message>
+        <source>&amp;Forward</source>
+        <translation>&amp;Dalej</translation>
+    </message>
+    <message>
+        <source>&amp;Contents</source>
+        <translation>&amp;Spis treści</translation>
+    </message>
+</context>
+<context>
     <name>MainWindow</name>
     <message>
         <source>&amp;File</source>
@@ -810,6 +841,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>&amp;User guide</source>
+        <translation>&amp;Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Read the user guide; it is installed with the app and needs no network</source>
+        <translation>Przeczytaj podręcznik użytkownika; jest instalowany z programem i nie wymaga sieci</translation>
+    </message>
+    <message>
         <source>&amp;Third-party licenses</source>
         <translation>Licencje &amp;innych firm</translation>
     </message>
@@ -908,6 +947,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>The user guide is not available in this run: {path}</source>
+        <translation>Podręcznik użytkownika nie jest dostępny w tym uruchomieniu: {path}</translation>
     </message>
     <message>
         <source>Third-party licenses</source>

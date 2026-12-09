@@ -36,6 +36,7 @@ _ACTION_TEXTS = [
     ("open_model_action", "Open &model..."),
     ("quit_action", "&Quit"),
     ("analyze_action", "&Analyze"),
+    ("user_guide_action", "&User guide"),
     ("about_action", "&About"),
     ("licenses_action", "&Third-party licenses"),
     ("about_qt_action", "About &Qt"),
@@ -476,6 +477,60 @@ def test_window_without_3d_view_shows_why_in_both_languages(
     finally:
         window.set_language("en")
         window.close()
+
+
+def test_user_guide_opens_one_viewer_also_while_a_job_runs(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.help_viewer import USER_GUIDE_INDEX, HelpViewer
+    from mrfoundry.app.main_window import MainWindow
+
+    assert window.help_menu.actions()[0] is window.user_guide_action
+    monkeypatch.setattr(MainWindow, "is_busy", property(lambda _self: True))
+    window._update_actions()
+    assert window.user_guide_action.isEnabled()
+
+    window.user_guide_action.trigger()
+    viewer = window.help_viewer
+    assert isinstance(viewer, HelpViewer)
+    assert viewer.isVisible()
+    assert viewer.current_page.name == USER_GUIDE_INDEX
+    window.user_guide_action.trigger()
+    assert window.help_viewer is viewer
+    viewer.close()
+
+
+def test_user_guide_missing_is_explained(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import main_window as main_window_module
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(main_window_module, "user_guide_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        QMessageBox,
+        "information",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
+    window.user_guide_action.trigger()
+    assert shown == [
+        (
+            "User guide",
+            f"The user guide is not available in this run: {tmp_path / 'README.md'}",
+        )
+    ]
+    assert window.help_viewer is None
+
+
+def test_user_guide_follows_the_language(window: "MainWindow", translated: Translate) -> None:
+    window.user_guide_action.trigger()
+    assert window.help_viewer is not None
+    window.set_language("pl")
+    assert window.help_viewer.back_button.text() != "&Back"  # without processing events
+    assert window.help_viewer.windowTitle() == translated("pl", "User guide")
+    window.help_viewer.close()
 
 
 def test_third_party_notices_open_the_installed_file(

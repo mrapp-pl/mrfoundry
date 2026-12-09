@@ -68,6 +68,13 @@ datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.
 # The bibliography the app checks user-supplied source keys against, at the path
 # mrfoundry.app.source_keys.refs_bib_path looks for it.
 datas += [(str(REPO_ROOT / "docs/theory/refs.bib"), "docs/theory")]
+# The offline user guide of the Help menu, at the path mrfoundry.app.help_viewer.user_guide_dir
+# looks for it. Links to pages outside docs/user are shown as not available offline, so only
+# this directory is bundled. The smoke test fails when its index is missing.
+USER_GUIDE_DIR = REPO_ROOT / "docs/user"
+datas += [(str(page), "docs/user") for page in sorted(USER_GUIDE_DIR.glob("*.md"))]
+if (USER_GUIDE_DIR / "images").is_dir():
+    datas += [(str(USER_GUIDE_DIR / "images"), "docs/user/images")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
 # The provenance of a project records the versions of these distributions with

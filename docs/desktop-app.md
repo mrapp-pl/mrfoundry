@@ -54,6 +54,16 @@ read is ignored and the window opens at its default size.
 
 **Help > About** shows the version and, when the app could write one, the path of its log file.
 
+**Help > User guide** (F1) opens the user guide (the pages of `docs/user`) in its own window.
+It is installed with the app and needs no network connection. Links between its pages open in
+the same window; **Back**, **Forward** and **Contents** step through the pages. A link to a page
+outside the guide, such as this reference page, is not followed: the window says below the page
+that the page is not part of the offline guide. A link to the internet is not opened either.
+The guide can be opened while the app works. Its pages are in English.
+
+**Help > Third-party licenses** opens the license notices installed with the app; a run without
+them says so.
+
 ## Language
 
 **Language** offers "English" and "Polski". The switch takes effect at once and is remembered for

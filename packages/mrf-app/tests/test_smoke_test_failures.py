@@ -71,6 +71,34 @@ def test_a_missing_refs_bib_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         smoke_test._check_refs_bib(_log())
 
 
+def test_a_missing_user_guide_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import mrfoundry.app.help_viewer as help_viewer
+
+    monkeypatch.setattr(help_viewer, "user_guide_dir", lambda: tmp_path / "docs/user")
+    with pytest.raises(RuntimeError, match=r"user guide missing from the bundle"):
+        smoke_test._check_user_guide(_log())
+
+
+def test_a_user_guide_without_a_linked_page_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import mrfoundry.app.help_viewer as help_viewer
+
+    (tmp_path / "README.md").write_text(
+        "# User guide\n\n- [Getting started](getting-started.md)\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(help_viewer, "user_guide_dir", lambda: tmp_path)
+    with pytest.raises(RuntimeError, match=r"user guide pages missing.*getting-started\.md"):
+        smoke_test._check_user_guide(_log())
+
+
+def test_the_repository_user_guide_passes_and_is_logged() -> None:
+    stream = io.StringIO()
+    smoke_test._check_user_guide(_Log(stream))
+    assert "user guide: " in stream.getvalue()
+    assert "index README.md" in stream.getvalue()
+
+
 def test_an_invalid_step_solid_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     import mrfoundry.cad as cad
 

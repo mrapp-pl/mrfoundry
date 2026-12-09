@@ -26,6 +26,10 @@ its computation stack works there, and how long that takes.
   fonts at all: there the PDF is skipped, the log says so in one line and the HTML report is
   still checked. The log has the sizes of both files and the PDF header.
 
+* User guide: the offline guide of the Help menu (``docs/user/*.md``) must be in the bundle,
+  its index must load, and every link between its pages must name a page that is there. The
+  log line starts with ``user guide:``.
+
 * Versions: the project of the report step goes through the distance analysis (the app's own
   analysis path, which also records its tools), then ``provenance.tool_versions`` must hold
   every distribution the workflow tracks for that import. A missing one (a bundle without its
@@ -138,6 +142,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         _check_hot_spots(demo, log)
         _check_step(log)
         _check_refs_bib(log)
+        _check_user_guide(log)
         _check_report(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
@@ -317,6 +322,46 @@ def _check_refs_bib(log: _Log) -> None:
         raise RuntimeError(f"refs.bib missing from the bundle: {path}")
     keys = load_known_keys(path)
     log(f"refs.bib: {len(keys)} keys")
+
+
+def _check_user_guide(log: _Log) -> None:
+    """Check that the offline user guide is in the bundle and loads; raise on failure.
+
+    Every page of the guide directory is read the way the Help viewer reads it; the index
+    must have text, and every link to a guide page must name a page that is there. Links to
+    pages outside the guide are only counted: the viewer shows them as not available offline.
+    """
+    from mrfoundry.app.help_viewer import (
+        USER_GUIDE_INDEX,
+        classify_link,
+        page_document,
+        page_links,
+        user_guide_dir,
+    )
+
+    guide_dir = user_guide_dir()
+    index = guide_dir / USER_GUIDE_INDEX
+    if not index.is_file():
+        raise RuntimeError(f"user guide missing from the bundle: {index}")
+    index_text = page_document(index).toPlainText()
+    if not index_text.strip():
+        raise RuntimeError(f"the user guide index has no text: {index}")
+    pages = sorted(guide_dir.glob("*.md"))
+    missing: set[str] = set()
+    outside = 0
+    for page in pages:
+        for href in page_links(page_document(page)):
+            link = classify_link(href, page, guide_dir)
+            if link.kind == "page" and (link.path is None or not link.path.is_file()):
+                missing.add(f"{page.name} -> {href}")
+            elif link.kind == "outside":
+                outside += 1
+    if missing:
+        raise RuntimeError(f"user guide pages missing from the bundle: {sorted(missing)}")
+    log(
+        f"user guide: {len(pages)} pages, index {USER_GUIDE_INDEX} {len(index_text)} characters, "
+        f"{outside} link(s) to pages outside the guide (shown as not available offline)"
+    )
 
 
 def _check_step(log: _Log) -> None:

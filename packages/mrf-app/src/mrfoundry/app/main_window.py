@@ -93,6 +93,7 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
+from mrfoundry.app.help_viewer import USER_GUIDE_INDEX, HelpViewer, user_guide_dir
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
@@ -438,6 +439,12 @@ class MainWindow(QMainWindow):
         self.language_actions[switcher.language].setChecked(True)
 
         self.help_menu = menu_bar.addMenu("")
+        # Not in _update_actions: the guide only reads files, so it opens while a job runs.
+        self.user_guide_action = QAction(self)
+        self.user_guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
+        self.user_guide_action.triggered.connect(self.show_user_guide)
+        self.help_menu.addAction(self.user_guide_action)
+        self.help_viewer: HelpViewer | None = None
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
@@ -478,6 +485,8 @@ class MainWindow(QMainWindow):
         self.project_panel.retranslate_ui()
         self.workflow_steps_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
+        if self.help_viewer is not None:
+            self.help_viewer.retranslate_ui()
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -565,6 +574,10 @@ class MainWindow(QMainWindow):
         self.reset_view_action.setStatusTip(self.tr("Show the whole model in the 3D view"))
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
+        self.user_guide_action.setText(self.tr("&User guide"))
+        self.user_guide_action.setStatusTip(
+            self.tr("Read the user guide; it is installed with the app and needs no network")
+        )
         self.about_action.setText(self.tr("&About"))
         self.licenses_action.setText(self.tr("&Third-party licenses"))
         self.about_qt_action.setText(self.tr("About &Qt"))
@@ -703,6 +716,25 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Show the About dialog."""
         QMessageBox.about(self, self.about_title(), self.about_text())
+
+    def show_user_guide(self) -> None:
+        """Open the offline user guide in its own window, or say that this run has none."""
+        guide_dir = user_guide_dir()
+        if not (guide_dir / USER_GUIDE_INDEX).is_file():
+            QMessageBox.information(
+                self,
+                self.tr("User guide"),
+                self.tr("The user guide is not available in this run: {path}").format(
+                    path=guide_dir / USER_GUIDE_INDEX
+                ),
+            )
+            return
+        if self.help_viewer is None:
+            self.help_viewer = HelpViewer(guide_dir, self)
+            self.help_viewer.setWindowFlag(Qt.WindowType.Window)
+        self.help_viewer.show()
+        self.help_viewer.raise_()
+        self.help_viewer.activateWindow()
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
