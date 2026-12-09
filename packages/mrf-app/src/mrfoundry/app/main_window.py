@@ -125,6 +125,7 @@ from mrfoundry.app.recent_projects import (
     load_recent_projects,
     remove_recent_project,
 )
+from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry import SurfaceMesh
@@ -415,6 +416,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         main_window_drop.forward_floating_dock_drops(self)
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
+        restore_window_layout(settings, self)  # after the default size and all docks
         self._update_recent_menu()
         self._update_actions()
         self.retranslate_ui()
@@ -1631,6 +1633,7 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Discard:
                 event.ignore()
                 return
+        save_window_layout(self._settings, self)
         self._closed = True
         self._job_success_handler = None
         self._job_failure_handler = None
