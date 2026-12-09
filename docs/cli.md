@@ -257,7 +257,7 @@ provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces. An analysis with stored feeding zones adds `feeding zones: N (method vVERSION, M necks)` after its block. A project with caster remarks ends with `remarks: N` and one indented `remark K (UTC time): text` entry per remark; further lines of a multi-line remark are indented by four spaces. Projects without zones or remarks print neither.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
