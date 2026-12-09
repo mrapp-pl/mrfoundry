@@ -525,7 +525,8 @@ def test_a_named_pipe_refs_bib_is_one_error_and_is_not_opened(tmp_path: Path) ->
     profile = copy_profile(PROFILE_A, tmp_path / "a")
     refs = profile / "refs.bib"
     refs.unlink()
-    os.mkfifo(refs)
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(refs)
     reports: list[profile_check.CheckReport] = []
     worker = threading.Thread(
         target=lambda: reports.append(

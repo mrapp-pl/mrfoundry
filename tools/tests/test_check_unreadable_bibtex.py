@@ -102,7 +102,8 @@ def test_check_profile_reports_an_unreadable_profile_refs_bib_once(
         refs.symlink_to(tmp_path / "no_such_file.bib")
     elif kind == "fifo":
         refs.unlink()
-        os.mkfifo(refs)
+        if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+            os.mkfifo(refs)
     else:
         make_unreadable(refs, kind)
     completed = run_tool("check_profile.py", "--path", str(profile))
