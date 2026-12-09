@@ -406,4 +406,5 @@ def test_the_build_identity_is_an_identifier(tmp_path: Path) -> None:
 def test_the_build_identity_of_a_real_import_is_not_unclassified(block_project: Path) -> None:
     numbers = _audit(block_project)
     build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
+    assert [n.context for n in build if n.context == "App version (mrf-app)"]
     assert all(n.number_class == "c" for n in build)

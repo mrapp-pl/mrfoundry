@@ -191,6 +191,10 @@ def _git(root: Path, *args: str) -> str | None:
     """Output of ``git -C root <args>``, or ``None`` when git is missing or fails."""
     # No optional locks: a status must not take the index lock of a working tree in use.
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    # On Windows a GUI process started without a console would flash one for each git call.
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NO_WINDOW
     try:
         completed = subprocess.run(
             ["git", "-C", str(root), *args],
@@ -199,6 +203,7 @@ def _git(root: Path, *args: str) -> str | None:
             timeout=_GIT_TIMEOUT_S,
             check=False,
             env=env,
+            creationflags=flags,
         )
     except (OSError, subprocess.SubprocessError):
         return None

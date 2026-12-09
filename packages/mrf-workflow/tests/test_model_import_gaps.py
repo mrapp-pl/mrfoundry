@@ -167,6 +167,8 @@ def test_a_dev_checkout_records_the_git_commit_and_the_modified_flag(
     root = Path(__file__).resolve().parents[3]
     if shutil.which("git") is None or not (root / ".git").exists():
         pytest.skip("not a git checkout with git installed")
+    if build_identity.read_git_identity(root).commit is None:
+        pytest.skip("git cannot read this checkout (e.g. dubious ownership)")
     monkeypatch.setattr(build_identity, "BUILD_STAMP_PATH", tmp_path / "no_stamp.json")
     head = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True

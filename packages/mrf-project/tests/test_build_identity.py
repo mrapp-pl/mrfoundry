@@ -80,6 +80,8 @@ def test_the_dev_checkout_records_its_own_head() -> None:
     root = Path(__file__).resolve().parents[3]
     if not (root / ".git").exists():
         pytest.skip("not a git checkout")
+    if read_git_identity(root).commit is None:
+        pytest.skip("git cannot read this checkout (e.g. dubious ownership)")
     identity = build_identity()
     assert identity.source == "git"
     assert identity.commit == _git(root, "rev-parse", "HEAD")
