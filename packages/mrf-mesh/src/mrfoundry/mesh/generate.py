@@ -121,12 +121,12 @@ estimate of at least four voxels). A box of
 100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
 voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
 cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
-square boss of the same height on
-the same box stays hidden (its ridge ends in the block within the ridge-test window) and is
-reported by a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and
-a 100 mm boss, whose walls fall between the voxel centers of the first passes, and a
-200 mm block with a 5 mm fin are refined until the thin wall is on the grid and estimated
-(see the tests).
+square boss 40 or 60 mm tall on the same box is found without a warning; one 35 mm tall
+stays hidden (its ridge ends in the block within the ridge-test window) and is reported by
+a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm
+boss, whose walls fall between the voxel centers of the first passes, and a 200 mm block
+with a 5 mm fin are refined until the thin wall is on the grid and estimated (see the
+tests).
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
 constant. Automatic spacing is coarsened to respect it, with a warning; an explicit

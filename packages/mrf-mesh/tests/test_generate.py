@@ -375,9 +375,12 @@ def _sampled_flat_wall_m(grid: VoxelGrid, slabs: tuple[FlatWallSlab, ...]) -> fl
     inside center (``k = 1 .. n``) is ``h_a min(k, n + 1 - k)``. Its top is ``n / 2 h_a`` on
     two centers (``n`` even) or ``(n + 1) / 2 h_a`` on one center with neighbors at
     ``(n - 1) / 2 h_a`` (``n`` odd); either way ``D + D_1 = n h_a``. The thinnest wall is the
-    smallest ``n h_a`` over the walls. ``n`` is the wall thickness over ``h_a`` rounded up or
-    down, so ``|t_hat - t| < h_a``; but the value itself is exact, so a bias of half a voxel
-    (``n h_a +- h_a / 2``) is caught.
+    smallest ``n h_a`` over the walls, provided the ridge test accepts the ridge of each wall
+    away from its junctions and ends: an assumption, not a consequence of the method, which
+    holds for these T0 solids, whose walls are long compared with the ridge-test window (a
+    failure here can mean a rejected ridge as well as a biased value). ``n`` is the wall
+    thickness over ``h_a`` rounded up or down, so ``|t_hat - t| < h_a``; but the value itself
+    is exact, so a bias of half a voxel (``n h_a +- h_a / 2``) is caught.
     """
     walls_m = []
     for axis, low_m, high_m in slabs:
@@ -565,8 +568,13 @@ def test_a_hidden_ridge_is_reported_on_a_coarse_grid() -> None:
     assert estimate.thickness_m > BOSS_THICKNESS_M + 2.0 * grid.max_spacing_m
 
 
-def test_a_tall_boss_is_found_by_the_refinement() -> None:
-    generated = generate_voxel_grid(_block_with_square_boss(0.06))
+# A boss as tall as it is wide and a taller one: the module docstring of
+# mrfoundry.mesh.generate states that both are found, without a warning.
+@pytest.mark.parametrize("boss_height_m", [BOSS_THICKNESS_M, 0.06])
+def test_a_boss_at_least_as_tall_as_wide_is_found_by_the_refinement(
+    boss_height_m: float,
+) -> None:
+    generated = generate_voxel_grid(_block_with_square_boss(boss_height_m))
     assert generated.estimate_stable is True
     assert not generated.warnings
     assert generated.thinnest_wall_m is not None
