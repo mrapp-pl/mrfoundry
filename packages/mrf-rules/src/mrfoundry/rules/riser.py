@@ -132,7 +132,9 @@ def _cooling_end_faces(*, top_cools: bool, bottom_cools: bool) -> int:
     # not count as a cooling face.
     for name, flag in (("top_cools", top_cools), ("bottom_cools", bottom_cools)):
         if not isinstance(flag, bool):
-            raise TypeError(f"{name} must be a bool, got {type(flag).__name__}")
+            # The full type name: numpy.bool is named plain "bool".
+            kind = f"{type(flag).__module__}.{type(flag).__qualname__}"
+            raise TypeError(f"{name} must be a bool, got {kind} {flag!r}")
     return int(top_cools) + int(bottom_cools)
 
 
@@ -142,7 +144,7 @@ def _cylinder_modulus(diameter_m: float, height_m: float, end_faces: int) -> flo
 
 
 _MAX_NUDGES: Final = 64
-"""Bound on the last-digit steps of :func:`_reach_modulus`. The closed form falls short of
+"""Bound on each pass of last-digit steps in :func:`_reach_modulus`. The closed form misses
 the required modulus by a few rounding errors at most, so a handful of steps suffice in
 the normal float range; the bound only stops the loop where the modulus underflows."""
 
@@ -150,9 +152,11 @@ the normal float range; the bound only stops the loop where the modulus underflo
 def _reach_modulus(
     diameter_m: float, height_m: float, *, ratio: float, end_faces: int, required_m: float
 ) -> tuple[float, float]:
-    # The closed form gives D and H whose float modulus can be a last digit below the
-    # required one. Raise them by one float step at a time, each time the one that keeps
-    # H / D closer to the ratio, until the modulus computed from them reaches it.
+    # The closed form gives D and H whose float modulus can be a last digit below or above
+    # the required one. Raise them by one float step at a time, each time the one that
+    # keeps H / D closer to the ratio, until the modulus computed from them reaches it.
+    # Then lower both by one float step while the modulus still reaches it, so that D and
+    # H each one step smaller fall short.
     diameter, height = diameter_m, height_m
     nudges = 0
     while _cylinder_modulus(diameter, height, end_faces) < required_m:
@@ -166,6 +170,15 @@ def _reach_modulus(
         else:
             diameter = math.nextafter(diameter, math.inf)
         nudges += 1
+    for _ in range(_MAX_NUDGES):
+        lower_diameter = math.nextafter(diameter, 0.0)
+        lower_height = math.nextafter(height, 0.0)
+        # A zero dimension has no modulus (0 / 0 for D = H = 0).
+        if lower_diameter == 0.0 or lower_height == 0.0:
+            break
+        if _cylinder_modulus(lower_diameter, lower_height, end_faces) < required_m:
+            break
+        diameter, height = lower_diameter, lower_height
     return diameter, height
 
 
@@ -364,7 +377,7 @@ def size_cylindrical_riser(
     top_cools: bool,
     bottom_cools: bool,
 ) -> Result[CylindricalRiser]:
-    """Return the cylinder of a given ``H/D`` whose modulus equals ``required_modulus_m``.
+    """Return the cylinder of a given ``H/D`` whose modulus reaches ``required_modulus_m``.
 
     With ``H = r D`` (``r`` the height-to-diameter ratio) the modulus of
     :func:`cylinder_modulus_m` becomes linear in ``D``::
@@ -374,10 +387,11 @@ def size_cylindrical_riser(
     so the riser of modulus ``M`` has ``D = M (4 r + n) / r`` and ``H = r D = M (4 r + n)``.
     ``M`` grows strictly with ``D`` for a fixed ratio, so this is the smallest cylinder of
     that ratio whose modulus reaches ``M``. Rounding can leave the float modulus of these
-    ``D`` and ``H`` a last digit below ``M``, so they are raised by single float steps,
-    keeping ``H / D`` as close to ``r`` as the floats allow, until the modulus computed
-    from them (as :func:`cylinder_modulus_m` computes it) is at least ``M``: the returned
-    ``modulus_m >= required_modulus_m`` holds exactly. Pass the result of
+    ``D`` and ``H`` a last digit below or above ``M``, so they are moved by single float
+    steps, keeping ``H / D`` as close to ``r`` as the floats allow, to the smallest pair
+    whose modulus computed from them (as :func:`cylinder_modulus_m` computes it) is at
+    least ``M``: the returned ``modulus_m >= required_modulus_m`` holds exactly, and ``D``
+    and ``H`` each one float step smaller fall short of ``M``. Pass the result of
     :func:`required_riser_modulus_m` as ``required_modulus_m`` and merge its warnings and
     source keys; this function adds only those of the ratio.
 

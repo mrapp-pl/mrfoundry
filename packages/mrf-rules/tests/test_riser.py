@@ -20,6 +20,7 @@ from mrfoundry.rules.riser import (
     MODULUS_MARGIN_QUANTITY,
     SHRINKAGE_QUANTITY,
     TIME_MARGIN_QUANTITY,
+    CylindricalRiser,
     FeedVolumeCheck,
     cylinder_modulus_m,
     required_riser_modulus_m,
@@ -96,6 +97,26 @@ def test_modulus_rejects_cooling_flags_that_are_not_bools(face: str, flag: objec
     flags: dict[str, object] = {"top_cools": False, "bottom_cools": False, face: flag}
     with pytest.raises(TypeError, match=f"{face} must be a bool"):
         cylinder_modulus_m(0.1, 0.1, **flags)  # type: ignore[arg-type]
+
+
+class _BoolLike:
+    """Stands in for a bool of another library, such as ``numpy.bool``, named ``bool``."""
+
+    def __bool__(self) -> bool:
+        return False
+
+    def __repr__(self) -> str:
+        return "False"
+
+
+_BoolLike.__name__ = _BoolLike.__qualname__ = "bool"
+
+
+def test_cooling_flag_error_names_the_full_type() -> None:
+    # A bare type name would read "must be a bool, got bool" for numpy.bool.
+    with pytest.raises(TypeError) as error:
+        cylinder_modulus_m(0.1, 0.1, top_cools=_BoolLike(), bottom_cools=False)  # type: ignore[arg-type]
+    assert str(error.value) == f"top_cools must be a bool, got {_BoolLike.__module__}.bool False"
 
 
 @given(diameter_m=lengths_m, height_m=lengths_m, top=st.booleans(), bottom=st.booleans())
@@ -458,6 +479,20 @@ def test_sized_riser_reaches_the_required_modulus(modulus_m: float, ratio: float
         riser.diameter_m, riser.height_m, top_cools=True, bottom_cools=False
     )
     assert recomputed.value == riser.modulus_m
+    assert not _one_step_smaller_reaches(riser, modulus_m, top=True, bottom=False)
+
+
+def _one_step_smaller_reaches(
+    riser: CylindricalRiser, modulus_m: float, *, top: bool, bottom: bool
+) -> bool:
+    # Whether D and H, each one float step smaller, still reach the modulus.
+    smaller = cylinder_modulus_m(
+        math.nextafter(riser.diameter_m, 0.0),
+        math.nextafter(riser.height_m, 0.0),
+        top_cools=top,
+        bottom_cools=bottom,
+    )
+    return smaller.value >= modulus_m
 
 
 def test_sized_riser_reaches_the_required_modulus_in_random_cases() -> None:
@@ -474,8 +509,13 @@ def test_sized_riser_reaches_the_required_modulus_in_random_cases() -> None:
             bottom_cools=bottom,
         ).value
         assert riser.modulus_m >= modulus_m
+        # The smallest such cylinder: one float step less of D and H falls short.
+        assert not _one_step_smaller_reaches(riser, modulus_m, top=top, bottom=bottom)
         assert riser.modulus_m == pytest.approx(modulus_m, rel=1e-14)
-        assert riser.height_m / riser.diameter_m == pytest.approx(ratio, rel=1e-14)
+        # H / D stays within two float steps of the ratio; raising only D, or only H,
+        # drifts by hundreds of them when the modulus hardly depends on that dimension.
+        ratio_error = abs(riser.height_m / riser.diameter_m - ratio)
+        assert ratio_error <= 2.0 * math.ulp(ratio)
         diameter_m, height_m = riser.diameter_m, riser.height_m
         assert riser.volume_m3 == math.pi * diameter_m * diameter_m * height_m / 4.0
 
@@ -527,6 +567,23 @@ def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float
             top_cools=True,
             bottom_cools=False,
         )
+
+
+def test_size_does_not_step_a_dimension_down_to_zero() -> None:
+    # H comes out as the smallest float, so one step lower is 0, where D and H have no
+    # modulus (0 / 0 without cooling end faces). Subnormal inputs may later be rejected
+    # (issue #246, finding 8); either way no ZeroDivisionError may escape.
+    try:
+        riser = size_cylindrical_riser(
+            0.25,
+            height_to_diameter=math.ulp(0.0),
+            height_to_diameter_source_keys=KEY,
+            top_cools=False,
+            bottom_cools=False,
+        ).value
+    except ValueError:
+        return
+    assert riser.modulus_m >= 0.25
 
 
 def test_full_chain_from_zone_modulus() -> None:
