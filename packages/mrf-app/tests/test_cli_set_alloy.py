@@ -17,6 +17,7 @@ from mrfoundry.project import load_project, save_project
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 PROFILE_A = REPO_ROOT / "tests" / "fixtures" / "profiles" / "fictitious_foundry_a"
+PROFILE_B = REPO_ROOT / "tests" / "fixtures" / "profiles" / "fictitious_foundry_b"
 ALLOY = "fictitious_steel_a"
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 
@@ -71,6 +72,34 @@ def test_set_alloy_writes_only_the_alloy_and_the_modification_time(
     assert reloaded.project.alloy_id == ALLOY
     assert reloaded.project.modified_at > old
     assert _entries(project) == before_entries
+
+
+def test_a_released_profile_prints_no_warning(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
+    assert captured.err == ""
+
+
+def test_a_draft_profile_sets_the_alloy_with_a_warning(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    code = cli.main(
+        ["set-alloy", str(project), "--alloy", "fictitious_steel_b", "--profile", str(PROFILE_B)]
+    )
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
+    assert f"updated {project}" in captured.out
+    assert "warning" not in captured.out
+    assert captured.err.splitlines() == [
+        "warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and "
+        "table value resolved with it carries a warning"
+    ]
+    assert load_project(project).project.alloy_id == "fictitious_steel_b"
 
 
 def test_a_materials_directory_works_like_the_profile(

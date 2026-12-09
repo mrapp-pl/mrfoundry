@@ -106,7 +106,7 @@ from mrfoundry.app.alloy_choice import (
 )
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
-from mrfoundry.app.cli_profile import public_layer, run_profile
+from mrfoundry.app.cli_profile import manifest_warnings, public_layer, run_profile
 from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
@@ -133,7 +133,7 @@ from mrfoundry.app.wall_text import (
 )
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import MaterialLoadError
-from mrfoundry.core.profile import ProfileLoadError
+from mrfoundry.core.profile import ProfileLoadError, load_profile
 from mrfoundry.core.units import (
     LENGTH_UNITS,
     LENGTH_ZERO_BELOW_M,
@@ -209,7 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "set-mold":
             return _set_mold(args, sys.stdout, sys.stderr)
         if args.command == "set-alloy":
-            return _set_alloy(args, sys.stdout)
+            return _set_alloy(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
         if args.command == "hot-spots":
@@ -830,7 +830,7 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _set_alloy(args: argparse.Namespace, out: TextIO) -> int:
+def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     path = Path(args.project)
     public_dir: Path | None = args.public_materials
     if public_dir is None:
@@ -841,10 +841,15 @@ def _set_alloy(args: argparse.Namespace, out: TextIO) -> int:
                 "give it with --public-materials"
             )
         public_dir = layer.materials_dir
+    warnings: list[str] = []
     try:
-        registry = load_alloy_registry(
-            public_dir, profile_dir=args.profile, materials_dir=args.materials
-        )
+        if args.profile is not None:
+            # Loaded here, not in load_alloy_registry, for the manifest: a draft profile warns.
+            profile = load_profile(args.profile, public_materials_dir=public_dir)
+            registry = profile.materials
+            warnings = manifest_warnings(profile.manifest, profile.content_hash)
+        else:
+            registry = load_alloy_registry(public_dir, materials_dir=args.materials)
     except (MaterialLoadError, ProfileLoadError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     try:
@@ -865,6 +870,8 @@ def _set_alloy(args: argparse.Namespace, out: TextIO) -> int:
     print(f"alloy: {choice.alloy_id}", file=out)
     for line in _alloy_lines(choice):
         print(f"  {line}", file=out)
+    for warning in warnings:
+        print(f"warning: {warning}", file=err)
     return EXIT_OK
 
 

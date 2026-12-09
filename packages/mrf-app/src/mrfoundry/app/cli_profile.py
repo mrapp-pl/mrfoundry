@@ -178,7 +178,7 @@ def _show(directory: Path, out: TextIO, err: TextIO) -> int:
             print(f"section {name}: {entries} material(s)", file=out)
         else:
             print(f"section {name}: {entries} entr{_y_ies(entries)} in {files} file(s)", file=out)
-    for warning in _manifest_warnings(manifest, content_hash):
+    for warning in manifest_warnings(manifest, content_hash):
         print(f"warning: {warning}", file=err)
     return EXIT_OK
 
@@ -200,7 +200,12 @@ def _section_counts(directory: Path) -> dict[str, tuple[int, int]]:
     return counts
 
 
-def _manifest_warnings(manifest: Manifest, content_hash: str) -> list[str]:
+def manifest_warnings(manifest: Manifest, content_hash: str) -> list[str]:
+    """The warnings for a profile's manifest: a draft, or a released profile that changed.
+
+    ``mrf profile show`` and ``mrf set-alloy`` print them on stderr as ``warning: ...``, so a
+    value taken from such a profile never looks released (AGENTS.md rule 11).
+    """
     if manifest.status == "released":
         if manifest.content_hash != content_hash:
             return [

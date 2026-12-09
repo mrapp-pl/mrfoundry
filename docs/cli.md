@@ -327,6 +327,12 @@ It updates the modification date and changes nothing else in the project. Right 
 it reads the file again, as `mrf set-mold` does, so an analysis stored meanwhile is kept.
 Setting the stored alloy again changes nothing, and the command prints `unchanged`.
 
+With a draft profile (`status = "draft"`) the alloy is set as usual (exit 0), and stderr gets
+the same warning as `mrf profile show`, for example
+`warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning`.
+A released profile whose content no longer matches its `content_hash` does not load, so that
+is an error (exit 1). `--materials` has no manifest and prints no warning.
+
 After the id it prints, indented, what the material registry holds for the alloy: its family,
 its confidence (the lowest confidence of its entries), the layers (`public`, `user`) and
 origins of its entries, and the BibTeX keys they cite (`none cited` when no entry cites a key,
