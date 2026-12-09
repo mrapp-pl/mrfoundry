@@ -50,6 +50,8 @@ still depends on what is open, so each panel stays hidden until it has something
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
    only and appears when a project is opened or created. What each step means and what the program does
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
+   The alloy is chosen with **Material > Alloy...** ([Alloy](../desktop-app.md#alloy)) or with
+   [`mrf set-alloy`](../cli.md#mrf-set-alloy).
 
 ## 3. Mold top and parting plane (optional)
 
