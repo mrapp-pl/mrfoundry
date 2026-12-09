@@ -7,6 +7,7 @@ may start. A failing job shows the same warning dialog as before the operations 
 the background. The models are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -46,9 +47,11 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     created.show()
     qapp.processEvents()
     yield created
+    sys.path.insert(0, str(Path(__file__).parent))
+    from gui_window_cleanup import dispose_window
+
     created.set_language("en")
-    created.close()
-    qapp.processEvents()
+    dispose_window(qapp, created)
 
 
 def _wait_until(condition: Callable[[], bool]) -> bool:
