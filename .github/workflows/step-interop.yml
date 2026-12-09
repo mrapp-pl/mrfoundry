@@ -23,6 +23,7 @@ on:
       - "packages/mrf-geometry/**"
       - "uv.lock"
       - "tools/step_interop_freecad*.py"
+      - "packages/mrf-report/**"
       - "tools/m1_acceptance_report.py"
       - "tools/report_number_audit.py"
       - "tools/make_t0_models.py"
@@ -84,6 +85,7 @@ jobs:
           cache-dependency-glob: uv.lock
 
       - name: Install the workspace
+        id: workspace
         run: uv sync --all-packages --locked
 
       - name: Check STEP files with FreeCAD
@@ -92,7 +94,7 @@ jobs:
       # The T0 T-junction STEP file comes from mrf-cad (tools/make_t0_models.py); the commands
       # follow docs/demo-t0.md and docs/cli.md. `mrf analyze` runs with its defaults.
       - name: Build a T0 project and its HTML report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' }}
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/m1-acceptance"
@@ -106,7 +108,7 @@ jobs:
       # table to --out. A Python error also exits 1 but writes no table, and a usage error exits
       # 2, so the step fails only when the table is missing or the exit code is above 1.
       - name: M1 acceptance table (job summary)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.workspace.outcome == 'success' }}
         run: |
           set -uo pipefail
           d="$RUNNER_TEMP/m1-acceptance"
