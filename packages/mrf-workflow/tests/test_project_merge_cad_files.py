@@ -28,6 +28,7 @@ LATER = NOW + timedelta(hours=1)
 MM_PER_M = 1000.0
 SPACING_M = 0.004
 CAD_FILE = f"{CAD_DIR}plate.step"
+# Placeholder bytes, not valid STEP: the merge and save_project treat cad/ files as bytes.
 STORED_CAD = b"ISO-10303-21; stored solid"
 EDITED_CAD = b"ISO-10303-21; solid edited in memory"
 
