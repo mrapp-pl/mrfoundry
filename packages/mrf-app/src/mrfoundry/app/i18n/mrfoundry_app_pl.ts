@@ -1213,6 +1213,66 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
 {reason}</translation>
     </message>
+    <message>
+        <source>Foundry pro&amp;file</source>
+        <translation>Profil o&amp;dlewni</translation>
+    </message>
+    <message>
+        <source>&amp;Choose directory...</source>
+        <translation>&amp;Wybierz katalog...</translation>
+    </message>
+    <message>
+        <source>Choose the directory of the foundry profile to work with</source>
+        <translation>Wybierz katalog profilu odlewni, z którym chcesz pracować</translation>
+    </message>
+    <message>
+        <source>&amp;Forget directory</source>
+        <translation>&amp;Zapomnij katalog</translation>
+    </message>
+    <message>
+        <source>Stop using the chosen foundry profile directory</source>
+        <translation>Przestań używać wybranego katalogu profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose foundry profile directory</source>
+        <translation>Wybierz katalog profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Foundry profile not loaded: this installation has no public materials</source>
+        <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
+    </message>
+    <message>
+        <source>DRAFT foundry profile: {name} (r{revision}), not released</source>
+        <translation>WERSJA ROBOCZA profilu odlewni: {name} (r{revision}), niewydana</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>Foundry profile directory not found: {directory}</source>
+        <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile cannot be loaded: {message}</source>
+        <translation>Nie można wczytać profilu odlewni: {message}</translation>
+    </message>
+    <message>
+        <source>No foundry profile</source>
+        <translation>Brak profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose a foundry profile directory with File &gt; Foundry profile</source>
+        <translation>Wybierz katalog profilu odlewni w menu Plik &gt; Profil odlewni</translation>
+    </message>
+    <message>
+        <source>Directory: {directory}</source>
+        <translation>Katalog: {directory}</translation>
+    </message>
+    <message>
+        <source>This profile is a draft: it has not been released.</source>
+        <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>

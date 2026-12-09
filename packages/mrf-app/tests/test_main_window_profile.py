@@ -1,0 +1,221 @@
+"""File > Foundry profile and the profile shown in the status bar (:mod:`main_window_profile`).
+
+The windows use a temporary INI ``QSettings`` and the fictitious profiles of
+``tests/fixtures/profiles`` (``a`` released, ``b`` draft). The directory dialog is patched.
+"""
+
+import shutil
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+pytestmark = pytest.mark.gui
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
+PROFILE_A = FIXTURES / "fictitious_foundry_a"
+PROFILE_B = FIXTURES / "fictitious_foundry_b"
+NAME_A = "Fictitious Foundry A (test fixture)"
+NAME_B = "Fictitious Foundry B (test fixture)"
+
+
+def _settings(tmp_path: Path) -> "QSettings":
+    from PySide6.QtCore import QSettings
+
+    return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
+    from mrfoundry.app.main import create_main_window
+
+    windows: list[MainWindow] = []
+
+    def make() -> "MainWindow":
+        window = create_main_window(qapp, _settings(tmp_path), language="en", view_3d=False)
+        qapp.processEvents()
+        windows.append(window)
+        return window
+
+    yield make
+    for window in windows:
+        window.set_language("en")
+        dispose_window(qapp, window)
+
+
+def _patch_dialog(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[tuple[object, ...]]:
+    from PySide6.QtWidgets import QFileDialog
+
+    calls: list[tuple[object, ...]] = []
+
+    def fake(*args: object, **_kwargs: object) -> str:
+        calls.append(args)
+        return answer
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", fake)
+    return calls
+
+
+def _label_text(window: "MainWindow") -> str:
+    return window.profile_label.text()
+
+
+def test_without_a_stored_directory_the_status_bar_says_so(
+    make_window: Callable[[], "MainWindow"],
+) -> None:
+    window = make_window()
+    assert _label_text(window) == "No foundry profile"
+    assert window.profile_label.isVisibleTo(window.statusBar())
+    assert not window.forget_profile_action.isEnabled()
+    assert window.choose_profile_action.isEnabled()
+    assert window.profile_menu.menuAction() in window.file_menu.actions()
+
+
+def test_choosing_a_directory_stores_it_and_shows_the_released_profile(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    calls = _patch_dialog(monkeypatch, str(PROFILE_A))
+    window.choose_profile_action.trigger()
+    assert len(calls) == 1
+    assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
+    assert _label_text(window) == f"Foundry profile: {NAME_A} (r2)"
+    assert "draft" not in _label_text(window).lower()
+    assert str(PROFILE_A.resolve()) in window.profile_label.toolTip()
+    assert window.forget_profile_action.isEnabled()
+
+
+def test_a_cancelled_dialog_changes_nothing(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    _patch_dialog(monkeypatch, "")
+    assert not window.choose_profile_dialog()
+    assert load_profile_dir(_settings(tmp_path)) is None
+    assert _label_text(window) == "No foundry profile"
+
+
+def test_the_dialog_starts_at_the_stored_directory(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = make_window()
+    window.set_profile_dir(PROFILE_A)
+    calls = _patch_dialog(monkeypatch, "")
+    window.choose_profile_dialog()
+    assert calls[0][2] == str(PROFILE_A.resolve())
+
+
+def test_the_stored_profile_is_shown_at_start(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import save_profile_dir
+
+    save_profile_dir(_settings(tmp_path), PROFILE_A)
+    window = make_window()
+    assert _label_text(window) == f"Foundry profile: {NAME_A} (r2)"
+
+
+def test_a_draft_profile_shows_the_draft_warning(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import save_profile_dir
+
+    save_profile_dir(_settings(tmp_path), PROFILE_B)
+    window = make_window()
+    check = window._profile_check
+    assert check is not None
+    assert check.is_draft
+    text = _label_text(window)
+    assert text == f"DRAFT foundry profile: {NAME_B} (r1), not released"
+    assert not text.startswith("Foundry profile:")
+    assert "draft" in window.profile_label.toolTip()
+
+
+def test_a_missing_directory_shows_the_problem(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    window = make_window()
+    missing = tmp_path / "no_such_profile"
+    check = window.set_profile_dir(missing)
+    assert check is not None
+    assert not check.ok
+    assert _label_text(window) == f"Foundry profile directory not found: {missing.resolve()}"
+    assert window.forget_profile_action.isEnabled()
+
+
+def test_a_broken_profile_shows_the_problem(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.core.profile import MANIFEST_FILE
+
+    broken = tmp_path / "broken"
+    shutil.copytree(PROFILE_A, broken)
+    (broken / MANIFEST_FILE).write_text("this is = not [valid toml\n", encoding="utf-8")
+    window = make_window()
+    check = window.set_profile_dir(broken)
+    assert check is not None
+    assert check.message
+    text = _label_text(window)
+    assert text.startswith("Foundry profile cannot be loaded: ")
+    assert text != "Foundry profile cannot be loaded: "
+    assert check.message in window.profile_label.toolTip()
+
+
+def test_forgetting_clears_the_directory(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import load_profile_dir
+
+    window = make_window()
+    window.set_profile_dir(PROFILE_A)
+    window.forget_profile_action.trigger()
+    assert load_profile_dir(_settings(tmp_path)) is None
+    assert _label_text(window) == "No foundry profile"
+    assert not window.forget_profile_action.isEnabled()
+
+
+def test_without_the_public_layer_a_stored_profile_is_not_loaded(
+    make_window: Callable[[], "MainWindow"], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import main_window_profile
+
+    window = make_window()
+    monkeypatch.setattr(main_window_profile, "public_layer", lambda: None)
+    assert window.check_profile() is not None  # nothing stored: nothing to load
+    assert _label_text(window) == "No foundry profile"
+    assert window.set_profile_dir(PROFILE_A) is None
+    assert _label_text(window) == (
+        "Foundry profile not loaded: this installation has no public materials"
+    )
+
+
+def test_the_profile_text_follows_the_language(
+    make_window: Callable[[], "MainWindow"],
+) -> None:
+    window = make_window()
+    window.set_profile_dir(PROFILE_B)
+    window.set_language("pl")
+    assert _label_text(window) == (f"WERSJA ROBOCZA profilu odlewni: {NAME_B} (r1), niewydana")
+    assert window.profile_menu.title() == "Profil o&dlewni"
+    window.set_language("en")
+    assert _label_text(window).startswith("DRAFT foundry profile: ")

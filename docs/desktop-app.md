@@ -41,7 +41,8 @@ driver).
   **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
   to show; the Parting plane panel appears with a project open, and the Feeding zones panel
   after Analysis > Find hot spots.
-- The status bar at the bottom, and a progress bar in its corner while the app works.
+- The status bar at the bottom, and a progress bar in its corner while the app works. The right
+  corner always shows the foundry profile in use (see [Foundry profile](#foundry-profile)).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
 
@@ -75,6 +76,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
+| **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
 New, Open project, Save, Save as and Quit use the standard keyboard shortcuts of the platform
@@ -105,6 +107,30 @@ says so and the entry is removed from the list. **Clear list** empties the list.
 The submenu is disabled while the list is empty and while the app is working (see
 [Closing while the app works](#closing-while-the-app-works)). The list is kept in the app's
 settings, next to the chosen language, so it is there again at the next start.
+
+### Foundry profile
+
+A foundry profile is a directory with a foundry's own parameters, presets, records, tables and
+materials (the same directory `mrf profile` shows and checks). **File > Foundry profile > Choose directory...** asks for the directory ("Choose
+foundry profile directory") and remembers it in the app's settings, next to the chosen language,
+so it is used again at the next start. **Forget directory** forgets it; it is disabled while no
+directory is chosen. The submenu sits in the File menu because the profile is opened from a
+directory, like a project or a model, and the app has no separate settings menu.
+
+The profile is loaded at start and after every change, and the right corner of the status bar
+shows the result. It stays there while other messages come and go, and needs no dialog:
+
+| Status bar | When |
+| --- | --- |
+| "Foundry profile: <name> (r<revision>)" | A released profile loaded. |
+| "DRAFT foundry profile: <name> (r<revision>), not released" | A draft profile loaded. A draft is never shown as a released profile. |
+| "Foundry profile directory not found: <directory>" | The chosen directory was moved, deleted or cannot be reached. |
+| "Foundry profile cannot be loaded: <message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
+| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`; the Windows installation does not include them. |
+| "No foundry profile" | No directory is chosen. |
+
+The tool tip of the label shows the chosen directory. The analyses, the report and the project
+file do not use the profile yet.
 
 ### Drag and drop
 

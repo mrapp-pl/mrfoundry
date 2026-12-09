@@ -1,0 +1,155 @@
+"""File > Foundry profile of the main window, and the profile shown in the status bar.
+
+A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
+:mod:`mrfoundry.app.main_window_save_as`: module-level functions that take the window as their
+first argument, ``MainWindow`` imported only for type checking, one-line public members in
+``MainWindow`` that call the functions here, and translated texts in the ``MainWindow`` context
+as literal ``QCoreApplication.translate("MainWindow", "...")`` calls.
+
+The directory is remembered with :mod:`mrfoundry.app.profile_setting` (ADR 0017). The window
+checks it at start and after every change with
+:func:`~mrfoundry.app.profile_setting.check_profile_setting`, against the public materials that
+``mrf profile check`` uses when ``--public-materials`` is not given
+(:func:`mrfoundry.app.cli_profile.public_layer`). Without that public layer (the Windows bundle
+has no ``data/``) a stored profile is not loaded and the status bar says why.
+
+The result is a permanent label in the status bar: the profile name and revision when it
+loads, a draft warning when it is a draft, and the problem when it does not load. Nothing else
+in the app uses the profile yet.
+"""
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QFileDialog
+
+from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.profile_setting import (
+    ProfileProblem,
+    ProfileSettingCheck,
+    check_profile_setting,
+    clear_profile_dir,
+    load_profile_dir,
+    save_profile_dir,
+)
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+PROFILE_LABEL_OBJECT_NAME: Final = "profileStatusLabel"
+"""Object name of the status bar label that shows the foundry profile."""
+
+
+def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
+    """Check the stored profile directory again and show the result in the status bar.
+
+    Returns the check, or ``None`` when a directory is stored but the public materials it
+    loads on top of are not there (:func:`~mrfoundry.app.cli_profile.public_layer`). Never
+    raises for a profile that cannot be loaded.
+    """
+    settings = window._settings
+    layer = public_layer()
+    check: ProfileSettingCheck | None
+    if layer is not None:
+        check = check_profile_setting(settings, public_materials_dir=layer.materials_dir)
+    elif load_profile_dir(settings) is None:
+        check = ProfileSettingCheck(None, problem=ProfileProblem.NOT_SET)
+    else:
+        check = None
+    window._profile_check = check
+    update_profile_status(window)
+    return check
+
+
+def choose_profile_dialog(window: "MainWindow") -> bool:
+    """Ask for a foundry profile directory, store it and check it.
+
+    The dialog starts at the stored directory. Returns whether a directory was chosen.
+    """
+    start = load_profile_dir(window._settings)
+    path = QFileDialog.getExistingDirectory(
+        window,
+        QCoreApplication.translate("MainWindow", "Choose foundry profile directory"),
+        "" if start is None else str(start),
+    )
+    if not path:
+        return False
+    set_profile_dir(window, Path(path))
+    return True
+
+
+def set_profile_dir(window: "MainWindow", directory: Path) -> ProfileSettingCheck | None:
+    """Store ``directory`` as the foundry profile directory and check it."""
+    save_profile_dir(window._settings, directory)
+    return check_profile(window)
+
+
+def forget_profile_dir(window: "MainWindow") -> None:
+    """Forget the stored foundry profile directory."""
+    clear_profile_dir(window._settings)
+    check_profile(window)
+
+
+def update_profile_status(window: "MainWindow") -> None:
+    """Show the last profile check in the status bar label, in the current language."""
+    label = window.profile_label
+    label.setText(profile_status_text(window))
+    label.setToolTip(profile_tool_tip(window))
+    window.forget_profile_action.setEnabled(load_profile_dir(window._settings) is not None)
+
+
+def profile_status_text(window: "MainWindow") -> str:
+    """Return the status bar text of the foundry profile."""
+    check = window._profile_check
+    if check is None:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Foundry profile not loaded: this installation has no public materials",
+        )
+    profile = check.profile
+    if profile is not None:
+        if profile.is_draft:
+            return QCoreApplication.translate(
+                "MainWindow", "DRAFT foundry profile: {name} (r{revision}), not released"
+            ).format(name=profile.manifest.name, revision=profile.revision)
+        return QCoreApplication.translate(
+            "MainWindow", "Foundry profile: {name} (r{revision})"
+        ).format(name=profile.manifest.name, revision=profile.revision)
+    if check.problem is ProfileProblem.MISSING_DIRECTORY:
+        return QCoreApplication.translate(
+            "MainWindow", "Foundry profile directory not found: {directory}"
+        ).format(directory=check.directory)
+    if check.problem is ProfileProblem.LOAD_ERROR:
+        return QCoreApplication.translate(
+            "MainWindow", "Foundry profile cannot be loaded: {message}"
+        ).format(message=_first_line(check.message))
+    return QCoreApplication.translate("MainWindow", "No foundry profile")
+
+
+def profile_tool_tip(window: "MainWindow") -> str:
+    """Return the tool tip of the status bar label: the directory and the whole problem."""
+    directory = load_profile_dir(window._settings)
+    if directory is None:
+        return QCoreApplication.translate(
+            "MainWindow", "Choose a foundry profile directory with File > Foundry profile"
+        )
+    lines = [
+        QCoreApplication.translate("MainWindow", "Directory: {directory}").format(
+            directory=directory
+        )
+    ]
+    check = window._profile_check
+    if check is not None and check.is_draft:
+        lines.append(
+            QCoreApplication.translate(
+                "MainWindow", "This profile is a draft: it has not been released."
+            )
+        )
+    elif check is not None and check.message:
+        lines.append(check.message)
+    return "\n".join(lines)
+
+
+def _first_line(text: str) -> str:
+    return text.strip().splitlines()[0] if text.strip() else text
