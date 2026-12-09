@@ -80,13 +80,21 @@ jobs:
       - name: Profile location guard (profile.toml only in tests/fixtures/profiles/)
         run: uv run python tools/check_profile_locations.py
 
-      # One command per step: on Windows the default shell (pwsh) only fails a step on the
-      # exit code of its last command.
-      - name: Profile check (fictitious_foundry_a)
-        run: uv run python tools/check_profile.py --path tests/fixtures/profiles/fictitious_foundry_a
-
-      - name: Profile check (fictitious_foundry_b)
-        run: uv run python tools/check_profile.py --path tests/fixtures/profiles/fictitious_foundry_b
+      # Every directory under tests/fixtures/profiles/ is checked, so a new fixture cannot go
+      # unchecked. bash (also on Windows) runs with -e, so the loop stops at the first failing
+      # profile; each passing profile prints one "check_profile: OK" line.
+      - name: Profile check (every fixture in tests/fixtures/profiles/)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          profiles=(tests/fixtures/profiles/*/)
+          if [ "${#profiles[@]}" -eq 0 ]; then
+            echo "error: no profile directories found in tests/fixtures/profiles/" >&2
+            exit 1
+          fi
+          for profile in "${profiles[@]}"; do
+            uv run python tools/check_profile.py --path "${profile%/}"
+          done
 
       - name: Geometry fixtures manifest (licence + SHA-256 per file)
         run: uv run python tools/check_fixtures_manifest.py
