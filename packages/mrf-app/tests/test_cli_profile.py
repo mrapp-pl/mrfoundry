@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -69,8 +70,8 @@ def test_show_warns_about_a_draft() -> None:
     assert code == EXIT_OK
     assert "revision: r1 (draft)" in out
     assert _lines(err, "warning:") == [
-        "warning: profile 'fictitious_foundry_b' r1 is a draft; every result that uses it "
-        "carries a warning"
+        "warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and "
+        "table value resolved with it carries a warning"
     ]
 
 
@@ -208,3 +209,53 @@ def test_importing_the_module_loads_neither_vtk_nor_qt() -> None:
         [sys.executable, "-c", _PROBE], capture_output=True, text=True, check=True, timeout=120
     )
     assert run.stdout.strip() == ""
+
+
+CLI_TIMEOUT_S = 120
+
+
+def _mrf(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the ``mrf`` command line in a subprocess, as ``test_cli.py`` does."""
+    return subprocess.run(
+        [sys.executable, "-m", "mrfoundry.app.cli", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        timeout=CLI_TIMEOUT_S,
+        check=False,
+    )
+
+
+def test_mrf_help_lists_profile() -> None:
+    run = _mrf("--help")
+    assert run.returncode == EXIT_OK
+    assert "profile" in run.stdout
+    assert "show or check a foundry profile directory" in run.stdout
+
+
+def test_mrf_profile_show_runs_through_mrf() -> None:
+    run = _mrf("profile", "show", str(PROFILE_A))
+    assert run.returncode == EXIT_OK, run.stderr
+    assert "revision: r2 (released)" in run.stdout
+    assert f"content_hash: {profile_content_hash(PROFILE_A)}" in run.stdout
+    assert run.stderr == ""
+
+
+def test_mrf_profile_check_runs_through_mrf() -> None:
+    run = _mrf("profile", "check", str(PROFILE_A))
+    assert run.returncode == EXIT_OK, run.stderr
+    assert "check: OK: profile 'fictitious_foundry_a' r2 (released)" in run.stdout
+    assert run.stderr == ""
+
+
+def test_mrf_profile_errors_exit_1_through_mrf(tmp_path: Path) -> None:
+    run = _mrf("profile", "show", str(tmp_path / "missing"))
+    assert run.returncode == EXIT_ERROR
+    assert len(_lines(run.stderr, "error:")) == 1
+
+
+def test_mrf_profile_needs_an_action() -> None:
+    run = _mrf("profile")
+    assert run.returncode == 2
+    assert "ACTION" in run.stderr

@@ -10,6 +10,7 @@ Commands::
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf profile show|check <profile-dir> [...]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -51,6 +52,10 @@ model origin along the mold top, as the panel shows it, within the range of the 
 along the mold top (the range of the panel's controls); ``--no-parting-plane`` removes the
 plane.
 
+``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
+(ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
+No other command takes a profile yet.
+
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
@@ -83,6 +88,8 @@ import numpy as np
 
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
+from mrfoundry.app.cli_profile import register as add_profile_parser
+from mrfoundry.app.cli_profile import run_profile
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import (
@@ -103,6 +110,7 @@ from mrfoundry.app.wall_text import (
     UNRESOLVED_SOLID_QUANTITIES,
     format_length_mm,
     format_with_uncertainty_mm,
+    voxel_count_below,
     wall_not_determined,
 )
 from mrfoundry.core.units import (
@@ -138,6 +146,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    merge_stored_analyses,
     run_distance_analysis,
 )
 
@@ -184,6 +193,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
+        if args.command == "profile":
+            return run_profile(args, sys.stdout, sys.stderr)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -335,6 +346,8 @@ def _parser() -> argparse.ArgumentParser:
     export_step.add_argument(
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
+
+    add_profile_parser(commands)
     return parser
 
 
@@ -550,6 +563,20 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         )
 
 
+def _voxels_across_text(voxels: float, minimum: float) -> str:
+    """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
+
+    A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
+    so the line would read "4 voxels across; at least 4 needed"; such a count gets the decimals
+    of the app (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A count whose three
+    significant digits already read below the minimum keeps them (3.5, 0.0034).
+    """
+    text = format_significant(voxels, 3)
+    if voxels < minimum and not float(text) < minimum:
+        return voxel_count_below(voxels, minimum)
+    return text
+
+
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -565,7 +592,11 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
+        across = (
+            ""
+            if voxels is None
+            else f", {_voxels_across_text(voxels, record.min_voxels_across_wall)} voxels across"
+        )
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
@@ -721,7 +752,12 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project = loaded.project.model_copy(
             update={"casting_model": updated, "modified_at": datetime.now(UTC)}
         )
-        save_project(project, path, loaded.files, provenance=loaded.provenance)
+        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+        # Read the file again right before writing: an analysis that `mrf analyze` or the
+        # desktop app stored while this command ran is kept. Another casting model in the
+        # file raises ProjectMismatchError (a ValueError), reported by main() as `error:`.
+        merged = merge_stored_analyses(load_project(path), held)
+        save_project(merged.project, path, merged.files, provenance=merged.provenance)
     print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
     print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
     print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
