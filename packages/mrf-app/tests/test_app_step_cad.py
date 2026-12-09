@@ -5,9 +5,8 @@ STEP does what ``mrf export-step`` does. The models are generated in ``tmp_path`
 """
 
 import math
-import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,7 +34,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -45,9 +48,6 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     created = create_main_window(qapp, settings, language="en", view_3d=False)
     qapp.processEvents()
     yield created
-    sys.path.insert(0, str(Path(__file__).parent))
-    from gui_window_cleanup import dispose_window
-
     # A test that fails before saving leaves unsaved changes: closing would then open the
     # modal "Unsaved changes" question and block the run. Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:

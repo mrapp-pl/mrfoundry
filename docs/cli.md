@@ -270,7 +270,9 @@ Sets the mold top and the flat parting plane, the two choices the desktop app of
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are.
+as they are. Right before saving it reads the file again, so an analysis that `mrf analyze` or
+the desktop app stored while the command ran is kept; if the file then holds another casting
+model, the command stops with `error:` (exit 1) and leaves the file as it is.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
@@ -491,8 +493,9 @@ would have replaced is left unchanged).
 
 ```text
 $ mrf export-step --help
-usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
-                       project output
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). The new file is read back and compared with
@@ -504,15 +507,31 @@ International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
-  output                the STEP file to create
+  output                the STEP file to create (the older form of
+                        -o/--output; give only one of them)
 
 options:
   -h, --help            show this help message and exit
+  -o, --output OUTPUT   the STEP file to create
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
                         only solid of the project)
   --force               overwrite the STEP file if it exists
+```
+
+The STEP file is given with `-o/--output`, like the output of `mrf import` and `mrf report`.
+The older form, the STEP file as the second positional argument (`mrf export-step
+casting.mrcast out.step`), still works. Giving both forms, or neither, is a usage error (exit
+code 2):
+
+```text
+$ mrf export-step casting.mrcast out.step -o other.step
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
+mrf export-step: error: give the STEP file either with -o/--output or as the second argument, not both
+(exit 2)
 ```
 
 `--schema AP242` writes `AP242DIS`, the Draft International Standard version of AP242 (OCCT's
@@ -522,7 +541,7 @@ exactly one `.step` or `.stp` file in `cad/`; with several, the error lists thei
 file itself.
 
 ```text
-$ mrf export-step casting.mrcast out.step --schema AP242
+$ mrf export-step casting.mrcast -o out.step --schema AP242
 wrote out.step
 solid: cad/casting.step
 schema: AP242
@@ -530,7 +549,7 @@ validity check: passed
 read-back check: passed
 volume: 0.000384 m3
 
-$ mrf export-step block.mrcast out.step          # imported from an STL file
+$ mrf export-step block.mrcast -o out.step       # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```
