@@ -37,7 +37,11 @@ _BOX_MM = (100.0, 80.0, 50.0)
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -57,9 +61,6 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
-    sys.path.insert(0, str(Path(__file__).parent))
-    from gui_window_cleanup import dispose_window
-
     # A test may leave unsaved changes: closing would then open the modal "Unsaved changes"
     # question and block the run (headless CI included). Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:

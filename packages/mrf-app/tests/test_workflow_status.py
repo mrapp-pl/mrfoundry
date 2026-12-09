@@ -25,7 +25,7 @@ from mrfoundry.project import (
 
 NOW = datetime(2026, 12, 7, tzinfo=UTC)
 SHA256 = "0" * 64
-NOT_AVAILABLE = {4, 6, 7, 8}
+NOT_AVAILABLE = {6, 7, 8}
 
 
 def _analysis() -> AnalysisRecord:
@@ -117,19 +117,39 @@ def test_done_only_for_what_the_project_stores(kwargs: dict[str, Any], done: set
     assert states[10] is StepState.NOT_TRACKED
 
 
-def test_alloy_id_does_not_make_step_4_done() -> None:
-    assert _states(_loaded(model=True, alloy_id="AlSi7Mg"))[4] is StepState.NOT_AVAILABLE_YET
+def test_a_stored_alloy_makes_step_4_done() -> None:
+    status = workflow_status(_loaded(model=True, alloy_id="AlSi7Mg"))[3]
+    assert status == StepStatus(WorkflowStep.ALLOY_AND_MOLD, StepState.DONE)
+
+
+def test_alloy_alone_makes_only_step_4_done() -> None:
+    states = _states(_loaded(alloy_id="AlSi7Mg"))
+    assert {n for n, state in states.items() if state is StepState.DONE} == {4}
+
+
+@pytest.mark.parametrize("alloy_id", [None, "", "  "])
+def test_without_an_alloy_step_4_is_not_set_with_a_reason(alloy_id: str | None) -> None:
+    status = workflow_status(_loaded(model=True, alloy_id=alloy_id))[3]
+    assert status == StepStatus(
+        WorkflowStep.ALLOY_AND_MOLD, StepState.NOT_SET, StepReason.ALLOY_NOT_SET
+    )
+
+
+def test_without_a_project_step_4_is_not_set_with_a_reason() -> None:
+    assert workflow_status(None)[3].reason is StepReason.ALLOY_NOT_SET
 
 
 def test_reasons_only_for_states_that_need_one() -> None:
     statuses = workflow_status(_loaded(model=True, analysis=True, cad=True))
     reasons = {int(s.step): s.reason for s in statuses}
-    assert reasons[4] is StepReason.NEEDS_MATERIAL_DATA
+    assert reasons[4] is StepReason.ALLOY_NOT_SET
     assert reasons[6] is StepReason.NEEDS_RISER_RULES
     assert reasons[7] is StepReason.NEEDS_GATING_RULES
     assert reasons[8] is StepReason.NEEDS_RISERS_AND_GATING
     assert reasons[10] is StepReason.REPORT_NOT_STORED
     assert all(reasons[n] is None for n in (1, 2, 3, 5, 9))
+    with_alloy = workflow_status(_loaded(model=True, alloy_id="AlSi7Mg"))
+    assert with_alloy[3].reason is None
 
 
 def test_status_is_a_value() -> None:

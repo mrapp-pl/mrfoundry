@@ -27,7 +27,7 @@ layer is not bundled and fails. No other path is tried. The public bibliography 
 Warnings and errors go to stderr, one ``warning:`` or ``error:`` line each, the result lines to
 stdout. Exit codes as for the other commands: 0 success (warnings allowed), 1 error. A
 release (``tools/check_profile.py --release``) writes into the profile and stays in the tool.
-The module is not wired into ``cli.py`` yet. It imports neither Qt nor VTK.
+``cli.py`` registers the command. The module imports neither Qt nor VTK.
 """
 
 from __future__ import annotations
@@ -210,8 +210,8 @@ def _manifest_warnings(manifest: Manifest, content_hash: str) -> list[str]:
             ]
         return []
     return [
-        f"profile {manifest.id!r} r{manifest.revision} is a draft; every result that uses it "
-        "carries a warning"
+        f"profile {manifest.id!r} r{manifest.revision} is a draft; every parameter, preset and "
+        "table value resolved with it carries a warning"
     ]
 
 
