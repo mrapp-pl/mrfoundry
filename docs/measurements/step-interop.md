@@ -10,13 +10,13 @@ that runs inside FreeCAD, [`tools/step_interop_freecad_probe.py`](../../tools/st
 FreeCAD uses the same geometry kernel as mrFOUNDRY: OpenCASCADE (OCCT). A STEP file that
 FreeCAD reads therefore does not show that a program with a different kernel reads it. The M1
 criterion "STEP opens in >= 2 CAD programs" still needs the manual check in a program with an
-independent kernel (the choice and the check are Maciej's). What this check adds is a
+independent kernel (the choice and the check are partner B's). What this check adds is a
 repeatable, automatic test of our STEP writer and reader against a second application with its
 own STEP translation code and its own OCCT build, which catches regressions of the export.
 
 ## Manual check in Onshape (M1)
 
-Decision by Maciej (2026-12-07): the second CAD program for the manual STEP check is Onshape.
+Decision by partner B (2026-12-07): the second CAD program for the manual STEP check is Onshape.
 FreeCAD is not used for this, because it reads STEP through OCCT, the same kernel as ours, so it
 is not an independent reader.
 

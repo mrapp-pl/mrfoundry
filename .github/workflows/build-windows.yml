@@ -16,8 +16,10 @@ on:
       - "uv.lock"
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
+      - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
       - "tools/check_bundle_tool_versions.py"
+      - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
       - "tools/tests/test_check_bundle_tool_versions.py"
       - "tools/check_qt_gpl_only.py"
@@ -472,6 +474,17 @@ jobs:
           # names is in tools/check_bundle_packages.py; it reads the executables with
           # PyInstaller's archive reader, so it runs in the build environment.
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that every distribution in the bundle has a third-party notice
+        run: |
+          # Backlog M16 / #245 (coverage gaps, point 1). The step that greps the notices file
+          # checks seven names only; this one starts from the bundle: every distribution behind a
+          # folder or *.pyd in _internal and behind a module in the PYZ of mrfoundry.exe and
+          # mrf.exe must have a "<name> <version>" line in licenses\THIRD-PARTY-NOTICES.txt. It
+          # needs the build environment (PyInstaller's archive reader, installed metadata). A
+          # missing note is a bug in tools/third_party_licenses.py, not an exception to add here.
+          uv run --no-sync python tools/check_bundle_notices.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check that the bundle can report the tool versions of a project
