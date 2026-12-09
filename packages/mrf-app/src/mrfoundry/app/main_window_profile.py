@@ -21,7 +21,8 @@ in the app uses the profile yet.
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import QFileDialog
 
 from mrfoundry.app.cli_profile import public_layer
@@ -39,6 +40,10 @@ if TYPE_CHECKING:
 
 PROFILE_LABEL_OBJECT_NAME: Final = "profileStatusLabel"
 """Object name of the status bar label that shows the foundry profile."""
+
+PROFILE_LABEL_MAX_WIDTH_PX: Final = 480
+"""Widest the status bar label gets; a longer text is cut in the middle (the tool tip has all
+of it), so a long path or error leaves room for the other status bar messages."""
 
 
 def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
@@ -94,8 +99,13 @@ def forget_profile_dir(window: "MainWindow") -> None:
 def update_profile_status(window: "MainWindow") -> None:
     """Show the last profile check in the status bar label, in the current language."""
     label = window.profile_label
-    label.setText(profile_status_text(window))
-    label.setToolTip(profile_tool_tip(window))
+    text = profile_status_text(window)
+    label.setText(
+        QFontMetrics(label.font()).elidedText(
+            text, Qt.TextElideMode.ElideMiddle, PROFILE_LABEL_MAX_WIDTH_PX
+        )
+    )
+    label.setToolTip("\n".join((text, profile_tool_tip(window))))
     window.forget_profile_action.setEnabled(load_profile_dir(window._settings) is not None)
 
 

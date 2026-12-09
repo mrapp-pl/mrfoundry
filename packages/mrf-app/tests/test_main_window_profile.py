@@ -69,7 +69,18 @@ def _patch_dialog(monkeypatch: pytest.MonkeyPatch, answer: str) -> list[tuple[ob
 
 
 def _label_text(window: "MainWindow") -> str:
-    return window.profile_label.text()
+    """The label text, checked to be the whole status text (short texts are not cut)."""
+    from mrfoundry.app.main_window_profile import profile_status_text
+
+    text = profile_status_text(window)
+    if len(text) < _SHORT_TEXT_CHARS:
+        assert window.profile_label.text() == text
+    assert window.profile_label.toolTip().startswith(text)
+    return text
+
+
+_SHORT_TEXT_CHARS = 60
+"""A status text this short fits the label without being cut."""
 
 
 def test_without_a_stored_directory_the_status_bar_says_so(
@@ -219,3 +230,21 @@ def test_the_profile_text_follows_the_language(
     assert window.profile_menu.title() == "Profil o&dlewni"
     window.set_language("en")
     assert _label_text(window).startswith("DRAFT foundry profile: ")
+
+
+def test_a_long_text_is_cut_and_never_read_as_rich_text(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from PySide6.QtCore import Qt
+
+    from mrfoundry.app.main_window_profile import PROFILE_LABEL_MAX_WIDTH_PX
+
+    window = make_window()
+    missing = tmp_path / ("<b>" + "x" * 200 + "</b>")
+    window.set_profile_dir(missing)
+    label = window.profile_label
+    assert label.textFormat() is Qt.TextFormat.PlainText
+    assert label.fontMetrics().horizontalAdvance(label.text()) <= PROFILE_LABEL_MAX_WIDTH_PX
+    assert label.text() != _label_text(window)
+    assert "\u2026" in label.text()
+    assert str(missing.resolve()) in label.toolTip()

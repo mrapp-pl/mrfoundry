@@ -316,6 +316,8 @@ class MainWindow(QMainWindow):
         self._profile_check: ProfileSettingCheck | None = None
         self.profile_label = QLabel(self)
         self.profile_label.setObjectName(main_window_profile.PROFILE_LABEL_OBJECT_NAME)
+        # A profile name, path or error may contain "<": never read it as rich text.
+        self.profile_label.setTextFormat(Qt.TextFormat.PlainText)
         self.statusBar().addPermanentWidget(self.profile_label)
 
         self.plotter: QtInteractor | None = None
@@ -1620,6 +1622,7 @@ class MainWindow(QMainWindow):
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
+        self.profile_menu.menuAction().setEnabled(idle)
         # Only the camera moves, so the view can be reset while a job runs.
         self.reset_view_action.setEnabled(self.has_shown_model)
         self.project_panel.analyses_list.setEnabled(idle)

@@ -111,11 +111,13 @@ settings, next to the chosen language, so it is there again at the next start.
 ### Foundry profile
 
 A foundry profile is a directory with a foundry's own parameters, presets, records, tables and
-materials (the same directory `mrf profile` shows and checks). **File > Foundry profile > Choose directory...** asks for the directory ("Choose
-foundry profile directory") and remembers it in the app's settings, next to the chosen language,
-so it is used again at the next start. **Forget directory** forgets it; it is disabled while no
-directory is chosen. The submenu sits in the File menu because the profile is opened from a
-directory, like a project or a model, and the app has no separate settings menu.
+materials (the same directory `mrf profile` shows and checks). **File > Foundry profile > Choose
+directory...** asks for the directory ("Choose foundry profile directory") and remembers it in the
+app's settings, next to the chosen language, so it is used again at the next start. **Forget
+directory** forgets it; it is disabled while no directory is chosen. The submenu is disabled while
+the app is working, like the other entries that open a dialog. The submenu sits in the File menu
+because the profile is opened from a directory, like a project or a model, and the app has no
+separate settings menu.
 
 The profile is loaded at start and after every change, and the right corner of the status bar
 shows the result. It stays there while other messages come and go, and needs no dialog:
@@ -126,10 +128,12 @@ shows the result. It stays there while other messages come and go, and needs no 
 | "DRAFT foundry profile: <name> (r<revision>), not released" | A draft profile loaded. A draft is never shown as a released profile. |
 | "Foundry profile directory not found: <directory>" | The chosen directory was moved, deleted or cannot be reached. |
 | "Foundry profile cannot be loaded: <message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
-| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`; the Windows installation does not include them. |
+| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
 | "No foundry profile" | No directory is chosen. |
 
-The tool tip of the label shows the chosen directory. The analyses, the report and the project
+A long text is cut in the middle so the other status bar messages keep their room; the tool tip
+of the label shows the whole text and the chosen directory. The profile is read when the app
+starts and when a directory is chosen; a slow network share delays the window for that time. The analyses, the report and the project
 file do not use the profile yet.
 
 ### Drag and drop
