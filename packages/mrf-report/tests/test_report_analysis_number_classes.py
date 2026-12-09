@@ -274,3 +274,17 @@ def test_a_number_under_an_unknown_key_gets_no_unit(tmp_path: Path) -> None:
     assert [(n.text, n.context) for n in numbers if n.number_class == "d"] == [
         ("2.5", "new_setting")
     ]
+
+
+def test_no_unclassified_number_in_the_whole_report(tmp_path: Path) -> None:
+    # The Assumptions row "Voxels required across the wall" was the last class-d number (#550).
+    numbers = audit.audit_html(_report(tmp_path))
+    assert [(n.section, n.text, n.context) for n in numbers if n.number_class == "d"] == []
+
+
+def test_the_assumptions_row_of_the_required_voxels_has_its_exact_value(tmp_path: Path) -> None:
+    span = '<span data-si="4.0" title="4.0">4</span>'
+    row = f"<td>Voxels required across the wall</td><td>{span}</td>"
+    assert row in _report(tmp_path).split("<h2>Assumptions</h2>")[1]
+    printed = _report(tmp_path, for_print=True).split("<h2>Assumptions</h2>")[1]
+    assert "<td>Voxels required across the wall</td><td>4 (4.0)</td>" in printed
