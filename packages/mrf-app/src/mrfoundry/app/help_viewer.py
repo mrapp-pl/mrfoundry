@@ -109,9 +109,11 @@ def classify_link(href: str, current_page: Path, guide_dir: Path) -> GuideLink:
     """Say where ``href``, a link of ``current_page``, leads (see the module docstring)."""
     parts = urlsplit(href)
     fragment = unquote(parts.fragment)
-    if parts.netloc or (parts.scheme and parts.scheme != "file"):
+    # A one-letter scheme is a Windows drive ("C:/..."): a local file, not the network.
+    is_drive = len(parts.scheme) == 1
+    if parts.netloc or (parts.scheme and parts.scheme != "file" and not is_drive):
         return GuideLink("network", href)
-    if parts.scheme == "file":  # an absolute file link: never a page of the guide
+    if parts.scheme:  # an absolute file link or path: never a page of the guide
         return GuideLink("outside", href, None, fragment)
     if not parts.path:
         return GuideLink("anchor", href, current_page, fragment)
@@ -236,6 +238,7 @@ class HelpViewer(QWidget):
         self.browser.forwardAvailable.connect(self.forward_button.setEnabled)
         self.contents_button = QPushButton(self)
         self.contents_button.clicked.connect(self.show_index)
+        self._notice_link: GuideLink | None = None
         self.notice_label = QLabel(self)
         self.notice_label.setWordWrap(True)
         self.notice_label.hide()
@@ -279,31 +282,33 @@ class HelpViewer(QWidget):
                 self.browser.scroll_to_heading(link.fragment)
         elif link.kind == "page" and link.path is not None and link.path.is_file():
             self.show_page(link.path, link.fragment)
-        elif link.kind == "page":
-            self.show_notice(
-                self.tr("This page of the user guide is missing: {target}").format(target=link.href)
-            )
-        elif link.kind == "outside":
-            self.show_notice(
-                self.tr(
-                    "This page is not part of the offline user guide: {target}. It is in the "
-                    "documentation of the source code."
-                ).format(target=link.href)
-            )
         else:
-            self.show_notice(
-                self.tr("The user guide does not open links to the network: {target}").format(
-                    target=link.href
-                )
-            )
+            self.show_notice(link)
 
-    def show_notice(self, text: str) -> None:
+    def notice_text(self, link: GuideLink) -> str:
+        """Return why ``link`` is not followed, in the current language."""
+        if link.kind == "page":
+            return self.tr("This page of the user guide is missing: {target}").format(
+                target=link.href
+            )
+        if link.kind == "outside":
+            return self.tr(
+                "This page is not part of the offline user guide: {target}. It is in the "
+                "documentation of the source code."
+            ).format(target=link.href)
+        return self.tr("The user guide does not open links to the network: {target}").format(
+            target=link.href
+        )
+
+    def show_notice(self, link: GuideLink) -> None:
         """Show why a link was not followed, below the page."""
-        self.notice_label.setText(text)
+        self._notice_link = link
+        self.notice_label.setText(self.notice_text(link))
         self.notice_label.show()
 
     def clear_notice(self) -> None:
         """Hide the notice of the last link."""
+        self._notice_link = None
         self.notice_label.clear()
         self.notice_label.hide()
 
@@ -318,3 +323,5 @@ class HelpViewer(QWidget):
         self.back_button.setText(self.tr("&Back"))
         self.forward_button.setText(self.tr("&Forward"))
         self.contents_button.setText(self.tr("&Contents"))
+        if self._notice_link is not None:
+            self.notice_label.setText(self.notice_text(self._notice_link))

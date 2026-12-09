@@ -53,6 +53,8 @@ def test_a_link_to_a_heading_of_the_same_page_is_an_anchor() -> None:
         "../measurements/",
         "images/screen.png",
         "file:///guide/docs/user/troubleshooting.md",
+        "C:/guide/docs/user/troubleshooting.md",
+        "C:\\guide\\docs\\user\\troubleshooting.md",
     ],
 )
 def test_a_link_outside_the_guide_pages_is_outside(href: str) -> None:
@@ -219,3 +221,15 @@ def test_contents_returns_to_the_index(viewer: HelpViewer) -> None:
     _click(viewer, "troubleshooting.md")
     viewer.contents_button.click()
     assert viewer.current_page.name == USER_GUIDE_INDEX
+
+
+@pytest.mark.gui
+def test_the_notice_follows_the_language(
+    viewer: HelpViewer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _click(viewer, "../desktop-app.md")
+    monkeypatch.setattr(viewer, "tr", lambda text, *_args: "translated: " + text)
+    viewer.retranslate_ui()
+    assert viewer.notice_label.text().startswith(
+        "translated: This page is not part of the offline user guide: ../desktop-app.md."
+    )
