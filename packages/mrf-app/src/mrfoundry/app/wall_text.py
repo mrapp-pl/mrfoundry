@@ -14,6 +14,10 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
   shows the value alone, next to the warning that the grid is too coarse and the estimate
   unreliable; so do analyses stored before the uncertainty was recorded.
 * A **given** thinnest wall is shown as given, without an uncertainty.
+* The **voxels across** the thinnest wall are never shown as the minimum when they are below
+  it: :func:`voxel_count_below` adds decimals until the shown count is smaller than the
+  minimum (3.996 against 4 is ``3.996``, not ``4``), so the line says why the grid is
+  too coarse.
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
@@ -42,6 +46,8 @@ __all__ = [
     "UNRESOLVED_SOLID_QUANTITIES",
     "format_length_mm",
     "format_with_uncertainty_mm",
+    "voxel_count_below",
+    "voxels_across_wall_text",
     "wall_not_determined",
 ]
 
@@ -140,3 +146,31 @@ def wall_not_determined(
     if thinnest_wall_source != "estimated":
         return False
     return any(w.quantity in UNRESOLVED_SOLID_QUANTITIES for w in warnings)
+
+
+def voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count in fixed-point notation, with two decimals at least.
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum``.
+    """
+    text = f"{value:.2f}"
+    if minimum is None or not value < minimum:
+        return text
+    for decimals in range(3, 10):
+        if float(text) < minimum:
+            break
+        text = f"{value:.{decimals}f}"
+    return text
+
+
+def voxels_across_wall_text(value: float, minimum: float | None) -> str:
+    """Return the voxel count of the info line: one decimal, or more below the ``minimum``.
+
+    A count below the minimum is never shown as the minimum itself (3.996 against 4 would read
+    "4.0 (at least 4)"), so it is formatted as in the warning.
+    """
+    if minimum is not None and value < minimum:
+        return voxel_count_below(value, minimum)
+    return f"{value:.1f}"

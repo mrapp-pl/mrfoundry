@@ -211,7 +211,11 @@ def test_valid_entries_of_a_partly_corrupt_list_are_kept(tmp_path: Path) -> None
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     """Make main windows that share one temporary settings file."""
     from PySide6.QtWidgets import QMessageBox
 
@@ -230,9 +234,6 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
-    sys.path.insert(0, str(Path(__file__).parent))
-    from gui_window_cleanup import dispose_window
-
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         for window in windows:

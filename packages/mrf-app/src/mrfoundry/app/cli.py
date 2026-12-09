@@ -9,7 +9,7 @@ Commands::
     mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
-    mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -32,7 +32,9 @@ desktop app shows the same value from the same stored record, formatted by
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
-error.
+error. It takes the STEP file with ``-o/--output``, like ``mrf import`` and ``mrf report``;
+the older second positional argument still works, and giving both or neither is a usage
+error (exit code 2).
 
 ``mrf run`` is the entry point of the project's whole pipeline (PLAN layer L4). The only
 pipeline step that exists today is the distance-field analysis, so it calls the same
@@ -110,6 +112,7 @@ from mrfoundry.app.wall_text import (
     UNRESOLVED_SOLID_QUANTITIES,
     format_length_mm,
     format_with_uncertainty_mm,
+    voxel_count_below,
     wall_not_determined,
 )
 from mrfoundry.core.units import (
@@ -145,6 +148,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    merge_stored_analyses,
     run_distance_analysis,
 )
 
@@ -329,7 +333,18 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     export_step.add_argument("project", help="the .mrcast project file")
-    export_step.add_argument("output", help="the STEP file to create")
+    export_step.add_argument(
+        "-o",
+        "--output",
+        dest="output_option",
+        metavar="OUTPUT",
+        help="the STEP file to create",
+    )
+    export_step.add_argument(
+        "output",
+        nargs="?",
+        help="the STEP file to create (the older form of -o/--output; give only one of them)",
+    )
     export_step.add_argument(
         "--schema",
         choices=("AP214", "AP242"),
@@ -344,6 +359,8 @@ def _parser() -> argparse.ArgumentParser:
     export_step.add_argument(
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
+    # Bound here so _export_step reports a usage error as this subcommand, with its usage line.
+    export_step.set_defaults(usage_error=export_step.error)
 
     add_profile_parser(commands)
     return parser
@@ -561,6 +578,20 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         )
 
 
+def _voxels_across_text(voxels: float, minimum: float) -> str:
+    """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
+
+    A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
+    so the line would read "4 voxels across; at least 4 needed"; such a count gets the decimals
+    of the app (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A count whose three
+    significant digits already read below the minimum keeps them (3.5, 0.0034).
+    """
+    text = format_significant(voxels, 3)
+    if voxels < minimum and not float(text) < minimum:
+        return voxel_count_below(voxels, minimum)
+    return text
+
+
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     print(f"{indent}analysis: {record.name} v{record.version}", file=out)
     print(f"{indent}created: {record.created_at.isoformat()}", file=out)
@@ -576,7 +607,11 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
+        across = (
+            ""
+            if voxels is None
+            else f", {_voxels_across_text(voxels, record.min_voxels_across_wall)} voxels across"
+        )
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
@@ -732,7 +767,12 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project = loaded.project.model_copy(
             update={"casting_model": updated, "modified_at": datetime.now(UTC)}
         )
-        save_project(project, path, loaded.files, provenance=loaded.provenance)
+        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+        # Read the file again right before writing: an analysis that `mrf analyze` or the
+        # desktop app stored while this command ran is kept. Another casting model in the
+        # file raises ProjectMismatchError (a ValueError), reported by main() as `error:`.
+        merged = merge_stored_analyses(load_project(path), held)
+        save_project(merged.project, path, merged.files, provenance=merged.provenance)
     print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
     print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
     print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
@@ -799,10 +839,10 @@ def _parting_plane_text(plane: PartingPlane | None) -> str:
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    output = _export_step_output(args)
     # Imported here: step_export loads OCP (about a second), which the other commands do not need.
     from mrfoundry.app.step_export import StepError, export_project_solid
 
-    output = Path(args.output)
     _require_output_folder(output)
     try:
         exported = export_project_solid(
@@ -817,6 +857,23 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     print("read-back check: passed", file=out)
     print(f"volume: {format_significant(exported.volume_m3)} m3", file=out)
     return EXIT_OK
+
+
+def _export_step_output(args: argparse.Namespace) -> Path:
+    """Return the STEP file of ``mrf export-step``, given with -o/--output or positionally.
+
+    Both forms, or neither, are a usage error: argparse prints the usage and one error line
+    and exits with code 2, as for any other invalid command line.
+    """
+    if args.output is not None and args.output_option is not None:
+        args.usage_error(
+            "give the STEP file either with -o/--output or as the second argument, not both"
+        )
+    output: str | None = args.output_option if args.output_option is not None else args.output
+    if output is None:
+        args.usage_error("the following arguments are required: -o/--output")
+        raise AssertionError("unreachable: ArgumentParser.error exits")  # for mypy
+    return Path(output)
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:
