@@ -29,6 +29,8 @@ positional arguments:
     info         show the content of a .mrcast project
     set-mold     set the mold top and the flat parting plane of a .mrcast
                  project
+    set-alloy    set the alloy of a .mrcast project from the alloys of a
+                 profile or materials
     hot-spots    list the hot spots and feeding zones of a stored analysis
                  (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
@@ -242,6 +244,7 @@ schema version: 3
 units: SI
 created: 2026-12-07T00:24:46.908478+00:00
 modified: 2026-12-07T00:24:46.908478+00:00
+alloy: not set
 casting model: input/block.stl
 original unit: mm
 scale to m: 0.001
@@ -257,7 +260,7 @@ provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
 
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
@@ -308,6 +311,74 @@ error: the parting height 150 mm is outside the model along the mold top: 0 to 1
 
 The output is from real runs on the 120 x 80 x 40 mm block (along the mold top `+x` the block
 spans 0 to 120 mm).
+
+### `mrf set-alloy`
+
+Sets the alloy of the project (workflow step 4) and saves its id in the project's `alloy_id`.
+The alloys to choose from are the materials of kind `alloy` in the public material layer
+(`data/materials`) with a user layer on top: the `materials/` of a foundry profile
+(`--profile DIR`, which loads and checks the whole profile, ADR 0017) or a materials directory
+(`--materials DIR`, ADR 0010). Exactly one of the two is required. An id that is not an alloy
+there (unknown, or a mold or interface material) is an error (exit 1) that names the alloys
+available, and the project is left as it is. The command adds, guesses or computes no material
+data: it only checks the id and stores it.
+
+It updates the modification date and changes nothing else in the project. Right before saving
+it reads the file again, as `mrf set-mold` does, so an analysis stored meanwhile is kept.
+Setting the stored alloy again changes nothing, and the command prints `unchanged`.
+
+After the id it prints, indented, what the material registry holds for the alloy: its family,
+its confidence (the lowest confidence of its entries), the layers (`public`, `user`) and
+origins of its entries, and the BibTeX keys they cite (`none cited` when no entry cites a key,
+with a note when an entry's source is still `TODO(source)`).
+
+The public layer is the `data/materials` of the source checkout. The Windows bundle does not
+include `data/`, so there it must be given with `--public-materials DIR`; without it the
+command fails. The public layer of the repository has no alloys yet, so today the alloys come
+from the profile or the materials directory.
+
+```text
+$ mrf set-alloy --help
+usage: mrf set-alloy [-h] --alloy ID (--profile DIR | --materials DIR)
+                     [--public-materials DIR]
+                     project
+
+Set the alloy of the project to an alloy of the public material layer with a
+foundry profile's materials/ (--profile) or a materials directory
+(--materials) on top. An id that is not an alloy there is an error. Nothing
+else in the project changes.
+
+positional arguments:
+  project               the .mrcast project file
+
+options:
+  -h, --help            show this help message and exit
+  --alloy ID            the alloy id
+  --profile DIR         a foundry profile directory (ADR 0017)
+  --materials DIR       a materials directory loaded on top of the public
+                        layer (ADR 0010)
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+```
+
+```text
+$ mrf set-alloy block.mrcast --alloy fictitious_steel_a --profile tests/fixtures/profiles/fictitious_foundry_a
+updated block.mrcast
+alloy: fictitious_steel_a
+  family: cast_steel
+  confidence: medium
+  layers: user
+  origins: foundry_measurement
+  sources: none cited
+
+$ mrf set-alloy block.mrcast --alloy fictitious_green_sand_a --profile tests/fixtures/profiles/fictitious_foundry_a
+error: unknown alloy: 'fictitious_green_sand_a' is not an alloy in the loaded materials; available alloys: fictitious_steel_a
+(exit 1)
+```
+
+The output is from real runs on the block with the fictitious profile of the test fixtures.
+`mrf info` then shows `alloy: fictitious_steel_a`.
 
 ### `mrf hot-spots`
 

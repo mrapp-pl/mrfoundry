@@ -1,0 +1,169 @@
+"""``mrf set-alloy`` and the ``alloy:`` line of ``mrf info``, on the fixture profile."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+from mrfoundry.app import cli
+from mrfoundry.project import load_project, save_project
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
+PROFILE_A = REPO_ROOT / "tests" / "fixtures" / "profiles" / "fictitious_foundry_a"
+ALLOY = "fictitious_steel_a"
+BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    block = trimesh.creation.box(extents=BLOCK_M)
+    vertices = np.asarray(block.vertices) + BLOCK_M / 2
+    stl = tmp_path / "block.stl"
+    trimesh.Trimesh(vertices, block.faces, process=False).export(stl, file_type="stl")
+    path = tmp_path / "block.mrcast"
+    assert cli.main(["import", str(stl), "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+    return path
+
+
+def _project_json(path: Path) -> dict[str, object]:
+    with zipfile.ZipFile(path) as archive:
+        data = json.loads(archive.read("project.json"))
+    assert isinstance(data, dict)
+    return data
+
+
+def _entries(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist() if name != "project.json"}
+
+
+def test_set_alloy_writes_only_the_alloy_and_the_modification_time(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    loaded = load_project(project)
+    old = datetime(2000, 1, 1, tzinfo=UTC)
+    save_project(
+        loaded.project.model_copy(update={"modified_at": old}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+    before, before_entries = _project_json(project), _entries(project)
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
+    assert captured.out.splitlines()[:2] == [f"updated {project}", f"alloy: {ALLOY}"]
+    assert "  family: cast_steel" in captured.out
+    after = _project_json(project)
+    changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
+    assert changed == {"alloy_id", "modified_at"}
+    assert before["alloy_id"] is None
+    assert after["alloy_id"] == ALLOY
+    reloaded = load_project(project)
+    assert reloaded.project.alloy_id == ALLOY
+    assert reloaded.project.modified_at > old
+    assert _entries(project) == before_entries
+
+
+def test_a_materials_directory_works_like_the_profile(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    materials = PROFILE_A / "materials"
+    assert (
+        cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--materials", str(materials)]) == 0
+    )
+    assert load_project(project).project.alloy_id == ALLOY
+    assert f"updated {project}" in capsys.readouterr().out
+
+
+def test_the_public_layer_can_be_given(project: Path) -> None:
+    argv = ["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)]
+    assert cli.main([*argv, "--public-materials", str(PUBLIC_MATERIALS)]) == cli.EXIT_OK
+    assert load_project(project).project.alloy_id == ALLOY
+
+
+def test_setting_the_stored_alloy_again_changes_nothing(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)]
+    assert cli.main(argv) == cli.EXIT_OK
+    content = project.read_bytes()
+    capsys.readouterr()
+    assert cli.main(argv) == cli.EXIT_OK
+    assert capsys.readouterr().out.startswith(f"unchanged {project}")
+    assert project.read_bytes() == content
+
+
+@pytest.mark.parametrize(
+    ("alloy", "message"),
+    [
+        ("no_such_alloy", "'no_such_alloy' is not in the loaded materials"),
+        ("fictitious_green_sand_a", "'fictitious_green_sand_a' is not an alloy"),
+    ],
+)
+def test_an_unknown_alloy_is_an_error_and_leaves_the_project(
+    project: Path, capsys: pytest.CaptureFixture[str], alloy: str, message: str
+) -> None:
+    content = project.read_bytes()
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", alloy, "--profile", str(PROFILE_A)])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_ERROR
+    assert captured.err.startswith("error: unknown alloy: ")
+    assert message in captured.err
+    assert f"available alloys: {ALLOY}" in captured.err
+    assert project.read_bytes() == content
+
+
+def test_a_profile_that_does_not_load_is_an_error(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    empty = tmp_path / "not_a_profile"
+    empty.mkdir()
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(empty)])
+    assert code == cli.EXIT_ERROR
+    assert capsys.readouterr().err.startswith("error: ")
+    assert load_project(project).project.alloy_id is None
+
+
+def test_the_public_layer_is_required_outside_a_checkout(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "public_layer", lambda: None)
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)])
+    assert code == cli.EXIT_ERROR
+    assert "--public-materials" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--alloy", ALLOY],
+        ["--profile", str(PROFILE_A)],
+        ["--alloy", ALLOY, "--profile", str(PROFILE_A), "--materials", str(PROFILE_A)],
+    ],
+)
+def test_usage_errors(project: Path, argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["set-alloy", str(project), *argv])
+    assert raised.value.code == cli.EXIT_USAGE
+
+
+def test_info_shows_the_alloy(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    capsys.readouterr()
+    assert cli.main(["info", str(project)]) == cli.EXIT_OK
+    assert "alloy: not set" in capsys.readouterr().out.splitlines()
+    cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(PROFILE_A)])
+    capsys.readouterr()
+    assert cli.main(["info", str(project)]) == cli.EXIT_OK
+    assert f"alloy: {ALLOY}" in capsys.readouterr().out.splitlines()
