@@ -1,0 +1,435 @@
+"""Calibration statistics for the loss coefficient and the pour time coefficient (ADR 0017).
+
+A foundry fits the choke loss coefficient ``mu`` and the pour time coefficient ``s`` of the
+square-root pour time form ``t = s * sqrt(m)`` from its own measured pours (ADR 0017
+section 6). The per-pour inversions are pure rules in :mod:`mrfoundry.rules.gating`:
+``loss_coefficient_from_pour`` gives ``mu_i`` and ``pour_time_coefficient_from_pour`` gives
+``s_i``. This module holds only the statistics over a sample of pours and takes plain
+sequences of floats: it imports no rules, because analysis and rules are independent
+siblings in the layers contract. The workflow composes loading, the inversions and these
+statistics.
+
+Loss coefficient
+----------------
+
+:func:`calibrate_loss_coefficient` takes the ``mu_i`` of the pours with their gross poured
+masses and effective heads. A ``mu_i`` outside ``(0, 1]`` (:data:`LOSS_COEFFICIENT_BOUNDS`)
+means inconsistent pour data: the pour is excluded, listed in
+:attr:`LossCoefficientCalibration.excluded` and reported by an ``out_of_range`` warning
+(rule 11 in AGENTS.md), never dropped silently. The calibrated ``mu`` is the mean of the
+remaining ``mu_i``; their spread is the sample standard deviation, minimum and maximum.
+
+Pour time coefficient
+---------------------
+
+:func:`calibrate_pour_time_coefficient` takes the measured pour times ``t_i`` and the
+masses ``m_i``. The calibrated ``s`` is the least-squares fit of ``t = s * sqrt(m)``
+through the origin, which minimizes ``sum((t_i - s * sqrt(m_i))^2)``::
+
+    s = sum(t_i * sqrt(m_i)) / sum(m_i)
+
+in s/kg^0.5. The spread is that of the per-pour ``s_i = t_i / sqrt(m_i)``. All the pours
+of one fit must state their mass on the same basis (casting or gross poured mass, ADR 0016
+section 2); grouping the pours by mass basis and by their ``applies_to`` keys is the
+caller's job.
+
+Sample size and input domain
+----------------------------
+
+Every calibration needs at least :data:`MIN_SAMPLE_COUNT` pours after exclusions, the
+fewest that have a sample standard deviation. Every calibration reports the input domain
+of the pours it used: the span of their masses and effective heads, which a profile entry
+records as its ``input_domain`` (ADR 0017 section 2).
+
+Nothing here is a physical constant or a number from the literature: the bounds of ``mu``
+follow from its definition, the minimum sample count from the definition of the sample
+standard deviation.
+"""
+
+from __future__ import annotations
+
+import math
+import statistics
+from collections.abc import Sequence
+from typing import Final
+
+from pydantic import BaseModel, ConfigDict
+
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+
+__all__ = [
+    "LOSS_COEFFICIENT_BOUNDS",
+    "LOSS_COEFFICIENT_METHOD",
+    "LOSS_COEFFICIENT_QUANTITY",
+    "MIN_SAMPLE_COUNT",
+    "POUR_TIME_COEFFICIENT_METHOD",
+    "POUR_TIME_COEFFICIENT_UNIT",
+    "ExcludedPour",
+    "InputDomain",
+    "LossCoefficientCalibration",
+    "PourTimeCoefficientCalibration",
+    "SampleSummary",
+    "calibrate_loss_coefficient",
+    "calibrate_pour_time_coefficient",
+    "summarize_sample",
+]
+
+MIN_SAMPLE_COUNT: Final = 2
+"""Fewest pours a calibration accepts (ADR 0017 section 6): the sample standard deviation
+of the spread needs at least two values."""
+
+LOSS_COEFFICIENT_QUANTITY: Final = "loss_coefficient"
+"""Quantity of the warning about an excluded pour; the same name as in the gating rules."""
+
+LOSS_COEFFICIENT_BOUNDS: Final = ValidityRange(min=0.0, max=1.0, unit="1")
+"""Bounds of ``mu``: a pour is kept when ``0 < mu_i <= 1``. A discharge through the choke
+cannot be faster than the free fall from the effective head, so ``mu <= 1``; ``mu = 0``
+means no flow. These are the bounds of ``mrfoundry.rules.gating.LOSS_COEFFICIENT_LIMITS``,
+repeated here because analysis does not import rules; they follow from the definition of
+``mu``, not from a literature value. The lower bound is open, which a closed
+:class:`ValidityRange` cannot express, so the check is written out in this module."""
+
+POUR_TIME_COEFFICIENT_UNIT: Final = "s/kg^0.5"
+"""Unit of the pour time coefficient ``s`` (ADR 0016 section 2)."""
+
+LOSS_COEFFICIENT_METHOD: Final = "mrfoundry.analysis.calibration.loss_coefficient_mean"
+"""Method id of :func:`calibrate_loss_coefficient`: the mean of the kept ``mu_i``."""
+
+POUR_TIME_COEFFICIENT_METHOD: Final = (
+    "mrfoundry.analysis.calibration.pour_time_coefficient_least_squares_origin"
+)
+"""Method id of :func:`calibrate_pour_time_coefficient`: least squares through the origin."""
+
+_MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid")
+
+
+class SampleSummary(BaseModel):
+    """Summary statistics of a sample of per-pour values, all in one unit.
+
+    Attributes:
+        count: Number of values.
+        mean: Arithmetic mean.
+        sample_std: Sample standard deviation (divisor ``count - 1``).
+        min: Smallest value.
+        max: Largest value.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    count: int
+    mean: float
+    sample_std: float
+    min: float
+    max: float
+
+
+class InputDomain(BaseModel):
+    """Span of the pours a calibration used, for a profile entry's ``input_domain``.
+
+    Attributes:
+        mass_kg: Smallest and largest mass of the pours, in kg.
+        effective_head_m: Smallest and largest effective head ``H_eff`` of the pours, in m;
+            ``None`` when the caller gave no heads.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    mass_kg: ValidityRange
+    effective_head_m: ValidityRange | None
+
+
+class ExcludedPour(BaseModel):
+    """A pour left out of the loss coefficient calibration.
+
+    Attributes:
+        index: Position of the pour in the input sequences.
+        loss_coefficient: Its ``mu_i``, outside ``(0, 1]``.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    index: int
+    loss_coefficient: float
+
+
+class LossCoefficientCalibration(BaseModel):
+    """The calibrated loss coefficient (:func:`calibrate_loss_coefficient`).
+
+    Attributes:
+        loss_coefficient: The calibrated ``mu``, the mean of the kept ``mu_i``.
+        spread: Summary of the kept ``mu_i``; ``spread.count`` is the sample count.
+        input_domain: Span of the gross poured masses and effective heads of the kept pours.
+        excluded: The pours whose ``mu_i`` is outside ``(0, 1]``, in input order.
+        method: :data:`LOSS_COEFFICIENT_METHOD`.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    loss_coefficient: float
+    spread: SampleSummary
+    input_domain: InputDomain
+    excluded: tuple[ExcludedPour, ...]
+    method: str = LOSS_COEFFICIENT_METHOD
+
+
+class PourTimeCoefficientCalibration(BaseModel):
+    """The calibrated pour time coefficient (:func:`calibrate_pour_time_coefficient`).
+
+    Attributes:
+        coefficient_s_per_sqrt_kg: The calibrated ``s``, the least-squares fit of
+            ``t = s * sqrt(m)`` through the origin.
+        spread: Summary of the per-pour ``s_i = t_i / sqrt(m_i)``, in s/kg^0.5;
+            ``spread.count`` is the sample count.
+        input_domain: Span of the masses (and effective heads, if given) of the pours.
+        method: :data:`POUR_TIME_COEFFICIENT_METHOD`.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    coefficient_s_per_sqrt_kg: float
+    spread: SampleSummary
+    input_domain: InputDomain
+    method: str = POUR_TIME_COEFFICIENT_METHOD
+
+
+# ---------------------------------------------------------------------------
+# Input checks
+# ---------------------------------------------------------------------------
+
+
+def _finite(value: object, *, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} = {value} is not a finite number") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} = {value} is not a finite number")
+    return number
+
+
+def _positive(value: object, *, name: str) -> float:
+    number = _finite(value, name=name)
+    if number <= 0.0:
+        raise ValueError(f"{name} = {value} must be positive")
+    return number
+
+
+def _sequence(values: Sequence[float], *, name: str) -> Sequence[float]:
+    if isinstance(values, str | bytes) or not isinstance(values, Sequence):
+        raise TypeError(f"{name} must be a sequence of numbers, got {type(values).__name__}")
+    return values
+
+
+def _positives(values: Sequence[float], *, name: str) -> list[float]:
+    return [
+        _positive(value, name=f"{name}[{index}]")
+        for index, value in enumerate(_sequence(values, name=name))
+    ]
+
+
+def _same_length(count: int, values: Sequence[float], *, name: str, reference: str) -> None:
+    if len(values) != count:
+        raise ValueError(
+            f"{name} has {len(values)} values, but {reference} has {count}: give one per pour"
+        )
+
+
+def _enough(count: int, *, name: str, excluded: int = 0) -> None:
+    if count < MIN_SAMPLE_COUNT:
+        detail = f" after excluding {excluded} pour(s)" if excluded else ""
+        raise ValueError(
+            f"{name} has {count} pour(s){detail}; a calibration needs at least {MIN_SAMPLE_COUNT}"
+        )
+
+
+def _computed(value: float, *, name: str) -> float:
+    # With positive finite inputs every computed value is positive and finite in exact
+    # arithmetic; only inputs at the edges of the float range overflow or underflow.
+    if math.isfinite(value) and value > 0.0:
+        return value
+    raise ValueError(
+        f"{name} = {value} is outside the floating-point range: the inputs are too large or "
+        "too small to compute it"
+    )
+
+
+def _sum(values: Sequence[float], *, name: str) -> float:
+    try:
+        total = math.fsum(values)
+    except OverflowError:  # finite parts adding up beyond the float range
+        total = math.inf
+    return _computed(total, name=name)
+
+
+def _span(values: Sequence[float], *, unit: str) -> ValidityRange:
+    return ValidityRange(min=min(values), max=max(values), unit=unit)
+
+
+def _summary(values: Sequence[float]) -> SampleSummary:
+    # statistics.mean and statistics.stdev sum exactly, so finite inputs never overflow.
+    return SampleSummary(
+        count=len(values),
+        mean=statistics.mean(values),
+        sample_std=statistics.stdev(values),
+        min=min(values),
+        max=max(values),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Public functions
+# ---------------------------------------------------------------------------
+
+
+def summarize_sample(values: Sequence[float], *, name: str) -> SampleSummary:
+    """Return the count, mean, sample standard deviation, minimum and maximum of ``values``.
+
+    Args:
+        values: Positive per-pour values in one unit, e.g. ``mu_i`` or ``s_i``.
+        name: Name of the values for error messages.
+
+    Raises:
+        ValueError: if a value is not a positive finite number, or there are fewer than
+            :data:`MIN_SAMPLE_COUNT` values.
+        TypeError: if ``values`` is not a sequence of numbers.
+    """
+    numbers = _positives(values, name=name)
+    _enough(len(numbers), name=name)
+    return _summary(numbers)
+
+
+def calibrate_loss_coefficient(
+    loss_coefficients: Sequence[float],
+    *,
+    poured_masses_kg: Sequence[float],
+    effective_heads_m: Sequence[float],
+) -> Result[LossCoefficientCalibration]:
+    """Return the loss coefficient ``mu`` calibrated from the ``mu_i`` of measured pours.
+
+    The sequences hold one value per pour, in the same order. A pour whose ``mu_i`` is
+    outside ``(0, 1]`` is excluded from the mean, the spread and the input domain, listed
+    in the result and reported by an ``out_of_range`` warning.
+
+    Args:
+        loss_coefficients: ``mu_i`` of each pour, from the choke formula solved for ``mu``.
+        poured_masses_kg: Gross poured mass of each pour, in kg.
+        effective_heads_m: Effective head ``H_eff`` of each pour, in m.
+
+    Returns:
+        The calibration in unit ``"1"``, with one ``out_of_range`` warning on
+        :data:`LOSS_COEFFICIENT_QUANTITY` per excluded pour. No source keys: a calibrated
+        value is sourced by its dataset, which the caller records.
+
+    Raises:
+        ValueError: if a value is not finite, a mass or head is not positive, the sequences
+            differ in length, or fewer than :data:`MIN_SAMPLE_COUNT` pours remain.
+        TypeError: if an argument is not a sequence of numbers.
+    """
+    name = "loss_coefficients"
+    mus = [
+        _finite(mu, name=f"{name}[{index}]")
+        for index, mu in enumerate(_sequence(loss_coefficients, name=name))
+    ]
+    masses = _positives(poured_masses_kg, name="poured_masses_kg")
+    heads = _positives(effective_heads_m, name="effective_heads_m")
+    _same_length(len(mus), masses, name="poured_masses_kg", reference=name)
+    _same_length(len(mus), heads, name="effective_heads_m", reference=name)
+
+    bounds = LOSS_COEFFICIENT_BOUNDS
+    kept = [index for index, mu in enumerate(mus) if bounds.min < mu <= bounds.max]
+    excluded = tuple(
+        ExcludedPour(index=index, loss_coefficient=mu)
+        for index, mu in enumerate(mus)
+        if not bounds.min < mu <= bounds.max
+    )
+    _enough(len(kept), name=name, excluded=len(excluded))
+
+    warnings = tuple(
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=LOSS_COEFFICIENT_QUANTITY,
+            value=pour.loss_coefficient,
+            valid_range=bounds,
+            message=(
+                f"pour {pour.index}: {LOSS_COEFFICIENT_QUANTITY} = {pour.loss_coefficient} is "
+                f"outside ({bounds.min}, {bounds.max}], so its data are inconsistent; the "
+                "pour is excluded from the calibration"
+            ),
+        )
+        for pour in excluded
+    )
+    spread = _summary([mus[index] for index in kept])
+    calibration = LossCoefficientCalibration(
+        loss_coefficient=spread.mean,
+        spread=spread,
+        input_domain=InputDomain(
+            mass_kg=_span([masses[index] for index in kept], unit="kg"),
+            effective_head_m=_span([heads[index] for index in kept], unit="m"),
+        ),
+        excluded=excluded,
+    )
+    return Result[LossCoefficientCalibration](value=calibration, unit="1", warnings=warnings)
+
+
+def calibrate_pour_time_coefficient(
+    pour_times_s: Sequence[float],
+    *,
+    masses_kg: Sequence[float],
+    effective_heads_m: Sequence[float] | None = None,
+) -> Result[PourTimeCoefficientCalibration]:
+    """Return the pour time coefficient ``s`` fitted to measured pours.
+
+    ``s = sum(t_i * sqrt(m_i)) / sum(m_i)``, the least-squares fit of ``t = s * sqrt(m)``
+    through the origin. The sequences hold one value per pour, in the same order, and all
+    masses must be on one mass basis.
+
+    Args:
+        pour_times_s: Measured pour time ``t_i`` of each pour, in s.
+        masses_kg: Mass ``m_i`` of each pour on the fit's mass basis, in kg.
+        effective_heads_m: Effective head ``H_eff`` of each pour, in m, to report its span
+            in the input domain; ``None`` to leave the head span out.
+
+    Returns:
+        The calibration in unit ``"s/kg^0.5"``. No warnings and no source keys.
+
+    Raises:
+        ValueError: if a value is not a positive finite number, the sequences differ in
+            length, there are fewer than :data:`MIN_SAMPLE_COUNT` pours, or a computed
+            value is outside the floating-point range.
+        TypeError: if an argument is not a sequence of numbers.
+    """
+    name = "pour_times_s"
+    times = _positives(pour_times_s, name=name)
+    masses = _positives(masses_kg, name="masses_kg")
+    _same_length(len(times), masses, name="masses_kg", reference=name)
+    heads = None
+    if effective_heads_m is not None:
+        heads = _positives(effective_heads_m, name="effective_heads_m")
+        _same_length(len(times), heads, name="effective_heads_m", reference=name)
+    _enough(len(times), name=name)
+
+    roots = [math.sqrt(mass) for mass in masses]
+    coefficients = [
+        _computed(time / root, name=f"pour_time_coefficient[{index}]")
+        for index, (time, root) in enumerate(zip(times, roots, strict=True))
+    ]
+    numerator = _sum(
+        [time * root for time, root in zip(times, roots, strict=True)],
+        name="sum of t_i * sqrt(m_i)",
+    )
+    denominator = _sum(masses, name="sum of m_i")
+    fitted = _computed(numerator / denominator, name="coefficient_s_per_sqrt_kg")
+
+    calibration = PourTimeCoefficientCalibration(
+        coefficient_s_per_sqrt_kg=fitted,
+        spread=_summary(coefficients),
+        input_domain=InputDomain(
+            mass_kg=_span(masses, unit="kg"),
+            effective_head_m=None if heads is None else _span(heads, unit="m"),
+        ),
+    )
+    return Result[PourTimeCoefficientCalibration](
+        value=calibration, unit=POUR_TIME_COEFFICIENT_UNIT
+    )

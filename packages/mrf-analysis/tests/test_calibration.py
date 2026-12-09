@@ -1,0 +1,434 @@
+"""Tests of the calibration statistics for ``mu`` and ``s`` (ADR 0017 section 6).
+
+All pours are fictitious (rule 7 in AGENTS.md). The forward formulas are written out here
+rather than imported from ``mrfoundry.rules``, which ``mrf-analysis`` does not depend on.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+from mrfoundry.analysis.calibration import (
+    LOSS_COEFFICIENT_BOUNDS,
+    LOSS_COEFFICIENT_METHOD,
+    LOSS_COEFFICIENT_QUANTITY,
+    MIN_SAMPLE_COUNT,
+    POUR_TIME_COEFFICIENT_METHOD,
+    POUR_TIME_COEFFICIENT_UNIT,
+    ExcludedPour,
+    calibrate_loss_coefficient,
+    calibrate_pour_time_coefficient,
+    summarize_sample,
+)
+from mrfoundry.core.units import is_si_unit
+from mrfoundry.core.validity import WarningCode
+
+GRAVITY_M_PER_S2 = 10.0
+"""Fictitious acceleration of the round trips; any positive value inverts exactly."""
+
+DENSITY_KG_PER_M3 = 7000.0
+"""Fictitious liquid density of the round trips."""
+
+CHOKE_AREA_M2 = 1.0e-3
+"""Fictitious choke area of the round trips."""
+
+
+def _pour_time_s(mass_kg: float, *, coefficient_s_per_sqrt_kg: float) -> float:
+    """Square-root pour time form ``t = s * sqrt(m)``."""
+    return coefficient_s_per_sqrt_kg * math.sqrt(mass_kg)
+
+
+def _choke_pour_time_s(mass_kg: float, *, loss_coefficient: float, head_m: float) -> float:
+    """Choke formula solved for the time: ``t = m / (rho * mu * A * sqrt(2 g H_eff))``."""
+    speed_m_per_s = math.sqrt(2.0 * GRAVITY_M_PER_S2 * head_m)
+    return mass_kg / (DENSITY_KG_PER_M3 * loss_coefficient * CHOKE_AREA_M2 * speed_m_per_s)
+
+
+def _loss_coefficient(mass_kg: float, *, pour_time_s: float, head_m: float) -> float:
+    """Choke formula solved for ``mu``, as the per-pour inversion does it."""
+    speed_m_per_s = math.sqrt(2.0 * GRAVITY_M_PER_S2 * head_m)
+    return mass_kg / (DENSITY_KG_PER_M3 * CHOKE_AREA_M2 * pour_time_s * speed_m_per_s)
+
+
+# ---------------------------------------------------------------------------
+# summarize_sample
+# ---------------------------------------------------------------------------
+
+
+def test_the_summary_matches_hand_computed_values() -> None:
+    # Mean 0.8; deviations 0, 0.1, -0.1; sample variance 0.02 / 2 = 0.01.
+    summary = summarize_sample([0.8, 0.9, 0.7], name="mu")
+    assert summary.count == 3
+    assert summary.mean == pytest.approx(0.8, rel=1e-15)
+    assert summary.sample_std == pytest.approx(0.1, rel=1e-14)
+    assert (summary.min, summary.max) == (0.7, 0.9)
+
+
+def test_the_summary_of_equal_values_has_no_spread() -> None:
+    summary = summarize_sample([2.5, 2.5], name="s")
+    assert (summary.count, summary.mean, summary.sample_std) == (2, 2.5, 0.0)
+
+
+@pytest.mark.parametrize("values", [[], [0.5]])
+def test_the_summary_needs_two_values(values: list[float]) -> None:
+    assert MIN_SAMPLE_COUNT == 2
+    with pytest.raises(ValueError, match="at least 2"):
+        summarize_sample(values, name="mu")
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, 0.0, -0.5])
+def test_the_summary_rejects_non_finite_and_non_positive_values(bad: float) -> None:
+    with pytest.raises(ValueError, match=r"mu\[1\]"):
+        summarize_sample([0.5, bad, 0.6], name="mu")
+
+
+def test_the_summary_rejects_non_numbers() -> None:
+    with pytest.raises(TypeError):
+        summarize_sample([0.5, True, 0.6], name="mu")
+    with pytest.raises(TypeError):
+        summarize_sample("0.5", name="mu")  # type: ignore[arg-type]
+
+
+def test_the_summary_does_not_overflow_near_the_float_limit() -> None:
+    summary = summarize_sample([1.0e308, 1.7e308], name="x")
+    assert summary.mean == pytest.approx(1.35e308)
+    assert math.isfinite(summary.sample_std)
+
+
+# ---------------------------------------------------------------------------
+# calibrate_pour_time_coefficient
+# ---------------------------------------------------------------------------
+
+
+def test_the_noise_free_round_trip_returns_the_pour_time_coefficient() -> None:
+    coefficient_s_per_sqrt_kg = 2.5
+    masses_kg = [16.0, 64.0, 100.0, 400.0]
+    times_s = [
+        _pour_time_s(m, coefficient_s_per_sqrt_kg=coefficient_s_per_sqrt_kg) for m in masses_kg
+    ]
+    assert times_s == [10.0, 20.0, 25.0, 50.0]
+
+    result = calibrate_pour_time_coefficient(
+        times_s, masses_kg=masses_kg, effective_heads_m=[0.3, 0.25, 0.4, 0.5]
+    )
+
+    assert result.unit == POUR_TIME_COEFFICIENT_UNIT == "s/kg^0.5"
+    assert is_si_unit(result.unit)
+    assert not result.warnings
+    assert result.source_keys == ()
+    calibration = result.value
+    # sum(t * sqrt(m)) / sum(m) = (40 + 160 + 250 + 1000) / 580 = 2.5
+    assert calibration.coefficient_s_per_sqrt_kg == pytest.approx(2.5, rel=1e-15)
+    assert calibration.spread.count == 4
+    assert calibration.spread.mean == pytest.approx(2.5, rel=1e-15)
+    assert calibration.spread.sample_std == pytest.approx(0.0, abs=1e-15)
+    assert calibration.method == POUR_TIME_COEFFICIENT_METHOD
+    domain = calibration.input_domain
+    assert (domain.mass_kg.min, domain.mass_kg.max, domain.mass_kg.unit) == (16.0, 400.0, "kg")
+    assert domain.effective_head_m is not None
+    assert (domain.effective_head_m.min, domain.effective_head_m.max) == (0.25, 0.5)
+    assert domain.effective_head_m.unit == "m"
+
+
+def test_the_noisy_fit_matches_hand_computed_values() -> None:
+    masses_kg = [4.0, 16.0, 36.0]
+    times_s = [5.0, 9.0, 16.0]
+
+    result = calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg)
+
+    calibration = result.value
+    # sum(t * sqrt(m)) = 5 * 2 + 9 * 4 + 16 * 6 = 142; sum(m) = 56; s = 142 / 56 = 71 / 28.
+    assert calibration.coefficient_s_per_sqrt_kg == pytest.approx(71.0 / 28.0, rel=1e-15)
+    # s_i = 5/2, 9/4, 16/6; mean 89/36; deviations 1/36, -8/36, 7/36;
+    # sample variance (1 + 64 + 49) / 1296 / 2 = 57 / 1296.
+    spread = calibration.spread
+    assert spread.count == 3
+    assert spread.mean == pytest.approx(89.0 / 36.0, rel=1e-15)
+    assert spread.sample_std == pytest.approx(math.sqrt(57.0) / 36.0, rel=1e-14)
+    assert spread.min == 2.25
+    assert spread.max == pytest.approx(8.0 / 3.0, rel=1e-15)
+    assert calibration.input_domain.effective_head_m is None
+
+
+def test_the_fit_minimizes_the_squared_residuals() -> None:
+    masses_kg = [4.0, 16.0, 36.0]
+    times_s = [5.0, 9.0, 16.0]
+    fitted = calibrate_pour_time_coefficient(
+        times_s, masses_kg=masses_kg
+    ).value.coefficient_s_per_sqrt_kg
+
+    def residual(coefficient: float) -> float:
+        return sum(
+            (t - coefficient * math.sqrt(m)) ** 2 for t, m in zip(times_s, masses_kg, strict=True)
+        )
+
+    step = 1e-3
+    assert residual(fitted) < residual(fitted + step)
+    assert residual(fitted) < residual(fitted - step)
+
+
+def test_the_noisy_round_trip_stays_near_the_true_coefficient() -> None:
+    coefficient_s_per_sqrt_kg = 3.0
+    masses_kg = [9.0, 25.0, 49.0, 81.0, 121.0]
+    relative_noise = [0.02, -0.01, 0.0, 0.01, -0.02]
+    times_s = [
+        _pour_time_s(m, coefficient_s_per_sqrt_kg=coefficient_s_per_sqrt_kg) * (1.0 + noise)
+        for m, noise in zip(masses_kg, relative_noise, strict=True)
+    ]
+
+    calibration = calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg).value
+
+    # The fit is a mass-weighted mean of s_i, so it lies within their span.
+    assert calibration.spread.min <= calibration.coefficient_s_per_sqrt_kg
+    assert calibration.coefficient_s_per_sqrt_kg <= calibration.spread.max
+    # sum(m * (1 + e)) / sum(m) - 1 = (0.18 - 0.25 + 0 + 0.81 - 2.42) / 285
+    expected = coefficient_s_per_sqrt_kg * (1.0 + (0.18 - 0.25 + 0.81 - 2.42) / 285.0)
+    assert calibration.coefficient_s_per_sqrt_kg == pytest.approx(expected, rel=1e-14)
+    assert calibration.spread.min == pytest.approx(3.0 * 0.98, rel=1e-15)
+    assert calibration.spread.max == pytest.approx(3.0 * 1.02, rel=1e-15)
+
+
+def test_the_pour_time_fit_needs_two_pours() -> None:
+    with pytest.raises(ValueError, match="at least 2"):
+        calibrate_pour_time_coefficient([10.0], masses_kg=[16.0])
+
+
+def test_the_pour_time_fit_needs_one_value_per_pour() -> None:
+    with pytest.raises(ValueError, match="masses_kg has 1 values"):
+        calibrate_pour_time_coefficient([10.0, 20.0], masses_kg=[16.0])
+    with pytest.raises(ValueError, match="effective_heads_m has 3 values"):
+        calibrate_pour_time_coefficient(
+            [10.0, 20.0], masses_kg=[16.0, 64.0], effective_heads_m=[0.1, 0.2, 0.3]
+        )
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, 0.0, -1.0])
+@pytest.mark.parametrize("argument", ["times", "masses", "heads"])
+def test_the_pour_time_fit_rejects_non_finite_and_non_positive_inputs(
+    bad: float, argument: str
+) -> None:
+    values = {"times": [10.0, 20.0], "masses": [16.0, 64.0], "heads": [0.2, 0.3]}
+    values[argument] = [values[argument][0], bad]
+    with pytest.raises(ValueError, match=r"\[1\]"):
+        calibrate_pour_time_coefficient(
+            values["times"], masses_kg=values["masses"], effective_heads_m=values["heads"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("times_s", "masses_kg"),
+    [
+        ([1.0e300, 1.0e300], [1.0e-300, 1.0e-300]),  # s_i overflows
+        ([1.0e308, 1.0e308], [1.0e300, 1.0e300]),  # t_i * sqrt(m_i) overflows
+    ],
+)
+def test_the_pour_time_fit_rejects_values_beyond_the_float_range(
+    times_s: list[float], masses_kg: list[float]
+) -> None:
+    with pytest.raises(ValueError, match="floating-point range"):
+        calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg)
+
+
+# ---------------------------------------------------------------------------
+# calibrate_loss_coefficient
+# ---------------------------------------------------------------------------
+
+
+def test_the_loss_coefficient_round_trips_through_the_choke_formula() -> None:
+    loss_coefficient = 0.45
+    masses_kg = [120.0, 250.0, 400.0, 900.0]
+    heads_m = [0.2, 0.3, 0.35, 0.5]
+    times_s = [
+        _choke_pour_time_s(m, loss_coefficient=loss_coefficient, head_m=h)
+        for m, h in zip(masses_kg, heads_m, strict=True)
+    ]
+    mus = [
+        _loss_coefficient(m, pour_time_s=t, head_m=h)
+        for m, t, h in zip(masses_kg, times_s, heads_m, strict=True)
+    ]
+
+    result = calibrate_loss_coefficient(mus, poured_masses_kg=masses_kg, effective_heads_m=heads_m)
+
+    assert result.unit == "1"
+    assert not result.warnings
+    assert result.source_keys == ()
+    calibration = result.value
+    assert calibration.loss_coefficient == pytest.approx(loss_coefficient, rel=1e-14)
+    assert calibration.spread.count == 4
+    assert calibration.spread.sample_std == pytest.approx(0.0, abs=1e-14)
+    assert calibration.excluded == ()
+    assert calibration.method == LOSS_COEFFICIENT_METHOD
+    domain = calibration.input_domain
+    assert (domain.mass_kg.min, domain.mass_kg.max) == (120.0, 900.0)
+    assert domain.effective_head_m is not None
+    assert (domain.effective_head_m.min, domain.effective_head_m.max) == (0.2, 0.5)
+
+
+def test_pours_outside_the_bounds_are_excluded_and_listed_with_a_warning() -> None:
+    mus = [0.8, 1.2, 0.9, 0.0, 0.7, -0.1]
+    masses_kg = [100.0, 5.0, 200.0, 6.0, 300.0, 7.0]
+    heads_m = [0.3, 0.05, 0.4, 0.06, 0.2, 0.07]
+
+    result = calibrate_loss_coefficient(mus, poured_masses_kg=masses_kg, effective_heads_m=heads_m)
+
+    calibration = result.value
+    assert calibration.excluded == (
+        ExcludedPour(index=1, loss_coefficient=1.2),
+        ExcludedPour(index=3, loss_coefficient=0.0),
+        ExcludedPour(index=5, loss_coefficient=-0.1),
+    )
+    assert [w.code for w in result.warnings] == [WarningCode.OUT_OF_RANGE] * 3
+    assert [w.value for w in result.warnings] == [1.2, 0.0, -0.1]
+    for warning, index in zip(result.warnings, (1, 3, 5), strict=True):
+        assert warning.quantity == LOSS_COEFFICIENT_QUANTITY
+        assert warning.valid_range == LOSS_COEFFICIENT_BOUNDS
+        assert f"pour {index}" in warning.message
+        assert "excluded" in warning.message
+    # Mean, spread and input domain use only the kept pours 0, 2 and 4.
+    assert calibration.loss_coefficient == pytest.approx(0.8, rel=1e-15)
+    assert calibration.spread.count == 3
+    assert calibration.spread.sample_std == pytest.approx(0.1, rel=1e-14)
+    assert (calibration.spread.min, calibration.spread.max) == (0.7, 0.9)
+    domain = calibration.input_domain
+    assert (domain.mass_kg.min, domain.mass_kg.max) == (100.0, 300.0)
+    assert domain.effective_head_m is not None
+    assert (domain.effective_head_m.min, domain.effective_head_m.max) == (0.2, 0.4)
+
+
+def test_a_loss_coefficient_of_exactly_one_is_kept() -> None:
+    result = calibrate_loss_coefficient(
+        [1.0, 0.5], poured_masses_kg=[10.0, 20.0], effective_heads_m=[0.1, 0.2]
+    )
+    assert result.value.excluded == ()
+    assert result.value.loss_coefficient == 0.75
+
+
+def test_the_loss_coefficient_needs_two_kept_pours() -> None:
+    with pytest.raises(ValueError, match="after excluding 2 pour"):
+        calibrate_loss_coefficient(
+            [0.5, 1.5, 0.0], poured_masses_kg=[1.0, 2.0, 3.0], effective_heads_m=[0.1, 0.2, 0.3]
+        )
+    with pytest.raises(ValueError, match="at least 2"):
+        calibrate_loss_coefficient([0.5], poured_masses_kg=[1.0], effective_heads_m=[0.1])
+
+
+def test_the_loss_coefficient_needs_one_value_per_pour() -> None:
+    with pytest.raises(ValueError, match="poured_masses_kg has 1 values"):
+        calibrate_loss_coefficient([0.5, 0.6], poured_masses_kg=[1.0], effective_heads_m=[0.1, 0.2])
+    with pytest.raises(ValueError, match="effective_heads_m has 3 values"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6], poured_masses_kg=[1.0, 2.0], effective_heads_m=[0.1, 0.2, 0.3]
+        )
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_the_loss_coefficient_rejects_non_finite_values(bad: float) -> None:
+    with pytest.raises(ValueError, match=r"loss_coefficients\[1\]"):
+        calibrate_loss_coefficient(
+            [0.5, bad, 0.6], poured_masses_kg=[1.0, 2.0, 3.0], effective_heads_m=[0.1, 0.2, 0.3]
+        )
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, 0.0, -1.0])
+def test_the_loss_coefficient_rejects_non_finite_and_non_positive_masses_and_heads(
+    bad: float,
+) -> None:
+    with pytest.raises(ValueError, match=r"poured_masses_kg\[0\]"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6], poured_masses_kg=[bad, 2.0], effective_heads_m=[0.1, 0.2]
+        )
+    with pytest.raises(ValueError, match=r"effective_heads_m\[0\]"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6], poured_masses_kg=[1.0, 2.0], effective_heads_m=[bad, 0.2]
+        )
+
+
+def test_the_loss_coefficient_rejects_non_numbers() -> None:
+    with pytest.raises(TypeError):
+        calibrate_loss_coefficient(
+            [0.5, "0.6"],  # type: ignore[list-item]
+            poured_masses_kg=[1.0, 2.0],
+            effective_heads_m=[0.1, 0.2],
+        )
+
+
+# ---------------------------------------------------------------------------
+# Round trip through the gating rules
+# ---------------------------------------------------------------------------
+# mrf-analysis does not depend on mrf-rules (the layers contract keeps them independent), so
+# these tests run only where the workspace installs both, as the workflow will compose them.
+
+
+def test_the_bounds_match_the_gating_rules() -> None:
+    gating = pytest.importorskip("mrfoundry.rules.gating")
+    assert LOSS_COEFFICIENT_BOUNDS == gating.LOSS_COEFFICIENT_LIMITS
+    assert LOSS_COEFFICIENT_QUANTITY == gating.LOSS_COEFFICIENT_QUANTITY
+
+
+def test_the_calibration_round_trips_through_the_gating_rules() -> None:
+    gating = pytest.importorskip("mrfoundry.rules.gating")
+    loss_coefficient = 0.55
+    coefficient_s_per_sqrt_kg = 2.2
+    masses_kg = [150.0, 320.0, 610.0]
+    heads_m = [0.25, 0.32, 0.41]
+    times_s = [
+        gating.pour_time_sqrt_mass_s(
+            m,
+            mass_basis="gross_poured",
+            coefficient_s_per_sqrt_kg=coefficient_s_per_sqrt_kg,
+            coefficient_mass_basis="gross_poured",
+            coefficient_source_keys=(),
+        ).value
+        for m in masses_kg
+    ]
+    choke_areas_m2 = [
+        gating.choke_area_m2(
+            m,
+            liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+            pour_time_s=t,
+            effective_head_m=h,
+            loss_coefficient=loss_coefficient,
+            loss_coefficient_source_keys=(),
+            gravity_m_per_s2=GRAVITY_M_PER_S2,
+            gravity_source_keys=(),
+            mold_class="sand",
+        ).value
+        for m, t, h in zip(masses_kg, times_s, heads_m, strict=True)
+    ]
+    mus = [
+        gating.loss_coefficient_from_pour(
+            m,
+            liquid_density_kg_per_m3=DENSITY_KG_PER_M3,
+            choke_area_m2=a,
+            pour_time_s=t,
+            effective_head_m=h,
+            gravity_m_per_s2=GRAVITY_M_PER_S2,
+            gravity_source_keys=(),
+        ).value
+        for m, a, t, h in zip(masses_kg, choke_areas_m2, times_s, heads_m, strict=True)
+    ]
+    per_pour_s = [
+        gating.pour_time_coefficient_from_pour(
+            m, pour_time_s=t, mass_basis="gross_poured"
+        ).value.coefficient_s_per_sqrt_kg
+        for m, t in zip(masses_kg, times_s, strict=True)
+    ]
+
+    mu_calibration = calibrate_loss_coefficient(
+        mus, poured_masses_kg=masses_kg, effective_heads_m=heads_m
+    ).value
+    s_calibration = calibrate_pour_time_coefficient(
+        times_s, masses_kg=masses_kg, effective_heads_m=heads_m
+    ).value
+
+    assert mu_calibration.loss_coefficient == pytest.approx(loss_coefficient, rel=1e-14)
+    assert s_calibration.coefficient_s_per_sqrt_kg == pytest.approx(
+        coefficient_s_per_sqrt_kg, rel=1e-14
+    )
+    # The spread computed here equals the summary of the rules' own s_i.
+    expected = summarize_sample(per_pour_s, name="s_i")
+    assert s_calibration.spread.mean == pytest.approx(expected.mean, rel=1e-15)
+    assert s_calibration.spread.min == pytest.approx(expected.min, rel=1e-15)
+    assert s_calibration.spread.max == pytest.approx(expected.max, rel=1e-15)
