@@ -8,8 +8,9 @@ from typing import Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION
 from mrfoundry.app.feeding_zone_rows import MISSING, neck_rows, zone_rows
-from mrfoundry.app.stored_feeding_zones import load_stored_feeding_zones
+from mrfoundry.app.stored_feeding_zones import ZONE_METHOD_MISMATCH_CODE, load_stored_feeding_zones
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -236,3 +237,40 @@ def test_corrupted_label_file_is_an_error_naming_the_file(tmp_path: Path) -> Non
     )
     with pytest.raises(CorruptedProjectError, match=r"feeding_zones_001.npz"):
         load_stored_feeding_zones(loaded)
+
+
+def _stored_with(tmp_path: Path, **overrides: Any) -> Any:
+    loaded = _save(
+        tmp_path,
+        _project(_analysis(feeding_zones=_zones(**overrides))),
+        **{LABELS_FILE: zone_labels_npz(_labels(), 2)},
+    )
+    stored = load_stored_feeding_zones(loaded)
+    assert stored is not None
+    return stored
+
+
+def test_other_method_version_gives_a_warning_and_keeps_the_stored_zones(
+    tmp_path: Path,
+) -> None:
+    stored = _stored_with(tmp_path, method=HOT_SPOT_METHOD, version="1")
+    mismatch = stored.method_mismatch
+    assert mismatch is not None
+    assert mismatch.code == ZONE_METHOD_MISMATCH_CODE
+    assert (mismatch.stored_method, mismatch.stored_version) == (HOT_SPOT_METHOD, "1")
+    assert (mismatch.current_method, mismatch.current_version) == (
+        HOT_SPOT_METHOD,
+        HOT_SPOT_METHOD_VERSION,
+    )
+    assert [zone.zone for zone in stored.zones] == [1, 2]
+
+
+def test_other_method_name_gives_a_warning(tmp_path: Path) -> None:
+    stored = _stored_with(tmp_path, method="other.method", version=HOT_SPOT_METHOD_VERSION)
+    assert stored.method_mismatch is not None
+    assert stored.method_mismatch.stored_method == "other.method"
+
+
+def test_current_method_version_gives_no_warning(tmp_path: Path) -> None:
+    stored = _stored_with(tmp_path, method=HOT_SPOT_METHOD, version=HOT_SPOT_METHOD_VERSION)
+    assert stored.method_mismatch is None
