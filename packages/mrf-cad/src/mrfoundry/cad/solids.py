@@ -7,6 +7,7 @@ All lengths are in meters, areas in square meters and volumes in cubic meters
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
 
 from OCP.BRep import BRep_Tool
@@ -47,14 +48,41 @@ Vector3 = tuple[float, float, float]
 """A point or direction in 3D, in meters for points."""
 
 
+def _require_number(name: str, value: object) -> None:
+    """Reject ``bool``: it is an ``int`` subclass, so ``True`` would pass as ``1``."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number, not a bool, got {value!r}")
+
+
 def _require_positive(name: str, value: float) -> None:
-    if not (math.isfinite(value) and value > 0.0):
-        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+    """Require a finite, positive, normal float (at least ``sys.float_info.min``).
+
+    Subnormal values are not usable as solid dimensions: OCCT either fails later with a
+    misleading error or does not return at all.
+    """
+    _require_number(name, value)
+    if not (math.isfinite(value) and value >= sys.float_info.min):
+        raise ValueError(
+            f"{name} must be a finite positive number of at least sys.float_info.min "
+            f"({sys.float_info.min!r}), got {value!r}"
+        )
+
+
+def _require_zero_or_positive(name: str, value: float) -> None:
+    """Require ``0`` or a finite, positive, normal float (see :func:`_require_positive`)."""
+    _require_number(name, value)
+    if not (math.isfinite(value) and (value == 0.0 or value >= sys.float_info.min)):
+        raise ValueError(
+            f"{name} must be a finite non-negative number, either 0 or at least "
+            f"sys.float_info.min ({sys.float_info.min!r}), got {value!r}"
+        )
 
 
 def _require_finite_vector(name: str, vector: Vector3) -> None:
-    if len(vector) != 3 or not all(math.isfinite(component) for component in vector):
-        raise ValueError(f"{name} must be three finite numbers, got {vector!r}")
+    if len(vector) != 3 or not all(
+        not isinstance(component, bool) and math.isfinite(component) for component in vector
+    ):
+        raise ValueError(f"{name} must be three finite numbers (not bools), got {vector!r}")
 
 
 def _to_solid(shape: TopoDS_Shape) -> TopoDS_Solid:
@@ -96,6 +124,12 @@ def make_box_with_cylinder(
     The box has one corner at the origin and spans ``box_size_m`` along +x, +y and +z.
     The cylinder stands on the center of the top face (z = box height) along +z. The
     default dimensions are arbitrary demo geometry.
+
+    Raises:
+        ValueError: a ``box_size_m`` component is a ``bool`` or not finite, or a
+            dimension is a ``bool``, not finite, or not positive and normal (below
+            ``sys.float_info.min``).
+        RuntimeError: the OCCT boolean union fails.
     """
     _require_finite_vector("box_size_m", box_size_m)
     size_x, size_y, size_z = box_size_m
@@ -132,13 +166,16 @@ def make_cylindrical_riser(
     spans ``[neck_h_m, neck_h_m + h_m]``.
 
     Raises:
-        ValueError: a dimension is not finite and positive, or ``axis`` is zero.
+        ValueError: a dimension is a ``bool``, not finite, or not positive and normal
+            (below ``sys.float_info.min``; ``neck_h_m`` may also be ``0``), a vector
+            component is a ``bool`` or not finite, or ``axis`` is zero.
+        RuntimeError: the OCCT boolean union of the neck and the body fails, for
+            example for a diameter far outside any casting scale such as ``1e300``.
     """
     _require_positive("d_m", d_m)
     _require_positive("h_m", h_m)
     _require_positive("neck_d_m", neck_d_m)
-    if not (math.isfinite(neck_h_m) and neck_h_m >= 0.0):
-        raise ValueError(f"neck_h_m must be a finite non-negative number, got {neck_h_m!r}")
+    _require_zero_or_positive("neck_h_m", neck_h_m)
     _require_finite_vector("position_m", position_m)
     _require_finite_vector("axis", axis)
     length = math.hypot(*axis)
