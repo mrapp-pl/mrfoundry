@@ -98,17 +98,28 @@ changes the app asks first and offers "Save and export". The report file must di
 
 ## 8. Export the casting as a STEP file
 
-This is done with the command line today; the desktop app has no STEP export on `main` yet.
+**File > Export STEP...** writes the solid stored in the project to a STEP file. It asks for
+the file in "Export STEP" (suggested name: the project file name plus `-export`, for example
+`part-export.step`; `.step` is added when the name has no STEP suffix). The file type sets the
+schema: "STEP AP214" (the default) or "STEP AP242". When the file is written, the status bar says
+"STEP file written: <file>"; if it cannot be written, "Cannot export STEP" says why
+([STEP solid](../desktop-app.md#step-solid)).
+
+Only a project made from a STEP model has a solid: **File > New project from model...** with a
+STEP file stores it in the project's `cad/` folder, as `mrf import` does. The action is disabled
+for a project from an STL file, for a project whose solid could not be stored (the app showed a
+"Solid not stored" warning when it created the project) and while the app is working. The solid
+is checked before and after writing, and nothing is written if a check fails.
+
+From a terminal the same export is:
 
 ```text
 mrf export-step project.mrcast -o out.step
 ```
 
-It works only for a project made from a STEP model with `mrf import`, which stores the solid in
-the project's `cad/` folder. A project from an STL file, or one created in the desktop app from a
-STEP file, has no solid, and the command says so. Options (`--schema AP242`, `--solid`,
-`--force`), the checks and the exit codes: [mrf export-step](../cli.md#mrf-export-step). In the
-Windows installer the program is `mrf.exe` in the install folder.
+Options (`--schema AP242`, `--solid`, `--force`), the checks and the exit codes:
+[mrf export-step](../cli.md#mrf-export-step). In the Windows installer the program is `mrf.exe`
+in the install folder.
 
 ## The same from a terminal
 
