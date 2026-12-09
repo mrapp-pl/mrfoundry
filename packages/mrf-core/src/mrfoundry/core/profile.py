@@ -1346,7 +1346,7 @@ class Profile:
 
     @property
     def is_draft(self) -> bool:
-        """Whether the profile is a draft (every result then carries a warning)."""
+        """Whether it is a draft: each parameter, preset and table value resolved with it warns."""
         return self.manifest.status == "draft"
 
     @property

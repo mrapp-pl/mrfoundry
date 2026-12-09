@@ -538,8 +538,8 @@ def _check_manifest(context: _Context) -> None:
             )
         return
     context.report.warnings.append(
-        f"{where}: profile {manifest.id!r} r{manifest.revision} is a draft; every result that "
-        "uses it carries a warning"
+        f"{where}: profile {manifest.id!r} r{manifest.revision} is a draft; every parameter, "
+        "preset and table value resolved with it carries a warning"
     )
     if actual is not None and manifest.content_hash not in (None, actual):
         context.report.warnings.append(f"{where}: content_hash is stale (draft)")
