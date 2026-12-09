@@ -1,0 +1,421 @@
+"""File > Open recent lists the recently opened and saved projects (BN14b).
+
+The list logic (:mod:`mrfoundry.app.recent_projects`) is tested on a temporary ``QSettings``
+INI file; the menu on a ``MainWindow`` with such a file. The STL models are generated in
+``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
+"""
+
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+_BOX_MM = (100.0, 80.0, 50.0)
+
+
+def _settings(path: Path) -> "QSettings":
+    from PySide6.QtCore import QSettings
+
+    return QSettings(str(path), QSettings.Format.IniFormat)
+
+
+def _project_file(path: Path) -> Path:
+    """An existing file to list; the list logic does not read it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+    return path.resolve()
+
+
+# -- the list logic ----------------------------------------------------------------------
+
+
+def test_an_empty_or_missing_list_reads_as_empty(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import load_recent_projects
+
+    assert load_recent_projects(_settings(tmp_path / "settings.ini")) == []
+
+
+def test_added_projects_are_listed_newest_first(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+    first, second = _project_file(tmp_path / "a.mrcast"), _project_file(tmp_path / "b.mrcast")
+
+    assert add_recent_project(settings, first) == [first]
+    assert add_recent_project(settings, second) == [second, first]
+    assert load_recent_projects(settings) == [second, first]
+
+
+def test_a_project_added_again_moves_to_the_top_and_is_listed_once(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+    first, second = _project_file(tmp_path / "a.mrcast"), _project_file(tmp_path / "b.mrcast")
+    add_recent_project(settings, first)
+    add_recent_project(settings, second)
+
+    # The same file under another spelling of its path.
+    add_recent_project(settings, tmp_path / "sub" / ".." / "a.mrcast")
+
+    assert load_recent_projects(settings) == [first, second]
+
+
+def test_a_relative_path_is_stored_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    project = _project_file(tmp_path / "a.mrcast")
+    monkeypatch.chdir(tmp_path)
+    settings = _settings(tmp_path / "settings.ini")
+
+    add_recent_project(settings, Path("a.mrcast"))
+
+    assert load_recent_projects(settings) == [project]
+
+
+def test_the_list_keeps_at_most_the_limit_dropping_the_oldest(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        MAX_RECENT_PROJECTS,
+        add_recent_project,
+        load_recent_projects,
+    )
+
+    settings = _settings(tmp_path / "settings.ini")
+    projects = [
+        _project_file(tmp_path / f"p{index}.mrcast") for index in range(MAX_RECENT_PROJECTS + 2)
+    ]
+    for project in projects:
+        add_recent_project(settings, project)
+
+    listed = load_recent_projects(settings)
+    assert len(listed) == MAX_RECENT_PROJECTS
+    assert listed == projects[::-1][:MAX_RECENT_PROJECTS]
+
+
+def test_remove_and_clear(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        add_recent_project,
+        clear_recent_projects,
+        load_recent_projects,
+        remove_recent_project,
+    )
+
+    settings = _settings(tmp_path / "settings.ini")
+    first, second = _project_file(tmp_path / "a.mrcast"), _project_file(tmp_path / "b.mrcast")
+    add_recent_project(settings, first)
+    add_recent_project(settings, second)
+
+    assert remove_recent_project(settings, tmp_path / "." / "b.mrcast") == [first]
+    assert load_recent_projects(settings) == [first]
+    clear_recent_projects(settings)
+    assert load_recent_projects(settings) == []
+
+
+def test_the_list_persists_in_the_settings_file(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    path = tmp_path / "settings.ini"
+    first, second = _project_file(tmp_path / "a.mrcast"), _project_file(tmp_path / "b.mrcast")
+    add_recent_project(_settings(path), first)
+    # One entry: an INI file reads a list of one string back as that string.
+    assert load_recent_projects(_settings(path)) == [first]
+    add_recent_project(_settings(path), second)
+    assert load_recent_projects(_settings(path)) == [second, first]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        42,
+        "",
+        {"a": 1},
+        [1, 2.5, None, ""],
+    ],
+    ids=["number", "empty-text", "mapping", "no-path-entries"],
+)
+def test_a_corrupt_stored_value_reads_as_empty(tmp_path: Path, stored: object) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        add_recent_project,
+        load_recent_projects,
+    )
+
+    settings = _settings(tmp_path / "settings.ini")
+    settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, stored)
+    settings.sync()
+
+    assert load_recent_projects(_settings(tmp_path / "settings.ini")) == []
+    project = _project_file(tmp_path / "a.mrcast")
+    assert add_recent_project(settings, project) == [project]
+
+
+def test_a_corrupt_settings_file_entry_reads_as_empty(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import load_recent_projects
+
+    path = tmp_path / "settings.ini"
+    path.write_text("[files]\nrecent_projects=@Variant(\\0\\0\\0\\x7f\\0garbage)\n")
+
+    assert load_recent_projects(_settings(path)) == []
+
+
+def test_valid_entries_of_a_partly_corrupt_list_are_kept(tmp_path: Path) -> None:
+    from mrfoundry.app.recent_projects import (
+        RECENT_PROJECTS_SETTINGS_KEY,
+        load_recent_projects,
+    )
+
+    settings = _settings(tmp_path / "settings.ini")
+    project = _project_file(tmp_path / "a.mrcast")
+    settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(project), "  ", str(project)])
+
+    assert load_recent_projects(settings) == [project]
+
+
+# -- the menu ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+    """Make main windows that share one temporary settings file."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main import create_main_window
+
+    windows: list[MainWindow] = []
+
+    def make() -> "MainWindow":
+        window = create_main_window(qapp, _settings(tmp_path / "settings.ini"), language="en")
+        # As in test_app_projects.py: the Windows CI runners cannot create the VTK OpenGL
+        # context, so there the tests check the unshown window.
+        if sys.platform != "win32":
+            window.show()
+        qapp.processEvents()
+        windows.append(window)
+        return window
+
+    yield make
+    sys.path.insert(0, str(Path(__file__).parent))
+    from gui_window_cleanup import dispose_window
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            window.set_language("en")
+            dispose_window(qapp, window)
+
+
+@pytest.fixture
+def window(make_window: Callable[[], "MainWindow"]) -> "MainWindow":
+    return make_window()
+
+
+def _finish_job(window: "MainWindow") -> None:
+    """Process events until the window's background job has ended."""
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
+def _stl_file(path: Path) -> Path:
+    import trimesh
+
+    trimesh.creation.box(extents=list(_BOX_MM)).export(path, file_type="stl")
+    return path
+
+
+def _create_project(window: "MainWindow", project: Path) -> Path:
+    model = project.with_suffix(".stl")
+    if not model.exists():
+        _stl_file(model)
+    assert window.create_project(model, "mm", project)
+    _finish_job(window)
+    assert window.project_path == project
+    return project.resolve()
+
+
+def _entry_texts(window: "MainWindow") -> list[str]:
+    return [action.text() for action in window.recent_project_actions]
+
+
+def _record_warnings(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str]] = []
+
+    def warning(_parent: object, title: str, text: str, *_args: object) -> object:
+        shown.append((title, text))
+        return QMessageBox.StandardButton.Ok
+
+    monkeypatch.setattr(QMessageBox, "warning", warning)
+    return shown
+
+
+@pytest.mark.gui
+def test_the_submenu_is_in_the_file_menu_and_disabled_while_empty(window: "MainWindow") -> None:
+    menu_action = window.recent_menu.menuAction()
+    assert menu_action in window.file_menu.actions()
+    assert window.file_menu.actions().index(menu_action) == (
+        window.file_menu.actions().index(window.open_project_action) + 1
+    )
+    assert window.recent_menu.title() == "Open &recent"
+    assert window.recent_projects == []
+    assert not menu_action.isEnabled()
+    assert window.recent_menu.actions()[-1] is window.clear_recent_action
+    assert window.clear_recent_action.text() == "&Clear list"
+
+
+@pytest.mark.gui
+def test_create_open_save_and_save_as_put_the_project_at_the_top(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    first = _create_project(window, tmp_path / "first.mrcast")
+    assert window.recent_projects == [first]
+    assert window.recent_menu.menuAction().isEnabled()
+    second = _create_project(window, tmp_path / "second.mrcast")
+    assert window.recent_projects == [second, first]
+    assert _entry_texts(window) == ["&1 second.mrcast", "&2 first.mrcast"]
+    assert window.recent_project_actions[0].statusTip() == str(second)
+
+    # Open project: the opened file moves to the top, once.
+    assert window.open_project(first)
+    _finish_job(window)
+    assert window.recent_projects == [first, second]
+
+    # Save: the saved file is listed (the open file is already at the top, so empty first).
+    window.clear_recent_action.trigger()
+    window.mold_top_actions["+y"].trigger()
+    window.save_project_action.trigger()
+    _finish_job(window)
+    assert window.recent_projects == [first]
+
+    # Save as: the new file is at the top, the old one stays listed.
+    copy = tmp_path / "copy.mrcast"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(copy), ""))
+    window.save_project_as_action.trigger()
+    _finish_job(window)
+    assert window.recent_projects == [copy.resolve(), first]
+
+
+@pytest.mark.gui
+def test_choosing_an_entry_opens_it_after_the_unsaved_changes_question(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    first = _create_project(window, tmp_path / "first.mrcast")
+    second = _create_project(window, tmp_path / "second.mrcast")
+    window.mold_top_actions["+y"].trigger()
+    assert window.is_modified
+    answers = [QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Discard]
+    asked: list[str] = []
+
+    def question(_parent: object, title: str, *_args: object) -> QMessageBox.StandardButton:
+        asked.append(title)
+        return answers.pop(0)
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    entry = window.recent_project_actions[1]
+    assert entry.text() == "&2 first.mrcast"
+
+    entry.trigger()  # Cancel: the open project stays
+    assert asked == ["Unsaved changes"]
+    assert not window.is_busy
+    assert window.project_path == tmp_path / "second.mrcast"
+
+    entry = window.recent_project_actions[1]
+    entry.trigger()  # Discard: the chosen project opens
+    _finish_job(window)
+    assert asked == ["Unsaved changes", "Unsaved changes"]
+    assert window.project_path == first
+    assert window.recent_projects == [first, second]
+
+
+@pytest.mark.gui
+def test_a_missing_project_gives_a_message_and_is_removed(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _create_project(window, tmp_path / "first.mrcast")
+    second = _create_project(window, tmp_path / "second.mrcast")
+    first.unlink()
+    shown = _record_warnings(monkeypatch)
+
+    window.recent_project_actions[1].trigger()
+
+    assert not window.is_busy
+    assert window.project_path == tmp_path / "second.mrcast"
+    assert shown == [
+        (
+            "Project not found",
+            f"The project first.mrcast no longer exists at {first}. It was removed from the "
+            "list of recent projects.",
+        )
+    ]
+    assert window.recent_projects == [second]
+    assert _entry_texts(window) == ["&1 second.mrcast"]
+
+
+@pytest.mark.gui
+def test_clear_list_empties_and_disables_the_submenu(window: "MainWindow", tmp_path: Path) -> None:
+    _create_project(window, tmp_path / "first.mrcast")
+    assert window.recent_menu.menuAction().isEnabled()
+
+    window.clear_recent_action.trigger()
+
+    assert window.recent_projects == []
+    assert window.recent_project_actions == []
+    assert not window.recent_menu.menuAction().isEnabled()
+
+
+@pytest.mark.gui
+def test_the_submenu_is_disabled_while_a_job_runs(window: "MainWindow", tmp_path: Path) -> None:
+    first = _create_project(window, tmp_path / "first.mrcast")
+    assert window.recent_menu.menuAction().isEnabled()
+
+    assert window.open_project(first)
+    assert window.is_busy
+    assert not window.recent_menu.menuAction().isEnabled()
+    assert not window.open_recent_project(first)
+    _finish_job(window)
+    assert window.recent_menu.menuAction().isEnabled()
+
+
+@pytest.mark.gui
+def test_the_list_persists_across_two_windows(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    window = make_window()
+    first = _create_project(window, tmp_path / "first.mrcast")
+    second = _create_project(window, tmp_path / "second.mrcast")
+
+    later = make_window()
+
+    assert later.recent_projects == [second, first]
+    assert _entry_texts(later) == ["&1 second.mrcast", "&2 first.mrcast"]
+    assert later.recent_menu.menuAction().isEnabled()
+
+
+@pytest.mark.gui
+def test_the_submenu_is_translated(window: "MainWindow") -> None:
+    window.set_language("pl")
+    assert window.recent_menu.title() == "Otwórz &ostatnie"
+    assert window.clear_recent_action.text() == "&Wyczyść listę"
+    window.set_language("en")
+    assert window.recent_menu.title() == "Open &recent"

@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QToolBar,
@@ -108,6 +109,12 @@ from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.recent_projects import (
+    add_recent_project,
+    clear_recent_projects,
+    load_recent_projects,
+    remove_recent_project,
+)
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry import SurfaceMesh
@@ -309,6 +316,11 @@ class MainWindow(QMainWindow):
         self.open_project_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_project_action.triggered.connect(self.open_project_dialog)
         self.file_menu.addAction(self.open_project_action)
+        self.recent_menu = QMenu(self)
+        self.file_menu.addMenu(self.recent_menu)
+        self.recent_project_actions: list[QAction] = []
+        self.clear_recent_action = QAction(self)
+        self.clear_recent_action.triggered.connect(self.clear_recent_projects)
         self.save_project_action = QAction(self)
         self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
         self.save_project_action.triggered.connect(
@@ -388,6 +400,7 @@ class MainWindow(QMainWindow):
         self.help_menu.addAction(self.about_qt_action)
 
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
+        self._update_recent_menu()
         self._update_actions()
         self.retranslate_ui()
 
@@ -432,6 +445,9 @@ class MainWindow(QMainWindow):
         )
         self.open_project_action.setText(self.tr("Open &project..."))
         self.open_project_action.setStatusTip(self.tr("Open a project (.mrcast)"))
+        self.recent_menu.setTitle(self.tr("Open &recent"))
+        self.clear_recent_action.setText(self.tr("&Clear list"))
+        self.clear_recent_action.setStatusTip(self.tr("Remove all projects from this list"))
         self.save_project_action.setText(self.tr("&Save"))
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
         self.save_project_as_action.setText(self.tr("Save &as..."))
@@ -727,6 +743,68 @@ class MainWindow(QMainWindow):
         if path:
             self.maybe_save_changes(partial(self.open_project, Path(path)))
 
+    @property
+    def recent_projects(self) -> list[Path]:
+        """The projects listed in File > Open recent, newest first."""
+        return load_recent_projects(self._settings)
+
+    def open_recent_project(self, path: Path) -> bool:
+        """Open the recent project ``path`` as File > Open project opens a chosen file.
+
+        Unsaved changes of the open project are offered for saving first. When ``path`` no
+        longer exists, a message says so and it is removed from the list instead. Returns
+        whether the opening goes on (as :meth:`maybe_save_changes`); ``False`` also while
+        another job runs.
+        """
+        if self.is_busy:
+            return False
+        if not path.exists():
+            remove_recent_project(self._settings, path)
+            self._update_recent_menu()
+            QMessageBox.warning(
+                self,
+                self.tr("Project not found"),
+                self.tr(
+                    "The project {name} no longer exists at {path}. It was removed from the "
+                    "list of recent projects."
+                ).format(name=path.name, path=path),
+            )
+            return False
+        return self.maybe_save_changes(partial(self.open_project, path))
+
+    def clear_recent_projects(self) -> None:
+        """Empty the list of File > Open recent."""
+        clear_recent_projects(self._settings)
+        self._update_recent_menu()
+
+    def _remember_project(self, path: Path) -> None:
+        """Put ``path`` at the top of File > Open recent (it was opened or saved)."""
+        add_recent_project(self._settings, path)
+        self._update_recent_menu()
+
+    def _update_recent_menu(self) -> None:
+        """Fill File > Open recent from the stored list and enable it when it fits."""
+        self.recent_menu.clear()  # the entry actions are owned by the window: delete them
+        for action in self.recent_project_actions:
+            action.deleteLater()
+        self.recent_project_actions = []
+        paths = self.recent_projects
+        for number, path in enumerate(paths, start=1):
+            # The number is the keyboard mnemonic; a "&" in the name is shown as it is.
+            label = path.name.replace("&", "&&")
+            action = QAction(f"&{number} {label}" if number < 10 else label, self)
+            action.setStatusTip(str(path))
+            action.setToolTip(str(path))
+            action.triggered.connect(partial(self._open_recent_entry, path))
+            self.recent_menu.addAction(action)
+            self.recent_project_actions.append(action)
+        self.recent_menu.addSeparator()
+        self.recent_menu.addAction(self.clear_recent_action)
+        self.recent_menu.menuAction().setEnabled(not self.is_busy and bool(paths))
+
+    def _open_recent_entry(self, path: Path, _checked: bool = False) -> None:
+        self.open_recent_project(path)
+
     def model_file_filters(self) -> list[str]:
         """Return the file dialog filters: all casting models first, then each format."""
         return [
@@ -904,6 +982,7 @@ class MainWindow(QMainWindow):
         assert isinstance(opened, background_jobs.OpenedProject)
         self._set_project(opened.path, opened.loaded)
         self._show_import(opened.result)
+        self._remember_project(opened.path)
 
     def save_current_project(self, then: Callable[[], object] | None = None) -> bool:
         """Write the open project to its file in a background job; return whether it started.
@@ -947,6 +1026,7 @@ class MainWindow(QMainWindow):
         assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
         self._set_modified(False)
+        self._remember_project(path)
         self._job_done_message = self.tr("Project saved: {file}").format(file=path.name)
 
     def _refresh_project(self, loaded: LoadedProject) -> None:
@@ -1432,6 +1512,7 @@ class MainWindow(QMainWindow):
         self.save_project_as_action.setEnabled(idle and main_window_save_as.can_save_as(self))
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
+        self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None
