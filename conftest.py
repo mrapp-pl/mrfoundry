@@ -5,6 +5,7 @@ for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY``
 ``QT_QPA_PLATFORM`` (set ``QT_QPA_PLATFORM=offscreen`` to run them headless).
 """
 
+import gc
 import importlib.util
 import os
 import sys
@@ -16,7 +17,7 @@ import pytest
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QCoreApplication
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
 
 def _gui_skip_reason() -> str | None:
@@ -152,6 +153,35 @@ def pdf_fonts(qapp: "QApplication") -> None:
             "no fonts on this Qt platform: the PDF report needs fonts "
             "(QT_QPA_PLATFORM=offscreen on Windows has none); runs on native CI"
         )
+
+
+def _dispose_window(qapp: "QApplication", window: "QWidget") -> None:
+    """Close ``window``, delete it, and run the pending events and the deferred delete."""
+    from PySide6.QtCore import QEvent
+    from shiboken6 import isValid
+
+    if not isValid(window):
+        return
+    window.close()
+    window.deleteLater()
+    qapp.processEvents()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    gc.collect()
+
+
+@pytest.fixture
+def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
+    """The teardown ``dispose_window(qapp, window)`` for fixtures that create a ``MainWindow``.
+
+    ``close()`` alone only hides the window: the Qt object, its widgets and its VTK plotter
+    stay alive until the process ends, so every test of a window-heavy file added to the
+    resident set (``test_app_projects.py`` needed about 5.3 GB, #244). ``dispose_window`` also
+    schedules the deletion and delivers the deferred-delete event, which a plain
+    ``processEvents`` does not do outside an event loop. A fixture, like ``qapp``, so the test
+    modules get it without importing a helper module through ``sys.path``.
+    """
+    return _dispose_window
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
