@@ -178,14 +178,14 @@ def _summary_section(loaded: LoadedProject) -> str:
         ("Created", _e(project.created_at.isoformat())),
         ("Modified", _e(project.modified_at.isoformat())),
         ("Alloy", _e(project.alloy_id) if project.alloy_id else "not set"),
-        ("Stored analyses", _e(len(project.analyses))),
-        ("Warnings in all analyses", _e(total)),
+        ("Stored analyses", _exact(len(project.analyses))),
+        ("Warnings in all analyses", _exact(total)),
     ]
     # Only when there is something to count, so a clean project reads as before.
     if import_codes := _import_warning_codes(loaded):
-        rows.append(("Import warnings", _e(len(import_codes))))
+        rows.append(("Import warnings", _exact(len(import_codes))))
     if mismatches := sum(_model_hash_mismatch(r, loaded) is not None for r in project.analyses):
-        rows.append(("Analyses with a different model hash", _e(mismatches)))
+        rows.append(("Analyses with a different model hash", _exact(mismatches)))
     return "<h2>Project</h2>" + _table(rows)
 
 
@@ -199,7 +199,12 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Original length unit", _e(reference.original_units)),
         (
             "Scale to meters",
-            f"{_e(format_significant(reference.scale_to_m, 12))} m per original unit",
+            _exact(
+                reference.scale_to_m,
+                "m",
+                shown=f"{format_significant(reference.scale_to_m, 12)} m",
+            )
+            + " per original unit",
         ),
         ("Mold top direction", _orientation(reference)),
         ("Parting plane", _parting_plane(reference)),
@@ -217,9 +222,9 @@ def _import_section(loaded: LoadedProject) -> str:
             + "<tr><th>Step</th><th>Time</th><th>Details</th></tr>"
         )
         for step in steps:
-            params = ", ".join(f"{k}={v!r}" for k, v in step.parameters.items())
+            params = ", ".join(_step_parameter(k, v) for k, v in step.parameters.items())
             outputs = ", ".join(step.outputs)
-            detail = _e(params) + (f"<br>outputs: {_e(outputs)}" if outputs else "")
+            detail = params + (f"<br>outputs: {_e(outputs)}" if outputs else "")
             out.append(
                 f"<tr><td>{_e(step.name)}</td><td>{_e(step.timestamp.isoformat())}</td>"
                 f"<td>{detail}</td></tr>"
@@ -634,6 +639,38 @@ def _scaled(value_si: float, shown: float, unit_si: str, unit: str) -> str:
     if _FOR_PRINT.get():
         return f"{_e(text)} ({_e(si)})"
     return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
+
+
+def _exact(value: float, unit: str = "", *, shown: str | None = None) -> str:
+    """A stored number that is shown without conversion, with its exact value in ``data-si``.
+
+    ``unit`` is the SI unit; empty for a count or another dimensionless number (SI unit 1,
+    left out after the number). ``shown`` is the displayed text when it is rounded; by default
+    the exact value is shown. For print, the exact value follows in parentheses only when the
+    shown text differs from it.
+    """
+    si = f"{value!r} {unit}" if unit else repr(value)
+    text = si if shown is None else shown
+    if _FOR_PRINT.get():
+        return _e(text) if text == si else f"{_e(text)} ({_e(si)})"
+    return f'<span data-si="{_e(si)}" title="{_e(si)}">{_e(text)}</span>'
+
+
+# SI unit of a stored parameter by the unit suffix of its name (AGENTS.md rule 1).
+_PARAMETER_UNITS = {"_m": "m", "_m2": "m2", "_m3": "m3", "_s": "s", "_rad": "rad"}
+
+
+def _step_parameter(key: str, value: object) -> str:
+    """One stored workflow step parameter as ``key=value`` (HTML).
+
+    A number (not a bool) gets its exact value in ``data-si``, with the SI unit named by the
+    suffix of the key, or none for a count or another dimensionless setting. Every other value
+    is shown as its ``repr``.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return f"{_e(key)}={_e(repr(value))}"
+    suffix = next((s for s in _PARAMETER_UNITS if key.endswith(s)), None)
+    return f"{_e(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
 
 
 def _mm(length_m: float) -> str:

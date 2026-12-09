@@ -71,6 +71,25 @@ def step_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return project
 
 
+@pytest.fixture(scope="module")
+def t_junction_report(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The HTML report of a STEP T junction, written by ``mrf report`` (default analysis)."""
+    from mrfoundry.cad import make_t0_solid, write_step
+    from mrfoundry.core.units import mm_to_m
+    from mrfoundry.geometry import t0
+
+    directory = tmp_path_factory.mktemp("t_junction")
+    step = directory / "t_junction.step"
+    solid = t0.t_junction(mm_to_m(20.0), mm_to_m(100.0), mm_to_m(60.0), mm_to_m(80.0))
+    write_step(make_t0_solid(solid), step)
+    project = directory / "t_junction.mrcast"
+    report = directory / "t_junction.html"
+    _mrf("import", str(step), "-o", str(project))
+    _mrf("analyze", str(project))
+    _mrf("report", str(project), "-o", str(report))
+    return report
+
+
 def _audit(project: Path) -> list[Any]:
     return list(tool.audit_html(tool.read_report(project)))
 
@@ -137,12 +156,18 @@ def test_hashes_timestamps_and_versions_are_identifiers(block_project: Path) -> 
     assert {n.number_class for n in versions} == {"c"}
 
 
+def test_counts_of_the_project_section_carry_data_si(block_project: Path) -> None:
+    numbers = _audit(block_project)
+    for context in ("Stored analyses", "Warnings in all analyses"):
+        found = _by_context(numbers, "Project", context)
+        assert [(n.number_class, n.detail) for n in found] == [("a", f"data-si {found[0].text}")]
+
+
 def test_counts_grid_shape_timings_and_provenance_are_unclassified(block_project: Path) -> None:
     numbers = _audit(block_project)
     grid = _by_context(numbers, "Analysis 1", "Grid")
     assert len(grid) == 3
     assert {n.number_class for n in grid} == {"d"}
-    assert {n.number_class for n in _by_context(numbers, "Project", "Stored analyses")} == {"d"}
     assert {n.number_class for n in _by_context(numbers, "Analysis 1", "Timings")} == {"d"}
     provenance = [n for n in numbers if n.context.startswith("grid provenance JSON")]
     assert provenance
@@ -191,6 +216,22 @@ def test_step_project_with_a_given_wall(step_project: Path) -> None:
     cad = _by_context(numbers, "Model import", "CAD solid")
     assert cad
     assert {n.number_class for n in cad} == {"c"}
+
+
+def test_step_t_junction_has_no_unclassified_project_or_import_number(
+    t_junction_report: Path,
+) -> None:
+    numbers = _audit(t_junction_report)
+    for section in ("Project", "Model import"):
+        found = [n for n in numbers if n.section == section]
+        assert found
+        assert [(n.text, n.context) for n in found if n.number_class == "d"] == [], section
+    # The import step parameters are still shown, now with their exact value in data-si.
+    report = t_junction_report.read_text(encoding="utf-8")
+    shown = {n.text: n.detail for n in numbers if n.section == "Model import"}
+    for key, si in (("vertex_count", "16"), ("triangle_count", "28"), ("extent_x_m", "0.1 m")):
+        assert f'{key}=<span data-si="{si}" title="{si}">{si}</span>' in report, key
+        assert shown[si.split()[0]] == f"data-si {si}"
 
 
 # --- hand-written HTML: edge cases of the extraction ------------------------------------
