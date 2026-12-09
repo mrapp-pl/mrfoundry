@@ -8,7 +8,8 @@ In a checkout of the repository, run it with `uv run mrf ...`. In the Windows in
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
 [installer/README.md](../installer/README.md)).
 
-The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL.
+The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL
+(`mrf profile` on the fictitious profiles of the test fixtures).
 
 ## Commands
 
@@ -32,6 +33,7 @@ positional arguments:
                  (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
+    profile      show or check a foundry profile directory
 
 options:
   -h, --help     show this help message and exit
@@ -540,6 +542,96 @@ one (see above); a project imported from an STL file, a STEP import whose solid 
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
 or a STEP project made by the desktop app (which
 does not store a solid yet) has none and is an error. The error says which case applies.
+
+### `mrf profile`
+
+Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
+of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
+entries per section (`materials/` counts files: one material per file). It only checks that the
+manifest and the section files load. `mrf profile check` runs the full check of
+`tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
+the content hash, against the public materials and constants. Releasing a profile
+(`tools/check_profile.py --release`) writes into the profile and stays in the tool. No other
+command takes a profile yet.
+
+```text
+$ mrf profile --help
+usage: mrf profile [-h] ACTION ...
+
+Show or check a foundry profile directory (ADR 0017).
+
+positional arguments:
+  ACTION
+    show      print the identity, content hash and entry counts of a profile
+    check     check a profile against the schema and the public layer
+
+options:
+  -h, --help  show this help message and exit
+
+$ mrf profile check --help
+usage: mrf profile check [-h] [--public-materials DIR] [--constants-dir DIR]
+                         [--bib FILE] [--allow-todo]
+                         DIR
+
+Check a foundry profile directory: schema, units, origins, sources,
+references, applies_to conflicts and the content hash, against the public
+materials and constants.
+
+positional arguments:
+  DIR                   the profile directory
+
+options:
+  -h, --help            show this help message and exit
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+  --constants-dir DIR   the public data/constants (default: the one of the
+                        source checkout)
+  --bib FILE            the public BibTeX file (default: docs/theory/refs.bib
+                        of the app)
+  --allow-todo          report TODO(source) sources as warnings instead of
+                        errors
+```
+
+Run from a source checkout, `check` uses the checkout's `data/materials` and `data/constants`.
+The Windows bundle does not include `data/`, so there both directories must be given with
+`--public-materials` and `--constants-dir`; without them the command reports that the public
+layer is not bundled and exits with status 1. A directory given with either option must exist.
+The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
+
+Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. A
+draft profile, or a released profile whose content no longer matches its stored
+`content_hash`, gets a warning; `check` fails (exit 1) when it finds an error.
+
+The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
+real foundry data):
+
+```text
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_a
+profile fictitious_foundry_a: Fictitious Foundry A (test fixture)
+revision: r2 (released)
+content_hash: 243eb08ec1a6620459a1c4f96cfbd4e0bcccb6958b08d40761e60a0b0009754a
+sections: 6
+section process: 14 entries in 6 file(s)
+section measurements: 2 entries in 1 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section catalogs/filters: 1 entry in 1 file(s)
+section catalogs/chills: 1 entry in 1 file(s)
+section materials: 4 material(s)
+
+$ mrf profile check tests/fixtures/profiles/fictitious_foundry_a
+check: OK: profile 'fictitious_foundry_a' r2 (released), 23 entries in 14 file(s), 0 error(s), 0 warning(s)
+
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_b
+profile fictitious_foundry_b: Fictitious Foundry B (test fixture)
+revision: r1 (draft)
+content_hash: a011df5b06571e941e25041a23f33dfd8cec344eab2a5a08c29d2bc75ffa10f3
+sections: 3
+section process: 8 entries in 5 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section materials: 2 material(s)
+warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
+```
 
 ## Output encoding
 
