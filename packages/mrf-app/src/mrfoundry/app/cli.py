@@ -9,7 +9,7 @@ Commands::
     mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
-    mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -32,7 +32,9 @@ desktop app shows the same value from the same stored record, formatted by
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
-error.
+error. It takes the STEP file with ``-o/--output``, like ``mrf import`` and ``mrf report``;
+the older second positional argument still works, and giving both or neither is a usage
+error (exit code 2).
 
 ``mrf run`` is the entry point of the project's whole pipeline (PLAN layer L4). The only
 pipeline step that exists today is the distance-field analysis, so it calls the same
@@ -331,7 +333,18 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     export_step.add_argument("project", help="the .mrcast project file")
-    export_step.add_argument("output", help="the STEP file to create")
+    export_step.add_argument(
+        "-o",
+        "--output",
+        dest="output_option",
+        metavar="OUTPUT",
+        help="the STEP file to create",
+    )
+    export_step.add_argument(
+        "output",
+        nargs="?",
+        help="the STEP file to create (the older form of -o/--output; give only one of them)",
+    )
     export_step.add_argument(
         "--schema",
         choices=("AP214", "AP242"),
@@ -346,6 +359,8 @@ def _parser() -> argparse.ArgumentParser:
     export_step.add_argument(
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
+    # Bound here so _export_step reports a usage error as this subcommand, with its usage line.
+    export_step.set_defaults(usage_error=export_step.error)
 
     add_profile_parser(commands)
     return parser
@@ -824,10 +839,10 @@ def _parting_plane_text(plane: PartingPlane | None) -> str:
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    output = _export_step_output(args)
     # Imported here: step_export loads OCP (about a second), which the other commands do not need.
     from mrfoundry.app.step_export import StepError, export_project_solid
 
-    output = Path(args.output)
     _require_output_folder(output)
     try:
         exported = export_project_solid(
@@ -842,6 +857,23 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     print("read-back check: passed", file=out)
     print(f"volume: {format_significant(exported.volume_m3)} m3", file=out)
     return EXIT_OK
+
+
+def _export_step_output(args: argparse.Namespace) -> Path:
+    """Return the STEP file of ``mrf export-step``, given with -o/--output or positionally.
+
+    Both forms, or neither, are a usage error: argparse prints the usage and one error line
+    and exits with code 2, as for any other invalid command line.
+    """
+    if args.output is not None and args.output_option is not None:
+        args.usage_error(
+            "give the STEP file either with -o/--output or as the second argument, not both"
+        )
+    output: str | None = args.output_option if args.output_option is not None else args.output
+    if output is None:
+        args.usage_error("the following arguments are required: -o/--output")
+        raise AssertionError("unreachable: ArgumentParser.error exits")  # for mypy
+    return Path(output)
 
 
 def _print_model(result: ImportResult, out: TextIO) -> None:

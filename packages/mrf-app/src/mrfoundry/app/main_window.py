@@ -3,7 +3,9 @@
 The window works with ``.mrcast`` projects: File > New project from model imports a
 casting model (STL, STEP) through ``mrfoundry.workflow`` and creates a project from it,
 File > Open project opens one, and File > Save writes it. File > Open model shows a model
-without a project; its analysis results are then not saved.
+without a project; its analysis results are then not saved. File > Save as writes the
+project to a new file, or creates a project from a model opened without one
+(:mod:`mrfoundry.app.main_window_save_as`).
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
@@ -55,6 +57,7 @@ from mrfoundry.app import (
     main_window_analysis,
     main_window_mold,
     main_window_report,
+    main_window_save_as,
     main_window_step,
     main_window_zones,
 )
@@ -92,6 +95,7 @@ from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REP
 from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_PDF_SUFFIX as REPORT_PDF_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_SUFFIX as REPORT_SUFFIX
+from mrfoundry.app.main_window_save_as import JOB_SAVE_PROJECT_AS as JOB_SAVE_PROJECT_AS
 from mrfoundry.app.main_window_step import JOB_EXPORT_STEP as JOB_EXPORT_STEP
 from mrfoundry.app.main_window_step import STEP_EXPORT_NAME_SUFFIX as STEP_EXPORT_NAME_SUFFIX
 from mrfoundry.app.main_window_step import STEP_EXPORT_SUFFIX as STEP_EXPORT_SUFFIX
@@ -151,6 +155,15 @@ JOB_SAVE_PROJECT: Final = "save_project"
 
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
+
+
+def save_as_shortcuts() -> list[QKeySequence]:
+    """Return the keys of File > Save as: the platform's standard Save As keys.
+
+    Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S is used.
+    """
+    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
+    return keys if keys else [QKeySequence("Ctrl+Shift+S")]
 
 
 def app_version() -> str:
@@ -302,6 +315,10 @@ class MainWindow(QMainWindow):
             lambda _checked=False: self.save_current_project()
         )
         self.file_menu.addAction(self.save_project_action)
+        self.save_project_as_action = QAction(self)
+        self.save_project_as_action.setShortcuts(save_as_shortcuts())
+        self.save_project_as_action.triggered.connect(self.save_as_dialog)
+        self.file_menu.addAction(self.save_project_as_action)
         self.export_report_action = QAction(self)
         self.export_report_action.triggered.connect(self.export_report_dialog)
         self.file_menu.addAction(self.export_report_action)
@@ -417,6 +434,13 @@ class MainWindow(QMainWindow):
         self.open_project_action.setStatusTip(self.tr("Open a project (.mrcast)"))
         self.save_project_action.setText(self.tr("&Save"))
         self.save_project_action.setStatusTip(self.tr("Save the open project"))
+        self.save_project_as_action.setText(self.tr("Save &as..."))
+        self.save_project_as_action.setStatusTip(
+            self.tr(
+                "Save the open project to a new file, or create a project from the model "
+                "opened without a project"
+            )
+        )
         self.export_report_action.setText(self.tr("&Export report..."))
         self.export_report_action.setStatusTip(
             self.tr("Write an HTML or PDF report of the open project as saved in its file")
@@ -505,6 +529,7 @@ class MainWindow(QMainWindow):
             JOB_CREATE_PROJECT: self.tr("Creating the project..."),
             JOB_OPEN_PROJECT: self.tr("Opening the project..."),
             JOB_SAVE_PROJECT: self.tr("Saving the project..."),
+            JOB_SAVE_PROJECT_AS: self.tr("Saving the project..."),
             JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
             JOB_EXPORT_STEP: self.tr("Exporting the STEP file..."),
         }
@@ -910,6 +935,14 @@ class MainWindow(QMainWindow):
             self._after_save = then
         return started
 
+    def save_as_dialog(self) -> bool:
+        """Ask for a new project file and save the project or the opened model to it."""
+        return main_window_save_as.save_as_dialog(self)
+
+    def save_project_as(self, target: Path) -> bool:
+        """Save the open project, or the model opened without a project, to ``target``."""
+        return main_window_save_as.save_project_as(self, target)
+
     def _on_project_saved(self, path: Path, loaded: object) -> None:
         assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
@@ -1019,7 +1052,8 @@ class MainWindow(QMainWindow):
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
-        This is the one save dialog of the window (new project, report and STEP export).
+        This is the one save dialog of the window (new project, Save as, report and STEP
+        export).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled or the user declines to replace an existing file that the added suffix
@@ -1395,6 +1429,7 @@ class MainWindow(QMainWindow):
         ):
             action.setEnabled(idle)
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
+        self.save_project_as_action.setEnabled(idle and main_window_save_as.can_save_as(self))
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.project_panel.analyses_list.setEnabled(idle)
