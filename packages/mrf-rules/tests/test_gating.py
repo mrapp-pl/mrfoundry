@@ -1548,7 +1548,10 @@ def test_subnormal_split_fractions_are_rejected(subnormal: float) -> None:
 @pytest.mark.parametrize("subnormal", SUBNORMALS)
 def test_a_chart_with_subnormal_times_is_rejected(subnormal: float) -> None:
     chart = PiecewiseLinearTable.from_points((1.0, 2.0), (6.0, subnormal), x_unit="kg", y_unit="s")
-    with pytest.raises(ValueError, match="must have normal times, not subnormal ones"):
+    # The same message as for every other subnormal input; the subnormal time is the
+    # smallest one, since the times are checked positive first.
+    match = r"min\(chart\.y\) = .* must be a normal float, not subnormal \(below the smallest"
+    with pytest.raises(ValueError, match=match):
         pour_time_chart_s(
             1.5,
             mass_basis=MassBasis.CASTING,
