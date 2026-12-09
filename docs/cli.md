@@ -259,6 +259,11 @@ analyses: 0
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
 
+A stored analysis whose modulus was computed with an older modulus method version gets one more
+line, right after its `modulus:` line, for example
+`modulus note: computed with an older modulus method (v1, current v2); run the analysis again (mrf analyze)`.
+It is absent for a current modulus and for an analysis without a modulus.
+
 ### `mrf set-mold`
 
 Sets the mold top and the flat parting plane, the two choices the desktop app offers in its
