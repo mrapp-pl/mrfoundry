@@ -45,6 +45,12 @@ driver).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
 
+The window's size, position and maximized state, and where each panel sits (docked or floating),
+are remembered when the window closes and restored at the next start. They are kept in the app's
+settings, next to the chosen language. Whether a panel is shown still depends on what is open, so
+a new window starts with its panels hidden and the tool bar shown. A stored layout that cannot be
+read is ignored and the window opens at its default size.
+
 **Help > About** shows the version and, when the app could write one, the path of its log file.
 
 ## Language
