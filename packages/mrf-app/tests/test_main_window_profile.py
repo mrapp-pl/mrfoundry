@@ -174,6 +174,29 @@ def test_a_missing_directory_shows_the_problem(
     assert window.forget_profile_action.isEnabled()
 
 
+def test_a_file_instead_of_a_directory_shows_the_problem(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    file = tmp_path / "profile.toml"
+    file.write_text("", encoding="utf-8")
+    window = make_window()
+    check = window.set_profile_dir(file)
+    assert check is not None
+    assert not check.ok
+    text = _label_text(window)
+    assert text == f"Foundry profile path is not a directory: {file.resolve()}"
+    assert "not found" not in text
+    assert f"{file.resolve()}: not a directory" in window.profile_label.toolTip()
+    assert window.forget_profile_action.isEnabled()
+    window.set_language("pl")
+    try:
+        assert (
+            _label_text(window) == f"Ścieżka profilu odlewni nie jest katalogiem: {file.resolve()}"
+        )
+    finally:
+        window.set_language("en")
+
+
 def test_a_broken_profile_shows_the_problem(
     make_window: Callable[[], "MainWindow"], tmp_path: Path
 ) -> None:
