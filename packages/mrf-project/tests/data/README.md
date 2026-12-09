@@ -35,9 +35,10 @@ chain from schema 1 runs on it. Like the schema-2 file, it is committed as gener
 must never be rewritten by current code.
 
 - Source commit: `ff470412bf66f11d1925fa364cd357ed85436417` (`CURRENT_SCHEMA_VERSION = 1`;
-  its child `a317a47` raised the schema to 2). The commit is not in the history of `main`,
-  whose first commit (`9d575a7`, a squash) already writes schema 2; it is reachable from
-  the remote branches `feat/app-orientation` and `integration/b-gui-stack`.
+  its child `a317a47` raised the schema to 2). The commit is not in the history of `main`:
+  the first commit of `main` that holds `mrf-project` (`9d575a7`, a squash) already writes
+  schema 2. It is reachable from the remote branches `feat/app-orientation` and
+  `integration/b-gui-stack`.
 - No analysis: the schema-1 command-line tool had only `mrf import` and `mrf info`, and
   `project.json` of schema 1 has no `analyses` list. The test checks the fields it did
   store: the project, the casting model reference, the import provenance step and the

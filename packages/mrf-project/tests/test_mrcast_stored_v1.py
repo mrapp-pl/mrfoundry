@@ -1,9 +1,9 @@
 """A real project file written by the schema-1 code loads with the current code.
 
 ``data/v1_cube_import.mrcast`` was written by the code of commit ``ff47041`` (schema
-version 1, the last one before schema 2) with this command, in a throwaway worktree of
-that commit, on the same 20 mm ASCII STL cube as ``data/v2_with_analysis.mrcast``
-(``data/README.md`` has the details)::
+version 1, the parent of the commit that raised the schema to 2) with this command, in a
+throwaway worktree of that commit, on the same 20 mm ASCII STL cube as
+``data/v2_with_analysis.mrcast`` (``data/README.md`` has the details)::
 
     uv run mrf import cube_20mm.stl --unit mm --name "Cube 20 mm" -o v1_cube.mrcast
 
@@ -22,7 +22,14 @@ from typing import Any
 
 import pytest
 
-from mrfoundry.project import CURRENT_SCHEMA_VERSION, LoadedProject, load_project, save_project
+from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
+    DEFAULT_MIGRATIONS,
+    LoadedProject,
+    RawDocuments,
+    load_project,
+    save_project,
+)
 
 STORED = Path(__file__).parent / "data" / "v1_cube_import.mrcast"
 MODEL_FILE = "input/cube_20mm.stl"
@@ -62,6 +69,26 @@ def test_the_project_fields_survive_the_migration(loaded: LoadedProject) -> None
     model = project.casting_model
     assert model is not None
     assert (model.path, model.original_units, model.scale_to_m) == (MODEL_FILE, "mm", 0.001)
+
+
+def test_the_migration_chain_adds_the_fields_of_later_schemas_to_the_raw_documents() -> None:
+    # The pydantic models default these fields, so only the raw documents show that the
+    # migrations themselves ran.
+    with zipfile.ZipFile(STORED) as archive:
+        project: dict[str, Any] = json.loads(archive.read("project.json"))
+        provenance: dict[str, Any] = json.loads(archive.read("provenance.json"))
+
+    migrated = DEFAULT_MIGRATIONS.migrate(
+        RawDocuments(project=project, provenance=provenance), 1, CURRENT_SCHEMA_VERSION
+    )
+
+    assert migrated.project["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert migrated.project["analyses"] == []
+    model = migrated.project["casting_model"]
+    assert model["mold_orientation"] is None
+    assert model["parting_plane"] is None
+    assert migrated.provenance == provenance
+    assert "analyses" not in project
 
 
 def test_the_fields_added_after_schema_1_are_empty_or_unset(loaded: LoadedProject) -> None:
