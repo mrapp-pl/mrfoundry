@@ -23,11 +23,20 @@ system; **Language** switches it ([Language](../desktop-app.md#language)).
 The installer also installs the command-line tool `mrf.exe` in the same folder; it is not on
 `PATH` ([cli.md](../cli.md)).
 
+The window remembers its size, position and maximized state, and where each panel sits (docked
+or floating), when it closes, and opens the same way at the next start. Whether a panel is shown
+still depends on what is open, so the panels stay hidden until you open a model or a project
+([The window](../desktop-app.md#the-window)).
+
 ## 2. Open a casting model and choose the unit
 
 1. **File > New project from model...** and pick an STL or STEP file. Use this entry, not
    **Open model...**: only a project keeps analysis results
-   ([File menu](../desktop-app.md#file-menu)).
+   ([File menu](../desktop-app.md#file-menu)). Dropping one STL or STEP file on the window from
+   the file manager does the same as this entry with that file
+   ([Drag and drop](../desktop-app.md#drag-and-drop)). If you opened a model with **Open
+   model...** after all, **File > Save as...** creates a project from it; an analysis you ran
+   before that is not stored in the new project, so run **Analyze** again.
 2. For an STL file the app asks "Length unit of the coordinates in <file name>:" in a dialog
    titled "STL unit". An STL file has no unit, so a wrong answer scales the whole model (by 1000
    for millimeters read as meters) ([STL unit question](../desktop-app.md#stl-unit-question)). A
@@ -36,6 +45,11 @@ The installer also installs the command-line tool `mrf.exe` in the same folder; 
 4. Look at the **Casting model** panel: "Size" must be the size you expect, and "Watertight"
    should read yes. The import warnings are listed under it
    ([The panels](../desktop-app.md#the-panels), [Warnings](../desktop-app.md#warnings)).
+5. The "Workflow steps" panel on the left lists the ten steps of the casting engineer's workflow
+   with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
+   tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
+   only and appears whenever a project is open. What each step means and what the program does
+   for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
 
 ## 3. Mold top and parting plane (optional)
 
@@ -44,6 +58,10 @@ and "Parting plane"); the analysis in the next step does not use them.
 
 - **Orientation > Mold top: +Z** (or one of the other five directions) says which side of the
   model is the mold top. The 3D view turns so that this side is up.
+- **Orientation > Reset view** moves the camera so that the whole model is shown again, after
+  you zoomed or panned away from it. The viewing direction is kept, and the mold top does not
+  change. It works whenever the 3D view shows a model, also while the app works
+  ([Orientation menu](../desktop-app.md#orientation-menu)).
 - In the **Parting plane** panel tick "Flat parting plane" and set "Height along the mold top:"
   in millimeters, or press "Mid-height". Choosing another mold top removes the plane, and the
   status bar says so.
@@ -51,8 +69,7 @@ and "Parting plane"); the analysis in the next step does not use them.
 Both changes mark the project as modified. **Analyze** (step 4) saves a modified project
 before it starts, so they reach the file then, or when you press **File > Save** (step 6). The panel says "Undercuts
 are not checked yet." and that is true: the app does not check the plane for undercuts.
-[desktop-app.md](../desktop-app.md) does not describe these two yet; the code is in
-`main_window.py` (`set_mold_top`, `set_parting_plane`) and `parting_plane_panel.py`.
+Details: [Mold top and parting plane](../desktop-app.md#mold-top-and-parting-plane).
 
 ## 4. Choose the analysis resolution and run the analysis
 
@@ -77,9 +94,6 @@ Read every warning there before you trust a number: the common ones are explaine
 [Warnings](../desktop-app.md#warnings) and in [troubleshooting.md](troubleshooting.md#analysis).
 The meaning of each number is in [The panels](../desktop-app.md#the-panels).
 
-Note: [desktop-app.md](../desktop-app.md) still says the app offers no setting for the spacing
-or the wall thickness; the dialog in step 4 is the current behavior.
-
 ## 6. Save
 
 Analyses are saved when they finish. The mold top and the parting plane are saved when you
@@ -87,6 +101,14 @@ start an analysis (**Analyze** saves a modified project first; if that save fail
 starts), or when you press **File > Save** (status bar: "Project saved: <file>"). If you quit or open another project with
 unsaved changes, the app asks "The project <name> has unsaved changes. Save them?"
 ([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
+
+**File > Save as...** writes the project, unsaved changes included, to a new file in the dialog
+"Save project as" (the suffix `.mrcast` is added if missing); the window then works with the new
+file, and the old file is not changed. The status bar says "Project saved: <file>"
+([Save as](../desktop-app.md#save-as)). On Windows the shortcut of Save as is Ctrl+Shift+S, and
+the shortcut of **File > Quit** is Ctrl+Q; on other systems both use the system's standard keys
+([File menu](../desktop-app.md#file-menu)). Quit and its shortcut are disabled while the app
+works, and Quit asks about unsaved changes as above.
 
 ## 7. Export the report
 
@@ -123,6 +145,24 @@ mrf export-step project.mrcast -o out.step
 Options (`--schema AP242`, `--solid`, `--force`), the checks and the exit codes:
 [mrf export-step](../cli.md#mrf-export-step). In the Windows installer the program is `mrf.exe`
 in the install folder.
+
+## 9. Open the project again
+
+The next time, open the project in one of these ways:
+
+- **File > Open recent** lists the last 8 projects you opened, created or saved, newest first;
+  pick one by its name. If its file was moved or deleted, "Project not found" says so and the
+  entry is removed from the list. **Clear list** empties it
+  ([Open recent](../desktop-app.md#open-recent)).
+- Drop the `.mrcast` file on the window. It opens as with **File > Open project...**, and unsaved
+  changes of the open project are offered for saving first
+  ([Drag and drop](../desktop-app.md#drag-and-drop)).
+- Double-click the `.mrcast` file: the installer registers the file type
+  ([Starting the app](../desktop-app.md#starting-the-app)).
+
+The window takes one file at a time, and only a project or an STL or STEP model. Anything else
+is not taken, and if it is dropped all the same the status bar says why, for example "Drop one
+file at a time."
 
 ## The same from a terminal
 
