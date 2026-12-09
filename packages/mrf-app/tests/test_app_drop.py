@@ -1,7 +1,8 @@
 """Dropping a file on the main window opens a project or starts a new one (BN14c).
 
 The drag and drop events are synthesized (``QDragEnterEvent`` and ``QDropEvent`` with
-``QMimeData`` URLs) and sent to the window's handlers. The STL models are generated in
+``QMimeData`` URLs) and sent to the window's handlers, or, for the floating dock panels, to
+the native window so that Qt routes them. The STL models are generated in
 ``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
 """
 

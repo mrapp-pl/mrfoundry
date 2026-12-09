@@ -162,8 +162,11 @@ class _FloatingDockDrops(QObject):
 def forward_floating_dock_drops(window: "MainWindow") -> None:
     """Make every dock panel of ``window`` pass the drops it gets while floating to the window.
 
-    A panel takes drops only while it floats (``topLevelChanged``); docked, it leaves them to
-    the window, which Qt routes them to as for any other child widget.
+    Covers the dock panels that ``window`` has when this is called, so the window calls it
+    after creating all of them. A panel takes drops only while it floats (``topLevelChanged``);
+    docked, it leaves them to the window, which Qt routes them to as for any other child
+    widget. A floating panel checks the drag again on every drag-move, so a drag that entered
+    before a job started shows no drop cursor once it runs.
     """
     drops = _FloatingDockDrops(window)
     for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
