@@ -211,7 +211,8 @@ def test_walk_through_the_implemented_steps(
     raises=AssertionError,
     reason=(
         "no orientation proposals: the Orientation menu lists only the six axis choices "
-        "(packages/mrf-app/src/mrfoundry/app/main_window.py:376, TODO(orientation-proposal))"
+        "(packages/mrf-app/src/mrfoundry/app/main_window.py, MainWindow.__init__, "
+        "TODO(orientation-proposal))"
     ),
 )
 def test_orientation_menu_proposes_orientations(
@@ -233,7 +234,7 @@ def test_orientation_menu_proposes_orientations(
     raises=AssertionError,
     reason=(
         "no undercut check: the parting plane panel always says undercuts are not checked "
-        "(packages/mrf-app/src/mrfoundry/app/parting_plane_panel.py:239, "
+        "(packages/mrf-app/src/mrfoundry/app/parting_plane_panel.py, PartingPlanePanel.hint_text, "
         "TODO(undercut-check, A))"
     ),
 )
@@ -256,7 +257,7 @@ def test_parting_plane_is_checked_for_undercuts(
     reason=(
         "no alloy selection: the menu bar holds File, Analysis, Orientation, Language and "
         "Help, and none has an alloy action "
-        "(packages/mrf-app/src/mrfoundry/app/main_window.py:333-415)"
+        "(packages/mrf-app/src/mrfoundry/app/main_window.py, MainWindow.__init__ menu bar)"
     ),
 )
 def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
@@ -268,8 +269,8 @@ def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
     raises=AssertionError,
     reason=(
         "no riser action: the window only computes feeding routes for riser zones the user "
-        "selects (packages/mrf-app/src/mrfoundry/app/main_window.py:333-415, "
-        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py:437-442)"
+        "selects (packages/mrf-app/src/mrfoundry/app/main_window.py, MainWindow.__init__ menu bar; "
+        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py, FeedingZonePanel.risers_text)"
     ),
 )
 def test_window_offers_a_riser_action(window: "MainWindow") -> None:
@@ -281,7 +282,7 @@ def test_window_offers_a_riser_action(window: "MainWindow") -> None:
     raises=AssertionError,
     reason=(
         "no mass in the model panel: it needs alloy densities "
-        "(packages/mrf-app/src/mrfoundry/app/model_panel.py:127, TODO(source))"
+        "(packages/mrf-app/src/mrfoundry/app/model_panel.py, ModelPanel.info_text, TODO(source))"
     ),
 )
 def test_model_panel_shows_the_mass(
