@@ -79,13 +79,14 @@ class ProfileSettingCheck:
 def load_profile_dir(settings: QSettings) -> Path | None:
     """Return the profile directory stored in ``settings``, or ``None`` when there is none.
 
-    Whether the directory still exists is not checked here, so reading the setting never
-    touches the file system.
+    A relative value (only written by hand) is taken relative to the current directory, as in
+    :mod:`mrfoundry.app.recent_projects`. Whether the directory still exists is not checked
+    here, so reading the setting never touches the file system.
     """
     value = settings.value(PROFILE_DIR_SETTINGS_KEY)
     if not isinstance(value, str) or not value.strip():
         return None
-    return Path(value)
+    return Path(value).absolute()
 
 
 def save_profile_dir(settings: QSettings, path: Path) -> Path:
@@ -120,7 +121,13 @@ def check_profile_setting(
         return ProfileSettingCheck(
             None, problem=ProfileProblem.NOT_SET, message="no profile directory is chosen"
         )
-    if not directory.is_dir():
+    try:
+        exists = directory.is_dir()
+    except OSError as error:  # for example no permission on a parent or an unreachable share
+        return ProfileSettingCheck(
+            directory, problem=ProfileProblem.MISSING_DIRECTORY, message=str(error)
+        )
+    if not exists:
         return ProfileSettingCheck(
             directory,
             problem=ProfileProblem.MISSING_DIRECTORY,

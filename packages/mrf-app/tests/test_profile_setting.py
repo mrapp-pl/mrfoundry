@@ -110,6 +110,22 @@ def test_a_stored_path_that_is_a_file_is_a_missing_directory(tmp_path: Path) -> 
     assert check.problem is ProfileProblem.MISSING_DIRECTORY
 
 
+def test_a_stored_directory_that_cannot_be_checked_gives_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, PROFILE_A)
+
+    def _denied(self: Path) -> bool:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    monkeypatch.setattr(Path, "is_dir", _denied)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.MISSING_DIRECTORY
+    assert check.profile is None
+    assert "Permission denied" in check.message
+
+
 def test_a_stored_directory_that_fails_to_load_gives_the_reason(tmp_path: Path) -> None:
     profile = tmp_path / "profile"
     shutil.copytree(PROFILE_A, profile)
