@@ -34,11 +34,12 @@ with no key is used, but the result carries a ``missing_source`` warning
 ``data/constants/`` has a source.
 
 Inputs are checked to be finite and in range, and so are the computed values: inputs at
-the edges of the floating-point range that make a result overflow or underflow raise
-:class:`ValueError` instead of returning it silently.
+the edges of the floating-point range that make a result overflow, underflow to zero or
+become subnormal raise :class:`ValueError` instead of returning it silently.
 """
 
 import math
+import sys
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Final, NamedTuple
@@ -260,12 +261,15 @@ def _positive(value: float, *, name: str) -> float:
 def _computed(value: float, *, name: str) -> float:
     # With positive finite inputs every computed area, time, flow and velocity is positive
     # and finite in exact arithmetic. Only inputs at the edges of the float range overflow
-    # to inf or underflow to zero; never return that.
-    if math.isfinite(value) and value > 0.0:
+    # to inf, underflow to zero, or give a subnormal float (a nonzero value below the
+    # smallest normal float, which has lost precision); never return that.
+    # sys.float_info.min is the smallest normal float, a property of the float type and not
+    # a physical constant, so it is not a magic number under rule 2 of AGENTS.md.
+    if math.isfinite(value) and value >= sys.float_info.min:
         return value
     raise ValueError(
-        f"{name} = {value} is outside the floating-point range: the inputs are too large or "
-        "too small to compute it"
+        f"{name} = {value} is outside the normal floating-point range: the inputs are too "
+        "large or too small to compute it"
     )
 
 
@@ -279,7 +283,7 @@ def _sum(values: Sequence[float], *, name: str) -> float:
 
 
 def _quotient(numerator: float, denominator: float, *, name: str) -> float:
-    # The denominator is a product of positive inputs; it can underflow to 0 or overflow.
+    # The denominator is a product of positive inputs; it can underflow or overflow.
     divisor = _computed(denominator, name=f"denominator of {name}")
     return _computed(numerator / divisor, name=name)
 
