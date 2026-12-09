@@ -57,7 +57,7 @@ Properties of `save_project` (`archive.py`):
 
 - All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
-- `AnalysisInputRef`, `AnalysisWarning`, `ModulusRecord`, `AnalysisRecord`, `MoldOrientation` and `PartingPlane` also reject `NaN` and infinity, so they round-trip through JSON.
+- All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
 - Archive entry names (`paths.py`). `validate_member_name` rejects a name that:
   - is empty;
@@ -241,7 +241,7 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 | `path` does not exist | `FileNotFoundError` |
 | Not a ZIP archive, or an entry cannot be read (CRC or decompression error) | `CorruptedProjectError` |
 | Encrypted entry; duplicate entry name; entry outside `project.json`, `provenance.json`, `input/`, `cad/`, `results/`, checked only when the schema version is one this release understands (a newer version is reported first, see the row below) | `CorruptedProjectError` |
-| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON, or not a JSON object | `CorruptedProjectError` |
+| `project.json` or `provenance.json` missing, not UTF-8, not valid JSON (including the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float, even in a file of a newer schema version), or not a JSON object | `CorruptedProjectError` |
 | `schema_version` missing, not an integer (booleans included) or negative | `CorruptedProjectError` |
 | **Newer** `schema_version` than `CURRENT_SCHEMA_VERSION`; the message asks to update mrFOUNDRY | `UnsupportedSchemaVersionError` |
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |

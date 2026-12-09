@@ -45,7 +45,9 @@ class ProfileProblem(StrEnum):
     NOT_SET = "not_set"
     """No profile directory is stored."""
     MISSING_DIRECTORY = "missing_directory"
-    """The stored path is not an existing directory (moved, deleted or unreachable)."""
+    """The stored path does not exist or cannot be checked (moved, deleted or unreachable)."""
+    NOT_A_DIRECTORY = "not_a_directory"
+    """The stored path exists but is not a directory (for example the profile's ``.toml`` file)."""
     LOAD_ERROR = "load_error"
     """The directory exists but :func:`~mrfoundry.core.profile.load_profile` failed."""
 
@@ -128,6 +130,12 @@ def check_profile_setting(
             directory, problem=ProfileProblem.MISSING_DIRECTORY, message=str(error)
         )
     if not exists:
+        if _exists(directory):
+            return ProfileSettingCheck(
+                directory,
+                problem=ProfileProblem.NOT_A_DIRECTORY,
+                message=f"{directory}: not a directory",
+            )
         return ProfileSettingCheck(
             directory,
             problem=ProfileProblem.MISSING_DIRECTORY,
@@ -139,6 +147,13 @@ def check_profile_setting(
         # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``
         return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))
     return ProfileSettingCheck(directory, profile=profile)
+
+
+def _exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:  # it cannot be told apart from a missing path, so it reads as missing
+        return False
 
 
 def _resolved(path: Path) -> Path:

@@ -2,6 +2,77 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AlloyDialog</name>
+    <message>
+        <source>Alloy of the project</source>
+        <translation>Stop projektu</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Family</source>
+        <translation>Rodzina</translation>
+    </message>
+    <message>
+        <source>Confidence</source>
+        <translation>Wiarygodność</translation>
+    </message>
+    <message>
+        <source>Layers</source>
+        <translation>Warstwy</translation>
+    </message>
+    <message>
+        <source>Origins</source>
+        <translation>Pochodzenie</translation>
+    </message>
+    <message>
+        <source>Sources</source>
+        <translation>Źródła</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded.</source>
+        <translation>Nie ma stopu do wyboru: ta instalacja nie ma publicznych materiałów, więc nie można wczytać profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: no foundry profile is loaded. Choose one with File &gt; Foundry profile.</source>
+        <translation>Nie ma stopu do wyboru: nie wczytano profilu odlewni. Wybierz go w menu Plik &gt; Profil odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: the loaded materials hold no alloy.</source>
+        <translation>Nie ma stopu do wyboru: wczytane materiały nie zawierają żadnego stopu.</translation>
+    </message>
+    <message>
+        <source>This foundry profile is a draft: it has not been released. Its alloys may still change.</source>
+        <translation>Ten profil odlewni jest wersją roboczą: nie został wydany. Jego stopy mogą się jeszcze zmienić.</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: not set</source>
+        <translation>Stop projektu: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy} (not in the loaded materials)</source>
+        <translation>Stop projektu: {alloy} (nie ma go we wczytanych materiałach)</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy}</source>
+        <translation>Stop projektu: {alloy}</translation>
+    </message>
+    <message>
+        <source>none cited</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>no entries</source>
+        <translation>brak wpisów</translation>
+    </message>
+</context>
+<context>
     <name>AnalysisResolutionDialog</name>
     <message>
         <source>Invalid length: enter a positive number, for example 2.5.</source>
@@ -618,6 +689,37 @@
     </message>
 </context>
 <context>
+    <name>HelpViewer</name>
+    <message>
+        <source>This link leads to {address}, which is not part of the offline user guide. The guide does not open it; copy the address into a web browser to see it.</source>
+        <translation>Ten odnośnik prowadzi do {address}, poza podręcznikiem użytkownika dostępnym offline. Podręcznik go nie otwiera; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
+    </message>
+    <message>
+        <source>This link leads to {address}, a page outside the user guide. It is not available offline.</source>
+        <translation>Ten odnośnik prowadzi do {address}, strony spoza podręcznika użytkownika. Nie jest ona dostępna offline.</translation>
+    </message>
+    <message>
+        <source>This page of the user guide is missing: {address}</source>
+        <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Wstecz</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <translation>Dalej</translation>
+    </message>
+    <message>
+        <source>Contents</source>
+        <translation>Spis treści</translation>
+    </message>
+</context>
+<context>
     <name>MainWindow</name>
     <message>
         <source>&amp;File</source>
@@ -626,6 +728,14 @@
     <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
+    </message>
+    <message>
+        <source>&amp;Reset view</source>
+        <translation>&amp;Resetuj widok</translation>
+    </message>
+    <message>
+        <source>Show the whole model in the 3D view</source>
+        <translation>Pokaż cały model w widoku 3D</translation>
     </message>
     <message>
         <source>A&amp;nalysis</source>
@@ -802,6 +912,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>Mat&amp;erial</source>
+        <translation>Mat&amp;eriał</translation>
+    </message>
+    <message>
+        <source>&amp;Alloy...</source>
+        <translation>&amp;Stop...</translation>
+    </message>
+    <message>
+        <source>Choose the alloy of the open project from the alloys of the foundry profile</source>
+        <translation>Wybierz stop otwartego projektu spośród stopów profilu odlewni</translation>
+    </message>
+    <message>
+        <source>&amp;User guide</source>
+        <translation>&amp;Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Read the user guide (works offline)</source>
+        <translation>Czytaj podręcznik użytkownika (działa offline)</translation>
+    </message>
+    <message>
         <source>&amp;Third-party licenses</source>
         <translation>Licencje &amp;innych firm</translation>
     </message>
@@ -900,6 +1030,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>The user guide is missing: {path}</source>
+        <translation>Brak podręcznika użytkownika: {path}</translation>
     </message>
     <message>
         <source>Third-party licenses</source>
@@ -1205,6 +1343,70 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
 {reason}</translation>
     </message>
+    <message>
+        <source>Foundry pro&amp;file</source>
+        <translation>Profil o&amp;dlewni</translation>
+    </message>
+    <message>
+        <source>&amp;Choose directory...</source>
+        <translation>&amp;Wybierz katalog...</translation>
+    </message>
+    <message>
+        <source>Choose the directory of the foundry profile to work with</source>
+        <translation>Wybierz katalog profilu odlewni, z którym chcesz pracować</translation>
+    </message>
+    <message>
+        <source>&amp;Forget directory</source>
+        <translation>&amp;Zapomnij katalog</translation>
+    </message>
+    <message>
+        <source>Stop using the chosen foundry profile directory</source>
+        <translation>Przestań używać wybranego katalogu profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose foundry profile directory</source>
+        <translation>Wybierz katalog profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Foundry profile not loaded: this installation has no public materials</source>
+        <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
+    </message>
+    <message>
+        <source>DRAFT foundry profile: {name} (r{revision}), not released</source>
+        <translation>WERSJA ROBOCZA profilu odlewni: {name} (r{revision}), niewydana</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>Foundry profile directory not found: {directory}</source>
+        <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile path is not a directory: {directory}</source>
+        <translation>Ścieżka profilu odlewni nie jest katalogiem: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile cannot be loaded: {message}</source>
+        <translation>Nie można wczytać profilu odlewni: {message}</translation>
+    </message>
+    <message>
+        <source>No foundry profile</source>
+        <translation>Brak profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose a foundry profile directory with File &gt; Foundry profile</source>
+        <translation>Wybierz katalog profilu odlewni w menu Plik &gt; Profil odlewni</translation>
+    </message>
+    <message>
+        <source>Directory: {directory}</source>
+        <translation>Katalog: {directory}</translation>
+    </message>
+    <message>
+        <source>This profile is a draft: it has not been released.</source>
+        <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -1411,6 +1613,14 @@ wall [mm]</source>
     <message>
         <source>Parting plane: {offset} mm along the mold top</source>
         <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>Alloy: not set</source>
+        <translation>Stop: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>

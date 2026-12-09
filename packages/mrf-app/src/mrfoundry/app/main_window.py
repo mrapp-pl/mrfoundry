@@ -25,6 +25,10 @@ The parting plane panel places a flat parting plane perpendicular to the mold to
 and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
 removes the parting plane, because its position is measured along the mold top.
 
+Material > Alloy sets the alloy of the project (workflow step 4) from the alloys of the
+foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
+project until File > Save.
+
 The analysis, the model import, opening, creating and saving a project, and the report
 export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
 the window stays responsive; the actions that would conflict are disabled meanwhile.
@@ -63,15 +67,18 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import (
+    alloy_dialog,
     background_jobs,
     main_window_analysis,
     main_window_drop,
     main_window_mold,
+    main_window_profile,
     main_window_report,
     main_window_save_as,
     main_window_step,
     main_window_zones,
 )
+from mrfoundry.app.alloy_choice import AlloyChoice
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -92,6 +99,7 @@ from mrfoundry.app.field_analysis import (
     surface_mesh_from_polydata,
 )
 from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
+from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer, user_guide_dir
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
     SUPPORTED_LANGUAGES,
@@ -118,6 +126,7 @@ from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
 from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
+from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.recent_projects import (
     add_recent_project,
@@ -182,6 +191,15 @@ def save_as_shortcuts() -> list[QKeySequence]:
     """
     keys = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
     return keys if keys else [QKeySequence("Ctrl+Shift+S")]
+
+
+def quit_shortcuts() -> list[QKeySequence]:
+    """Return the keys of File > Quit: the platform's standard Quit keys.
+
+    Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
+    """
+    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.Quit)
+    return keys if keys else [QKeySequence("Ctrl+Q")]
 
 
 def app_version() -> str:
@@ -300,6 +318,14 @@ class MainWindow(QMainWindow):
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
+        # The foundry profile in use (File > Foundry profile): a permanent label, so the
+        # messages of the status bar do not hide it.
+        self._profile_check: ProfileSettingCheck | None = None
+        self.profile_label = QLabel(self)
+        self.profile_label.setObjectName(main_window_profile.PROFILE_LABEL_OBJECT_NAME)
+        # A profile name, path or error may contain "<": never read it as rich text.
+        self.profile_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.statusBar().addPermanentWidget(self.profile_label)
 
         self.plotter: QtInteractor | None = None
         self.view_unavailable_label: QLabel | None = None
@@ -356,7 +382,19 @@ class MainWindow(QMainWindow):
         self.open_model_action.triggered.connect(self.open_model_dialog)
         self.file_menu.addAction(self.open_model_action)
         self.file_menu.addSeparator()
+        # The foundry profile is a data source opened from a directory, like a project or a
+        # model, and is kept for the next start like Open recent; the app has no settings menu.
+        self.profile_menu = QMenu(self)
+        self.choose_profile_action = QAction(self)
+        self.choose_profile_action.triggered.connect(self.choose_profile_dialog)
+        self.profile_menu.addAction(self.choose_profile_action)
+        self.forget_profile_action = QAction(self)
+        self.forget_profile_action.triggered.connect(self.forget_profile_dir)
+        self.profile_menu.addAction(self.forget_profile_action)
+        self.file_menu.addMenu(self.profile_menu)
+        self.file_menu.addSeparator()
         self.quit_action = QAction(self)
+        self.quit_action.setShortcuts(quit_shortcuts())
         self.quit_action.triggered.connect(self.close)
         self.file_menu.addAction(self.quit_action)
 
@@ -387,6 +425,19 @@ class MainWindow(QMainWindow):
             self._mold_top_group.addAction(action)
             self.orientation_menu.addAction(action)
             self.mold_top_actions[axis] = action
+        self.orientation_menu.addSeparator()
+        self.reset_view_action = QAction(self)
+        self.reset_view_action.triggered.connect(self.reset_view)
+        self.orientation_menu.addAction(self.reset_view_action)
+
+        # Workflow step 4 (alloy and mold) gets a menu of its own, right after the menu of
+        # steps 2 and 3: the alloy is a property of the project, not of the profile it comes
+        # from (File > Foundry profile), and the mold material of the same step belongs here
+        # too once the project stores it.
+        self.material_menu = menu_bar.addMenu("")
+        self.choose_alloy_action = QAction(self)
+        self.choose_alloy_action.triggered.connect(self.choose_alloy_dialog)
+        self.material_menu.addAction(self.choose_alloy_action)
 
         self.language_menu = menu_bar.addMenu("")
         self._language_group = QActionGroup(self)
@@ -403,6 +454,12 @@ class MainWindow(QMainWindow):
         self.language_actions[switcher.language].setChecked(True)
 
         self.help_menu = menu_bar.addMenu("")
+        # Never disabled by _update_actions: the guide can be read while a job runs.
+        self.user_guide_action = QAction(self)
+        self.user_guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
+        self.user_guide_action.triggered.connect(self.show_user_guide)
+        self.help_menu.addAction(self.user_guide_action)
+        self.help_viewer: HelpViewer | None = None
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
@@ -419,6 +476,7 @@ class MainWindow(QMainWindow):
         restore_window_layout(settings, self)  # after the default size and all docks
         self._update_recent_menu()
         self._update_actions()
+        self.check_profile()
         self.retranslate_ui()
 
     # -- language ----------------------------------------------------------------------
@@ -492,6 +550,16 @@ class MainWindow(QMainWindow):
                 "analysis results are not saved"
             )
         )
+        self.profile_menu.setTitle(self.tr("Foundry pro&file"))
+        self.choose_profile_action.setText(self.tr("&Choose directory..."))
+        self.choose_profile_action.setStatusTip(
+            self.tr("Choose the directory of the foundry profile to work with")
+        )
+        self.forget_profile_action.setText(self.tr("&Forget directory"))
+        self.forget_profile_action.setStatusTip(
+            self.tr("Stop using the chosen foundry profile directory")
+        )
+        main_window_profile.update_profile_status(self)
         self.quit_action.setText(self.tr("&Quit"))
         self.analysis_menu.setTitle(self.tr("A&nalysis"))
         self.analyze_action.setText(self.tr("&Analyze"))
@@ -515,8 +583,17 @@ class MainWindow(QMainWindow):
                     direction=label
                 )
             )
+        self.reset_view_action.setText(self.tr("&Reset view"))
+        self.reset_view_action.setStatusTip(self.tr("Show the whole model in the 3D view"))
+        self.material_menu.setTitle(self.tr("Mat&erial"))
+        self.choose_alloy_action.setText(self.tr("&Alloy..."))
+        self.choose_alloy_action.setStatusTip(
+            self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
+        )
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
+        self.user_guide_action.setText(self.tr("&User guide"))
+        self.user_guide_action.setStatusTip(self.tr("Read the user guide (works offline)"))
         self.about_action.setText(self.tr("&About"))
         self.licenses_action.setText(self.tr("&Third-party licenses"))
         self.about_qt_action.setText(self.tr("About &Qt"))
@@ -655,6 +732,26 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         """Show the About dialog."""
         QMessageBox.about(self, self.about_title(), self.about_text())
+
+    def show_user_guide(self) -> None:
+        """Open the offline user guide at its first page, or say that it is missing."""
+        guide_dir = user_guide_dir()
+        if self.help_viewer is None or self.help_viewer.guide_dir != guide_dir:
+            if not (guide_dir / USER_GUIDE_INDEX_NAME).is_file():
+                QMessageBox.warning(
+                    self,
+                    self.tr("User guide"),
+                    self.tr("The user guide is missing: {path}").format(path=guide_dir),
+                )
+                return
+            if self.help_viewer is not None:  # the guide moved: drop the old window
+                self.help_viewer.close()
+                self.help_viewer.deleteLater()
+            self.help_viewer = HelpViewer(guide_dir, self)
+            self.help_viewer.show_index()
+        self.help_viewer.show()
+        self.help_viewer.raise_()
+        self.help_viewer.activateWindow()
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
@@ -1051,6 +1148,34 @@ class MainWindow(QMainWindow):
         """Save the open project, or the model opened without a project, to ``target``."""
         return main_window_save_as.save_project_as(self, target)
 
+    # -- foundry profile ---------------------------------------------------------------
+
+    def check_profile(self) -> ProfileSettingCheck | None:
+        """Check the stored foundry profile directory and show the result in the status bar."""
+        return main_window_profile.check_profile(self)
+
+    def choose_profile_dialog(self) -> bool:
+        """Ask for a foundry profile directory, store it and check it."""
+        return main_window_profile.choose_profile_dialog(self)
+
+    def set_profile_dir(self, directory: Path) -> ProfileSettingCheck | None:
+        """Store ``directory`` as the foundry profile directory and check it."""
+        return main_window_profile.set_profile_dir(self, directory)
+
+    def forget_profile_dir(self) -> None:
+        """Forget the stored foundry profile directory."""
+        main_window_profile.forget_profile_dir(self)
+
+    # -- alloy -------------------------------------------------------------------------
+
+    def choose_alloy_dialog(self) -> bool:
+        """Show the alloy dialog for the open project and set the chosen alloy."""
+        return alloy_dialog.choose_alloy_dialog(self)
+
+    def set_alloy(self, choice: AlloyChoice) -> bool:
+        """Set the alloy of the open project to ``choice`` and mark the project modified."""
+        return alloy_dialog.set_alloy(self, choice)
+
     def _on_project_saved(self, path: Path, loaded: object) -> None:
         assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
@@ -1113,7 +1238,7 @@ class MainWindow(QMainWindow):
     def _set_modified(self, modified: bool) -> None:
         self._modified = modified
         self.setWindowTitle(self.window_title())
-        # Every change of the open project ends here (mold top, parting plane).
+        # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
 
     @property
@@ -1300,6 +1425,20 @@ class MainWindow(QMainWindow):
             smooth_shading=True,
             split_sharp_edges=True,
         )
+        self.reset_view()
+
+    @property
+    def has_shown_model(self) -> bool:
+        """Whether the 3D view shows a model (there is no 3D view without OpenGL)."""
+        return self.plotter is not None and self._model_actor is not None
+
+    def reset_view(self) -> None:
+        """Move the 3D view camera so that the whole model is shown, as after loading it.
+
+        The viewing direction is kept. Without a shown model nothing happens.
+        """
+        if self.plotter is None or self._model_actor is None:
+            return
         self.plotter.renderer.reset_camera()
 
     # -- distance-field analysis -------------------------------------------------------
@@ -1540,8 +1679,12 @@ class MainWindow(QMainWindow):
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.save_project_as_action.setEnabled(idle and main_window_save_as.can_save_as(self))
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
+        self.choose_alloy_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
+        self.profile_menu.menuAction().setEnabled(idle)
+        # Only the camera moves, so the view can be reset while a job runs.
+        self.reset_view_action.setEnabled(self.has_shown_model)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None

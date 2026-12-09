@@ -1,5 +1,6 @@
 """Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
 
+The file lines also show the mold top, the parting plane and the alloy (``Project.alloy_id``).
 Each stored analysis is one row: when it ran (local time), the voxel spacing (one number,
 or its range with the three edges in the tool tip), the thinnest wall in millimeters (an
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
@@ -269,6 +270,11 @@ class ProjectPanel(QDockWidget):
                         offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
                     )
                 )
+        alloy_id = self._project.alloy_id
+        if alloy_id is None or not alloy_id.strip():
+            lines.append(self.tr("Alloy: not set"))
+        else:
+            lines.append(self.tr("Alloy: {alloy}").format(alloy=alloy_id))
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)

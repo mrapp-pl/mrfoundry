@@ -32,8 +32,8 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Orientation**, **Language** and **Help**, and a tool bar with
-  the **Analyze** button.
+- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a
+  tool bar with the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
@@ -41,7 +41,8 @@ driver).
   **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
   to show; the Parting plane panel appears with a project open, and the Feeding zones panel
   after Analysis > Find hot spots.
-- The status bar at the bottom, and a progress bar in its corner while the app works.
+- The status bar at the bottom, and a progress bar in its corner while the app works. The right
+  corner always shows the foundry profile in use (see [Foundry profile](#foundry-profile)).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
 
@@ -51,7 +52,16 @@ settings, next to the chosen language. Whether a panel is shown still depends on
 a new window starts with its panels hidden and the tool bar shown. A stored layout that cannot be
 read is ignored and the window opens at its default size.
 
+**Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
+own, at its contents page. It works offline: the pages are part of the installed app. **Back**,
+**Forward** and **Contents** move between the pages, and a link to another page of the guide
+opens it (at the heading the link names, if any). A link to a page outside the guide (such as this reference page) is not followed: the
+window says the page is not available offline. A link to a network address is never opened; the
+window shows the address instead. The entry stays available while an analysis or another job
+runs.
+
 **Help > About** shows the version and, when the app could write one, the path of its log file.
+**Help > Third-party licenses** opens the license notices installed with the app.
 
 ## Language
 
@@ -75,11 +85,13 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
+| **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
-New, Open project, Save and Save as use the standard keyboard shortcuts of the platform (the
-code binds them to the standard New, Open, Save and Save As keys). Windows has no standard Save
-As key, so there Save as uses Ctrl+Shift+S.
+New, Open project, Save, Save as and Quit use the standard keyboard shortcuts of the platform
+(the code binds them to the standard New, Open, Save, Save As and Quit keys). Windows has no
+standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses Ctrl+Q. The
+Quit shortcut is disabled together with Quit while the app is working.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
@@ -104,6 +116,35 @@ says so and the entry is removed from the list. **Clear list** empties the list.
 The submenu is disabled while the list is empty and while the app is working (see
 [Closing while the app works](#closing-while-the-app-works)). The list is kept in the app's
 settings, next to the chosen language, so it is there again at the next start.
+
+### Foundry profile
+
+A foundry profile is a directory with a foundry's own parameters, presets, records, tables and
+materials (the same directory `mrf profile` shows and checks). **File > Foundry profile > Choose
+directory...** asks for the directory ("Choose foundry profile directory") and remembers it in the
+app's settings, next to the chosen language, so it is used again at the next start. **Forget
+directory** forgets it; it is disabled while no directory is chosen. The submenu is disabled while
+the app is working, like the other entries that open a dialog. The submenu sits in the File menu
+because the profile is opened from a directory, like a project or a model, and the app has no
+separate settings menu.
+
+The profile is loaded at start and after every change, and the right corner of the status bar
+shows the result. It stays there while other messages come and go, and needs no dialog:
+
+| Status bar | When |
+| --- | --- |
+| "Foundry profile: <name> (r<revision>)" | A released profile loaded. |
+| "DRAFT foundry profile: <name> (r<revision>), not released" | A draft profile loaded. A draft is never shown as a released profile. |
+| "Foundry profile directory not found: <directory>" | The chosen directory was moved, deleted or cannot be reached. |
+| "Foundry profile cannot be loaded: <message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
+| "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
+| "No foundry profile" | No directory is chosen. |
+
+A long text is cut in the middle so the other status bar messages keep their room; the tool tip
+of the label shows the whole text and the chosen directory. The profile is read when the app
+starts and when a directory is chosen; a slow network share delays the window for that time.
+Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
+[Alloy](#alloy)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -204,9 +245,9 @@ plane. Both are stored in the project file. The app does not check the plane for
 
 ### Orientation menu
 
-The **Orientation** menu lists six choices, one per model axis direction: "Mold top: +X",
+The **Orientation** menu lists six mold-top choices, one per model axis direction, "Mold top: +X",
 "Mold top: −X", "Mold top: +Y", "Mold top: −Y", "Mold top: +Z" and
-"Mold top: −Z". The mold top is the direction of the model in which the top of the
+"Mold top: −Z", and Reset view below them. The mold top is the direction of the model in which the top of the
 mold is. The choices are exclusive and the current one is checked. They are disabled without a
 project (tool tip: "Open a project to choose the mold top.") and while the app works.
 
@@ -215,6 +256,13 @@ pointing to it. The Project panel shows "Mold top: <direction>" or "Mold top: no
 choice marks the project as modified; it is written by **File > Save** (see
 [Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
 replaced, the app asks "Unsaved changes" first.
+
+Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
+shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
+and the hot-spot markers), as after opening a model; the viewing direction is kept, also after
+the view was turned to a mold top. It is enabled whenever the 3D
+view shows a model (the demo solid included), also while the app works, and disabled when the
+3D view is not available.
 
 ### Parting plane panel
 
@@ -234,6 +282,40 @@ The plane is drawn as a semi-transparent square in the 3D view, and the Project 
 modified too. Choosing another mold top removes the plane, because its height is measured along
 the mold top; the status bar says "The parting plane was removed: place it again for the new mold
 top."
+
+## Alloy
+
+**Material > Alloy...** sets the alloy of the open project (workflow step 4). The menu is a menu
+of its own, after the **Orientation** menu of steps 2 and 3, because the alloy belongs to the
+project and not to the foundry profile it is chosen from; the mold material of the same step
+will go there too once the project stores it. The entry is disabled without a project and while
+the app works.
+
+The dialog "Alloy of the project" lists the alloys of the foundry profile chosen with **File >
+Foundry profile** (the public materials with the profile's materials on top), the same alloys
+`mrf set-alloy --profile` accepts. Its first line is the profile line of the status bar (see
+[Foundry profile](#foundry-profile)); the next line shows the alloy the project has now, or
+"Alloy of the project: not set". Each alloy is one row with the columns **Alloy** (its id; the
+tool tip shows its description), **Family**, **Confidence**, **Layers**, **Origins** and
+**Sources**, exactly as the material files give them and not translated. Sources reads "none
+cited" when no entry cites a source, and ends with `(TODO(source))` when an entry's source is
+still missing. The list is read only: the app never adds, guesses or computes a material. Select
+an alloy and press **OK** (or double-click it); **Cancel** changes nothing.
+
+For a draft profile the dialog says "This foundry profile is a draft: it has not been released.
+Its alloys may still change." When there is nothing to choose, the list is hidden, **OK** stays
+disabled and the dialog says why:
+
+| Dialog | When |
+| --- | --- |
+| "There is no alloy to choose: no foundry profile is loaded. Choose one with File > Foundry profile." | No profile directory is chosen, or the chosen one does not load. |
+| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). |
+| "There is no alloy to choose: the loaded materials hold no alloy." | The profile loaded, but neither it nor the public materials define an alloy. |
+
+Choosing an alloy changes only the alloy of the project: the Project panel shows "Alloy:
+<alloy>" (or "Alloy: not set"), the "Workflow steps" panel turns step 4 to "Done", and the project
+is marked as modified until **File > Save** writes it, as for the mold top. The report shows the
+saved alloy. The model's mass stays a `TODO(source)`: no density with a source exists yet.
 
 ## The panels
 
@@ -298,7 +380,8 @@ The screenshot shows the demo solid after Analyze, made with `tools/screenshot_a
 
 Appears when a project is open. It shows the project name and file, the mold top and the
 parting plane (see [Mold top and parting plane](#mold-top-and-parting-plane); "Parting plane: not
-set" while there is none), and the list "Stored
+set" while there is none), the alloy ("Alloy: not set" while there is none, see [Alloy](#alloy)),
+and the list "Stored
 analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, **Modulus [mm]**
 and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
@@ -475,9 +558,11 @@ was not changed gets no second question. Declining writes nothing.
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
 conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
-Save as, Export report, Export STEP, Quit, the Orientation menu, the Parting plane panel, the
-analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
-disabled, and files dropped on the window are refused. A job cannot be interrupted.
+Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
+Material > Alloy, the
+Parting plane panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes"
+buttons of the Feeding zones panel) are disabled, and files dropped on the window are refused. A
+job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
