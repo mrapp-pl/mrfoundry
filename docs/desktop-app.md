@@ -77,9 +77,10 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
-New, Open project, Save and Save as use the standard keyboard shortcuts of the platform (the
-code binds them to the standard New, Open, Save and Save As keys). Windows has no standard Save
-As key, so there Save as uses Ctrl+Shift+S.
+New, Open project, Save, Save as and Quit use the standard keyboard shortcuts of the platform
+(the code binds them to the standard New, Open, Save, Save As and Quit keys). Windows has no
+standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses Ctrl+Q. The
+Quit shortcut is disabled together with Quit while the app is working.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
@@ -204,9 +205,9 @@ plane. Both are stored in the project file. The app does not check the plane for
 
 ### Orientation menu
 
-The **Orientation** menu lists six choices, one per model axis direction: "Mold top: +X",
+The **Orientation** menu lists six mold-top choices, one per model axis direction, "Mold top: +X",
 "Mold top: −X", "Mold top: +Y", "Mold top: −Y", "Mold top: +Z" and
-"Mold top: −Z". The mold top is the direction of the model in which the top of the
+"Mold top: −Z", and Reset view below them. The mold top is the direction of the model in which the top of the
 mold is. The choices are exclusive and the current one is checked. They are disabled without a
 project (tool tip: "Open a project to choose the mold top.") and while the app works.
 
@@ -215,6 +216,13 @@ pointing to it. The Project panel shows "Mold top: <direction>" or "Mold top: no
 choice marks the project as modified; it is written by **File > Save** (see
 [Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
 replaced, the app asks "Unsaved changes" first.
+
+Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
+shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
+and the hot-spot markers), as after opening a model; the viewing direction is kept, also after
+the view was turned to a mold top. It is enabled whenever the 3D
+view shows a model (the demo solid included), also while the app works, and disabled when the
+3D view is not available.
 
 ### Parting plane panel
 
@@ -475,9 +483,10 @@ was not changed gets no second question. Declining writes nothing.
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
 conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
-Save as, Export report, Export STEP, Quit, the Orientation menu, the Parting plane panel, the
-analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
-disabled, and files dropped on the window are refused. A job cannot be interrupted.
+Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, the
+Parting plane panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes"
+buttons of the Feeding zones panel) are disabled, and files dropped on the window are refused. A
+job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for
