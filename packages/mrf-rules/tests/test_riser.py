@@ -5,6 +5,7 @@ arithmetic, not literature values. The source keys are made up and are not real 
 """
 
 import math
+import random
 
 import pytest
 from hypothesis import given
@@ -18,6 +19,7 @@ from mrfoundry.rules.riser import (
     HEIGHT_TO_DIAMETER_QUANTITY,
     MODULUS_MARGIN_QUANTITY,
     SHRINKAGE_QUANTITY,
+    TIME_MARGIN_QUANTITY,
     FeedVolumeCheck,
     cylinder_modulus_m,
     required_riser_modulus_m,
@@ -82,6 +84,18 @@ def test_modulus_top_and_bottom_are_symmetric() -> None:
     top = cylinder_modulus_m(0.1, 0.07, top_cools=True, bottom_cools=False)
     bottom = cylinder_modulus_m(0.1, 0.07, top_cools=False, bottom_cools=True)
     assert top.value == bottom.value
+
+
+NOT_BOOLS = ["False", None, 0, 1]
+
+
+@pytest.mark.parametrize("flag", NOT_BOOLS)
+@pytest.mark.parametrize("face", ["top_cools", "bottom_cools"])
+def test_modulus_rejects_cooling_flags_that_are_not_bools(face: str, flag: object) -> None:
+    # Regression: any truthy value counted as a cooling face, so "False" gave D/5.
+    flags: dict[str, object] = {"top_cools": False, "bottom_cools": False, face: flag}
+    with pytest.raises(TypeError, match=f"{face} must be a bool"):
+        cylinder_modulus_m(0.1, 0.1, **flags)  # type: ignore[arg-type]
 
 
 @given(diameter_m=lengths_m, height_m=lengths_m, top=st.booleans(), bottom=st.booleans())
@@ -224,19 +238,67 @@ def test_required_modulus_without_source_warns() -> None:
     assert "TODO(source)" in warning.message
 
 
-@pytest.mark.parametrize(("basis", "exponent"), [("modulus", None), ("time", 2.0)])
-def test_margin_below_one_warns(basis: str, exponent: float | None) -> None:
+def test_time_margin_without_source_warns_on_its_own_quantity() -> None:
+    result = required_riser_modulus_m(
+        0.02,
+        margin=1.21,
+        basis="time",
+        source_keys=(),
+        chvorinov_exponent=2.0,
+        chvorinov_exponent_source_keys=EXPONENT_KEY,
+    )
+    assert result.source_keys == EXPONENT_KEY
+    assert codes(result) == {(WarningCode.MISSING_SOURCE, TIME_MARGIN_QUANTITY)}
+    (warning,) = result.warnings
+    assert warning.value == 1.21
+
+
+@pytest.mark.parametrize(
+    ("basis", "exponent", "quantity", "message"),
+    [
+        (
+            "modulus",
+            None,
+            MODULUS_MARGIN_QUANTITY,
+            "riser_modulus_margin = 0.9 is outside the validity range [1.0, inf]: with a "
+            "margin below 1 on the modulus the riser solidifies before the zone it should "
+            "feed",
+        ),
+        (
+            "time",
+            2.0,
+            TIME_MARGIN_QUANTITY,
+            "riser_time_margin = 0.9 is outside the validity range [1.0, inf]: with a "
+            "margin below 1 on the solidification time the riser solidifies before the "
+            "zone it should feed",
+        ),
+    ],
+)
+def test_margin_below_one_warns(
+    basis: str, exponent: float | None, quantity: str, message: str
+) -> None:
     result = required_riser_modulus_m(
         0.02,
         margin=0.9,
         basis=basis,  # type: ignore[arg-type]
         source_keys=KEY,
         chvorinov_exponent=exponent,
+        chvorinov_exponent_source_keys=EXPONENT_KEY if exponent is not None else (),
     )
     assert result.value < 0.02
-    assert (WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY) in codes(result)
-    warning = next(w for w in result.warnings if w.code is WarningCode.OUT_OF_RANGE)
-    assert "solidifies before" in warning.message
+    # The quantity and the message say which basis the margin was on (issue #246).
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.quantity == quantity
+    assert warning.value == 0.9
+    assert warning.message == message
+
+
+def test_margin_just_below_one_warns() -> None:
+    # Pins the bound of the margin range at exactly 1.
+    margin = math.nextafter(1.0, 0.0)
+    result = required_riser_modulus_m(0.02, margin=margin, basis="modulus", source_keys=KEY)
+    assert codes(result) == {(WarningCode.OUT_OF_RANGE, MODULUS_MARGIN_QUANTITY)}
 
 
 def test_margin_of_one_does_not_warn() -> None:
@@ -345,6 +407,7 @@ def test_size_round_trip(modulus_m: float, ratio: float, top: bool, bottom: bool
     ).value
     assert riser.height_m == pytest.approx(ratio * riser.diameter_m, rel=1e-12)
     assert riser.modulus_m == pytest.approx(modulus_m, rel=1e-12)
+    assert riser.modulus_m >= modulus_m
     recomputed = cylinder_modulus_m(
         riser.diameter_m, riser.height_m, top_cools=top, bottom_cools=bottom
     )
@@ -368,7 +431,67 @@ def test_size_without_source_warns() -> None:
         bottom_cools=False,
     )
     assert codes(result) == {(WarningCode.MISSING_SOURCE, HEIGHT_TO_DIAMETER_QUANTITY)}
+    assert result.warnings[0].value == 1.0
     assert result.source_keys == ()
+
+
+@pytest.mark.parametrize(
+    ("modulus_m", "ratio"),
+    [
+        (0.023, 1.0),  # closed form D = H = 0.11499999999999999, modulus 0.022999999999999996
+        (0.023, 1.5),
+        (0.029, 2.0),
+    ],
+)
+def test_sized_riser_reaches_the_required_modulus(modulus_m: float, ratio: float) -> None:
+    # Regression (issue #246): the closed form gave a modulus a last digit below the
+    # required one, so the riser failed a plain modulus_m >= required check.
+    riser = size_cylindrical_riser(
+        modulus_m,
+        height_to_diameter=ratio,
+        height_to_diameter_source_keys=KEY,
+        top_cools=True,
+        bottom_cools=False,
+    ).value
+    assert riser.modulus_m >= modulus_m
+    recomputed = cylinder_modulus_m(
+        riser.diameter_m, riser.height_m, top_cools=True, bottom_cools=False
+    )
+    assert recomputed.value == riser.modulus_m
+
+
+def test_sized_riser_reaches_the_required_modulus_in_random_cases() -> None:
+    rng = random.Random(246)
+    for _ in range(20_000):
+        modulus_m = 10.0 ** rng.uniform(-4.0, 0.0)
+        ratio = 10.0 ** rng.uniform(-2.0, 2.0)
+        top, bottom = rng.choice([True, False]), rng.choice([True, False])
+        riser = size_cylindrical_riser(
+            modulus_m,
+            height_to_diameter=ratio,
+            height_to_diameter_source_keys=KEY,
+            top_cools=top,
+            bottom_cools=bottom,
+        ).value
+        assert riser.modulus_m >= modulus_m
+        assert riser.modulus_m == pytest.approx(modulus_m, rel=1e-14)
+        assert riser.height_m / riser.diameter_m == pytest.approx(ratio, rel=1e-14)
+        diameter_m, height_m = riser.diameter_m, riser.height_m
+        assert riser.volume_m3 == math.pi * diameter_m * diameter_m * height_m / 4.0
+
+
+@pytest.mark.parametrize("flag", NOT_BOOLS)
+@pytest.mark.parametrize("face", ["top_cools", "bottom_cools"])
+def test_size_rejects_cooling_flags_that_are_not_bools(face: str, flag: object) -> None:
+    # Regression: top_cools="false" gave a 50 % larger diameter without a warning.
+    flags: dict[str, object] = {"top_cools": False, "bottom_cools": False, face: flag}
+    with pytest.raises(TypeError, match=f"{face} must be a bool"):
+        size_cylindrical_riser(
+            0.02,
+            height_to_diameter=1.0,
+            height_to_diameter_source_keys=KEY,
+            **flags,  # type: ignore[arg-type]
+        )
 
 
 @pytest.mark.parametrize(
@@ -391,6 +514,7 @@ def test_size_rejects_invalid_numbers(modulus_m: float, ratio: float) -> None:
     [
         (1e120, 1.0),  # D^2 H overflows the volume to inf
         (0.02, 1e-300),  # D is about 1e298: D**2 raised OverflowError
+        (1e-300, 1e-3),  # D H underflows: no float step reaches the modulus
     ],
 )
 def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float) -> None:
@@ -591,6 +715,8 @@ def test_feed_volume_without_sources_warns() -> None:
         (WarningCode.MISSING_SOURCE, FEED_EFFICIENCY_QUANTITY),
         (WarningCode.MISSING_SOURCE, SHRINKAGE_QUANTITY),
     }
+    values = {warning.quantity: warning.value for warning in result.warnings}
+    assert values == {FEED_EFFICIENCY_QUANTITY: 0.2, SHRINKAGE_QUANTITY: 0.05}
     assert result.source_keys == ()
 
 
@@ -661,6 +787,7 @@ def test_feed_volume_rejects_results_outside_float_range() -> None:
         (-1e-4, 1e-3, 0.2, 0.05),
         (0.0, 1e-3, 0.2, 0.05),
         (1e-4, -1e-3, 0.2, 0.05),
+        (1e-4, 0.0, 0.2, 0.05),
         (1e-4, math.nan, 0.2, 0.05),
         (1e-4, 1e-3, 0.0, 0.05),
         (1e-4, 1e-3, 1.1, 0.05),
