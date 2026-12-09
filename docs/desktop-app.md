@@ -121,6 +121,10 @@ While the app is working (see [Closing while the app works](#closing-while-the-a
 drops are refused too; the status bar says "Please wait until the current operation has
 finished, then drop the file."
 
+The dock panels count as part of the window, also while a panel floats as a window of its own: a
+file dropped on a floating panel is handled exactly as a drop on the main window, with the same
+rules.
+
 ### STL unit question
 
 An STL file stores coordinates without a unit, so for an STL file the app asks, in a dialog
