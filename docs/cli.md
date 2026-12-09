@@ -626,6 +626,12 @@ section materials: 2 material(s)
 warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
 ```
 
+## Output encoding
+
+When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
+so characters such as `±` are not written in the Windows console code page. An interactive
+console keeps its own encoding.
+
 ## Exit codes and errors
 
 | Code | Meaning |

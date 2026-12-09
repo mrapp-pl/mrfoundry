@@ -86,12 +86,19 @@ from typing import Final, TextIO
 
 import numpy as np
 
+from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.cli_profile import run_profile
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.parting_range import parting_height_in_range
 from mrfoundry.app.report_export import (
     REPORT_FORMATS,
@@ -165,6 +172,7 @@ def build_registry() -> ReaderRegistry:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
+    use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)
@@ -577,6 +585,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         )
     print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    stored_version = outdated_modulus_version(record.modulus)
+    if stored_version is not None:
+        print(
+            f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
+            f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
     deviation = _deviation_text(record)
     if deviation is not None:
         print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
