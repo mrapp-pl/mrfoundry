@@ -1100,6 +1100,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not run</source>
+        <translation>Analiza nie została uruchomiona</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
