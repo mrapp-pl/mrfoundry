@@ -53,6 +53,7 @@ __all__ = [
     "JobWorker",
     "OpenedProject",
     "RegistrySource",
+    "SavedAs",
     "SolidNotStored",
     "StepSchema",
     "create_project",
@@ -62,6 +63,8 @@ __all__ = [
     "open_project",
     "render_report_pdf_source",
     "save_project",
+    "save_project_as",
+    "save_shown_model_as_project",
 ]
 
 _log = logging.getLogger(__name__)
@@ -191,6 +194,63 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     return loaded
 
 
+@dataclass(frozen=True)
+class SavedAs:
+    """The result of :func:`save_project_as`."""
+
+    loaded: LoadedProject
+    """The project as written to the new file."""
+    not_merged: BaseException | None = None
+    """Why the open file could not be read or merged, so only the held project was written."""
+
+
+def save_project_as(
+    source: Path, target: Path, held: LoadedProject, report_stage: StageReporter
+) -> SavedAs:
+    """Write the project the window holds, opened from ``source``, to the new file ``target``.
+
+    As :func:`save_project` does for ``source``, the analyses stored in ``source`` (when it
+    still exists) are merged with ``held`` by ``mrfoundry.workflow.merge_stored_analyses``,
+    so analyses another program added to the open file are kept. ``source`` is only read,
+    never written. ``target`` is replaced if it exists: the save dialog asked first.
+
+    Save as is also the way to rescue unsaved changes when the open file is damaged, gone
+    unreadable or replaced by a project of another model, so then ``held`` alone is written
+    and the reason is returned in :attr:`SavedAs.not_merged`.
+    """
+    report_stage(STAGE_PROJECT_FILE)
+    loaded, not_merged = held, None
+    if source.exists():
+        try:
+            loaded = merge_stored_analyses(load_project(source), held)
+        except (ProjectFileError, ProjectMismatchError, OSError) as error:
+            _log.warning(
+                "Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error
+            )
+            loaded, not_merged = held, error
+    write_project(loaded.project, target, loaded.files, provenance=loaded.provenance)
+    return SavedAs(loaded=loaded, not_merged=not_merged)
+
+
+def save_shown_model_as_project(
+    result: ImportResult, project: Path, report_stage: StageReporter
+) -> OpenedProject:
+    """Create the project ``project`` from the model the window shows without a project.
+
+    This is :func:`create_project` without importing the model again: the import ``result``
+    the window holds is stored by ``mrfoundry.workflow.create_project_from_import``, which
+    refuses a model file that changed since it was imported. An existing ``project`` is
+    replaced: the save dialog asked first. A STEP model gets its solid stored as in
+    :func:`create_project`.
+    """
+    report_stage(STAGE_PROJECT_FILE)
+    create_project_from_import(result, project, overwrite=True)
+    not_stored = _store_solid(project) if result.reader == "step" else None
+    return OpenedProject(
+        path=project, loaded=load_project(project), result=result, solid_not_stored=not_stored
+    )
+
+
 def _render_report_of_open_project(
     project: Path, held: LoadedProject, output: Path, fmt: str
 ) -> str:
@@ -233,7 +293,7 @@ def render_report_pdf_source(
 
     The checks are those of ``write_project_report``. The window converts the returned HTML
     to PDF on the GUI thread, because ``QPdfWriter`` is not documented as usable outside it
-    (see ``MainWindow._write_report_pdf``).
+    (see ``main_window_report._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
     return output, _render_report_of_open_project(project, held, output, "pdf")

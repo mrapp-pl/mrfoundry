@@ -12,10 +12,14 @@
    overlap give their union, voids stay empty.
 4. **Checks.** Warnings (rule 11) when the thinnest wall gets fewer voxels than required,
    when the thinnest-wall estimate did not settle, when the cell limit forces a coarser
-   grid than requested, or when part of the solid is not resolved by the grid: a wall
-   thinner than about one voxel can vanish from it and a gap narrower than about one
-   voxel can close on it (:mod:`mrfoundry.mesh.fill_check` compares the voxel volume with
-   the mesh volume and looks for surface with no inside, or no outside, voxel near it);
+   grid than requested, when the grid has fewer voxels across the whole model (its
+   smallest bounding-box extent) than required across the thinnest wall or a given
+   thinnest wall exceeds that extent (issue #327; the voxel count across the model is not
+   repeated when a thinnest wall no thicker than the model already has too few voxels),
+   or when part of the solid is not resolved by the grid: a wall thinner than about one
+   voxel can vanish from it and a gap narrower than about one voxel can close on it
+   (:mod:`mrfoundry.mesh.fill_check` compares the voxel volume with the mesh volume and
+   looks for surface with no inside, or no outside, voxel near it);
    when part of the surface lies on a section with fewer voxels across it than required
    that the estimate does not see (a short web between thicker sections; unless the
    thinnest wall is given, or the estimate already has too few voxels); when the surface
@@ -107,7 +111,7 @@ flanges, or the 20 mm back wall of a C section where it joins the arms beside a 
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
-four oblique orientations, get 5 to 6.7 voxels across the wall and an estimate within 0.75
+four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
 voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
 wall faces lie on voxel faces. The T0 cube gets 6 voxels across and an exact estimate; the
 cylinder and the sphere of 100 mm diameter get 7 voxels and an estimate at most 0.6 voxels
@@ -117,19 +121,42 @@ estimate of at least four voxels). A box of
 100 x 80 x 50 mm with a cylinder of 40 mm diameter and height on top is refined to 1.6 mm
 voxels and its cylinder is estimated as 38.5 mm, one voxel below 40 mm; with a 60 mm tall
 cylinder it is refined to 2.9 mm voxels and estimated as 38.3 mm, 0.6 voxels below. A 40 mm
-square boss of the same height on
-the same box stays hidden (its ridge ends in the block within the ridge-test window) and is
-reported by a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and
-a 100 mm boss, whose walls fall between the voxel centers of the first passes, and a
-200 mm block with a 5 mm fin are refined until the thin wall is on the grid and estimated
-(see the tests).
+square boss 40 or 60 mm tall on the same box is found without a warning; one 35 mm tall
+stays hidden (its ridge ends in the block within the ridge-test window) and is reported by
+a warning instead. An open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm
+boss, whose walls fall between the voxel centers of the first passes, and a 200 mm block
+with a 5 mm fin are refined until the thin wall is on the grid and estimated (see the
+tests).
 
 Cell limit. :data:`MAX_CELLS` is a software limit on the number of cells, not a physical
-constant: 1e8 cells need about 2.5 GB at the roughly 25 bytes per cell of the voxelization
-and distance-transform pipeline (see ``estimated_bytes_per_voxel`` in
-``tools/bench_edt.py``), which fits a 16 GB workstation with room for the rest of the
-application. Automatic spacing is coarsened to respect it, with a warning; an explicit
+constant. Automatic spacing is coarsened to respect it, with a warning; an explicit
 spacing that exceeds it is an error, so a requested resolution is never changed silently.
+
+Memory. The working memory of a pass that grows with the grid is bounded by
+:data:`PEAK_BYTES_PER_CELL` bytes per cell, derived from the array types of its steps
+(``c`` is the share of the cells that are local maxima of the distance field, at most 1):
+
+* fill (:mod:`mrfoundry.mesh.voxelize`): the int64 crossing counts on ``nz + 1`` layers,
+  at most 4/3 of 8 bytes per cell since ``nz >= 3`` (a cell and a padding layer on each
+  side), and the 8-byte bins of one chunk of crossings, which span at most the same
+  ``nx * ny * (nz + 1)`` cells: at most 2 * 8 * 4/3 = 21.3;
+* distance field: the copy of the mask, the float32 field of the ``edt`` package and its
+  float64 copy, with the grid mask: 14;
+* ridge test of the thinnest-wall estimate (:mod:`mrfoundry.mesh.resolution`): the
+  float64 field and the grid mask (9) plus either the float64 maximum filter and a mask
+  (9) or four 8-byte arrays of the candidates while they are sorted (``32 c``): at most 41.
+
+So 1e8 cells need at most 4.1 GB. Measured with ``tracemalloc`` (the larger of the fill and
+the thinnest-wall estimate, their fixed parts included): 17 bytes per cell for a 128-voxel
+cube, 24 for a plate 8 voxels thick (grid 802 x 802 x 10) and 32 for a plate one voxel
+thick (1002 x 1002 x 3). A grid kept from an earlier pass of the automatic spacing adds a
+byte per cell of its own. The rest does not grow with the grid: the (triangle, column)
+pairs of the fill and the ridge candidates handled at once (a few tens of MB each), and
+the surface samples of the fill check, at most 2e6 (324 MB measured at that cap). This
+fits a 16 GB workstation with room for the rest of the application.
+Before issue #239 (finding 4) a large face triangle of a plate was filled in one piece and
+every ridge candidate held its own index arrays: 76 to 198 bytes per cell on plate-like
+grids, three to five times the 25 bytes per cell then documented.
 """
 
 from __future__ import annotations
@@ -171,7 +198,9 @@ from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
     estimate_thinnest_wall,
+    given_wall_exceeds_extent,
     hidden_section_warnings,
+    model_extent_warnings,
     thinner_section_warning,
     wall_count_band_voxels,
     wall_resolution_check,
@@ -189,6 +218,7 @@ __all__ = [
     "MAX_ESTIMATE_PASSES",
     "MAX_OVERRESOLUTION",
     "MIN_REFINEMENT_RATIO",
+    "PEAK_BYTES_PER_CELL",
     "UNRESOLVED_REFINEMENT_RATIO",
     "WALL_ESTIMATE_QUANTITY",
     "EstimatePass",
@@ -199,6 +229,13 @@ __all__ = [
 MAX_CELLS = 100_000_000
 """Software limit on the number of cells of a generated voxel grid (see the module
 docstring). Not a physical constant."""
+
+PEAK_BYTES_PER_CELL = (
+    np.dtype(np.float64).itemsize + np.dtype(np.bool_).itemsize + 4 * np.dtype(np.int64).itemsize
+)
+"""Upper bound on the working memory of one pass that grows with the grid, in bytes per
+cell (41): the ridge test with every cell a candidate, the largest step (module docstring,
+"Memory"). Derived from the array types, not a physical constant."""
 
 DEFAULT_ALIGNMENT = Alignment(bounding_box=True)
 """Default placement: bounding-box faces on voxel faces."""
@@ -942,16 +979,40 @@ def generate_voxel_grid(
                 if section is not None:
                     warnings.append(thinner_section_warning(section, estimate))
     count: float | None = None
+    band_voxels = wall_count_band_voxels(grid)
+    wall_too_coarse = False
     if thickness is not None and source is not None:
         check = wall_resolution_check(
             thickness,
             grid.spacing_m,
             source,
             min_voxels=min_voxels_across_wall,
-            band_voxels=wall_count_band_voxels(grid),
+            band_voxels=band_voxels,
         )
         count = check.value
+        wall_too_coarse = check.has_warnings
         warnings.extend(check.warnings)
+    # The wall check passes a given wall thicker than the model on the coarse grid built
+    # for it (issue #327). A wall no thicker than the model that has too few voxels already
+    # has the wall warning, which then covers the model too, so it is not repeated. A given
+    # wall thicker than the model is always reported, even when the wall check also warns:
+    # that warning counts voxels across the given wall, more than there are across the model.
+    min_extent_m = float(np.min(bounds[1] - bounds[0]))
+    if not wall_too_coarse or (
+        thinnest_wall_m is not None
+        and given_wall_exceeds_extent(
+            thinnest_wall_m, min_extent_m, grid.spacing_m, band_voxels=band_voxels
+        )
+    ):
+        warnings.extend(
+            model_extent_warnings(
+                min_extent_m,
+                grid.spacing_m,
+                given_wall_m=thinnest_wall_m,
+                min_voxels=min_voxels_across_wall,
+                band_voxels=band_voxels,
+            )
+        )
     if grid.mask.any():
         warnings.extend(fill_check_warnings(fill))
         # A section thinner than the required voxels that the estimate did not see; when

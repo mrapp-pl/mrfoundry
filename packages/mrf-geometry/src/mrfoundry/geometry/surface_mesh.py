@@ -8,15 +8,15 @@ computational meshes are built from it elsewhere.
 solids, imported STL and STEP models and the meshes handed to ``mrfoundry.mesh`` all use it.
 
 This module also holds the one check run on every imported surface mesh: plausibility of the
-overall size (a common sign of a wrong length unit), watertightness, orientation and
-overlapping bodies.
+overall size (a common sign of a wrong length unit), watertightness, orientation (of the
+whole surface and of each separate body) and overlapping bodies.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 import trimesh
@@ -25,8 +25,12 @@ from numpy.typing import ArrayLike, NDArray
 from mrfoundry.core.validity import ValidityRange
 from mrfoundry.project import ProvenanceStep
 
+if TYPE_CHECKING:
+    from mrfoundry.geometry.shells import ShellStructure
+
 __all__ = [
     "PLAUSIBLE_DIAGONAL_RANGE_M",
+    "VOLUME_UNRELIABLE_CODES",
     "ImportWarning",
     "ImportWarningCode",
     "SurfaceMesh",
@@ -51,13 +55,26 @@ class ImportWarningCode(StrEnum):
     INCONSISTENT_WINDING = "inconsistent_winding"
     """Neighboring triangles have opposite orientation."""
     INVERTED = "inverted"
-    """The surface is closed but its normals point inwards (negative volume)."""
+    """The surface, or one of its separate bodies, is closed but its normals point inwards
+    (negative volume)."""
     OVERLAPPING_SHELLS = "overlapping_shells"
     """Closed shells (separate bodies) intersect or lie inside one another."""
     UNIT_IGNORED = "unit_ignored"
     """The caller passed a length unit, but the file declares its own unit."""
     UNIT_UNKNOWN = "unit_unknown"
     """The file declares no length unit or an inconsistent one; an assumption was made."""
+
+
+VOLUME_UNRELIABLE_CODES: Final = frozenset(
+    {
+        ImportWarningCode.INCONSISTENT_WINDING,
+        ImportWarningCode.INVERTED,
+        ImportWarningCode.OVERLAPPING_SHELLS,
+    }
+)
+"""Import warnings after which :attr:`SurfaceMesh.volume_m3`, the signed volume enclosed by
+the surface, is not the volume of the casting (inverted bodies subtract, overlaps count
+twice). The CLI and the GUI withhold the volume after them."""
 
 
 @dataclass(frozen=True)
@@ -231,6 +248,10 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
             )
         )
     else:
+        # Imported here: the shells module builds on SurfaceMesh.
+        from mrfoundry.geometry.shells import find_shells
+
+        structure = find_shells(mesh)
         if tri.volume <= 0.0:
             found.append(
                 ImportWarning(
@@ -238,18 +259,47 @@ def check_surface_mesh(mesh: SurfaceMesh, *, source_unit: str) -> list[ImportWar
                     "the surface is closed but its normals point inwards (volume is not positive)",
                 )
             )
-        overlap = _overlap_warning(mesh)
+        else:
+            inverted = _inverted_body_warning(mesh, structure)
+            if inverted is not None:
+                found.append(inverted)
+        overlap = _overlap_warning(mesh, structure)
         if overlap is not None:
             found.append(overlap)
     return found
 
 
-def _overlap_warning(mesh: SurfaceMesh) -> ImportWarning | None:
+def _inverted_body_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
+    """Warning that some bodies are inverted although the whole surface encloses a volume.
+
+    A shell that faces inwards and lies inside no body is an inverted body, not a void
+    (:mod:`mrfoundry.geometry.shells`), so the signed volume of the surface subtracts it.
+    """
+    from mrfoundry.geometry.shells import ShellRole
+
+    inverted = [
+        shell
+        for shell in structure.shells
+        if shell.role is ShellRole.BODY and shell.volume_m3 <= 0.0
+    ]
+    if not inverted:
+        return None
+    bodies = sum(shell.role is ShellRole.BODY for shell in structure.shells)
+    verb = "has" if len(inverted) == 1 else "have"
+    return ImportWarning(
+        ImportWarningCode.INVERTED,
+        f"{len(inverted)} of the {bodies} bodies (closed shells) of the surface {verb} normals "
+        "pointing inwards (volume is not positive); the volume enclosed by the surface "
+        f"({mesh.volume_m3:.6g} m3) subtracts them instead of adding them, the bodies "
+        f"enclose {structure.material_volume_m3:.6g} m3; fix the orientation in CAD",
+    )
+
+
+def _overlap_warning(mesh: SurfaceMesh, structure: ShellStructure) -> ImportWarning | None:
     """Warning that closed shells overlap, for a watertight, consistently oriented mesh."""
     # Imported here: the shells module builds on SurfaceMesh.
-    from mrfoundry.geometry.shells import find_shells, overlapping_shells
+    from mrfoundry.geometry.shells import overlapping_shells
 
-    structure = find_shells(mesh)
     overlapping = overlapping_shells(mesh, structure)
     if not overlapping:
         return None

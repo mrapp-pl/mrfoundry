@@ -437,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
     files = [c for c in bom["components"] if c["type"] == "file"]
     nested = sum(len(c.get("components", [])) for c in libs)
     print(
-        f"{len(libs)} libraries ({nested} DLL files nested), {len(files)} unattributed files, "
+        f"{len(libs)} libraries ({nested} files nested), {len(files)} unattributed files, "
         f"written to {args.output}"
     )
     # A missing carrier means the SBOM claims a component that the bundle no longer holds: an

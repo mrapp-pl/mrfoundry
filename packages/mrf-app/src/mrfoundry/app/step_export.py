@@ -3,7 +3,7 @@
 The solid is read from the project with :func:`mrfoundry.cad.read_cad_solid`, checked with
 OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 :func:`mrfoundry.cad.write_step`, which reads the new file back and compares it with the solid
-(validity, solid, shell and face counts, volume, area, centre of mass and inertia matrix; see
+(validity, solid, shell and face counts, volume, area, center of mass and inertia matrix; see
 :func:`mrfoundry.cad.verify_step_file`).
 The solid is not changed: it is read in meters and written in millimeters, as every
 STEP file of mrFOUNDRY.

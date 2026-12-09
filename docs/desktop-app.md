@@ -45,6 +45,12 @@ driver).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
 
+The window's size, position and maximized state, and where each panel sits (docked or floating),
+are remembered when the window closes and restored at the next start. They are kept in the app's
+settings, next to the chosen language. Whether a panel is shown still depends on what is open, so
+a new window starts with its panels hidden and the tool bar shown. A stored layout that cannot be
+read is ignored and the window opens at its default size.
+
 **Help > About** shows the version and, when the app could write one, the path of its log file.
 
 ## Language
@@ -63,14 +69,18 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | --- | --- |
 | **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks whether to save them, after these questions and just before the import. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
+| **Open recent** | Lists the projects opened, created or saved most recently, newest first. Disabled while the list is empty. See [Open recent](#open-recent). |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
+| **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
-New, Open project and Save use the standard keyboard shortcuts of the platform (the code binds
-them to the standard New, Open and Save keys).
+New, Open project, Save, Save as and Quit use the standard keyboard shortcuts of the platform
+(the code binds them to the standard New, Open, Save, Save As and Quit keys). Windows has no
+standard Save As or Quit key, so there Save as uses Ctrl+Shift+S and Quit uses Ctrl+Q. The
+Quit shortcut is disabled together with Quit while the app is working.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
@@ -80,6 +90,47 @@ and "STEP AP242 (*.step *.STEP *.stp *.STP)".
 If a file cannot be imported, a warning "Cannot open model" says why and the view keeps its
 content. If a project cannot be opened or saved, "Cannot open project" or "Cannot save project"
 says why.
+
+### Open recent
+
+**File > Open recent** lists the last 8 projects (`.mrcast` files) that were opened, created,
+saved or saved as, newest first, by file name with a number; the status bar shows the full path
+of the highlighted entry. A project opened or saved again moves to the top and is listed once.
+
+Choosing an entry opens the project as **File > Open project...** opens a chosen file: unsaved
+changes of the open project are offered for saving first ("Unsaved changes"), and "Cannot open
+project" says why a project cannot be opened. If the file no longer exists, "Project not found"
+says so and the entry is removed from the list. **Clear list** empties the list.
+
+The submenu is disabled while the list is empty and while the app is working (see
+[Closing while the app works](#closing-while-the-app-works)). The list is kept in the app's
+settings, next to the chosen language, so it is there again at the next start.
+
+### Drag and drop
+
+Dropping a file on the window opens it as the File menu does:
+
+- A project (`.mrcast`) opens as with **File > Open project...**: unsaved changes of the open
+  project are offered for saving first ("Unsaved changes"), "Cannot open project" says why a
+  project cannot be opened, and the project goes to [Open recent](#open-recent).
+- A casting model (STL or STEP, by the same suffixes as the "Casting models" file filter)
+  starts **File > New project from model...** with that file: the [STL unit
+  question](#stl-unit-question) for an STL file, then "Save the new project".
+
+The window takes exactly one file on this computer, and only reads it: a drop is always a copy,
+never a move, so the file stays where it is. Several files, a folder, a web address and
+any other suffix are refused: the pointer shows that the window does not take the drop. If such
+a drop arrives all the same, nothing changes and the status bar says why, for example "Drop one
+file at a time." or "<file name> is neither a project (.mrcast) nor a casting model in STL or
+STEP format."
+
+While the app is working (see [Closing while the app works](#closing-while-the-app-works)),
+drops are refused too; the status bar says "Please wait until the current operation has
+finished, then drop the file."
+
+The dock panels count as part of the window, also while a panel floats as a window of its own: a
+file dropped on a floating panel is handled exactly as a drop on the main window, with the same
+rules.
 
 ### STL unit question
 
@@ -111,7 +162,7 @@ With neither field switched on, the spacing is chosen automatically from the est
 wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
 given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
 must be a positive number of millimeters (a decimal comma is accepted); otherwise the dialog
-says "Invalid length: enter a positive number of millimeters, e.g. 2.5." and stays open. With a
+says "Invalid length: enter a positive number, for example 2.5." and stays open. With a
 project open the dialog starts with the choice of the project's last analysis. If the open
 project has unsaved changes (for example a new mold top), they are saved first and the analysis
 starts after the save. The status bar follows the stages:
@@ -154,9 +205,9 @@ plane. Both are stored in the project file. The app does not check the plane for
 
 ### Orientation menu
 
-The **Orientation** menu lists six choices, one per model axis direction: "Mold top: +X",
+The **Orientation** menu lists six mold-top choices, one per model axis direction, "Mold top: +X",
 "Mold top: −X", "Mold top: +Y", "Mold top: −Y", "Mold top: +Z" and
-"Mold top: −Z". The mold top is the direction of the model in which the top of the
+"Mold top: −Z", and Reset view below them. The mold top is the direction of the model in which the top of the
 mold is. The choices are exclusive and the current one is checked. They are disabled without a
 project (tool tip: "Open a project to choose the mold top.") and while the app works.
 
@@ -165,6 +216,13 @@ pointing to it. The Project panel shows "Mold top: <direction>" or "Mold top: no
 choice marks the project as modified; it is written by **File > Save** (see
 [Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
 replaced, the app asks "Unsaved changes" first.
+
+Below the six choices, **Reset view** moves the camera of the 3D view so that the whole model is
+shown, together with what is drawn with it (the mold-top arrow, the parting plane, the slice
+and the hot-spot markers), as after opening a model; the viewing direction is kept, also after
+the view was turned to a mold top. It is enabled whenever the 3D
+view shows a model (the demo solid included), also while the app works, and disabled when the
+3D view is not available.
 
 ### Parting plane panel
 
@@ -215,7 +273,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   it, or "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
   `mrf analyze`). It reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid, because then no reliable figure exists. The uncertainty is rounded to one or two
+  solid or closes a gap between two parts of it, because then no reliable figure exists. The uncertainty is rounded to one or two
   significant digits and the value to the same decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
@@ -225,8 +283,12 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   shows.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "<M> mm (V = <V> cm³, A =
   <A> cm²)": V is the volume of the voxels inside the casting in cm³ and A is the cooling area,
-  the surface area of the model, in cm². It is "undefined" when the region touches no casting
-  surface, and "not computed" for analyses stored before the modulus was added.
+  the surface area of the casting in cm²: the surface of the model without the faces where its
+  separate bodies touch or overlap. It is "undefined" when the region touches no casting
+  surface, and "not computed" for analyses stored before the modulus was added. A modulus
+  computed with an older modulus method version is marked with a warning sign (⚠) in the
+  **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an older
+  modulus method (v1, current v2); run the analysis again."
 - **Voxel volume vs model volume**: how far the voxel volume is from the volume of the model, in
   percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -268,8 +330,13 @@ Two buttons work on the zones shown; both are disabled without zones and while t
 
 - **Check convergence (h/2)** finds the hot spots again on a grid with half the voxel spacing
   and compares them with the zones shown. The text below the buttons gives the two spacings,
-  the numbers of hot spots, the matched pairs, the largest shift and a result line. When the
-  estimated voxel count at h/2 reaches 5 x 10^6, a question "Check convergence (h/2)" asks first.
+  the numbers of hot spots, the matched pairs, the largest shift of a matched hot spot, the
+  largest offset of a hot spot from its position region at h/2 with that region's limit, and
+  a result line. The result is either that every hot spot has a counterpart on the other grid
+  and its position converged (the offset is within its limit; the shift may still exceed the
+  limit where the geometry does not fix one position, for example on the mid-plane of a plate),
+  or that the hot spots depend on the grid. When the estimated voxel count at h/2 reaches
+  5 x 10^6, a question "Check convergence (h/2)" asks first.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a
   riser, the route to a riser zone, the narrowest neck, the largest deficit and the inversion,
@@ -285,13 +352,21 @@ status bar and in the project list.
 
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
   the length unit); the surface is not watertight; neighboring triangles have opposite
-  orientation; the surface is closed but its normals point inwards; separate bodies overlap; the
-  file declares its own unit and the chosen one was ignored; the file declares no unit or
-  inconsistent units, so an assumption was made.
+  orientation; the surface, or one of its separate bodies, is closed but its normals point
+  inwards; separate bodies overlap; the file declares its own unit and the chosen one was
+  ignored; the file declares no unit or inconsistent units, so an assumption was made. Separate
+  bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
+  are checked for watertightness one by one and give no warning; the faces where they touch are
+  not cooling surface in the modulus. An inverted body that shares edges with another body, and
+  two overlapping bodies that share an edge, are still reported only as not watertight.
 - **Analysis warnings** (Distance field panel): too few voxels across the thinnest wall; the
-  cell limit forces a coarser voxel spacing; no voxel center lies inside the solid; the
+  cell limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of
+  the model (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker
+  than the model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the solid; the
   thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel grid (the
-  volume or surface check); a section next to a thicker one is not counted as a wall; the
+  volume or surface check); a gap narrower than a voxel is closed (the gap check; only a finer
+  voxel spacing helps); too much of the surface lies on sections with too few voxels across
+  them (the thin-section check); a section next to a thicker one is not counted as a wall; the
   modulus is unreliable, may be too large, or is undefined. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
   Analyze) or with `mrf analyze` (see [cli.md](cli.md)).
@@ -309,6 +384,31 @@ is added back. If the file is gone, the window's state is written. The status ba
 "Project saved: <file>". A warning dialog appears if the file cannot be read, holds another
 casting model, or cannot be written.
 
+### Save as
+
+**File > Save as...** asks for a project file ("Save project as", filter "mrFOUNDRY projects
+(*.mrcast)"). The suffix `.mrcast` is added when missing, and an existing file is replaced only
+after a question (see [Replacing files](#replacing-files)). The status bar then says
+"Project saved: <file>".
+
+- **With a project open** the dialog starts at the project's file. The project as the window
+  holds it, unsaved changes of the mold top and the parting plane included, is written to the
+  new file, merged with the analyses of the open file as **File > Save** merges them. The window
+  then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
+  file is read but not changed. Choosing the open file itself is the same as **File > Save**.
+  If the open file cannot be read (damaged, or replaced by a project of another casting model),
+  the project as the window holds it is still written to the new file, and "Analyses not
+  merged" says that analyses another program may have added to the open file are not in it.
+- **With a model opened by File > Open model** the dialog starts at the model's name with
+  `.mrcast`. A new project is created from the model, as **New project from model...** creates
+  it from the same file and unit (a STEP solid is stored too), and is opened. The model file
+  must not have changed since it was opened; otherwise "Cannot save project" appears and
+  nothing is written. An analysis run before the project existed is not stored in it: the
+  shown distance field is cleared, and **Analysis > Analyze** stores the next analysis in the
+  new project.
+
+With the demo solid shown there is nothing to save, so Save as is disabled.
+
 ## Report
 
 **File > Export report...** asks for an HTML or PDF file (filters "HTML reports" and "PDF files";
@@ -325,12 +425,15 @@ bar says
 Edits that are not saved yet (mold top, parting plane) would be missing from the report. With
 unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
 <name> has unsaved changes that the report would not show. Save them before exporting?" The
-buttons are "Save and export" (the default: the project is saved, then the file is asked for and
-the report is written; if the save fails, its error dialog shows and nothing is exported),
-"Export saved version" (the report shows the file as it was saved) and Cancel. The file dialog
-comes after this question, so cancelling it saves nothing.
+buttons are "Save and export" (the default), "Export saved version" (the report shows the file
+as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
+saves nothing. With "Save and export" the project is saved only after you have chosen the report
+file, and the report is written once the save has succeeded; if the save fails, its error dialog
+shows and nothing is exported.
 
-The report is rendered from the project as it was loaded. If another program replaced the
+The report is rendered from the project file as it is on disk when the export runs, not from the
+copy the window holds. Analyses that another program added to the same casting model since the
+project was opened are therefore part of the report. If another program replaced the
 project file with another casting model since the project was opened, the export is refused
 with "The project file was replaced by another program. Reopen it, then export again." and
 nothing is written.
@@ -358,8 +461,8 @@ Standard version of AP242 that the OCCT library offers. The solid is checked for
 first. The file is written to a temporary file and checked by reading it back (valid solid, the
 same number of solids, shells and faces, volume and area within a tolerance, the same center
 of mass and inertia) before it is moved into place. If that check fails, the message is "The
-STEP file written could not be confirmed by reading it back, so no file was written and an
-existing file was kept." As with the report, the export is refused with "The project file was
+exported STEP file failed the read-back check, so it was discarded and an existing file was
+kept." As with the report, the export is refused with "The project file was
 replaced by another program. Reopen it, then export again." when another program replaced the
 project file with another casting model since it was opened; nothing is written then.
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
@@ -369,8 +472,8 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, report and STEP export) ask before they replace an existing file.
-The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
+The save dialogs (new project, Save as, report and STEP export) ask before they replace an
+existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
 `.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
 file": "<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
 was not changed gets no second question. Declining writes nothing.
@@ -379,9 +482,11 @@ was not changed gets no second question. Declining writes nothing.
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Save, Export report, Export STEP,
-Quit, the Orientation menu, the Parting plane panel and the analyses list) are
-disabled. A job cannot be interrupted.
+conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
+Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, the
+Parting plane panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes"
+buttons of the Feeding zones panel) are disabled, and files dropped on the window are refused. A
+job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
 bar says "Please wait until the current operation has finished, then close." This holds for

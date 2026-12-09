@@ -210,12 +210,12 @@
         <translation>Zbieżność gorących węzłów względem siatki (ADR 0011): gorące węzły są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i dopasowywane do tych przy h.</translation>
     </message>
     <message>
-        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm.</source>
-        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm.</translation>
+        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm. Largest offset from the position region at h/2: {offset} mm, limit: {limit} mm.</source>
+        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm. Największe odsunięcie od obszaru położenia przy h/2: {offset} mm, granica: {limit} mm.</translation>
     </message>
     <message>
-        <source>Result: every hot spot has a counterpart on the other grid and its position converged.</source>
-        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne.</translation>
+        <source>Result: every hot spot has a counterpart on the other grid and its position converged: the offset is within its limit. The shift can be larger than the limit where the geometry does not fix one position, for example on the mid-plane of a plate.</source>
+        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>
@@ -254,16 +254,16 @@
         <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
     </message>
     <message>
-        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size. The check also builds the voxel grids and distance fields at h and h/2 and finds the hot spots at h; those figures do not include that.</source>
-        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s. Sprawdzenie buduje też siatki wokselowe i pola odległości przy h i h/2 oraz szuka gorących węzłów przy h; te wartości tego nie obejmują.</translation>
+        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
     </message>
     <message>
         <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
         <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
     </message>
     <message>
-        <source>The memory figure, too, covers only the hot-spot step at h/2; the check also keeps the analysis at h, about 1/8 more.</source>
-        <translation>Wartość pamięci też obejmuje tylko krok szukania gorących węzłów przy h/2; sprawdzenie przechowuje też analizę przy h, czyli około 1/8 więcej.</translation>
+        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
     </message>
     <message>
         <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
@@ -319,11 +319,11 @@
     </message>
     <message>
         <source>Modulus of the zone, volume divided by cooling surface</source>
-        <translation>Moduł strefy: objętość podzielona przez powierzchnię chłodzenia</translation>
+        <translation>Moduł strefy: objętość podzielona przez powierzchnię oddawania ciepła</translation>
     </message>
     <message>
         <source>Cooling surface (cm²)</source>
-        <translation>Powierzchnia chłodzenia (cm²)</translation>
+        <translation>Powierzchnia oddawania ciepła (cm²)</translation>
     </message>
     <message>
         <source>Casting surface attributed to the zone</source>
@@ -331,11 +331,11 @@
     </message>
     <message>
         <source>Contact area (cm²)</source>
-        <translation>Pole styku (cm²)</translation>
+        <translation>Przekrój styku (cm²)</translation>
     </message>
     <message>
         <source>Area of the sections shared with neighboring zones; not cooling surface</source>
-        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia chłodzenia</translation>
+        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia oddawania ciepła</translation>
     </message>
     <message>
         <source>k = r/M</source>
@@ -481,6 +481,10 @@
         <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -511,6 +515,14 @@
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
         <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+    </message>
+    <message>
+        <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
+        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
+        <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
@@ -596,6 +608,14 @@
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
+    <message>
+        <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
+        <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
+    </message>
+    <message>
+        <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -606,6 +626,14 @@
     <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
+    </message>
+    <message>
+        <source>&amp;Reset view</source>
+        <translation>&amp;Resetuj widok</translation>
+    </message>
+    <message>
+        <source>Show the whole model in the 3D view</source>
+        <translation>Pokaż cały model w widoku 3D</translation>
     </message>
     <message>
         <source>A&amp;nalysis</source>
@@ -710,12 +738,32 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz projekt (.mrcast)</translation>
     </message>
     <message>
+        <source>Open &amp;recent</source>
+        <translation>Otwórz &amp;ostatnie</translation>
+    </message>
+    <message>
+        <source>&amp;Clear list</source>
+        <translation>&amp;Wyczyść listę</translation>
+    </message>
+    <message>
+        <source>Remove all projects from this list</source>
+        <translation>Usuń wszystkie projekty z tej listy</translation>
+    </message>
+    <message>
         <source>&amp;Save</source>
         <translation>Zapi&amp;sz</translation>
     </message>
     <message>
         <source>Save the open project</source>
         <translation>Zapisz otwarty projekt</translation>
+    </message>
+    <message>
+        <source>Save &amp;as...</source>
+        <translation>Zapisz j&amp;ako...</translation>
+    </message>
+    <message>
+        <source>Save the open project to a new file, or create a project from the model opened without a project</source>
+        <translation>Zapisz otwarty projekt do nowego pliku albo utwórz projekt z modelu otwartego bez projektu</translation>
     </message>
     <message>
         <source>&amp;Export report...</source>
@@ -888,6 +936,38 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Open project</source>
         <translation>Otwórz projekt</translation>
+    </message>
+    <message>
+        <source>Project not found</source>
+        <translation>Nie znaleziono projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} no longer exists at {path}. It was removed from the list of recent projects.</source>
+        <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then drop the file.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem upuść plik.</translation>
+    </message>
+    <message>
+        <source>Drop one file at a time.</source>
+        <translation>Upuść jeden plik naraz.</translation>
+    </message>
+    <message>
+        <source>Only files on this computer can be opened.</source>
+        <translation>Można otworzyć tylko pliki z tego komputera.</translation>
+    </message>
+    <message>
+        <source>Only files can be dropped here.</source>
+        <translation>Tutaj można upuścić tylko pliki.</translation>
+    </message>
+    <message>
+        <source>{name} is not a file.</source>
+        <translation>{name} nie jest plikiem.</translation>
+    </message>
+    <message>
+        <source>{name} is neither a project (.mrcast) nor a casting model in STL or STEP format.</source>
+        <translation>{name} nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP.</translation>
     </message>
     <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>
@@ -1088,6 +1168,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not run</source>
+        <translation>Analiza nie została uruchomiona</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
@@ -1110,6 +1198,20 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Open a project to choose the mold top.</source>
         <translation>Otwórz projekt, aby wybrać górę formy.</translation>
+    </message>
+    <message>
+        <source>Save project as</source>
+        <translation>Zapisz projekt jako</translation>
+    </message>
+    <message>
+        <source>Analyses not merged</source>
+        <translation>Analizy nie zostały scalone</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses another program may have added to it are not in {new}:
+{reason}</source>
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
+{reason}</translation>
     </message>
 </context>
 <context>
@@ -1187,8 +1289,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
     </message>
     <message>
-        <source>The surface is closed but its normals point inwards.</source>
-        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+        <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
+        <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
@@ -1335,12 +1437,115 @@ wall [mm]</source>
         <translation>nieokreślony</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>WorkflowStepsPanel</name>
+    <message>
+        <source>Workflow steps</source>
+        <translation>Kroki pracy</translation>
+    </message>
+    <message>
+        <source>The state of each step as stored in the project file (read only).</source>
+        <translation>Stan każdego kroku zapisany w pliku projektu (tylko do odczytu).</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Krok</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Stan</translation>
+    </message>
+    <message>
+        <source>Reason</source>
+        <translation>Powód</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>Orientacja</translation>
+    </message>
+    <message>
+        <source>Parting</source>
+        <translation>Podział formy</translation>
+    </message>
+    <message>
+        <source>Alloy and mold</source>
+        <translation>Stop i forma</translation>
+    </message>
+    <message>
+        <source>Modulus analysis</source>
+        <translation>Analiza modułu krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>STEP</source>
+        <translation>STEP</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Raport</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Zrobione</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>Nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Not available yet</source>
+        <translation>Jeszcze niedostępne</translation>
+    </message>
+    <message>
+        <source>Not tracked</source>
+        <translation>Nieśledzone</translation>
+    </message>
+    <message>
+        <source>No alloy is set in the project.</source>
+        <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>The program does not size risers yet.</source>
+        <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
+    </message>
+    <message>
+        <source>The program does not design the gating system yet.</source>
+        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The yield needs the risers and the gating system.</source>
+        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>A report is not saved in the project file, so its state is unknown.</source>
+        <translation>Raport nie jest zapisywany w pliku projektu, więc jego stan jest nieznany.</translation>
     </message>
 </context>
 </TS>
