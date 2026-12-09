@@ -8,7 +8,8 @@ In a checkout of the repository, run it with `uv run mrf ...`. In the Windows in
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
 [installer/README.md](../installer/README.md)).
 
-The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL.
+The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL
+(`mrf profile` on the fictitious profiles of the test fixtures).
 
 ## Commands
 
@@ -28,10 +29,13 @@ positional arguments:
     info         show the content of a .mrcast project
     set-mold     set the mold top and the flat parting plane of a .mrcast
                  project
+    set-alloy    set the alloy of a .mrcast project from the alloys of a
+                 profile or materials
     hot-spots    list the hot spots and feeding zones of a stored analysis
                  (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
+    profile      show or check a foundry profile directory
 
 options:
   -h, --help     show this help message and exit
@@ -244,6 +248,7 @@ schema version: 3
 units: SI
 created: 2026-12-07T00:24:46.908478+00:00
 modified: 2026-12-07T00:24:46.908478+00:00
+alloy: not set
 casting model: input/block.stl
 original unit: mm
 scale to m: 0.001
@@ -259,7 +264,12 @@ provenance: import at 2026-12-07T00:24:46.907844+00:00
 analyses: 0
 ```
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
+
+A stored analysis whose modulus was computed with an older modulus method version gets one more
+line, right after its `modulus:` line, for example
+`modulus note: computed with an older modulus method (v1, current v2); run the analysis again (mrf analyze)`.
+It is absent for a current modulus and for an analysis without a modulus.
 
 ### `mrf set-mold`
 
@@ -267,7 +277,9 @@ Sets the mold top and the flat parting plane, the two choices the desktop app of
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are.
+as they are. Right before saving it reads the file again, so an analysis that `mrf analyze` or
+the desktop app stored while the command ran is kept; if the file then holds another casting
+model, the command stops with `error:` (exit 1) and leaves the file as it is.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
@@ -303,6 +315,82 @@ error: the parting height 150 mm is outside the model along the mold top: 0 to 1
 
 The output is from real runs on the 120 x 80 x 40 mm block (along the mold top `+x` the block
 spans 0 to 120 mm).
+
+### `mrf set-alloy`
+
+Sets the alloy of the project (workflow step 4) and saves its id in the project's `alloy_id`.
+The alloys to choose from are the materials of kind `alloy` in the public material layer
+(`data/materials`) with a user layer on top: the `materials/` of a foundry profile
+(`--profile DIR`, which loads and checks the whole profile, ADR 0017) or a materials directory
+(`--materials DIR`, ADR 0010). Exactly one of the two is required. An id that is not an alloy
+there (unknown, or a mold or interface material) is an error (exit 1) that names the alloys
+available, and the project is left as it is. The command adds, guesses or computes no material
+data: it only checks the id and stores it.
+
+It updates the modification date and changes nothing else in the project. Right before saving
+it reads the file again, as `mrf set-mold` does, so an analysis stored meanwhile is kept.
+Setting the stored alloy again changes nothing, and the command prints `unchanged`.
+
+With a draft profile (`status = "draft"`) the alloy is set as usual (exit 0), and stderr gets
+the same warning as `mrf profile show`, for example
+`warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning`.
+The warning is printed as soon as the profile is loaded, so it also comes before the error of
+an unknown alloy.
+A released profile whose content no longer matches its `content_hash` does not load, so that
+is an error (exit 1). `--materials` has no manifest and prints no warning.
+
+After the id it prints, indented, what the material registry holds for the alloy: its family,
+its confidence (the lowest confidence of its entries), the layers (`public`, `user`) and
+origins of its entries, and the BibTeX keys they cite (`none cited` when no entry cites a key,
+with a note when an entry's source is still `TODO(source)`).
+
+The public layer is the `data/materials` of the source checkout. The Windows bundle does not
+include `data/`, so there it must be given with `--public-materials DIR`; without it the
+command fails. The public layer of the repository has no alloys yet, so today the alloys come
+from the profile or the materials directory.
+
+```text
+$ mrf set-alloy --help
+usage: mrf set-alloy [-h] --alloy ID (--profile DIR | --materials DIR)
+                     [--public-materials DIR]
+                     project
+
+Set the alloy of the project to an alloy of the public material layer with a
+foundry profile's materials/ (--profile) or a materials directory
+(--materials) on top. An id that is not an alloy there is an error. Nothing
+else in the project changes.
+
+positional arguments:
+  project               the .mrcast project file
+
+options:
+  -h, --help            show this help message and exit
+  --alloy ID            the alloy id
+  --profile DIR         a foundry profile directory (ADR 0017)
+  --materials DIR       a materials directory loaded on top of the public
+                        layer (ADR 0010)
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+```
+
+```text
+$ mrf set-alloy block.mrcast --alloy fictitious_steel_a --profile tests/fixtures/profiles/fictitious_foundry_a
+updated block.mrcast
+alloy: fictitious_steel_a
+  family: cast_steel
+  confidence: medium
+  layers: user
+  origins: foundry_measurement
+  sources: none cited
+
+$ mrf set-alloy block.mrcast --alloy fictitious_green_sand_a --profile tests/fixtures/profiles/fictitious_foundry_a
+error: unknown alloy: 'fictitious_green_sand_a' is not an alloy in the loaded materials; available alloys: fictitious_steel_a
+(exit 1)
+```
+
+The output is from real runs on the block with the fictitious profile of the test fixtures.
+`mrf info` then shows `alloy: fictitious_steel_a`.
 
 ### `mrf hot-spots`
 
@@ -488,8 +576,9 @@ would have replaced is left unchanged).
 
 ```text
 $ mrf export-step --help
-usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
-                       project output
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). The new file is read back and compared with
@@ -501,15 +590,31 @@ International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
-  output                the STEP file to create
+  output                the STEP file to create (the older form of
+                        -o/--output; give only one of them)
 
 options:
   -h, --help            show this help message and exit
+  -o, --output OUTPUT   the STEP file to create
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
                         only solid of the project)
   --force               overwrite the STEP file if it exists
+```
+
+The STEP file is given with `-o/--output`, like the output of `mrf import` and `mrf report`.
+The older form, the STEP file as the second positional argument (`mrf export-step
+casting.mrcast out.step`), still works. Giving both forms, or neither, is a usage error (exit
+code 2):
+
+```text
+$ mrf export-step casting.mrcast out.step -o other.step
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
+mrf export-step: error: give the STEP file either with -o/--output or as the second argument, not both
+(exit 2)
 ```
 
 `--schema AP242` writes `AP242DIS`, the Draft International Standard version of AP242 (OCCT's
@@ -519,7 +624,7 @@ exactly one `.step` or `.stp` file in `cad/`; with several, the error lists thei
 file itself.
 
 ```text
-$ mrf export-step casting.mrcast out.step --schema AP242
+$ mrf export-step casting.mrcast -o out.step --schema AP242
 wrote out.step
 solid: cad/casting.step
 schema: AP242
@@ -527,7 +632,7 @@ validity check: passed
 read-back check: passed
 volume: 0.000384 m3
 
-$ mrf export-step block.mrcast out.step          # imported from an STL file
+$ mrf export-step block.mrcast -o out.step       # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```
@@ -537,6 +642,104 @@ one (see above); a project imported from an STL file, a STEP import whose solid 
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
 or a STEP project made by the desktop app (which
 does not store a solid yet) has none and is an error. The error says which case applies.
+
+### `mrf profile`
+
+Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
+of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
+entries per section (`materials/` counts files: one material per file). It only checks that the
+manifest and the section files load and that `refs.bib`, if there is one, can be read (a
+directory or a file that is not valid UTF-8 in its place is an error, with the same message as
+`mrf profile check`). `mrf profile check` runs the full check of
+`tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
+the content hash, against the public materials and constants. Releasing a profile
+(`tools/check_profile.py --release`) writes into the profile and stays in the tool. No other
+command takes a profile yet.
+
+```text
+$ mrf profile --help
+usage: mrf profile [-h] ACTION ...
+
+Show or check a foundry profile directory (ADR 0017).
+
+positional arguments:
+  ACTION
+    show      print the identity, content hash and entry counts of a profile
+    check     check a profile against the schema and the public layer
+
+options:
+  -h, --help  show this help message and exit
+
+$ mrf profile check --help
+usage: mrf profile check [-h] [--public-materials DIR] [--constants-dir DIR]
+                         [--bib FILE] [--allow-todo]
+                         DIR
+
+Check a foundry profile directory: schema, units, origins, sources,
+references, applies_to conflicts and the content hash, against the public
+materials and constants.
+
+positional arguments:
+  DIR                   the profile directory
+
+options:
+  -h, --help            show this help message and exit
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+  --constants-dir DIR   the public data/constants (default: the one of the
+                        source checkout)
+  --bib FILE            the public BibTeX file (default: docs/theory/refs.bib
+                        of the app)
+  --allow-todo          report TODO(source) sources as warnings instead of
+                        errors
+```
+
+Run from a source checkout, `check` uses the checkout's `data/materials` and `data/constants`.
+The Windows bundle does not include `data/`, so there both directories must be given with
+`--public-materials` and `--constants-dir`; without them the command reports that the public
+layer is not bundled and exits with status 1. A directory given with either option must exist.
+The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
+
+Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. A
+draft profile, or a released profile whose content no longer matches its stored
+`content_hash`, gets a warning; `check` fails (exit 1) when it finds an error.
+
+The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
+real foundry data):
+
+```text
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_a
+profile fictitious_foundry_a: Fictitious Foundry A (test fixture)
+revision: r2 (released)
+content_hash: 243eb08ec1a6620459a1c4f96cfbd4e0bcccb6958b08d40761e60a0b0009754a
+sections: 6
+section process: 14 entries in 6 file(s)
+section measurements: 2 entries in 1 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section catalogs/filters: 1 entry in 1 file(s)
+section catalogs/chills: 1 entry in 1 file(s)
+section materials: 4 material(s)
+
+$ mrf profile check tests/fixtures/profiles/fictitious_foundry_a
+check: OK: profile 'fictitious_foundry_a' r2 (released), 23 entries in 14 file(s), 0 error(s), 0 warning(s)
+
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_b
+profile fictitious_foundry_b: Fictitious Foundry B (test fixture)
+revision: r1 (draft)
+content_hash: a011df5b06571e941e25041a23f33dfd8cec344eab2a5a08c29d2bc75ffa10f3
+sections: 3
+section process: 8 entries in 5 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section materials: 2 material(s)
+warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
+```
+
+## Output encoding
+
+When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
+so characters such as `±` are not written in the Windows console code page. An interactive
+console keeps its own encoding.
 
 ## Exit codes and errors
 

@@ -1,0 +1,563 @@
+"""Gating inputs derived from the analyzed casting model (ADR 0016, section 1).
+
+The gating rules of :mod:`mrfoundry.rules.gating` take scalars. Three groups of them follow
+from the casting model and are computed here, on the surface mesh of the casting
+(:class:`~mrfoundry.geometry.SurfaceMesh`, in meters) and plain scalars:
+
+Heights along the mold ``up`` vector
+------------------------------------
+
+:func:`casting_heights` projects the corners of every triangle of the surface mesh on the
+unit vector ``up`` (the mold-top direction of the project's ``MoldOrientation``, pointing
+against gravity while pouring). With ``bottom`` and ``top`` the smallest and the largest
+projection:
+
+* the casting height is ``C = top - bottom``;
+* the height of the casting above the reference gate level ``L`` is ``P = top - L``,
+  clamped to ``[0, C]``. A gate level above the casting (``P < 0``) or below it
+  (``P > C``) gives an ``out_of_range`` warning on
+  :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` (rule 11 in AGENTS.md), never a silent clamp.
+
+``L`` is a height along ``up`` in the same frame: a point ``p`` of the model is at the
+level ``dot(up, p)``. Its default is the offset of the parting plane, which the project
+stores in exactly this frame (``PartingPlane.offset_m``: the plane holds the points with
+``dot(up, p) == offset_m``), so the gate level of a gate at the parting plane is no new
+input. The caller passes that offset as ``parting_plane_offset_m``; an explicit
+``gate_level_m`` (an engineer's override) takes precedence over it. Without either the
+function raises.
+
+The heights come from the mesh vertices, not from a voxel grid, so they carry no voxel
+error. For a faceted model of a curved surface they are those of the facets.
+
+Ingate snapping
+---------------
+
+:func:`snap_ingates` moves every ingate point given by the engineer to the nearest point
+of the surface mesh and reports the snap distance. The nearest point of each triangle is
+the closest-point-on-triangle routine of Ericson (2005, *Real-Time Collision Detection*,
+section 5.1.5, ``ClosestPtPointTriangle``), the exact point-to-triangle distance that
+ADR 0015 (a draft under review) proposes for the distance to the surface. No package of
+the repository has that routine yet: the distance field is still the voxel EDT, and the
+only Ericson implementation, ``point_triangle_distances_m`` in
+``tools/bench_tessellation.py``, is a benchmark script that a package cannot import. So
+the routine used is ``trimesh.triangles.closest_point`` of the ``trimesh`` package (MIT
+license) that :mod:`mrfoundry.geometry` already depends on. Every triangle is tested
+(brute force), so the result is the exact nearest surface point up to floating-point
+rounding; with a handful of ingates this costs one pass over the triangles per ingate. Of
+several equally near triangles the one with the lowest index is reported.
+
+TODO: once the exact point-to-triangle kernel of ADR 0015 exists in ``mrf-mesh``, switch
+:func:`snap_ingates` to it, so that the repository keeps one production implementation.
+
+The level of a snapped ingate along ``up`` (``dot(up, snapped_point_m)``), which ADR 0016
+needs to warn about ingates at several levels, is left to the caller (``mrf-workflow``).
+
+Mass balance
+------------
+
+:func:`mass_balance` follows ADR 0016 section 1 (ADR 0010 assigns the solid density to the
+casting and riser masses and the yield):
+
+* casting mass = ``density_solid_kg_per_m3`` x the volume enclosed by the surface mesh
+  (:func:`enclosed_volume_m3`, the signed volume of the closed mesh,
+  :attr:`SurfaceMesh.volume_m3 <mrfoundry.geometry.SurfaceMesh.volume_m3>`);
+* riser masses = the same density x the riser volumes (the M1 riser volumes);
+* the gating mass is an input (no gating solids exist before the gating editor);
+* gross poured mass = casting mass + riser masses + gating mass;
+* yield = casting mass / gross poured mass.
+
+Assumptions, which the report states with the result:
+
+* the model is the part: no contraction (pattern) allowance is applied to its volume;
+* the riser pipe (shrinkage cavity) is ignored: a riser counts with its full volume;
+* the whole model is the casting: a model imported with its gating would count the
+  gating twice, once in the volume and once in the gating mass;
+* the density is the solid density for all three masses; the liquid density is used only
+  to turn a mass flow into a volume flow (in the gating rules).
+
+The density is an input: this module holds no material value (rule 2).
+
+Everything here is a pure function of its arguments: no I/O, no clock, no randomness. All
+lengths are in meters, volumes in m3, masses in kg (rule 1).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from numbers import Real
+from typing import Any, Final, Literal
+
+import numpy as np
+import trimesh
+from numpy.typing import ArrayLike, NDArray
+from pydantic import BaseModel, ConfigDict
+
+from mrfoundry.core.units import format_significant
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarningCode,
+    check_surface_mesh,
+)
+from mrfoundry.project import UNIT_LENGTH_TOLERANCE
+
+__all__ = [
+    "CASTING_HEIGHT_ABOVE_GATE_QUANTITY",
+    "CastingHeights",
+    "MassBalance",
+    "SnappedIngate",
+    "casting_heights",
+    "enclosed_volume_m3",
+    "mass_balance",
+    "snap_ingates",
+]
+
+CASTING_HEIGHT_ABOVE_GATE_QUANTITY: Final = "casting_height_above_gate_m"
+"""Quantity of the warning about a clamped ``P``; the same name as in the gating rules
+(``mrfoundry.rules.gating.CASTING_HEIGHT_ABOVE_GATE_QUANTITY``), repeated here because
+analysis does not import rules."""
+
+ReferenceLevelSource = Literal["parting_plane", "given"]
+"""Where the reference gate level came from: the parting plane offset (the default) or an
+explicit ``gate_level_m``."""
+
+_MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid")
+
+_TRIANGLE_CHUNK: Final = 1 << 16
+"""Triangles tested against one ingate point at a time. A software bound on the working
+memory of the brute-force search (a few arrays of this many points), not a physical
+quantity; it does not change the result."""
+
+Point3 = tuple[float, float, float]
+
+_closest_point_on_triangles: Final[
+    Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]]
+] = trimesh.triangles.closest_point
+"""Ericson's ``ClosestPtPointTriangle`` for pairs of triangles ``(n, 3, 3)`` and points
+``(n, 3)``, as implemented by trimesh (which ships it without type annotations)."""
+
+
+class CastingHeights(BaseModel):
+    """Heights of the casting along the mold ``up`` vector (:func:`casting_heights`).
+
+    Attributes:
+        casting_height_m: ``C``, the extent of the casting along ``up``.
+        casting_height_above_gate_m: ``P``, the height of the casting above the reference
+            gate level, clamped to ``[0, C]``.
+        unclamped_height_above_gate_m: ``top_level_m - reference_level_m`` before the
+            clamp; it differs from ``P`` when the gate level lies outside the casting.
+        bottom_level_m: Lowest level of the casting along ``up`` (smallest projection).
+        top_level_m: Highest level of the casting along ``up`` (largest projection).
+        reference_level_m: The reference gate level ``L`` along ``up``.
+        reference_level_source: ``"parting_plane"`` when ``L`` is the parting plane
+            offset, ``"given"`` when it was given explicitly.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    casting_height_m: float
+    casting_height_above_gate_m: float
+    unclamped_height_above_gate_m: float
+    bottom_level_m: float
+    top_level_m: float
+    reference_level_m: float
+    reference_level_source: ReferenceLevelSource
+
+
+class SnappedIngate(BaseModel):
+    """An ingate point moved to the nearest point of the surface mesh (:func:`snap_ingates`).
+
+    Attributes:
+        index: Position of the ingate in the input.
+        given_point_m: The point given by the engineer, in model coordinates.
+        snapped_point_m: The nearest point of the surface mesh.
+        snap_distance_m: Distance between the two points.
+        triangle_index: Index (into ``mesh.faces``) of the triangle the snapped point
+            lies on; the lowest such index when several are equally near.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    index: int
+    given_point_m: Point3
+    snapped_point_m: Point3
+    snap_distance_m: float
+    triangle_index: int
+
+
+class MassBalance(BaseModel):
+    """Masses of the poured metal and the yield (:func:`mass_balance`).
+
+    Attributes:
+        density_solid_kg_per_m3: The solid density used for every mass.
+        casting_volume_m3: Volume enclosed by the surface mesh of the casting.
+        casting_mass_kg: ``density_solid_kg_per_m3 * casting_volume_m3``.
+        riser_volumes_m3: The riser volumes, in input order.
+        riser_masses_kg: ``density_solid_kg_per_m3`` times each riser volume.
+        gating_mass_kg: The gating mass, as given.
+        gross_poured_mass_kg: Casting mass + riser masses + gating mass.
+        yield_fraction: Casting mass / gross poured mass, in ``(0, 1]``.
+    """
+
+    model_config = _MODEL_CONFIG
+
+    density_solid_kg_per_m3: float
+    casting_volume_m3: float
+    casting_mass_kg: float
+    riser_volumes_m3: tuple[float, ...]
+    riser_masses_kg: tuple[float, ...]
+    gating_mass_kg: float
+    gross_poured_mass_kg: float
+    yield_fraction: float
+
+
+# ---------------------------------------------------------------------------
+# Input checks
+# ---------------------------------------------------------------------------
+
+
+def _finite(value: object, *, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"{name} must be a number, got {type(value).__name__}")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} = {value} is not a finite number") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{name} = {value} is not a finite number")
+    return number
+
+
+def _positive(value: object, *, name: str) -> float:
+    number = _finite(value, name=name)
+    if number <= 0.0:
+        raise ValueError(f"{name} = {value} must be positive")
+    return number
+
+
+def _non_negative(value: object, *, name: str) -> float:
+    number = _finite(value, name=name)
+    if number < 0.0:
+        raise ValueError(f"{name} = {value} must not be negative")
+    return number
+
+
+def _mesh(mesh: object) -> SurfaceMesh:
+    if not isinstance(mesh, SurfaceMesh):
+        raise TypeError(f"mesh must be a SurfaceMesh, got {type(mesh).__name__}")
+    return mesh
+
+
+def _unit_vector(up: ArrayLike) -> NDArray[np.float64]:
+    """Return ``up`` as a float64 array of shape ``(3,)``, checked to be a unit vector.
+
+    The accepted deviation of the length from 1 is the project's
+    :data:`~mrfoundry.project.UNIT_LENGTH_TOLERANCE`, so every mold orientation a
+    project accepts is accepted here. The vector is used as given, not normalized.
+    """
+    vector = np.asarray(up, dtype=np.float64)
+    if vector.shape != (3,):
+        raise ValueError(f"up must be a vector of 3 components, got shape {vector.shape}")
+    if not np.all(np.isfinite(vector)):
+        raise ValueError(f"up = {vector.tolist()} has a component that is not finite")
+    length = float(np.linalg.norm(vector))
+    if length == 0.0:
+        raise ValueError("up must not be the zero vector")
+    if abs(length - 1.0) > UNIT_LENGTH_TOLERANCE:
+        raise ValueError(f"up must be a unit vector, got length {length!r}")
+    return vector
+
+
+def _points(points_m: ArrayLike) -> NDArray[np.float64]:
+    points = np.asarray(points_m, dtype=np.float64)
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(
+            f"ingate points must be an array of shape (k, 3), got shape {points.shape}"
+        )
+    if not np.all(np.isfinite(points)):
+        bad = int(np.flatnonzero(~np.all(np.isfinite(points), axis=1))[0])
+        raise ValueError(f"ingate point {bad} = {points[bad].tolist()} is not finite")
+    return points
+
+
+def _point3(values: NDArray[np.float64]) -> Point3:
+    return (float(values[0]), float(values[1]), float(values[2]))
+
+
+# ---------------------------------------------------------------------------
+# Heights along up
+# ---------------------------------------------------------------------------
+
+
+def casting_heights(
+    mesh: SurfaceMesh,
+    up: ArrayLike,
+    *,
+    parting_plane_offset_m: float | None = None,
+    gate_level_m: float | None = None,
+) -> Result[CastingHeights]:
+    """Return the casting height ``C`` and the height ``P`` above the reference gate level.
+
+    Args:
+        mesh: Surface mesh of the casting, in meters. Only the corners of its triangles
+            are used, so vertices no triangle refers to do not count.
+        up: Unit vector of the mold-top direction in model coordinates (the project's
+            ``MoldOrientation.up``).
+        parting_plane_offset_m: ``PartingPlane.offset_m`` of the project: the default
+            reference gate level, used when ``gate_level_m`` is not given.
+        gate_level_m: An explicit reference gate level along ``up``, in the same frame;
+            it takes precedence over the parting plane offset.
+
+    Returns:
+        :class:`CastingHeights` in ``"m"``. When the gate level lies outside the casting,
+        ``P`` is clamped to ``[0, C]`` and the result carries an ``out_of_range`` warning
+        on :data:`CASTING_HEIGHT_ABOVE_GATE_QUANTITY` with the unclamped value. Any clamp
+        warns, even one of a rounding residue: a tolerance would be an unsourced number.
+
+    Raises:
+        ValueError: ``up`` is not a finite unit vector of 3 components, neither level is
+            given, a given level is not finite, or the casting has no extent along ``up``.
+        TypeError: ``mesh`` is not a :class:`SurfaceMesh` or a level is not a number.
+    """
+    surface = _mesh(mesh)
+    direction = _unit_vector(up)
+    if gate_level_m is not None:
+        level = _finite(gate_level_m, name="gate_level_m")
+        source: ReferenceLevelSource = "given"
+        if parting_plane_offset_m is not None:
+            _finite(parting_plane_offset_m, name="parting_plane_offset_m")
+    elif parting_plane_offset_m is not None:
+        level = _finite(parting_plane_offset_m, name="parting_plane_offset_m")
+        source = "parting_plane"
+    else:
+        raise ValueError(
+            "no reference gate level: give the parting plane offset (the default) or gate_level_m"
+        )
+
+    levels = surface.triangles_m.reshape(-1, 3) @ direction
+    bottom = float(levels.min())
+    top = float(levels.max())
+    height = top - bottom
+    if not height > 0.0:
+        raise ValueError(f"the casting has no extent along up = {direction.tolist()}")
+
+    above = top - level
+    clamped = min(max(above, 0.0), height)
+    warnings: tuple[RuleWarning, ...] = ()
+    if clamped != above:
+        side = "above the top" if above < 0.0 else "below the bottom"
+        warnings = (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
+                value=above,
+                valid_range=ValidityRange(min=0.0, max=height, unit="m"),
+                message=(
+                    f"the reference gate level {format_significant(level)} m lies {side} of "
+                    f"the casting, so the casting height above it, "
+                    f"{format_significant(above)} m, is outside "
+                    f"[0, {format_significant(height)}] m (the casting height) and was "
+                    f"clamped to {format_significant(clamped)} m"
+                ),
+            ),
+        )
+    heights = CastingHeights(
+        casting_height_m=height,
+        casting_height_above_gate_m=clamped,
+        unclamped_height_above_gate_m=above,
+        bottom_level_m=bottom,
+        top_level_m=top,
+        reference_level_m=level,
+        reference_level_source=source,
+    )
+    return Result[CastingHeights](value=heights, unit="m", warnings=warnings)
+
+
+# ---------------------------------------------------------------------------
+# Ingate snapping
+# ---------------------------------------------------------------------------
+
+
+def _nearest_on_surface(
+    triangles: NDArray[np.float64], point: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], float, int]:
+    """Return the nearest surface point to ``point``, its distance and its triangle index."""
+    best_point = triangles[0, 0]
+    best_squared = math.inf
+    best_index = -1
+    for start in range(0, len(triangles), _TRIANGLE_CHUNK):
+        chunk = triangles[start : start + _TRIANGLE_CHUNK]
+        queries = np.broadcast_to(point, (len(chunk), 3))
+        closest = np.asarray(_closest_point_on_triangles(chunk, queries), dtype=np.float64)
+        squared = np.einsum("ij,ij->i", closest - point, closest - point)
+        local = int(np.argmin(squared))
+        if squared[local] < best_squared:
+            best_squared = float(squared[local])
+            best_point = closest[local]
+            best_index = start + local
+    distance = float(np.linalg.norm(best_point - point))
+    return best_point, distance, best_index
+
+
+def snap_ingates(mesh: SurfaceMesh, points_m: ArrayLike) -> Result[tuple[SnappedIngate, ...]]:
+    """Move every ingate point to the nearest point of the surface mesh.
+
+    Args:
+        mesh: Surface mesh of the casting, in meters.
+        points_m: The ingate points given by the engineer, shape ``(k, 3)``, in model
+            coordinates in meters. ``k`` may be 0.
+
+    Returns:
+        One :class:`SnappedIngate` per point, in input order, in ``"m"``. No warnings: how
+        far a point may lie from the surface is the engineer's call, so the snap distance
+        is reported, not judged.
+
+    Raises:
+        ValueError: ``points_m`` does not have shape ``(k, 3)`` or holds a non-finite value.
+        TypeError: ``mesh`` is not a :class:`SurfaceMesh`.
+    """
+    surface = _mesh(mesh)
+    points = _points(points_m)
+    triangles = surface.triangles_m
+    snapped = []
+    for index, point in enumerate(points):
+        nearest, distance, triangle = _nearest_on_surface(triangles, point)
+        snapped.append(
+            SnappedIngate(
+                index=index,
+                given_point_m=_point3(point),
+                snapped_point_m=_point3(nearest),
+                snap_distance_m=distance,
+                triangle_index=triangle,
+            )
+        )
+    return Result[tuple[SnappedIngate, ...]](value=tuple(snapped), unit="m")
+
+
+# ---------------------------------------------------------------------------
+# Mass balance
+# ---------------------------------------------------------------------------
+
+
+def _riser_volume_items(riser_volumes_m3: object) -> list[object]:
+    """Return the riser volumes as a list of items, each checked later by :func:`_positive`.
+
+    A NumPy array must be one-dimensional; its items become Python scalars. Any other
+    sequence except a string is taken item by item.
+    """
+    if isinstance(riser_volumes_m3, np.ndarray):
+        if riser_volumes_m3.ndim != 1:
+            raise ValueError(
+                "riser_volumes_m3 must be one-dimensional, got an array of shape "
+                f"{riser_volumes_m3.shape}"
+            )
+        items: list[object] = riser_volumes_m3.tolist()
+        return items
+    if isinstance(riser_volumes_m3, str | bytes) or not isinstance(riser_volumes_m3, Sequence):
+        raise TypeError(
+            "riser_volumes_m3 must be a sequence of numbers or a one-dimensional array, got "
+            f"{type(riser_volumes_m3).__name__}"
+        )
+    return list(riser_volumes_m3)
+
+
+def enclosed_volume_m3(mesh: SurfaceMesh) -> float:
+    """Return the volume enclosed by a closed, consistently oriented surface mesh.
+
+    The volume is :attr:`SurfaceMesh.volume_m3 <mrfoundry.geometry.SurfaceMesh.volume_m3>`,
+    the signed volume of the closed triangle mesh. It is returned only when it is the
+    volume of the casting: the import check
+    (:func:`~mrfoundry.geometry.surface_mesh.check_surface_mesh`) must find the surface
+    watertight and must not report any of
+    :data:`~mrfoundry.geometry.surface_mesh.VOLUME_UNRELIABLE_CODES` (inconsistent
+    winding, an inverted body, overlapping bodies), after which the CLI and the GUI
+    withhold the volume too. The size plausibility warning of that check does not matter
+    here and is ignored.
+
+    Raises:
+        ValueError: The surface is open, or its enclosed volume is not the casting volume.
+        TypeError: ``mesh`` is not a :class:`SurfaceMesh`.
+    """
+    surface = _mesh(mesh)
+    problems = [
+        warning
+        for warning in check_surface_mesh(surface, source_unit=surface.source_unit or "m")
+        if warning.code is ImportWarningCode.NOT_WATERTIGHT
+        or warning.code in VOLUME_UNRELIABLE_CODES
+    ]
+    if problems:
+        details = "; ".join(warning.message for warning in problems)
+        raise ValueError(f"the surface mesh does not enclose the casting volume: {details}")
+    volume = surface.volume_m3
+    if not volume > 0.0:  # pragma: no cover - the check above reports an inverted surface
+        raise ValueError(f"the volume enclosed by the surface mesh, {volume} m3, is not positive")
+    return volume
+
+
+def mass_balance(
+    mesh: SurfaceMesh,
+    *,
+    density_solid_kg_per_m3: float,
+    riser_volumes_m3: Sequence[float] | NDArray[np.floating[Any]],
+    gating_mass_kg: float,
+) -> Result[MassBalance]:
+    """Return the casting, riser, gating and gross poured masses and the yield.
+
+    The assumptions (model is the part with no contraction allowance, riser pipe
+    ignored, whole model is the casting, solid density throughout) are listed in the
+    module docstring; the report states them with the result.
+
+    Args:
+        mesh: Closed surface mesh of the casting, in meters (:func:`enclosed_volume_m3`).
+        density_solid_kg_per_m3: Solid density of the alloy (``density_solid_kg_per_m3``
+            of its material record, ADR 0010), used for the casting and the risers.
+        riser_volumes_m3: Volume of every riser, in m3: a sequence of numbers or a
+            one-dimensional NumPy array; may be empty.
+        gating_mass_kg: Mass of the gating system, as entered; may be 0.
+
+    Returns:
+        :class:`MassBalance` in ``"kg"``. No warnings and no source keys: the density's
+        source belongs to the material record the caller took it from.
+
+    Raises:
+        ValueError: The density or a riser volume is not a positive finite number, the
+            riser volumes are an array that is not one-dimensional, the gating mass is
+            negative or not finite, the surface mesh does not enclose the casting volume,
+            or the casting mass is not positive or the gross mass not finite in floating
+            point (a density so small or so large that the product leaves the float range).
+        TypeError: An input has the wrong type.
+    """
+    density = _positive(density_solid_kg_per_m3, name="density_solid_kg_per_m3")
+    risers = tuple(
+        _positive(volume, name=f"riser_volumes_m3[{index}]")
+        for index, volume in enumerate(_riser_volume_items(riser_volumes_m3))
+    )
+    gating = _non_negative(gating_mass_kg, name="gating_mass_kg")
+    volume = enclosed_volume_m3(mesh)
+
+    casting_mass = density * volume
+    if not casting_mass > 0.0:
+        raise ValueError(
+            f"the casting mass is not positive: density_solid_kg_per_m3 = {density} times "
+            f"the volume {volume} m3 rounds to {casting_mass} kg"
+        )
+    riser_masses = tuple(density * riser for riser in risers)
+    try:
+        gross = math.fsum((casting_mass, *riser_masses, gating))
+    except OverflowError:
+        gross = math.inf
+    if not math.isfinite(gross):
+        raise ValueError("the gross poured mass is not a finite number")
+    balance = MassBalance(
+        density_solid_kg_per_m3=density,
+        casting_volume_m3=volume,
+        casting_mass_kg=casting_mass,
+        riser_volumes_m3=risers,
+        riser_masses_kg=riser_masses,
+        gating_mass_kg=gating,
+        gross_poured_mass_kg=gross,
+        yield_fraction=casting_mass / gross,
+    )
+    return Result[MassBalance](value=balance, unit="kg")

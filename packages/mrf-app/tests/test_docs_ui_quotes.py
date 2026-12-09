@@ -6,11 +6,12 @@ translation file (read-only here: the ``.ts`` lists every ``tr()`` source text o
 the app), or match a ``{placeholder}`` template of one. If a quote does not, the
 docs are wrong (or the text changed in the code): fix the docs, not the ``.ts``.
 
-How quotes are recognised: each paragraph of the Markdown file (blank-line
+How quotes are recognized: each paragraph of the Markdown file (blank-line
 separated, code fences and inline code skipped) is joined into one line, and every
-``"..."`` inside it is a quote. Normalisation, applied to both sides:
+``"..."`` inside it is a quote. Normalization, applied to both sides:
 
-- whitespace runs collapse to one space (the docs wrap lines);
+- whitespace runs collapse to one space (the docs wrap lines), and a literal
+  ``\\n`` in a quote reads as a space too (the line break is not checked);
 - ``&`` keyboard mnemonics are removed from the ``<source>`` (``&amp;`` in XML);
 - a ``{name}`` placeholder in a source and a ``<name>`` placeholder in a quote
   match any text;
@@ -18,6 +19,10 @@ separated, code fences and inline code skipped) is joined into one line, and eve
   before ``: ``, the value after it, a parenthesised part (with or without the
   parentheses) or the text before `` (`` (for example "Size" for
   ``Size: {x} x {y} x {z} mm`` and "STL files" for ``STL files (*.stl *.STL)``);
+- a quote may also be one paragraph of a dialog text: a line of a source next to
+  a line break that follows ``.``, ``?`` or ``:``, if the line has at least
+  ``MIN_PARAGRAPH_WORDS`` words (so short lines such as the table header
+  ``Spacing\\n[mm]`` or ``{app}, version {version}.`` do not count);
 - a trailing ``.``, ``:``, ``,`` is ignored (the docs quote a sentence inside a
   sentence) and a trailing ``...`` marks a deliberate cut: the quote must then
   be a prefix of a source.
@@ -27,22 +32,53 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 TS_FILE = REPO / "packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts"
-DOCS = ("docs/desktop-app.md", "docs/user/getting-started.md")
+MIN_PARAGRAPH_WORDS = 4  # a line of a source counts on its own only if it is a sentence
+DOCS = (
+    "docs/desktop-app.md",
+    "docs/user/getting-started.md",
+    "docs/user/troubleshooting.md",
+    "docs/user/workflow-steps.md",
+)
 
 # Quotes that are deliberately not a single app string. Each needs a reason.
-# Keys are normalised quote texts (see _norm_quote).
+# Keys are normalized quote texts (see _norm_quote).
 ALLOWED: dict[str, str] = {
     "English": "language name from languages.LANGUAGE_NAMES, not a tr() string",
     "Polski": "language name from languages.LANGUAGE_NAMES, not a tr() string",
     "Watertight: yes/no": "compact form of the two sources 'Watertight: yes' and 'Watertight: no'",
     "Mold top direction": "row label of the HTML report (mrf-report), not an app string",
+    "not computed (analysis stored before the modulus)": (
+        "row value of the HTML report (mrf-report/html.py), not an app string"
+    ),
+    "Still to check on a real Windows PC": (
+        "heading in docs/measurements/sprint0-installer.md, not an app string"
+    ),
+    "Windows protected your PC": "Windows SmartScreen dialog title, not an app string",
+    "Run anyway": "Windows SmartScreen button, not an app string",
+    "voxelization needs a watertight surface mesh; repair the model in CAD first": (
+        "error message of mrf-mesh (voxelize.py), shown as the reason, not a tr() string"
+    ),
+    "closed but its normals point inwards": (
+        "mid-sentence fragment of the source 'The surface, or one of the separate bodies "
+        "of the model, is closed but its normals point inwards, ...'"
+    ),
+    "Find hot spots ... Continue?": (
+        "compact form of the question: title 'Find hot spots' and its text, which ends "
+        "with the source 'The figures come from one computer only ... Continue?'"
+    ),
 }
+
+# Quotes that should be app strings but do not match the app: the docs are wrong and
+# wait for a fix (issue #388). Keys are normalized quote texts. Remove an entry when
+# the docs are fixed; test_pending_doc_fixes_are_still_wrong fails until then.
+DOC_FIXES_PENDING: dict[str, str] = {}
 
 
 def _norm_ws(text: str) -> str:
@@ -59,6 +95,14 @@ def _sources() -> list[str]:
     for src in root.iter("source"):
         text = (src.text or "").replace("&", "")
         out.append(_strip_end(_norm_ws(text)))
+        lines = [_norm_ws(line) for line in text.splitlines()]
+        for previous, line in pairwise(lines):
+            if previous.endswith((".", "?", ":")):  # a paragraph break, not a wrapped label
+                out.extend(
+                    _strip_end(part)
+                    for part in (previous, line)
+                    if len(part.split()) >= MIN_PARAGRAPH_WORDS
+                )
     return out
 
 
@@ -97,7 +141,7 @@ def _to_regex(text: str, placeholder: str) -> str:
 
 
 def _norm_quote(quote: str) -> str:
-    return _strip_end(_norm_ws(quote))
+    return _strip_end(_norm_ws(quote.replace("\\n", " ")))
 
 
 def _fragments(source: str) -> set[str]:
@@ -142,8 +186,9 @@ def test_allow_list_is_short_and_explained() -> None:
 def test_quoted_ui_texts_exist_in_the_app(doc: str) -> None:
     sources = _sources()
     quotes = _quotes(REPO / doc)
-    assert quotes, f"no quotes found in {doc}: the recogniser is broken"
-    missing = [q for q in quotes if _norm_quote(q) not in ALLOWED and not _matches(q, sources)]
+    assert quotes, f"no quotes found in {doc}: the recognizer is broken"
+    exempt = ALLOWED.keys() | DOC_FIXES_PENDING.keys()
+    missing = [q for q in quotes if _norm_quote(q) not in exempt and not _matches(q, sources)]
     assert not missing, (
         f"{doc} quotes texts that are no <source> of {TS_FILE.name}: {missing}. "
         "Fix the docs (copy the text from the code); add to ALLOWED only a quote "
@@ -157,12 +202,30 @@ def test_allow_list_entries_are_still_used() -> None:
     assert not stale, f"allow-list entries no longer quoted in the docs: {stale}"
 
 
+def test_pending_doc_fixes_are_still_wrong() -> None:
+    sources = _sources()
+    quotes = {_norm_quote(q): q for doc in DOCS for q in _quotes(REPO / doc)}
+    assert all(reason.strip() for reason in DOC_FIXES_PENDING.values())
+    fixed = [q for q in DOC_FIXES_PENDING if q not in quotes or _matches(quotes[q], sources)]
+    assert not fixed, f"docs fixed, remove from DOC_FIXES_PENDING: {fixed}"
+
+
 def test_matcher_rejects_an_invented_quote() -> None:
     sources = _sources()
     assert _matches("Analysis resolution", sources)
     assert _matches("Given thinnest wall thickness (mm):", sources)
     assert _matches("Analyzing: generating the voxel grid...", sources)
     assert _matches("Size", sources)
+    assert _matches("The project <name> could not be opened:\\n<reason>", sources)
+    assert _matches("The project <name> could not be opened: <reason>", sources)
+    assert _matches(
+        "Run the analysis again with a coarser analysis resolution (a larger voxel spacing).",
+        sources,
+    )
     assert not _matches("Analysis precision", sources)
     assert not _matches("Siz", sources)
+    assert not _matches("Thinnest", sources)
+    assert not _matches("[mm]", sources)
+    assert not _matches("Foo, version 3", sources)
+    assert not _matches("The project <name> could not be read:\\n<reason>", sources)
     assert not _matches("Invented dialog. It does not exist.", sources)

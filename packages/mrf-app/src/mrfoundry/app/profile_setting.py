@@ -1,0 +1,163 @@
+"""The foundry profile directory the user works with (ADR 0017), remembered in ``QSettings``.
+
+The directory is stored under one key, like the recent projects in
+:mod:`mrfoundry.app.recent_projects`. The functions here are plain logic over a ``QSettings``;
+no menu or dialog uses them yet.
+
+:func:`check_profile_setting` loads the stored directory with
+:func:`mrfoundry.core.profile.load_profile`, with the public materials passed explicitly as
+``mrf profile`` does (:mod:`mrfoundry.app.cli_profile`), and never raises for a profile that
+cannot be loaded: the result names the problem instead, so the window can show it. A draft
+profile loads; :attr:`ProfileSettingCheck.is_draft` tells the caller to show a warning.
+
+A stored value that is not a non-empty string (for example written by hand or by another
+version) reads as nothing stored. The module imports neither VTK nor any widget.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QSettings
+
+from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
+
+__all__ = [
+    "PROFILE_DIR_SETTINGS_KEY",
+    "ProfileProblem",
+    "ProfileSettingCheck",
+    "check_profile_setting",
+    "clear_profile_dir",
+    "load_profile_dir",
+    "save_profile_dir",
+]
+
+PROFILE_DIR_SETTINGS_KEY: Final = "profile/directory"
+"""QSettings key that stores the chosen foundry profile directory."""
+
+
+class ProfileProblem(StrEnum):
+    """Why the stored profile directory gave no profile."""
+
+    NOT_SET = "not_set"
+    """No profile directory is stored."""
+    MISSING_DIRECTORY = "missing_directory"
+    """The stored path does not exist or cannot be checked (moved, deleted or unreachable)."""
+    NOT_A_DIRECTORY = "not_a_directory"
+    """The stored path exists but is not a directory (for example the profile's ``.toml`` file)."""
+    LOAD_ERROR = "load_error"
+    """The directory exists but :func:`~mrfoundry.core.profile.load_profile` failed."""
+
+
+@dataclass(frozen=True)
+class ProfileSettingCheck:
+    """The result of :func:`check_profile_setting`.
+
+    Exactly one of ``profile`` and ``problem`` is set. ``message`` explains the problem in
+    English (the load error text for :attr:`ProfileProblem.LOAD_ERROR`) and is empty when the
+    profile loaded.
+    """
+
+    directory: Path | None
+    """The stored directory, or ``None`` when nothing is stored."""
+    profile: Profile | None = None
+    problem: ProfileProblem | None = None
+    message: str = ""
+
+    @property
+    def ok(self) -> bool:
+        """Whether the stored profile loaded."""
+        return self.profile is not None
+
+    @property
+    def is_draft(self) -> bool:
+        """Whether the loaded profile is a draft; ``False`` when no profile loaded."""
+        return self.profile is not None and self.profile.is_draft
+
+
+def load_profile_dir(settings: QSettings) -> Path | None:
+    """Return the profile directory stored in ``settings``, or ``None`` when there is none.
+
+    A relative value (only written by hand) is taken relative to the current directory, as in
+    :mod:`mrfoundry.app.recent_projects`. Whether the directory still exists is not checked
+    here, so reading the setting never touches the file system.
+    """
+    value = settings.value(PROFILE_DIR_SETTINGS_KEY)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return Path(value).absolute()
+
+
+def save_profile_dir(settings: QSettings, path: Path) -> Path:
+    """Store ``path`` as the chosen profile directory in ``settings``; return what was stored.
+
+    The path is stored resolved (absolute when it cannot be resolved). It is not checked to be
+    a profile: :func:`check_profile_setting` does that.
+    """
+    stored = _resolved(path)
+    settings.setValue(PROFILE_DIR_SETTINGS_KEY, str(stored))
+    settings.sync()
+    return stored
+
+
+def clear_profile_dir(settings: QSettings) -> None:
+    """Forget the chosen profile directory in ``settings``."""
+    settings.remove(PROFILE_DIR_SETTINGS_KEY)
+    settings.sync()
+
+
+def check_profile_setting(
+    settings: QSettings, *, public_materials_dir: Path
+) -> ProfileSettingCheck:
+    """Load the profile directory stored in ``settings``.
+
+    ``public_materials_dir`` is the public ``data/materials`` the profile's materials load on
+    top of, as for :func:`~mrfoundry.core.profile.load_profile`. Never raises for a missing or
+    invalid profile; the result names the problem.
+    """
+    directory = load_profile_dir(settings)
+    if directory is None:
+        return ProfileSettingCheck(
+            None, problem=ProfileProblem.NOT_SET, message="no profile directory is chosen"
+        )
+    try:
+        exists = directory.is_dir()
+    except OSError as error:  # for example no permission on a parent or an unreachable share
+        return ProfileSettingCheck(
+            directory, problem=ProfileProblem.MISSING_DIRECTORY, message=str(error)
+        )
+    if not exists:
+        if _exists(directory):
+            return ProfileSettingCheck(
+                directory,
+                problem=ProfileProblem.NOT_A_DIRECTORY,
+                message=f"{directory}: not a directory",
+            )
+        return ProfileSettingCheck(
+            directory,
+            problem=ProfileProblem.MISSING_DIRECTORY,
+            message=f"{directory}: profile directory does not exist",
+        )
+    try:
+        profile = load_profile(directory, public_materials_dir=public_materials_dir)
+    except (ProfileLoadError, OSError, ValueError) as error:
+        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``
+        return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))
+    return ProfileSettingCheck(directory, profile=profile)
+
+
+def _exists(path: Path) -> bool:
+    try:
+        return path.exists()
+    except OSError:  # it cannot be told apart from a missing path, so it reads as missing
+        return False
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):  # for example a symlink loop
+        return path.absolute()

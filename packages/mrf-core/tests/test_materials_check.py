@@ -198,6 +198,42 @@ def test_missing_bib_fails(tmp_path: Path) -> None:
     assert any("cannot read BibTeX file" in error for error in report.errors)
 
 
+# Not valid UTF-8: a UTF-16 byte order mark in front of an entry.
+NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
+
+
+def make_unreadable(bib: Path, kind: str) -> None:
+    """Replace ``bib`` by bytes that are not UTF-8, or by a directory."""
+    bib.unlink()
+    if kind == "not_utf8":
+        bib.write_bytes(NOT_UTF8_BIB)
+    else:
+        bib.mkdir()
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_an_unreadable_bib_is_one_error_and_skips_key_checks(tmp_path: Path, kind: str) -> None:
+    materials, bib = make_repo(tmp_path, named(GOOD, UNKNOWN_KEY))
+    make_unreadable(bib, kind)
+    report = check_materials(materials, bib)
+    assert len(report.errors) == 1, report.errors
+    assert report.errors[0].startswith(f"{bib}: cannot read BibTeX file: ")
+    assert report.material_count == 2
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_main_prints_an_unreadable_bib_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    _, bib = make_repo(tmp_path, named(GOOD))
+    make_unreadable(bib, kind)
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if str(bib) in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file: ")
+
+
 def test_tool_script_on_repository() -> None:
     completed = subprocess.run(
         [sys.executable, str(REPO_ROOT / "tools" / "check_materials.py")],
@@ -274,7 +310,7 @@ VENDOR_MOLD = MOLD.replace("example_fictitious_sand", "example_fictitious_sleeve
     'origin = "default"\nreason = "fictitious"\n'
     'source = { bibtex_key = "Fixture2000", page = "7" }',
     'origin = "vendor_document"\nmanufacturer = "fictitious"\ndocument_title = "fictitious"\n'
-    'date = "2026-01-01"\nsource = { bibtex_key = "FixtureVendor2001", page = "2" }',
+    'date = "2026-01-01"\nsource = { bibtex_key = "fixture_vendor", page = "2" }',
 )
 
 
@@ -282,9 +318,9 @@ def test_vendor_documents_are_not_public_and_may_cite_extra_keys(tmp_path: Path)
     materials, bib = make_repo(tmp_path, named(VENDOR_MOLD))
     report = check_materials(materials, bib)
     assert any("origin 'vendor_document' is foundry data" in error for error in report.errors)
-    assert any("'FixtureVendor2001' is not in" in error for error in report.errors)
+    assert any("'fixture_vendor' is not in" in error for error in report.errors)
 
     report = check_materials(
-        materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"FixtureVendor2001"})
+        materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"fixture_vendor"})
     )
     assert report.errors == []

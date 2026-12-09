@@ -2,11 +2,14 @@
 
 A value computed outside the range where its rule or constant is valid is never returned
 silently: it comes back inside a :class:`Result` together with a :class:`RuleWarning`.
+:func:`is_normal_positive` is the shared check that a positive input or computed value is
+a finite, normal float and not a subnormal one that has lost precision.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from enum import StrEnum
 from typing import Self
 
@@ -20,7 +23,12 @@ __all__ = [
     "ValidityRange",
     "WarningCode",
     "check_range",
+    "is_normal_positive",
 ]
+
+
+_DIMENSIONLESS_UNIT = "1"
+"""SI unit of a dimensionless quantity; messages leave it out after a number."""
 
 
 class WarningCode(StrEnum):
@@ -84,20 +92,41 @@ class ValidityRange(BaseModel):
         """Return whether ``value`` lies inside the closed range. NaN is never inside."""
         return self.min <= value <= self.max
 
+    def format_bounds(self) -> str:
+        """Return the range for a message: ``"[min, max] unit"``, e.g. ``"[0.0, 1.0] m"``.
+
+        The dimensionless unit ``"1"`` is left out, because it would read as a digit
+        (``[1.0, inf] 1``). An open side prints as ``-inf`` or ``inf``.
+        """
+        return f"[{self.min}, {self.max}]{self.unit_suffix()}"
+
+    def unit_suffix(self) -> str:
+        """Return ``" unit"`` to write after a number in :attr:`unit`, or ``""`` for ``"1"``.
+
+        Messages that print a value next to :meth:`format_bounds` use it, so the value
+        and the range follow the same rule.
+        """
+        return "" if self.unit == _DIMENSIONLESS_UNIT else f" {self.unit}"
+
     def check(self, value: float, *, quantity: str) -> RuleWarning | None:
         """Return a warning when ``value`` (in :attr:`unit`) is outside the range, else ``None``.
+
+        The message names the unit after each number, except the dimensionless unit
+        ``"1"``, which would read as a digit (``0.9 1``); the range is written by
+        :meth:`format_bounds`.
 
         Args:
             value: value to check, in :attr:`unit`.
             quantity: name of the checked quantity for the message, e.g. ``"modulus_m"``.
         """
+        suffix = self.unit_suffix()
         if not math.isfinite(value):
             return RuleWarning(
                 code=WarningCode.NON_FINITE,
                 quantity=quantity,
                 value=value,
                 valid_range=self,
-                message=f"{quantity} = {value} {self.unit} is not a finite number",
+                message=f"{quantity} = {value}{suffix} is not a finite number",
             )
         if self.contains(value):
             return None
@@ -107,8 +136,7 @@ class ValidityRange(BaseModel):
             value=value,
             valid_range=self,
             message=(
-                f"{quantity} = {value} {self.unit} is outside the validity range "
-                f"[{self.min}, {self.max}] {self.unit}"
+                f"{quantity} = {value}{suffix} is outside the validity range {self.format_bounds()}"
             ),
         )
 
@@ -182,3 +210,17 @@ def check_range(
     warning = valid_range.check(value, quantity=quantity)
     warnings = () if warning is None else (warning,)
     return Result[float](value=value, unit=unit, warnings=warnings, source_keys=source_keys)
+
+
+def is_normal_positive(value: float) -> bool:
+    """Return whether ``value`` is a positive, finite and normal float.
+
+    A subnormal float is nonzero but below the smallest normal float: it has fewer
+    significant bits, so a value that underflowed into that range has lost precision.
+    Rules use this check to reject such inputs and results instead of returning them
+    silently. Zero, negative numbers, NaN and infinities are not normal positive either.
+    """
+    # sys.float_info.min is the smallest positive normal float, a property of the float
+    # type (IEEE 754 binary64), not a physical constant, so it is not a magic number under
+    # rule 2 of AGENTS.md.
+    return math.isfinite(value) and value >= sys.float_info.min

@@ -30,6 +30,7 @@ from mrfoundry.project import (
     ProvenanceStep,
     save_project,
 )
+from mrfoundry.project.build_identity import build_versions
 from mrfoundry.project.paths import INPUT_DIR, is_reserved_device_name
 
 __all__ = [
@@ -251,11 +252,18 @@ def _safe_file_name(name: str) -> str:
 
 
 def tool_versions(distributions: Iterable[str]) -> dict[str, str]:
-    """Installed versions of ``distributions``, by name; missing ones are left out."""
+    """Installed versions of ``distributions``, by name, and the build identity.
+
+    A missing distribution is left out. The build identity (the git commit with its modified
+    flag, and the app version) is always added, under the keys of
+    :func:`mrfoundry.project.build_identity.build_versions`; an unknown commit is recorded as
+    ``unknown``, never guessed.
+    """
     versions: dict[str, str] = {}
     for distribution in distributions:
         try:
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:
             continue
+    versions.update(build_versions())
     return versions

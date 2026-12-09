@@ -90,7 +90,10 @@ def test_stl_unit_chosen_by_user_and_given_wall(tmp_path: Path) -> None:
     assert "chosen by the user" not in text
     assert "<td>Thinnest wall: given or estimated</td><td>given</td>" in text
     assert "<td>Voxel spacing source</td><td>explicit (given)</td>" in text
-    assert "<td>Voxels required across the wall</td><td>4</td>" in text
+    assert (
+        '<td>Voxels required across the wall</td><td><span data-si="4.0" title="4.0">4</span></td>'
+        in text
+    )
     assert "grid.generation.spacing_mode" in text
     assert page.index("<h2>Assumptions</h2>") < page.index("<h2>Sources and validity")
 

@@ -41,7 +41,10 @@ The convergence check (``hot_spot_convergence``: grids and distance fields at h 
 the hot spots on both, the comparison) has its own figures, from the table "Result:
 ``--step convergence``" of the section "Convergence step h vs h/2 and feeding routes (G2)"
 of the same page (see :func:`convergence_check_cost`). There the inside voxel count is the
-one at h, and the time and the memory are those of the whole check.
+one at h, and the time and the memory are those of the whole check. The memory per
+voxel (:data:`CONVERGENCE_MEMORY_BYTES_PER_VOXEL`) comes from the newer cloud table
+"``--step convergence``" of the section "Re-measured after #377 and #378 (2026-12-08)" of
+the same page.
 """
 
 from __future__ import annotations
@@ -85,11 +88,15 @@ CONVERGENCE_WARNING_VOXELS: int = 625_000
 # Medians of the whole check at 1.0e6 inside voxels at h and above: block 1 021 650 4.41 s,
 # tilted_cylinder 1 010 137 18.39 s, tilted_plate 1 009 714 20.37 s, block 3 000 000 14.82 s.
 CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (4.41, 20.37)
-# Highest measured "Peak +MiB" per inside voxel at h among those rows: tilted_cylinder
-# 1 010 137: 1064 MiB = 1104.5 B/voxel (rounded up); tilted_plate 1 009 714: 930; block
-# 1 021 650: 487; block 3 000 000: 1442 MiB = 504. At 1e5 to 3e5 the figure per voxel is higher
-# (up to 1903) but the totals are small (42 to 431 MiB); it falls with size.
-CONVERGENCE_MEMORY_BYTES_PER_VOXEL: int = 1105
+# Highest "B/voxel at h" from 1.0e6 inside voxels at h in the current measurement:
+# docs/measurements/hot-spots.md, section "Re-measured after #377 and #378 (2026-12-08)",
+# "Cloud session (current figures)", table "`--step convergence`", row tilted_plate
+# 1 009 714 (941 MiB median peak, 977 B/voxel; the page's summary: "at most 977 B per inside
+# voxel at h"). Raw data: docs/measurements/data/after-377-378-2026-12-08/cloud_hs_conv.json
+# (median peak_delta_bytes / inside_voxels = 977.18). The other rows from 1.0e6: tilted_cylinder
+# 1 010 137: 967; block 1 021 650: 599; block 3 000 000: 512 (cloud_hs_conv_b3e6.json). The
+# rows at 1e5 and 3e5 read 474 to 926, all below 977.
+CONVERGENCE_MEMORY_BYTES_PER_VOXEL: int = 977
 # Inside voxels at h covered by all three shapes: from the largest of their smallest rows
 # (block 105 105; tilted_plate 102 383; tilted_cylinder 101 913) to the smallest of their
 # largest rows (tilted_plate 1 009 714; tilted_cylinder 1 010 137; block 3 000 000).

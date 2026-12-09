@@ -16,6 +16,11 @@ import pytest
 TOOL = Path(__file__).resolve().parents[1] / "check_profile.py"
 REPO_ROOT = TOOL.parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
+# Every fixture profile directory, as the CI profile check loops over them; hidden
+# directories are skipped like the shell glob ``tests/fixtures/profiles/*/`` skips them.
+PROFILE_NAMES = sorted(
+    path.name for path in FIXTURES.glob("*") if path.is_dir() and not path.name.startswith(".")
+)
 
 
 def test_repo_root_is_the_parent_of_tools() -> None:
@@ -43,7 +48,12 @@ def test_running_as_script_exits_with_the_checker_status(
     assert calls == [REPO_ROOT]
 
 
-@pytest.mark.parametrize("name", ["fictitious_foundry_a", "fictitious_foundry_b"])
+def test_the_glob_finds_the_fixture_profiles() -> None:
+    assert len(PROFILE_NAMES) >= 2, PROFILE_NAMES
+    assert {"fictitious_foundry_a", "fictitious_foundry_b"} <= set(PROFILE_NAMES)
+
+
+@pytest.mark.parametrize("name", PROFILE_NAMES)
 def test_tool_script_passes_the_fixture_profiles(name: str) -> None:
     completed = subprocess.run(
         [sys.executable, str(TOOL), "--path", str(FIXTURES / name)],
@@ -90,3 +100,25 @@ def test_tool_script_refuses_to_release_changed_content_under_one_revision(
     assert completed.returncode == 1
     assert "not released: revision 2 was released with content hash" in completed.stderr
     assert manifest.read_text(encoding="utf-8") == before
+
+
+def test_tool_script_reports_a_missing_bib_once(tmp_path: Path) -> None:
+    bib = tmp_path / "missing.bib"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--path",
+            str(FIXTURES / "fictitious_foundry_a"),
+            "--bib",
+            str(bib),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO_ROOT,
+    )
+    assert completed.returncode == 1
+    lines = [line for line in completed.stderr.splitlines() if str(bib) in line]
+    assert len(lines) == 1, completed.stderr
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")

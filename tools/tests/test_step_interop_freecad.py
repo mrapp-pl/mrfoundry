@@ -29,6 +29,10 @@ def test_models_include_the_placeholder_solids(tool: ModuleType) -> None:
     assert {"t1_placeholder", "t4_placeholder"} <= set(tool._models())
 
 
+def test_models_include_the_two_riser_casting_and_the_riser_solids(tool: ModuleType) -> None:
+    assert {"casting_with_two_risers", "riser_solids"} <= set(tool._models())
+
+
 def test_relative_difference(tool: ModuleType) -> None:
     assert tool.relative_difference(1.0, 1.0) == 0.0
     assert tool.relative_difference(1.5, 1.0) == pytest.approx(0.5)

@@ -100,6 +100,7 @@ numbers of that analysis.
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
+| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v1, current v2); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
@@ -116,11 +117,14 @@ The example block gives a modulus of 10.9091 mm with V = 384 cm3 and A = 352 cm2
 voxel-volume deviation line and the shape-factor comparison (see [cli.md](cli.md)).
 
 **Grid provenance.** A collapsed "Grid provenance (stored, SI)" section; click it to open the
-stored description of the grid as JSON, in SI units (meters): the generator name and version,
-the shape, spacing and origin, the number of inside cells, the SHA-256 of the voxel mask, the
-requested spacing, how the thinnest wall was estimated (every grid pass with its fill check),
-the voxels required across the wall, and the grid warnings. It is there for checking and
-reproducing a result, not for reading line by line.
+stored description of the grid as a table with one row per stored value, named by its key
+path (for example `generation.estimate_passes[0].fill_check.mesh_volume_m3`), in SI units: the
+generator name and version, the shape, spacing and origin, the number of inside cells, the
+SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
+grid pass with its fill check), the voxels required across the wall, and the grid warnings.
+Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
+its key, or none for a count or a ratio; a number under a key without a known unit is shown
+without one. It is there for checking and reproducing a result, not for reading line by line.
 
 ### Assumptions
 

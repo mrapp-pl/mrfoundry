@@ -254,6 +254,8 @@ def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> 
         smoke_test._check_qt_catalog(_Log(io.StringIO()))
 
 
+@pytest.mark.gui
+@pytest.mark.usefixtures("pdf_fonts")
 def test_report_check_logs_the_html_and_pdf_sizes() -> None:
     stream = io.StringIO()
     smoke_test._check_report(_Log(stream))
@@ -305,4 +307,83 @@ def test_report_check_rejects_a_file_that_is_not_a_pdf(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(report_pdf, "html_to_pdf_bytes", lambda *_a, **_k: b"not a pdf")
     with pytest.raises(RuntimeError, match="does not start with"):
+        smoke_test._check_report(_Log(io.StringIO()))
+
+
+def _tools_distributions() -> tuple[str, ...]:
+    import importlib.util
+
+    tool = Path(__file__).resolve().parents[3] / "tools" / "check_bundle_tool_versions.py"
+    spec = importlib.util.spec_from_file_location("l14_check_bundle_tool_versions", tool)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    names: tuple[str, ...] = module.TRACKED_DISTRIBUTIONS
+    return names
+
+
+def test_report_check_logs_the_recorded_tool_versions() -> None:
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    line = next(x for x in stream.getvalue().splitlines() if "] versions: " in x)
+    recorded = dict(item.split("=", 1) for item in line.split("versions: ", 1)[1].split(", "))
+    assert set(recorded) == set(_tools_distributions())
+    assert all(recorded.values())
+
+
+def test_expected_distributions_equal_the_tracked_list_of_the_bundle_check() -> None:
+    """The bundle has no tools/ folder, so the smoke test reads the names from the code."""
+    assert set(smoke_test._expected_distributions("stl")) == set(_tools_distributions())
+
+
+def test_step_only_names_count_only_for_a_step_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke_test, "_STEP_ONLY_DISTRIBUTIONS", ("mrf-cad",))
+    assert "mrf-cad" in smoke_test._expected_distributions("step")
+    assert "mrf-cad" not in smoke_test._expected_distributions("stl")
+
+
+def test_report_check_fails_when_a_tool_version_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mrfoundry.workflow.model_import as model_import
+
+    real = model_import.tool_versions
+    monkeypatch.setattr(
+        model_import,
+        "tool_versions",
+        lambda names: {k: v for k, v in real(names).items() if k != "trimesh"},
+    )
+    with pytest.raises(RuntimeError, match=r"tool_versions lacks .*trimesh"):
+        smoke_test._check_report(_Log(io.StringIO()))
+
+
+def test_report_check_logs_the_recorded_build_identity() -> None:
+    from mrfoundry.project.build_identity import build_versions
+
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    line = next(x for x in stream.getvalue().splitlines() if "] build: " in x)
+    expected = build_versions()
+    assert line.endswith(
+        f"build: commit {expected['build commit']}, app version {expected['app version']}"
+    )
+
+
+def test_report_check_fails_when_the_build_identity_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mrfoundry.workflow.model_import as model_import
+
+    real = model_import.tool_versions
+    monkeypatch.setattr(
+        model_import,
+        "tool_versions",
+        lambda names: {k: v for k, v in real(names).items() if k != "build commit"},
+    )
+    # The distance analysis records the tools again, so it must lose the key too.
+    import mrfoundry.workflow.distance_analysis as distance_analysis
+
+    monkeypatch.setattr(distance_analysis, "tool_versions", model_import.tool_versions)
+    with pytest.raises(RuntimeError, match=r"tool_versions lacks build commit"):
         smoke_test._check_report(_Log(io.StringIO()))

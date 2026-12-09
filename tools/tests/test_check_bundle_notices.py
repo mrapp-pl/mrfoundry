@@ -1,0 +1,117 @@
+"""Tests for ``tools/check_bundle_notices.py`` on synthetic bundles and distributions."""
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "check_bundle_notices.py"
+
+INSTALLED = {
+    "numpy": [("numpy", "2.4.0")],
+    "scipy": [("scipy", "1.16.0")],
+    "PySide6": [("PySide6", "6.10.0"), ("PySide6_Essentials", "6.10.0")],
+    "mrfoundry": [("mrf-app", "0.1.0")],
+    "mrf_core": [("mrf-core", "0.1.0")],
+    "typing_extensions": [("typing_extensions", "4.15.0")],
+}
+NOTICES = "\n".join(["numpy 2.4.0", "scipy 1.16.0", "PySide6 6.10.0", "PySide6-Essentials 6.10.0"])
+
+
+@pytest.fixture(scope="module")
+def tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_bundle_notices", TOOL)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_internal_top_levels(tool: ModuleType) -> None:
+    imports, dists = tool.internal_top_levels(
+        ["numpy", "scipy-1.16.0.dist-info", "edt.cp313-win_amd64.pyd", "python313.dll", "x.txt"]
+    )
+    assert imports == {"numpy", "edt"}
+    assert dists == {"scipy"}
+
+
+def test_all_covered(tool: ModuleType) -> None:
+    result = tool.check_coverage(
+        ["numpy", "scipy", "PySide6", "mrfoundry", "mrf_core", "os", "pyimod01_archive"],
+        [],
+        INSTALLED,
+        NOTICES,
+    )
+    assert result.missing == []
+    assert [n for n, _ in result.covered] == ["numpy", "PySide6", "PySide6_Essentials", "scipy"]
+    assert result.own == ["mrf-core", "mrfoundry"]
+    assert result.stdlib == ["os"]
+    assert result.no_distribution == ["pyimod01_archive"]
+
+
+def test_missing_notice_is_named(tool: ModuleType) -> None:
+    result = tool.check_coverage(["numpy", "typing_extensions"], [], INSTALLED, NOTICES)
+    assert result.missing == [("typing_extensions", "4.15.0")]
+
+
+def test_wrong_version_counts_as_missing(tool: ModuleType) -> None:
+    result = tool.check_coverage(["numpy"], [], INSTALLED, "numpy 2.3.0\n")
+    assert result.missing == [("numpy", "2.4.0")]
+
+
+def test_names_are_compared_as_pep503(tool: ModuleType) -> None:
+    result = tool.check_coverage(["typing_extensions"], [], INSTALLED, "typing-extensions 4.15.0")
+    assert result.missing == []
+
+
+def test_dist_info_without_import_name(tool: ModuleType) -> None:
+    result = tool.check_coverage([], ["scipy", "ghost"], INSTALLED, "")
+    assert result.missing == [("scipy", "1.16.0")]
+    assert result.no_distribution == ["ghost (dist-info)"]
+
+
+def _bundle(tmp_path: Path, notices: str, modules: list[str]) -> Path:
+    writers = pytest.importorskip("PyInstaller.archive.writers")
+    bundle = tmp_path / "mrfoundry"
+    (bundle / "_internal" / "numpy").mkdir(parents=True)
+    (bundle / "licenses").mkdir()
+    (bundle / "licenses" / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
+    for exe in ("mrfoundry.exe", "mrf.exe"):
+        pyz = tmp_path / f"{exe}.pyz"
+        writers.ZlibArchiveWriter(str(pyz), [(m, None, "PYMODULE") for m in modules])
+        writers.CArchiveWriter(
+            str(bundle / exe), [("PYZ.pyz", str(pyz), False, "z")], "python313.dll"
+        )
+    return bundle
+
+
+def test_main_passes_and_fails(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(tool, "installed_distributions", lambda: INSTALLED)
+    bundle = _bundle(tmp_path, NOTICES, ["mrfoundry", "scipy.sparse", "typing"])
+    assert tool.main([str(bundle)]) == 0
+    assert "OK:" in capsys.readouterr().out
+
+    bundle2 = _bundle(tmp_path / "b", "numpy 2.4.0\n", ["mrfoundry", "scipy.sparse"])
+    assert tool.main([str(bundle2)]) == 1
+    assert "error: scipy 1.16.0 is in the bundle but has no line" in capsys.readouterr().err
+
+
+def test_shared_folder_dists_that_are_not_in_the_bundle_are_listed(tool: ModuleType) -> None:
+    installed = {"PySide6": [("PySide6_Essentials", "6.10.0"), ("PySide6_Addons", "6.10.0")]}
+    result = tool.check_coverage(["PySide6"], [], installed, "PySide6-Essentials 6.10.0")
+    assert result.missing == []
+    assert result.not_in_bundle == ["pyside6-addons"]
+
+
+def test_missing_notices_file_fails(tool: ModuleType, tmp_path: Path) -> None:
+    (tmp_path / "_internal").mkdir()
+    assert any("does not exist" in p for p in tool.check_bundle(tmp_path))
