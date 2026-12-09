@@ -330,6 +330,8 @@ Setting the stored alloy again changes nothing, and the command prints `unchange
 With a draft profile (`status = "draft"`) the alloy is set as usual (exit 0), and stderr gets
 the same warning as `mrf profile show`, for example
 `warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning`.
+The warning is printed as soon as the profile is loaded, so it also comes before the error of
+an unknown alloy.
 A released profile whose content no longer matches its `content_hash` does not load, so that
 is an error (exit 1). `--materials` has no manifest and prints no warning.
 

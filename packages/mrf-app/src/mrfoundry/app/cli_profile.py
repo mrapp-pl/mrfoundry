@@ -204,7 +204,8 @@ def manifest_warnings(manifest: Manifest, content_hash: str) -> list[str]:
     """The warnings for a profile's manifest: a draft, or a released profile that changed.
 
     ``mrf profile show`` and ``mrf set-alloy`` print them on stderr as ``warning: ...``, so a
-    value taken from such a profile never looks released (AGENTS.md rule 11).
+    value taken from such a profile never looks released (AGENTS.md rule 11). ``mrf set-alloy``
+    only ever prints the draft warning: a changed released profile does not load there.
     """
     if manifest.status == "released":
         if manifest.content_hash != content_hash:

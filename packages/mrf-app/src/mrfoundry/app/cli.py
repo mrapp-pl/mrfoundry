@@ -852,6 +852,8 @@ def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             registry = load_alloy_registry(public_dir, materials_dir=args.materials)
     except (MaterialLoadError, ProfileLoadError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
+    for warning in warnings:  # before any error below, so a draft never goes unnoticed
+        print(f"warning: {warning}", file=err)
     try:
         choice = require_alloy(registry, args.alloy)
     except UnknownAlloyError as exc:
@@ -870,8 +872,6 @@ def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"alloy: {choice.alloy_id}", file=out)
     for line in _alloy_lines(choice):
         print(f"  {line}", file=out)
-    for warning in warnings:
-        print(f"warning: {warning}", file=err)
     return EXIT_OK
 
 

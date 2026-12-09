@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -100,6 +101,36 @@ def test_a_draft_profile_sets_the_alloy_with_a_warning(
         "table value resolved with it carries a warning"
     ]
     assert load_project(project).project.alloy_id == "fictitious_steel_b"
+
+
+def test_a_draft_profile_warns_before_an_unknown_alloy_error(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", "missing", "--profile", str(PROFILE_B)])
+    err = capsys.readouterr().err.splitlines()
+    assert code == cli.EXIT_ERROR
+    assert err[0].startswith("warning: profile 'fictitious_foundry_b' r1 is a draft;")
+    assert err[1].startswith("error: unknown alloy: ")
+    assert load_project(project).project.alloy_id is None
+
+
+def test_a_released_profile_changed_after_release_is_an_error(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    changed = tmp_path / "changed_profile"
+    shutil.copytree(PROFILE_A, changed)
+    manifest = changed / "profile.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert 'name = "' in text
+    manifest.write_text(text.replace('name = "', 'name = "Changed ', 1), encoding="utf-8")
+    capsys.readouterr()
+    code = cli.main(["set-alloy", str(project), "--alloy", ALLOY, "--profile", str(changed)])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err.startswith("error: ")
+    assert "does not match its content_hash" in err
+    assert load_project(project).project.alloy_id is None
 
 
 def test_a_materials_directory_works_like_the_profile(

@@ -124,6 +124,8 @@ def load_alloy_registry(
 
     With ``profile_dir`` the profile is loaded (:func:`~mrfoundry.core.profile.load_profile`,
     which also checks its manifest and content hash) and its :attr:`Profile.materials` is used.
+    The manifest is not returned, so a draft profile gives no warning here: a caller that must
+    warn about a draft (``mrf set-alloy``) loads the profile itself.
     With ``materials_dir`` that directory is the user layer. With neither, the public layer alone.
 
     Raises:
