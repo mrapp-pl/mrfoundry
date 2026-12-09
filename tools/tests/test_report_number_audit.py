@@ -377,3 +377,34 @@ def test_a_data_si_value_after_a_parameter_names_the_parameter() -> None:
 def test_digits_after_a_hyphen_or_before_letters_are_part_of_a_word() -> None:
     html = "<table><tr><th>X</th><td>rev-2, 10-20, 10mm, 2.0rc1, 7</td></tr></table>"
     assert _texts(html) == [("10", "d"), ("7", "d")]
+
+
+def test_the_build_identity_is_an_identifier(tmp_path: Path) -> None:
+    """The recorded commit and app version are identifiers, not unclassified numbers.
+
+    The commit is all digits here, the worst case: a real commit mixes digits and letters.
+    """
+    from datetime import UTC, datetime
+
+    from mrfoundry.project import Project, Provenance, save_project
+    from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
+
+    now = datetime(2026, 1, 2, tzinfo=UTC)
+    commit = "1234567890" * 4
+    provenance = Provenance(
+        tool_versions={BUILD_COMMIT_KEY: f"{commit} (modified)", APP_VERSION_KEY: "1.2.3"}
+    )
+    path = tmp_path / "p.mrcast"
+    save_project(
+        Project(name="P", created_at=now, modified_at=now), path, {}, provenance=provenance
+    )
+    numbers = _audit(path)
+    build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
+    assert [(n.text, n.number_class) for n in build] == [(commit, "c"), ("1.2.3", "c")]
+
+
+def test_the_build_identity_of_a_real_import_is_not_unclassified(block_project: Path) -> None:
+    numbers = _audit(block_project)
+    build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
+    assert [n.context for n in build if n.context == "App version (mrf-app)"]
+    assert all(n.number_class == "c" for n in build)

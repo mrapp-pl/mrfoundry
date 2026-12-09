@@ -294,7 +294,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # main's html.py at 4b4d8f1 renders the fixture to this hash too.
 # Re-taken after the counts and the scale to meters got a data-si span (#525): a diff of the
 # rendered fixture against main showed those three cells as the only change.
-_DEFAULT_REPORT_SHA256 = "fb210938d1da7bb3ea7683ad7084915b7531431e9ad3201c4f2b73a6fa4fbdd3"
+# Re-taken after the build identity rows of the versions table (#533): a diff of the rendered
+# fixture against main showed the two new rows ("Build commit" and "App version (mrf-app)",
+# both "not recorded" here) as the only change.
+_DEFAULT_REPORT_SHA256 = "d3e8a39ff738152dfcd12adbd6d65e81063048c60563802e363f763546a1c775"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -369,3 +372,38 @@ def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
     row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
     assert "not found" in row
     assert "not determined" not in row
+
+
+BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _versions_report(tmp_path: Path, tool_versions: dict[str, str]) -> str:
+    project = Project(name="Bracket", created_at=NOW, modified_at=NOW)
+    path = tmp_path / "v.mrcast"
+    save_project(project, path, {}, provenance=Provenance(tool_versions=tool_versions))
+    return render_project_file(path)
+
+
+def test_versions_table_shows_the_recorded_build_identity(tmp_path: Path) -> None:
+    report = _versions_report(
+        tmp_path,
+        {"build commit": f"{BUILD_COMMIT} (modified)", "app version": "1.2.3", "numpy": "2"},
+    )
+    assert f"<th>Build commit</th><td><code>{BUILD_COMMIT} (modified)</code></td>" in report
+    assert "<th>App version (mrf-app)</th><td>1.2.3</td>" in report
+    # The identity has its own rows, not "Tool:" rows; the other tools keep theirs.
+    assert "Tool: build commit" not in report
+    assert "Tool: app version" not in report
+    assert "<th>Tool: numpy</th><td>2</td>" in report
+
+
+def test_versions_table_shows_an_unknown_commit(tmp_path: Path) -> None:
+    report = _versions_report(tmp_path, {"build commit": "unknown", "app version": "unknown"})
+    assert "<th>Build commit</th><td><code>unknown</code></td>" in report
+    assert "<th>App version (mrf-app)</th><td>unknown</td>" in report
+
+
+def test_versions_table_of_a_project_without_a_build_identity(tmp_path: Path) -> None:
+    report = _versions_report(tmp_path, {"numpy": "2"})
+    assert "<th>Build commit</th><td>not recorded</td>" in report
+    assert "<th>App version (mrf-app)</th><td>not recorded</td>" in report
