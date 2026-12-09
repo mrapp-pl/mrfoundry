@@ -107,7 +107,7 @@ def test_another_casting_model_stored_meanwhile_is_an_error_and_is_kept(
 def test_an_analysis_stored_while_only_the_top_was_set_is_kept(
     project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    original = cli.load_project
+    original = load_project
     calls: list[Path] = []
 
     def load_then_analyze(path: Path) -> LoadedProject:
