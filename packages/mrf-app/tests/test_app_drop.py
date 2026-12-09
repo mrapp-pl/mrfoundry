@@ -1,7 +1,8 @@
 """Dropping a file on the main window opens a project or starts a new one (BN14c).
 
 The drag and drop events are synthesized (``QDragEnterEvent`` and ``QDropEvent`` with
-``QMimeData`` URLs) and sent to the window's handlers. The STL models are generated in
+``QMimeData`` URLs) and sent to the window's handlers, or, for the floating dock panels, to
+the native window so that Qt routes them. The STL models are generated in
 ``tmp_path``; no CAD files are committed. The file dialogs and questions are monkeypatched.
 """
 
@@ -18,9 +19,10 @@ import pytest
 if TYPE_CHECKING:
     from PySide6.QtCore import QMimeData, Qt
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QDockWidget, QWidget
 
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_drop import DroppedFile
 
 pytestmark = pytest.mark.gui
 
@@ -446,3 +448,169 @@ def test_a_drop_is_taken_as_a_copy_and_a_move_only_drag_is_refused(
     _finish_job(window)
     assert window.project_path == project
     assert shown == []
+
+
+# A floating dock panel is its own top-level window, and Qt routes a drag only within the
+# top-level window under the cursor (#474). These tests send the events to the native window
+# (``windowHandle()``), so Qt routes them as it does a real drag. They need shown windows: Qt
+# routes drags only to visible widgets, and the Windows CI runners cannot show the window.
+_needs_shown_window = pytest.mark.skipif(
+    sys.platform == "win32", reason="the Windows CI runners cannot show the VTK window"
+)
+
+
+def _floating_panel(window: "MainWindow") -> "QDockWidget":
+    """Show the parting plane panel and float it as its own window."""
+    from PySide6.QtWidgets import QApplication
+
+    panel = window.parting_plane_panel
+    panel.show()
+    panel.setFloating(True)
+    QApplication.processEvents()
+    assert panel.isFloating()
+    assert panel.isWindow()
+    assert panel.acceptDrops()  # floating, the panel takes drops and hands them to the window
+    return panel
+
+
+def _send_routed(
+    widget: "QWidget", event_type: "type[QDragEnterEvent] | type[QDropEvent]", data: "QMimeData"
+) -> bool:
+    """Send a drag event over the center of ``widget`` to its native window; Qt routes it.
+
+    Returns whether the event was accepted. The events it posts are processed.
+    """
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtWidgets import QApplication
+
+    top = widget.window()
+    handle = top.windowHandle()
+    assert handle is not None
+    event = event_type(
+        QPointF(widget.mapTo(top, widget.rect().center())),
+        Qt.DropAction.CopyAction,
+        data,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(handle, event)
+    QApplication.processEvents()  # the accepted drop is handled after the event
+    return event.isAccepted()
+
+
+def _routed_drag_and_drop(widget: "QWidget", data: "QMimeData") -> tuple[bool, bool]:
+    """Drag ``data`` over the center of ``widget`` and drop it there, routed by Qt.
+
+    Returns whether the drag-enter and the drop were accepted.
+    """
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+    return _send_routed(widget, QDragEnterEvent, data), _send_routed(widget, QDropEvent, data)
+
+
+def _record_opened(monkeypatch: pytest.MonkeyPatch) -> list["DroppedFile"]:
+    """Record the files the window would open after a drop, instead of opening them."""
+    from mrfoundry.app import main_window_drop
+
+    opened: list[DroppedFile] = []
+
+    def record(_window: "MainWindow", dropped: "DroppedFile") -> bool:
+        opened.append(dropped)
+        return True
+
+    monkeypatch.setattr(main_window_drop, "open_dropped_file", record)
+    return opened
+
+
+@_needs_shown_window
+def test_an_stl_dropped_on_a_floating_panel_starts_the_new_project_flow(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QInputDialog
+
+    model = _stl_file(tmp_path / "part.stl")
+    target = tmp_path / "part-project.mrcast"
+    asked: list[str] = []
+
+    def answer_unit(
+        _parent: object, title: str, _label: str, items: list[str], *_args: object
+    ) -> tuple[str, bool]:
+        asked.append(title)
+        return items[0], True
+
+    def answer_save(_parent: object, title: str, *_args: object) -> tuple[str, str]:
+        asked.append(title)
+        return str(target), ""
+
+    monkeypatch.setattr(QInputDialog, "getItem", answer_unit)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", answer_save)
+    panel = _floating_panel(window)
+
+    assert _routed_drag_and_drop(panel, _mime(model)) == (True, True)
+    _finish_job(window)
+
+    assert asked == ["STL unit", "Save the new project"]
+    assert window.project_path == target
+    assert target.is_file()
+
+
+@_needs_shown_window
+def test_a_refused_drag_on_a_floating_panel_stays_refused(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown = _no_dialogs(monkeypatch)
+    opened = _record_opened(monkeypatch)
+    urls = (_stl_file(tmp_path / "a.stl"), _stl_file(tmp_path / "b.stl"))
+    panel = _floating_panel(window)
+
+    assert _routed_drag_and_drop(panel, _mime(*urls)) == (False, False)
+
+    assert opened == []
+    assert window.project_path is None
+    assert shown == []
+
+
+@_needs_shown_window
+def test_a_drop_on_a_floating_panel_while_a_job_runs_is_refused(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+    model = _stl_file(tmp_path / "part.stl")
+    shown = _no_dialogs(monkeypatch)
+    opened = _record_opened(monkeypatch)
+    panel = _floating_panel(window)
+
+    with _running_job(window):
+        assert not _send_routed(panel, QDragEnterEvent, _mime(model))
+    # The drag entered before the job started; the drop arrives while the job runs.
+    assert _send_routed(panel, QDragEnterEvent, _mime(model))
+    with _running_job(window):
+        assert not _send_routed(panel, QDropEvent, _mime(model))
+        assert window.statusBar().currentMessage() == _BUSY_TEXT
+
+    assert opened == []
+    assert window.project_path is None
+    assert shown == []
+
+
+@_needs_shown_window
+def test_a_redocked_panel_still_passes_drops_to_the_window(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window_drop import DropKind, DroppedFile
+
+    model = _stl_file(tmp_path / "part.stl")
+    _no_dialogs(monkeypatch)
+    opened = _record_opened(monkeypatch)
+    panel = _floating_panel(window)
+    panel.setFloating(False)
+    QApplication.processEvents()
+    assert not panel.isWindow()
+    assert not panel.acceptDrops()  # docked, the drag goes on to the window
+
+    assert _routed_drag_and_drop(panel, _mime(model)) == (True, True)
+
+    assert opened == [DroppedFile(model, DropKind.MODEL)]

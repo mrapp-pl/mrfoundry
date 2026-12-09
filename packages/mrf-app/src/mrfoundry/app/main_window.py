@@ -413,6 +413,7 @@ class MainWindow(QMainWindow):
         self.help_menu.addAction(self.about_qt_action)
 
         self.setAcceptDrops(True)
+        main_window_drop.forward_floating_dock_drops(self)
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         self._update_recent_menu()
         self._update_actions()
