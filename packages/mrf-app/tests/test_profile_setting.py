@@ -1,0 +1,158 @@
+"""The remembered foundry profile directory (:mod:`mrfoundry.app.profile_setting`).
+
+Tested on a temporary ``QSettings`` INI file with the fictitious profiles of
+``tests/fixtures/profiles`` that the ``mrf profile`` tests use.
+"""
+
+import shutil
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings
+
+from mrfoundry.app.profile_setting import (
+    PROFILE_DIR_SETTINGS_KEY,
+    ProfileProblem,
+    check_profile_setting,
+    clear_profile_dir,
+    load_profile_dir,
+    save_profile_dir,
+)
+from mrfoundry.core.profile import MANIFEST_FILE, profile_content_hash
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
+PROFILE_A = FIXTURES / "fictitious_foundry_a"
+PROFILE_B = FIXTURES / "fictitious_foundry_b"
+PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
+
+
+def _settings(tmp_path: Path) -> QSettings:
+    return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+
+def test_nothing_stored(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    assert load_profile_dir(settings) is None
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.directory is None
+    assert check.profile is None
+    assert check.problem is ProfileProblem.NOT_SET
+    assert not check.ok
+    assert not check.is_draft
+
+
+def test_a_value_that_is_not_a_path_reads_as_nothing_stored(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    for value in ("", "   ", 42, ["a", "b"]):
+        settings.setValue(PROFILE_DIR_SETTINGS_KEY, value)
+        assert load_profile_dir(settings) is None
+
+
+def test_the_stored_directory_survives_a_new_settings_object(tmp_path: Path) -> None:
+    stored = save_profile_dir(_settings(tmp_path), PROFILE_A)
+    assert stored == PROFILE_A.resolve()
+    assert load_profile_dir(_settings(tmp_path)) == PROFILE_A.resolve()
+
+
+def test_a_relative_path_is_stored_resolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(FIXTURES)
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, Path("fictitious_foundry_a"))
+    assert load_profile_dir(settings) == PROFILE_A.resolve()
+
+
+def test_a_stored_valid_profile_loads(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, PROFILE_A)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.ok
+    assert check.problem is None
+    assert check.message == ""
+    assert check.directory == PROFILE_A.resolve()
+    assert check.profile is not None
+    assert check.profile.id == "fictitious_foundry_a"
+    assert not check.is_draft
+
+
+def test_a_stored_draft_profile_loads_with_the_draft_flag(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, PROFILE_B)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.ok
+    assert check.profile is not None
+    assert check.profile.id == "fictitious_foundry_b"
+    assert check.is_draft
+
+
+def test_a_stored_directory_that_no_longer_exists(tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, profile)
+    shutil.rmtree(profile)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.MISSING_DIRECTORY
+    assert check.directory == profile.resolve()
+    assert check.profile is None
+    assert str(profile.resolve()) in check.message
+    assert not check.is_draft
+
+
+def test_a_stored_path_that_is_a_file_is_a_missing_directory(tmp_path: Path) -> None:
+    file = tmp_path / "profile.toml"
+    file.write_text("", encoding="utf-8")
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, file)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.MISSING_DIRECTORY
+
+
+def test_a_stored_directory_that_fails_to_load_gives_the_reason(tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    (profile / MANIFEST_FILE).write_text("this is = not [valid toml", encoding="utf-8")
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, profile)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.LOAD_ERROR
+    assert check.profile is None
+    assert check.directory == profile.resolve()
+    assert MANIFEST_FILE in check.message
+    assert not check.is_draft
+
+
+def test_a_released_profile_changed_after_release_gives_the_reason(tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    path = profile / "process" / "pouring_temperature.toml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("value = 1888.0", "value = 1889.0"), encoding="utf-8")
+    assert profile_content_hash(profile) != profile_content_hash(PROFILE_A)
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, profile)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.LOAD_ERROR
+    assert "content_hash" in check.message
+
+
+def test_a_directory_without_a_manifest_gives_the_reason(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, empty)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.LOAD_ERROR
+    assert check.message
+
+
+def test_clear_forgets_the_directory(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, PROFILE_A)
+    clear_profile_dir(settings)
+    assert load_profile_dir(settings) is None
+    assert load_profile_dir(_settings(tmp_path)) is None
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.NOT_SET
