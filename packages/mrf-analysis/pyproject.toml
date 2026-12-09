@@ -8,6 +8,7 @@ dependencies = [
     "scipy>=1.14",
     "edt>=3.0",
     "trimesh>=4.5",
+    "pydantic>=2.10",
     "mrf-core",
     "mrf-geometry",
     "mrf-project",

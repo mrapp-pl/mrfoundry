@@ -117,15 +117,16 @@ class PiecewiseLinearTable(BaseModel):
         value = self.evaluate(at)
         if value is not None:
             return Result[float | None](value=value, unit=self.y_unit)
+        domain = self.domain
         message = (
-            f"{quantity} is tabulated only for [{self.x_min}, {self.x_max}] {self.x_unit}; "
-            f"{at} {self.x_unit} is outside the table and it is not extrapolated"
+            f"{quantity} is tabulated only for {domain.format_bounds()}; "
+            f"{at}{domain.unit_suffix()} is outside the table and it is not extrapolated"
         )
         warning = RuleWarning(
             code=WarningCode.OUT_OF_RANGE if math.isfinite(at) else WarningCode.NON_FINITE,
             quantity=quantity,
             value=at,
-            valid_range=self.domain,
+            valid_range=domain,
             message=message,
         )
         return Result[float | None](value=None, unit=self.y_unit, warnings=(warning,))

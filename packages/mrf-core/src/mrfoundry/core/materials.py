@@ -585,7 +585,7 @@ class ScalarProperty(_Entry):
         if not self.valid_range.contains(self.value):
             raise ValueError(
                 f"value {self.value} is outside its own valid_range "
-                f"[{self.valid_range.min}, {self.valid_range.max}] {self.unit}"
+                f"{self.valid_range.format_bounds()}"
             )
         _check_domain(self.prop, (self.value,))
         return self
