@@ -77,13 +77,7 @@ ALLOWED: dict[str, str] = {
 # Quotes that should be app strings but do not match the app: the docs are wrong and
 # wait for a fix (issue #388). Keys are normalized quote texts. Remove an entry when
 # the docs are fixed; test_pending_doc_fixes_are_still_wrong fails until then.
-DOC_FIXES_PENDING: dict[str, str] = {
-    "The file declares a length unit for some parts only; the parts without one were "
-    "not converted": (
-        "docs/user/troubleshooting.md: the panel shows 'The file declares no length unit "
-        "or inconsistent units; an assumption was made.' for this case (UNIT_UNKNOWN)"
-    ),
-}
+DOC_FIXES_PENDING: dict[str, str] = {}
 
 
 def _norm_ws(text: str) -> str:
