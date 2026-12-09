@@ -2,11 +2,14 @@
 
 A value computed outside the range where its rule or constant is valid is never returned
 silently: it comes back inside a :class:`Result` together with a :class:`RuleWarning`.
+:func:`is_normal_positive` is the shared check that a positive input or computed value is
+a finite, normal float and not a subnormal one that has lost precision.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from enum import StrEnum
 from typing import Self
 
@@ -20,6 +23,7 @@ __all__ = [
     "ValidityRange",
     "WarningCode",
     "check_range",
+    "is_normal_positive",
 ]
 
 
@@ -206,3 +210,17 @@ def check_range(
     warning = valid_range.check(value, quantity=quantity)
     warnings = () if warning is None else (warning,)
     return Result[float](value=value, unit=unit, warnings=warnings, source_keys=source_keys)
+
+
+def is_normal_positive(value: float) -> bool:
+    """Return whether ``value`` is a positive, finite and normal float.
+
+    A subnormal float is nonzero but below the smallest normal float: it has fewer
+    significant bits, so a value that underflowed into that range has lost precision.
+    Rules use this check to reject such inputs and results instead of returning them
+    silently. Zero, negative numbers, NaN and infinities are not normal positive either.
+    """
+    # sys.float_info.min is the smallest positive normal float, a property of the float
+    # type (IEEE 754 binary64), not a physical constant, so it is not a magic number under
+    # rule 2 of AGENTS.md.
+    return math.isfinite(value) and value >= sys.float_info.min

@@ -247,6 +247,8 @@ def test_effective_head_lies_between_h_minus_c_over_2_and_h(
     above = fraction * height
     if head - above * above / (2.0 * height) <= 0.0:
         return
+    if 0.0 < above < sys.float_info.min:
+        return  # a subnormal P is rejected (issue #504)
     value = effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height).value
     assert head - height / 2.0 - 1e-12 * head <= value <= head
 
@@ -1382,8 +1384,9 @@ def test_results_that_underflow_are_rejected() -> None:
 
 def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
     # Inputs whose result (or an intermediate value) is a subnormal float: a nonzero value
-    # below sys.float_info.min that has lost precision. At least one call per rule family.
-    # Every input is a normal float, except in the G5 case (see there).
+    # below sys.float_info.min that has lost precision. At least one call per rule family,
+    # except G5: with normal inputs A_top >= A_bottom is never subnormal, and subnormal
+    # inputs are rejected (test_subnormal_inputs_are_rejected). Every input is a normal float.
     return [
         (
             "effective_head_m",
@@ -1404,6 +1407,16 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
             ),
         ),
         ("choke_area_m2", lambda: choke(1e-300, density=1e12)),
+        # Partial products of the G3 denominator rho_l mu t sqrt(2 g H): one is subnormal,
+        # the full denominator and the choke area are normal again.
+        (
+            "rho_l mu in the denominator of choke_area_m2",
+            lambda: choke(density=1.2345678901234567e-300, mu=1.2345678901234567e-10, time_s=1e10),
+        ),
+        (
+            "rho_l mu t in the denominator of choke_area_m2",
+            lambda: choke(density=1e-200, mu=1e-50, time_s=1e-60, gravity=1e10, head_m=5e9),
+        ),
         ("2 g H", lambda: choke(gravity=1e-160, head_m=1e-160)),
         (
             "ingate_areas_m2\\[0\\]",
@@ -1425,14 +1438,6 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
                 system_type=SystemType.UNPRESSURIZED,
                 ratio_source_keys=KEY,
                 ingate_count=1,
-            ),
-        ),
-        # With normal inputs A_top >= A_bottom is never subnormal, so this G5 case needs a
-        # subnormal A_bottom; it relies on the input checks accepting subnormal inputs.
-        (
-            "sprue_top_area_m2",
-            lambda: sprue_top_area_m2(
-                1e-310, metal_level_to_sprue_top_m=0.1, metal_level_to_sprue_bottom_m=0.2
             ),
         ),
         (
@@ -1460,6 +1465,15 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
             ),
         ),
         ("loss_coefficient", lambda: _pour_mu(mass=1e-300, density=1e10, time_s=1e5)),
+        # Partial products of the G8 denominator rho_l A_ch t sqrt(2 g H), with A_ch = 1e-3.
+        (
+            "rho_l A_ch in the denominator of loss_coefficient",
+            lambda: _pour_mu(mass=1e-300, density=1e-306, time_s=1e10),
+        ),
+        (
+            "rho_l A_ch t in the denominator of loss_coefficient",
+            lambda: _pour_mu(mass=1e-301, density=1e-300, time_s=1e-10, gravity=1e13, head_m=1e13),
+        ),
         (
             "coefficient_s_per_sqrt_kg",
             lambda: pour_time_coefficient_from_pour(
@@ -1473,6 +1487,75 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
 def test_subnormal_results_are_rejected(name: str, call: Callable[[], object]) -> None:
     with pytest.raises(ValueError, match=f"{name} = .* is outside the normal floating-point"):
         call()
+
+
+SUBNORMALS = [
+    math.ulp(0.0),  # the smallest subnormal float, 5e-324
+    1e-310,
+    math.nextafter(sys.float_info.min, 0.0),  # the largest subnormal float
+]
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+@pytest.mark.parametrize(("name", "call"), _scalar_calls())
+def test_subnormal_inputs_are_rejected(
+    name: str, call: Callable[[float], object], subnormal: float
+) -> None:
+    with pytest.raises(ValueError, match=f"{name}.* must be a normal float, not subnormal"):
+        call(subnormal)
+
+
+@pytest.mark.parametrize("subnormal", [*SUBNORMALS, *(-value for value in SUBNORMALS)])
+def test_a_subnormal_casting_height_above_gate_is_rejected(subnormal: float) -> None:
+    # P may be zero and is clamped with a warning when negative, but a nonzero P must be a
+    # normal float like every other gating input (issue #504).
+    with pytest.raises(
+        ValueError, match=r"casting_height_above_gate_m = .* must be a normal float, not subnormal"
+    ):
+        effective_head_m(1.0, casting_height_above_gate_m=subnormal, casting_height_m=1.0)
+
+
+def test_a_zero_casting_height_above_gate_is_still_allowed() -> None:
+    result = effective_head_m(1.0, casting_height_above_gate_m=0.0, casting_height_m=1.0)
+    assert result.value == 1.0
+    assert result.warnings == ()
+
+
+def test_a_subnormal_p_over_c_keeps_the_effective_head_accurate() -> None:
+    # P / C = 1e-308 is subnormal, and H_eff = 1e-307 - 1 / (2e308) = 9.5e-308 is normal.
+    # C is at most the largest float, so a subnormal P / C needs P < 4 and its absolute
+    # error is then at most one step of the smallest normal float: H_eff stays accurate.
+    result = effective_head_m(1e-307, casting_height_above_gate_m=1.0, casting_height_m=1e308)
+    assert result.value == pytest.approx(9.5e-308, rel=1e-15)
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+def test_subnormal_split_fractions_are_rejected(subnormal: float) -> None:
+    match = r"split\[0\] = .* must be a normal float, not subnormal"
+    with pytest.raises(ValueError, match=f"ingate_{match}"):
+        gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
+            ingate_split=(subnormal, 1.0),
+        )
+    with pytest.raises(ValueError, match=f"flow_{match}"):
+        velocities((1e-3, 1e-3), split=(subnormal, 1.0))
+
+
+@pytest.mark.parametrize("subnormal", SUBNORMALS)
+def test_a_chart_with_subnormal_times_is_rejected(subnormal: float) -> None:
+    chart = PiecewiseLinearTable.from_points((1.0, 2.0), (6.0, subnormal), x_unit="kg", y_unit="s")
+    with pytest.raises(ValueError, match="must have normal times, not subnormal ones"):
+        pour_time_chart_s(
+            1.5,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
 
 
 def test_the_smallest_normal_result_is_returned() -> None:
