@@ -207,6 +207,7 @@ def test_a_file_dropped_on_the_parting_plane_spin_box_reaches_the_window(
 
 
 def test_paste_into_a_decimal_spin_box_still_works(qapp: QApplication) -> None:
+    from PySide6.QtCore import QMimeData
     from PySide6.QtGui import QGuiApplication
 
     spin = DecimalSpinBox()
@@ -216,13 +217,18 @@ def test_paste_into_a_decimal_spin_box_still_works(qapp: QApplication) -> None:
     line_edit = spin.lineEdit()
     assert line_edit is not None
     clipboard = QGuiApplication.clipboard()
-    saved = clipboard.text()
+    # Every format on the clipboard is put back afterwards, not only its text.
+    saved = QMimeData()
+    current = clipboard.mimeData()
+    if current is not None:
+        for mime_format in current.formats():
+            saved.setData(mime_format, current.data(mime_format))
     try:
         clipboard.setText("12,5")
         line_edit.selectAll()
         line_edit.paste()
         spin.interpretText()
     finally:
-        clipboard.setText(saved)
+        clipboard.setMimeData(saved)
 
     assert spin.value() == pytest.approx(12.5)
