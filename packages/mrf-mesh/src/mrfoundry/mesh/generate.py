@@ -111,7 +111,7 @@ flanges, or the 20 mm back wall of a C section where it joins the arms beside a 
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
-four oblique orientations, get 5 to 6.7 voxels across the wall and an estimate within 0.75
+four oblique orientations, get 5 to 6.6 voxels across the wall and an estimate within 0.75
 voxels of it; axis-aligned, the estimate is exact for the plate and the L junction, whose
 wall faces lie on voxel faces. The T0 cube gets 6 voxels across and an exact estimate; the
 cylinder and the sphere of 100 mm diameter get 7 voxels and an estimate at most 0.6 voxels
