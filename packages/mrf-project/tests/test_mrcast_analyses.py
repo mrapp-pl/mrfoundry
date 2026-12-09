@@ -259,3 +259,11 @@ def test_analysis_input_must_be_under_input() -> None:
 def test_warning_values_must_be_finite() -> None:
     with pytest.raises(ValidationError):
         AnalysisWarning(code="out_of_range", message="x", valid_max=math.inf)
+
+
+def test_modulus_is_older_than_a_newer_method_version() -> None:
+    old = _modulus(version="1")
+    assert old.is_older_than("2")
+    assert not old.is_older_than("1")
+    assert not _modulus(version="3").is_older_than("2")
+    assert not _modulus(version="draft").is_older_than("2")

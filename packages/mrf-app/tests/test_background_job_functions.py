@@ -183,7 +183,9 @@ def test_report_jobs_accept_a_project_file_with_added_analyses(
     opened = create_project(
         _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
     )
-    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    analysis_worker.analyze_project(
+        opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
+    )
     output = tmp_path / "report.html"
     assert export_report(opened.path, opened.loaded, output, _Stages()) == output
     assert output.is_file()
@@ -199,7 +201,9 @@ def test_report_jobs_write_the_bytes_of_the_command_line_report(
     opened = create_project(
         _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
     )
-    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    analysis_worker.analyze_project(
+        opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
+    )
     expected = tmp_path / "expected.html"
     write_project_report(opened.path, expected, overwrite=False)
     output = tmp_path / "report.html"
@@ -241,7 +245,9 @@ def test_analysis_jobs_store_and_return_an_analysis(
     opened = create_project(
         _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
     )
-    stored = analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    stored = analysis_worker.analyze_project(
+        opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
+    )
     assert len(stored.loaded.project.analyses) == 1
     assert stored.run.record.name == stored.loaded.project.analyses[0].name
 
@@ -354,7 +360,9 @@ def test_export_step_accepts_a_project_file_with_added_analyses(
     tmp_path: Path, registry_source: ReaderRegistryProvider
 ) -> None:
     opened = _step_project(tmp_path, registry_source)
-    analysis_worker.analyze_project(opened.path, registry_source, AUTOMATIC, _Stages())
+    analysis_worker.analyze_project(
+        opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
+    )
     output = tmp_path / "out.step"
 
     assert export_step(opened.path, opened.loaded, output, "AP242", _Stages()) == output
