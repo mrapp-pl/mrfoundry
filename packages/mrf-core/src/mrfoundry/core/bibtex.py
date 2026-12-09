@@ -11,6 +11,7 @@ from typing import Final
 __all__ = [
     "BIBTEX_READ_ERRORS",
     "bibtex_read_error",
+    "bibtex_read_message",
     "load_bibtex_keys",
     "parse_bibtex_keys",
 ]
@@ -53,10 +54,20 @@ def bibtex_read_error(path: Path, error: OSError | UnicodeDecodeError) -> str:
 
     ``error`` is what :func:`load_bibtex_keys` raised for ``path`` (one of
     :data:`BIBTEX_READ_ERRORS`). The constants, materials and profile checkers all report
-    this line, so an unreadable file reads the same in each of them.
+    this line, so an unreadable file reads the same in each of them; the profile loader
+    reports it too (:func:`mrfoundry.core.profile.read_profile_refs`).
+    """
+    return f"{path}: {bibtex_read_message(error)}"
+
+
+def bibtex_read_message(error: OSError | UnicodeDecodeError) -> str:
+    """:func:`bibtex_read_error` without the leading path: ``cannot read BibTeX file: ...``.
+
+    For an error type that adds the path itself, such as
+    :class:`mrfoundry.core.profile.ProfileLoadError`.
     """
     if isinstance(error, UnicodeDecodeError):
         reason = f"not valid UTF-8 ({error.reason} at byte {error.start})"
     else:
         reason = str(error)
-    return f"{path}: cannot read BibTeX file: {reason}"
+    return f"cannot read BibTeX file: {reason}"
