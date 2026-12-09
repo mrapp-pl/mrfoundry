@@ -356,3 +356,34 @@ def test_report_check_fails_when_a_tool_version_is_missing(
     )
     with pytest.raises(RuntimeError, match=r"tool_versions lacks .*trimesh"):
         smoke_test._check_report(_Log(io.StringIO()))
+
+
+def test_report_check_logs_the_recorded_build_identity() -> None:
+    from mrfoundry.project.build_identity import build_versions
+
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    line = next(x for x in stream.getvalue().splitlines() if "] build: " in x)
+    expected = build_versions()
+    assert line.endswith(
+        f"build: commit {expected['build commit']}, app version {expected['app version']}"
+    )
+
+
+def test_report_check_fails_when_the_build_identity_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mrfoundry.workflow.model_import as model_import
+
+    real = model_import.tool_versions
+    monkeypatch.setattr(
+        model_import,
+        "tool_versions",
+        lambda names: {k: v for k, v in real(names).items() if k != "build commit"},
+    )
+    # The distance analysis records the tools again, so it must lose the key too.
+    import mrfoundry.workflow.distance_analysis as distance_analysis
+
+    monkeypatch.setattr(distance_analysis, "tool_versions", model_import.tool_versions)
+    with pytest.raises(RuntimeError, match=r"tool_versions lacks build commit"):
+        smoke_test._check_report(_Log(io.StringIO()))

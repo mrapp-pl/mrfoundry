@@ -78,6 +78,15 @@ if (REPO_ROOT / "docs/user/images").is_dir():
     datas += [(str(REPO_ROOT / "docs/user/images"), "docs/user/images")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
+# Build stamp: the commit this bundle is built from and whether tracked files differed from it.
+# The bundle has no .git, so the provenance of a project reads the commit from this file, which
+# goes next to mrfoundry.project.build_identity (BUILD_STAMP_PATH). An unknown commit is
+# stamped as null and recorded as "unknown".
+from mrfoundry.project.build_identity import BUILD_STAMP_FILE_NAME, write_build_stamp
+
+_stamp = write_build_stamp(BUILD_DIR / BUILD_STAMP_FILE_NAME, REPO_ROOT)
+print(f"build stamp: commit {_stamp.label} (from {_stamp.source})")
+datas += [(str(BUILD_DIR / BUILD_STAMP_FILE_NAME), "mrfoundry/project")]
 # The provenance of a project records the versions of these distributions with
 # importlib.metadata.version, which leaves out one that has no *.dist-info folder and says
 # nothing. Run 47970751142 had the folders of mrf-app, mrf-mesh and mrf-report only. The names
