@@ -1,0 +1,225 @@
+"""Tests of the build identity: the git source, the build stamp source and the unknown case."""
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.project import build_identity as bi
+from mrfoundry.project.build_identity import (
+    APP_VERSION_KEY,
+    BUILD_COMMIT_KEY,
+    UNKNOWN,
+    BuildIdentity,
+    build_identity,
+    build_versions,
+    read_build_stamp,
+    read_git_identity,
+    write_build_stamp,
+)
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+
+
+def _git(root: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return completed.stdout.strip()
+
+
+def _repo(tmp_path: Path) -> tuple[Path, str]:
+    """A git working tree with one committed file; returns its root and the commit."""
+    root = tmp_path / "checkout"
+    root.mkdir()
+    _git(root, "init", "-q")
+    (root / "tracked.txt").write_text("one\n", encoding="utf-8")
+    _git(root, "add", "tracked.txt")
+    _git(root, "commit", "-q", "--no-gpg-sign", "-m", "first")
+    return root, _git(root, "rev-parse", "HEAD")
+
+
+# --- git source ------------------------------------------------------------------------
+
+
+@needs_git
+def test_git_source_reads_the_commit_of_a_clean_tree(tmp_path: Path) -> None:
+    root, commit = _repo(tmp_path)
+    identity = build_identity(stamp_path=tmp_path / "no_stamp.json", checkout=root)
+    assert identity == BuildIdentity(commit=commit, modified=False, source="git")
+    assert identity.label == commit
+
+
+@needs_git
+def test_git_source_flags_a_modified_tracked_file(tmp_path: Path) -> None:
+    root, commit = _repo(tmp_path)
+    (root / "tracked.txt").write_text("two\n", encoding="utf-8")
+    identity = build_identity(stamp_path=tmp_path / "no_stamp.json", checkout=root)
+    assert identity == BuildIdentity(commit=commit, modified=True, source="git")
+    assert identity.label == f"{commit} (modified)"
+
+
+@needs_git
+def test_an_untracked_file_does_not_make_the_tree_modified(tmp_path: Path) -> None:
+    root, commit = _repo(tmp_path)
+    (root / "scratch.txt").write_text("not tracked\n", encoding="utf-8")
+    assert read_git_identity(root) == BuildIdentity(commit=commit, modified=False, source="git")
+
+
+@needs_git
+def test_the_dev_checkout_records_its_own_head() -> None:
+    """In this checkout (tests run from a git working tree) the default reads git."""
+    root = Path(__file__).resolve().parents[3]
+    if not (root / ".git").exists():
+        pytest.skip("not a git checkout")
+    identity = build_identity()
+    assert identity.source == "git"
+    assert identity.commit == _git(root, "rev-parse", "HEAD")
+    assert identity.modified is not None
+
+
+def test_a_directory_without_git_gives_unknown(tmp_path: Path) -> None:
+    assert read_git_identity(tmp_path) == BuildIdentity(None, None, "unknown")
+
+
+def test_a_missing_git_program_gives_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert read_git_identity(tmp_path).label == UNKNOWN
+
+
+# --- build stamp source ----------------------------------------------------------------
+
+
+@needs_git
+def test_a_written_stamp_reads_back_as_the_stamp_source(tmp_path: Path) -> None:
+    root, commit = _repo(tmp_path)
+    stamp = tmp_path / "build" / "build_stamp.json"
+    written = write_build_stamp(stamp, root)
+    assert written == BuildIdentity(commit=commit, modified=False, source="git")
+    assert json.loads(stamp.read_text(encoding="utf-8")) == {"commit": commit, "modified": False}
+    assert read_build_stamp(stamp) == BuildIdentity(commit=commit, modified=False, source="stamp")
+
+
+def test_the_stamp_wins_over_git(tmp_path: Path) -> None:
+    """A bundle built inside a checkout must not report the checkout's commit."""
+    stamp = tmp_path / "build_stamp.json"
+    stamp.write_text(json.dumps({"commit": COMMIT, "modified": True}), encoding="utf-8")
+    here = Path(__file__).resolve().parents[3]
+    identity = build_identity(stamp_path=stamp, checkout=here)
+    assert identity == BuildIdentity(commit=COMMIT, modified=True, source="stamp")
+    assert identity.label == f"{COMMIT} (modified)"
+
+
+def test_the_default_stamp_path_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    stamp = tmp_path / "build_stamp.json"
+    stamp.write_text(json.dumps({"commit": COMMIT, "modified": False}), encoding="utf-8")
+    monkeypatch.setattr(bi, "BUILD_STAMP_PATH", stamp)
+    assert build_versions()[BUILD_COMMIT_KEY] == COMMIT
+
+
+def test_a_frozen_bundle_with_a_stamp_reads_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stamp = tmp_path / "build_stamp.json"
+    stamp.write_text(json.dumps({"commit": COMMIT, "modified": False}), encoding="utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert build_identity(stamp_path=stamp).label == COMMIT
+
+
+def test_a_stamp_with_an_unknown_modified_state_keeps_the_commit(tmp_path: Path) -> None:
+    stamp = tmp_path / "build_stamp.json"
+    stamp.write_text(json.dumps({"commit": COMMIT, "modified": None}), encoding="utf-8")
+    identity = read_build_stamp(stamp)
+    assert identity == BuildIdentity(commit=COMMIT, modified=None, source="stamp")
+    assert identity.label == f"{COMMIT} (modified state unknown)"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        "[]",
+        json.dumps({"commit": None, "modified": None}),  # stamped where git was not available
+        json.dumps({"commit": "abc123", "modified": False}),  # abbreviated: not a full name
+        json.dumps({"commit": COMMIT.upper(), "modified": False}),
+        json.dumps({"modified": False}),
+    ],
+)
+def test_a_bad_stamp_gives_unknown_and_never_falls_back_to_git(
+    tmp_path: Path, content: str
+) -> None:
+    stamp = tmp_path / "build_stamp.json"
+    stamp.write_text(content, encoding="utf-8")
+    here = Path(__file__).resolve().parents[3]
+    assert build_identity(stamp_path=stamp, checkout=here).label == UNKNOWN
+
+
+@needs_git
+def test_a_stamp_written_without_git_records_null(tmp_path: Path) -> None:
+    stamp = tmp_path / "build_stamp.json"
+    assert write_build_stamp(stamp, tmp_path).label == UNKNOWN
+    assert json.loads(stamp.read_text(encoding="utf-8")) == {"commit": None, "modified": None}
+    assert read_build_stamp(stamp).label == UNKNOWN
+
+
+# --- unknown ---------------------------------------------------------------------------
+
+
+def test_a_frozen_bundle_without_a_stamp_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a stamp a bundle never reads git, even when it lies inside a checkout."""
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    here = Path(__file__).resolve().parents[3]
+    identity = build_identity(stamp_path=tmp_path / "no_stamp.json", checkout=here)
+    assert identity == BuildIdentity(None, None, "unknown")
+
+
+def test_an_installed_copy_outside_a_checkout_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = tmp_path / "site-packages" / "mrfoundry" / "project" / "build_identity.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+    monkeypatch.setattr(bi, "__file__", str(module))
+    monkeypatch.setattr(bi, "BUILD_STAMP_PATH", tmp_path / "no_stamp.json")
+    assert bi._own_checkout() is None
+    assert build_versions()[BUILD_COMMIT_KEY] == UNKNOWN
+
+
+def test_an_installed_copy_inside_another_git_tree_is_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A virtual environment inside some other repository must not report that commit."""
+    (tmp_path / ".git").mkdir()
+    module = tmp_path / "a" / "b" / "mrfoundry" / "project" / "build_identity.py"
+    module.parent.mkdir(parents=True)
+    module.touch()
+    monkeypatch.setattr(bi, "__file__", str(module))
+    assert bi._own_checkout() is None
+
+
+def test_build_versions_has_the_commit_and_the_app_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bi, "BUILD_STAMP_PATH", tmp_path / "no_stamp.json")
+    monkeypatch.setattr(bi, "_own_checkout", lambda: None)
+    versions = build_versions()
+    assert set(versions) == {BUILD_COMMIT_KEY, APP_VERSION_KEY}
+    assert versions[BUILD_COMMIT_KEY] == UNKNOWN
+    assert versions[APP_VERSION_KEY]
+
+
+def test_a_missing_app_distribution_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bi, "APP_DISTRIBUTION", "mrf-no-such-distribution")
+    assert bi.app_version() == UNKNOWN

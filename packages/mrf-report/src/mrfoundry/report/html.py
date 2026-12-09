@@ -40,6 +40,7 @@ from mrfoundry.project import (
     ModulusRecord,
     load_project,
 )
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 
 __all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
 
@@ -552,14 +553,18 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
 
 
 def _versions_section(loaded: LoadedProject) -> str:
+    versions = dict(loaded.provenance.tool_versions)
+    # The build identity recorded with the tools (mrfoundry.project.build_identity); a project
+    # made before it was recorded has neither key.
+    commit = versions.pop(BUILD_COMMIT_KEY, None)
+    app = versions.pop(APP_VERSION_KEY, None)
     rows = [
         ("Project schema version", _e(loaded.project.schema_version)),
         ("Report generator (mrf-report)", _e(_own_version())),
+        ("Build commit", f"<code>{_e(commit)}</code>" if commit else "not recorded"),
+        ("App version (mrf-app)", _e(app) if app else "not recorded"),
     ]
-    rows.extend(
-        (f"Tool: {name}", _e(version))
-        for name, version in sorted(loaded.provenance.tool_versions.items())
-    )
+    rows.extend((f"Tool: {name}", _e(version)) for name, version in sorted(versions.items()))
     rows.extend(
         (f"Analysis {number} version", f"{_e(record.name)} v{_e(record.version)}")
         for number, record in enumerate(loaded.project.analyses, start=1)

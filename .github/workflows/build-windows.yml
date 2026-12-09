@@ -307,6 +307,13 @@ jobs:
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
+          # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):
+          # the bundle has no .git, so a missing or wrong stamp shows here as another commit or
+          # "unknown". The checked-out commit is the one PyInstaller stamped.
+          $head = (git rev-parse HEAD).Trim()
+          $build = Select-String -Path $Log -Pattern "build: commit $head( \(modified\))?, app version \S+$"
+          if (-not $build) { throw "$Name smoke test: no build line with commit $head in the log" }
+          Write-Host "$Name smoke test: $($build.Matches[0].Value)"
           "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           exit 0

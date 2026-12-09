@@ -29,7 +29,8 @@ its computation stack works there, and how long that takes.
 * Versions: the project of the report step goes through the distance analysis (the app's own
   analysis path, which also records its tools), then ``provenance.tool_versions`` must hold
   every distribution the workflow tracks for that import. A missing one (a bundle without its
-  ``*.dist-info``) fails the run. The log line starts with ``versions:``.
+  ``*.dist-info``) fails the run. The log line starts with ``versions:``. The recorded build
+  identity (commit and app version) must be there too; its log line starts with ``build:``.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
@@ -389,6 +390,21 @@ def _check_tool_versions(project: Path, reader: str, log: _Log) -> None:
             "(no *.dist-info for them in the bundle?)"
         )
     log("versions: " + ", ".join(f"{name}={recorded[name]}" for name in expected))
+    _check_build_identity(recorded, log)
+
+
+def _check_build_identity(recorded: dict[str, str], log: _Log) -> None:
+    """Check the recorded build identity is there and log it.
+
+    The Windows CI compares the logged commit with the commit it built: the bundle has no
+    ``.git``, so the commit must come from the build stamp.
+    """
+    from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
+
+    missing = [key for key in (BUILD_COMMIT_KEY, APP_VERSION_KEY) if key not in recorded]
+    if missing:
+        raise RuntimeError(f"provenance.tool_versions lacks {', '.join(missing)}")
+    log(f"build: commit {recorded[BUILD_COMMIT_KEY]}, app version {recorded[APP_VERSION_KEY]}")
 
 
 def _check_report(log: _Log) -> None:
