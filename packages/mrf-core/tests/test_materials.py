@@ -241,6 +241,32 @@ def test_invalid_entries_are_rejected(tmp_path: Path, old: str, new: str, messag
         load_material_file(path)
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            "value = 1000.0",
+            "value = 1200.0",
+            "properties.0: value 1200.0 is outside its own valid_range [900.0, 1100.0] K",
+        ),
+        (
+            "value = 0.002",
+            "value = 2.0",
+            "properties.2: value 2.0 is outside its own valid_range [0.0, 1.0]",
+        ),
+    ],
+    ids=["dimensional", "dimensionless"],
+)
+def test_value_outside_its_own_range_message(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    # The range is written by ValidityRange.format_bounds, without the unit "1" (issue #509).
+    path = write(tmp_path, "a.toml", replace(ALLOY, old, new))
+    with pytest.raises(MaterialLoadError) as caught:
+        load_material_file(path)
+    assert str(caught.value).endswith(message)
+
+
 def test_scalar_and_table_forms_are_enforced(tmp_path: Path) -> None:
     as_table = replace(
         ALLOY, '[[properties]]\nproperty = "liquidus', '[[tables]]\nproperty = "liquidus'

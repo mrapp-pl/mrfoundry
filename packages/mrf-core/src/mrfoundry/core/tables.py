@@ -118,7 +118,7 @@ class PiecewiseLinearTable(BaseModel):
         if value is not None:
             return Result[float | None](value=value, unit=self.y_unit)
         message = (
-            f"{quantity} is tabulated only for [{self.x_min}, {self.x_max}] {self.x_unit}; "
+            f"{quantity} is tabulated only for {self.domain.format_bounds()}; "
             f"{at} {self.x_unit} is outside the table and it is not extrapolated"
         )
         warning = RuleWarning(

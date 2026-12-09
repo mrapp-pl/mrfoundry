@@ -43,6 +43,9 @@ def test_out_of_table_result_has_no_value_and_a_warning() -> None:
     assert warning.valid_range is not None
     assert (warning.valid_range.min, warning.valid_range.max) == (300.0, 600.0)
     assert "not extrapolated" in warning.message
+    assert warning.message.startswith(
+        "thermal_conductivity_w_per_m_k is tabulated only for [300.0, 600.0] K; "
+    )
 
 
 def test_nan_query_is_a_non_finite_warning() -> None:

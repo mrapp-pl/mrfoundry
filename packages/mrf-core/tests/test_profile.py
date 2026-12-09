@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, Confidence, Constant
@@ -516,6 +517,24 @@ CALIBRATION = {
 def test_invalid_parameters_are_rejected(changes: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=re.escape(message)):
         Parameter.model_validate(parameter(**changes))
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"value": 2.0}, "value 2.0 is outside its own valid_range [0.0, 1.0]"),
+        (
+            {"unit": "s", "valid_range": {"min": 0.0, "max": math.inf, "unit": "s"}, "value": -1.0},
+            "value -1.0 is outside its own valid_range [0.0, inf] s",
+        ),
+    ],
+    ids=["dimensionless", "dimensional-open"],
+)
+def test_parameter_outside_its_own_range_message(changes: dict[str, object], message: str) -> None:
+    # The range is written by ValidityRange.format_bounds, without the unit "1" (issue #509).
+    with pytest.raises(ValidationError) as caught:
+        Parameter.model_validate(parameter(**changes))
+    assert str(caught.value.errors()[0]["ctx"]["error"]) == message
 
 
 def test_valid_parameter_forms() -> None:
@@ -1063,7 +1082,10 @@ def test_input_domain_gives_out_of_range(profile_a: Profile) -> None:
     unknown = resolver.parameter("loss_coefficient", steel_query(mass_kg=60.0), unit="1")
     assert unknown is not None
     assert [w.code for w in unknown.result.warnings] == [WarningCode.OUT_OF_RANGE]
-    assert "h_eff_m was not given" in unknown.result.warnings[0].message
+    assert unknown.result.warnings[0].message == (
+        "loss_coefficient is valid for h_eff_m in [0.2, 0.3] m; "
+        "h_eff_m was not given, so this was not checked"
+    )
 
 
 def test_mass_ranges_select_by_casting_mass(profile_a: Profile) -> None:
