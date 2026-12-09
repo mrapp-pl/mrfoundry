@@ -523,7 +523,7 @@ def _check_manifest(context: _Context) -> None:
     actual: str | None = None
     try:
         # A refs.bib that is not a regular file is left out of the hash, as if it were absent.
-        actual = profile_content_hash(context.directory, omit_refs_not_a_file=True)
+        actual = profile_content_hash(context.directory, omit_refs_not_a_regular_file=True)
     except ProfileLoadError as error:
         if error.path != context.directory / REFS_FILE:
             context.report.errors.append(str(error))

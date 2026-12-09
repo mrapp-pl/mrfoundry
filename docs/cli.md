@@ -565,7 +565,9 @@ does not store a solid yet) has none and is an error. The error says which case 
 Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
 of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
 entries per section (`materials/` counts files: one material per file). It only checks that the
-manifest and the section files load. `mrf profile check` runs the full check of
+manifest and the section files load and that `refs.bib`, if there is one, can be read (a
+directory or a file that is not valid UTF-8 in its place is an error, with the same message as
+`mrf profile check`). `mrf profile check` runs the full check of
 `tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
 the content hash, against the public materials and constants. Releasing a profile
 (`tools/check_profile.py --release`) writes into the profile and stays in the tool. No other

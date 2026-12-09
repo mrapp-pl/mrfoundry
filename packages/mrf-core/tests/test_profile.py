@@ -356,8 +356,32 @@ def test_content_hash_reports_an_unreadable_refs_bib_like_the_checkers(
     assert str(raised.value) == checker_line(refs)
 
 
+@pytest.mark.parametrize("draft", [True, False])
+def test_a_refs_bib_that_cannot_be_opened_fails_to_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, draft: bool
+) -> None:
+    """Permission denied is reported like the other read errors, not as a raw OSError."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=draft)
+    refs = profile / "refs.bib"
+    denied = PermissionError(13, "Permission denied", str(refs))
+    read_text = Path.read_text
+
+    def read_text_denied(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == refs:
+            raise denied
+        return read_text(path, *args, **kwargs)
+
+    # Monkeypatched: a root user, as in some containers, could read a file without permissions.
+    monkeypatch.setattr(Path, "read_text", read_text_denied)
+    for entry_point in (load, profile_content_hash):
+        with pytest.raises(ProfileLoadError) as raised:
+            entry_point(profile)
+        assert raised.value.path == refs
+        assert str(raised.value) == bibtex_read_error(refs, denied)
+
+
 @pytest.mark.parametrize("kind", ["directory", DANGLING_SYMLINK])
-def test_content_hash_can_leave_out_a_refs_bib_that_is_not_a_file(
+def test_content_hash_can_leave_out_a_refs_bib_that_is_not_a_regular_file(
     tmp_path: Path, kind: str
 ) -> None:
     """What the checker compares a released hash with: as if there were no refs.bib."""
@@ -366,7 +390,7 @@ def test_content_hash_can_leave_out_a_refs_bib_that_is_not_a_file(
     refs.unlink()
     without_refs = profile_content_hash(profile)
     make_unreadable(refs, kind)
-    assert profile_content_hash(profile, omit_refs_not_a_file=True) == without_refs
+    assert profile_content_hash(profile, omit_refs_not_a_regular_file=True) == without_refs
 
 
 def test_content_hash_cannot_leave_out_a_refs_bib_that_is_not_utf8(tmp_path: Path) -> None:
@@ -374,7 +398,7 @@ def test_content_hash_cannot_leave_out_a_refs_bib_that_is_not_utf8(tmp_path: Pat
     refs = profile / "refs.bib"
     make_unreadable(refs, "not_utf8")
     with pytest.raises(ProfileLoadError) as raised:
-        profile_content_hash(profile, omit_refs_not_a_file=True)
+        profile_content_hash(profile, omit_refs_not_a_regular_file=True)
     assert str(raised.value) == checker_line(refs)
 
 

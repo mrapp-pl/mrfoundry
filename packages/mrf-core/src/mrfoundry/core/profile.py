@@ -1256,7 +1256,7 @@ def read_profile_refs(directory: Path) -> str | None:
         raise ProfileLoadError(refs, bibtex_read_message(error)) from error
 
 
-def profile_content_hash(directory: Path, *, omit_refs_not_a_file: bool = False) -> str:
+def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool = False) -> str:
     """The content hash of a profile (ADR 0017 section 2).
 
     SHA-256 over the canonical JSON of ``[[relative path, content], ...]`` sorted by path, for
@@ -1265,15 +1265,16 @@ def profile_content_hash(directory: Path, *, omit_refs_not_a_file: bool = False)
     file and every ``materials/*.toml``. Each TOML file is parsed and written as
     :func:`canonical_json`, so formatting does not change the hash.
 
-    ``omit_refs_not_a_file`` leaves out a ``refs.bib`` that is not a regular file (a directory,
-    a dangling symbolic link, ...) as if there were none, instead of raising. The checker uses
-    it to still compare a released hash after it has reported that ``refs.bib`` once.
+    ``omit_refs_not_a_regular_file`` leaves out a ``refs.bib`` that is not a regular file (a
+    directory, a dangling symbolic link, ...) as if there were none, instead of raising. The
+    checker uses it to still compare a released hash after it has reported that ``refs.bib``
+    once.
 
     Raises:
         ProfileLoadError: if a file cannot be read or is not valid TOML, or ``refs.bib`` cannot
             be read (:func:`read_profile_refs`).
     """
-    if omit_refs_not_a_file and not (directory / REFS_FILE).is_file():
+    if omit_refs_not_a_regular_file and not (directory / REFS_FILE).is_file():
         return _content_hash(directory, None)
     return _content_hash(directory, read_profile_refs(directory))
 
