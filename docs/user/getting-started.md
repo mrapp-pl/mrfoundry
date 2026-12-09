@@ -25,7 +25,7 @@ The installer also installs the command-line tool `mrf.exe` in the same folder; 
 
 The window remembers its size, position and maximized state, and where each panel sits (docked
 or floating), when it closes, and opens the same way at the next start. Whether a panel is shown
-still depends on what is open, so the panels stay hidden until you open a model or a project
+still depends on what is open, so each panel stays hidden until it has something to show
 ([The window](../desktop-app.md#the-window)).
 
 ## 2. Open a casting model and choose the unit
@@ -45,10 +45,10 @@ still depends on what is open, so the panels stay hidden until you open a model 
 4. Look at the **Casting model** panel: "Size" must be the size you expect, and "Watertight"
    should read yes. The import warnings are listed under it
    ([The panels](../desktop-app.md#the-panels), [Warnings](../desktop-app.md#warnings)).
-5. The "Workflow steps" panel on the left lists the ten steps of the casting engineer's workflow
+5. The "Workflow steps" panel (on the left by default) lists the ten steps of the casting engineer's workflow
    with the state of each in the open project: "Done", "Not set", "Not available yet" or "Not
    tracked", and for some steps a reason, such as "No alloy is set in the project." It is read
-   only and appears whenever a project is open. What each step means and what the program does
+   only and appears when a project is opened or created. What each step means and what the program does
    for it: [The workflow steps panel](workflow-steps.md#the-workflow-steps-panel).
 
 ## 3. Mold top and parting plane (optional)

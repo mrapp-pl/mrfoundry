@@ -21,16 +21,17 @@ step the program does not cover says so in the last column.
 ## The workflow steps panel
 
 With a project open, the desktop app shows the same ten steps in the "Workflow steps" panel
-(on the left of the window). Its note says "The state of each step as stored in the project
+(on the left of the window by default; like the other panels it can be moved or closed). Its note says "The state of each step as stored in the project
 file (read only)." Each row has the columns "Step", "State" and "Reason". The state is one of:
 
-- "Done": the project holds the result of the step. Steps 1, 2, 3, 5 and 9 can be done: a
-  casting model is stored (1), a mold top is chosen (2), a parting plane is set (3), at least
-  one analysis is stored (5), a STEP solid is stored, which is the case for a project made from
-  a STEP model whose solid could be stored (9).
-- "Not set": the program can do the step, but the project does not hold its result yet. Step 4
-  is "Not set" with the reason "No alloy is set in the project." because nothing in the app
-  sets the alloy (row 4 above).
+- "Done": the project holds the result of the step: a casting model is stored (1), a mold top
+  is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one analysis is
+  stored (5), a STEP solid is stored (9). The app sets everything but the alloy, and it stores a
+  STEP solid only in a project made from a STEP model whose solid could be stored.
+- "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 5 and 9
+  show it until they are done. Step 4 is "Not set" with the reason "No alloy is set in the
+  project." because nothing in the app sets the alloy (row 4 above). Step 9 stays "Not set" for
+  good in a project made from an STL file, or when the STEP solid could not be stored (row 9).
 - "Not available yet": steps 6, 7 and 8, whatever the project holds, with the reasons "The
   program does not size risers yet.", "The program does not design the gating system yet." and
   "The yield needs the risers and the gating system."
