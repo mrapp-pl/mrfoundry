@@ -211,6 +211,7 @@ def test_walk_through_the_implemented_steps(
     raises=AssertionError,
     reason=(
         "no orientation proposals: the Orientation menu lists only the six axis choices "
+        "and Reset view "
         "(packages/mrf-app/src/mrfoundry/app/main_window.py, MainWindow.__init__, "
         "TODO(orientation-proposal))"
     ),
@@ -220,11 +221,12 @@ def test_orientation_menu_proposes_orientations(
 ) -> None:
     _new_project(window, tmp_path)
     _require(errors_shown == [], f"no error dialog during setup: {errors_shown}")
-    axis_actions = set(window.mold_top_actions.values())
+    # Reset view, below the axis choices, is not a proposal either.
+    other_actions = {*window.mold_top_actions.values(), window.reset_view_action}
     proposals = [
         action
         for action in window.orientation_menu.actions()
-        if action not in axis_actions and not action.isSeparator()
+        if action not in other_actions and not action.isSeparator()
     ]
     assert proposals
 
