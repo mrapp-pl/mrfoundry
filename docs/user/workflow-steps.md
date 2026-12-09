@@ -20,39 +20,48 @@ step the program does not cover says so in the last column.
 
 ## Where each row is in the code
 
-Paths are relative to the repository root. `app/` is `packages/mrf-app/src/mrfoundry/app/`.
+Paths are relative to the repository root. `app/` is `packages/mrf-app/src/mrfoundry/app/`. A
+cite such as `app/cli.py::_import` names a file and a function, class, method (`Class.method`)
+or class field (`Class.field`) defined in it. The cites carry no line numbers, so they stay
+right when the code around them moves.
 
-1. **Import:** menus `app/main_window.py:455` and `app/main_window.py:474`; STL unit dialog
-   `app/main_window.py:775`; size, watertightness and surface area `app/model_panel.py:116-123`;
-   volume `app/model_panel.py:150`; the mass is a `TODO(source)` at `app/model_panel.py:127-128`;
-   `mrf import` `app/cli.py:198`.
-2. **Orientation:** menu `app/main_window.py:495-498`; no proposals, see the `TODO` at
-   `app/main_window.py:376-378`; `mrf set-mold --top` `app/cli.py:249` and `app/cli.py:262`.
-3. **Parting:** panel `app/parting_plane_panel.py:218` and `app/parting_plane_panel.py:228`;
-   undercut note `app/parting_plane_panel.py:241`; `mrf set-mold --parting-height`
-   `app/cli.py:268`.
-4. **Alloy and mold:** the field `alloy_id` at
-   `packages/mrf-project/src/mrfoundry/project/models.py:329`; the report row at
-   `packages/mrf-report/src/mrfoundry/report/html.py:151`. No code in `packages/mrf-app/` sets it.
-5. **Modulus analysis:** menu `app/main_window.py:483` and `app/main_window.py:487`; dialog
-   `app/analysis_resolution.py:215`; modulus stage
-   `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py:207`; `mrf analyze` and
-   `mrf run` `app/cli.py:223` and `app/cli.py:234`; `mrf hot-spots` `app/cli_hot_spots.py:78`,
-   with `--convergence` at `app/cli_hot_spots.py:107` and `--riser-zone` at
-   `app/cli_hot_spots.py:115`; not stored: `app/cli_hot_spots.py:11-12` and
-   `app/feeding_zone_panel.py:5`.
-6. **Risers:** feeding routes note `app/feeding_zone_panel.py:503-504`; riser sizing rules
-   `packages/mrf-rules/src/mrfoundry/rules/riser.py:317` (`size_cylindrical_riser`) and
-   `packages/mrf-rules/src/mrfoundry/rules/riser.py:411` (`riser_feed_volume_check`). No package
+1. **Import:** menus `app/main_window.py::MainWindow.retranslate_ui`; STL unit dialog
+   `app/main_window.py::MainWindow.ask_stl_unit`; size, watertightness and surface area
+   `app/model_panel.py::ModelPanel.info_text`; volume `app/model_panel.py::ModelPanel.volume_line`;
+   the mass is a `TODO(source)` in `app/model_panel.py::ModelPanel.info_text`; `mrf import`
+   `app/cli.py::_import`.
+2. **Orientation:** menu `app/main_window.py::MainWindow.retranslate_ui`; no proposals, see the
+   `TODO(orientation-proposal)` in `app/main_window.py::MainWindow.__init__`; `mrf set-mold --top`
+   `app/cli.py::_parser` and `app/cli.py::_set_mold`.
+3. **Parting:** panel `app/parting_plane_panel.py::PartingPlanePanel.retranslate_ui`; undercut
+   note `app/parting_plane_panel.py::PartingPlanePanel.hint_text`;
+   `mrf set-mold --parting-height` `app/cli.py::_parser` and `app/cli.py::_set_mold`.
+4. **Alloy and mold:** the field
+   `packages/mrf-project/src/mrfoundry/project/models.py::Project.alloy_id`; the report row in
+   `packages/mrf-report/src/mrfoundry/report/html.py::_summary_section`. No code in
+   `packages/mrf-app/` sets it.
+5. **Modulus analysis:** menu `app/main_window.py::MainWindow.retranslate_ui`; dialog
+   `app/analysis_resolution.py::AnalysisResolutionDialog.retranslate_ui`; modulus stage
+   `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py::analyze_casting_model`;
+   `mrf analyze` and `mrf run` `app/cli.py::_analyze` and `app/cli.py::_run`; `mrf hot-spots`
+   `app/cli_hot_spots.py::run_hot_spots`, with `--convergence` and `--riser-zone` in
+   `app/cli_hot_spots.py::add_hot_spots_parser`; not stored: the module docstring of
+   `app/cli_hot_spots.py` and `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
+6. **Risers:** feeding routes note `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`;
+   riser sizing rules `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser`
+   and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No package
    outside `packages/mrf-rules/` imports `mrfoundry.rules`.
-7. **Gating system:** gating rules `packages/mrf-rules/src/mrfoundry/rules/gating.py:1-21`
-   (module overview, G1 to G9). No package outside `packages/mrf-rules/` imports
-   `mrfoundry.rules`.
+7. **Gating system:** gating rules G1 to G9, listed in the module docstring of
+   `packages/mrf-rules/src/mrfoundry/rules/gating.py`, for example
+   `packages/mrf-rules/src/mrfoundry/rules/gating.py::choke_area_m2` and
+   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No package outside
+   `packages/mrf-rules/` imports `mrfoundry.rules`.
 8. **Yield:** no code in `packages/` computes the yield.
-9. **STEP:** menu `app/main_window.py:467`; export `app/main_window_step.py:106`; validity check
-   `app/step_export.py:135`; read-back check `app/step_export.py:170`; `mrf export-step`
-   `app/cli.py:301`.
-10. **Report:** menu `app/main_window.py:463`; export `app/main_window_report.py:163`; draft PDF
-    `app/report_pdf.py:1`; `mrf report` `app/cli.py:280`; report sections
-    `packages/mrf-report/src/mrfoundry/report/html.py:107-136`; mold top and parting plane
-    `packages/mrf-report/src/mrfoundry/report/html.py:175-176`.
+9. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
+   `app/main_window_step.py::export_step`; validity check and read-back check
+   `app/step_export.py::export_loaded_solid`; `mrf export-step` `app/cli.py::_export_step`.
+10. **Report:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
+    `app/main_window_report.py::export_report`; draft PDF `app/report_pdf.py::html_to_pdf_bytes`;
+    `mrf report` `app/cli.py::_report`; report sections
+    `packages/mrf-report/src/mrfoundry/report/html.py::_render`; mold top and parting plane
+    `packages/mrf-report/src/mrfoundry/report/html.py::_import_section`.
