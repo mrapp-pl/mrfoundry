@@ -18,7 +18,7 @@ import hashlib
 import html
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from importlib import metadata
 from pathlib import Path
@@ -242,26 +242,36 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),
         (
             "Input length unit",
-            f"{_e(record.input_model.source_unit)} "
-            f"(scale to meters {_e(format_significant(record.input_model.scale_to_m, 12))})",
+            f"{_e(record.input_model.source_unit)} (scale to meters "
+            + _exact(
+                record.input_model.scale_to_m,
+                "m",
+                shown=f"{format_significant(record.input_model.scale_to_m, 12)} m",
+            )
+            + " per original unit)",
         ),
-        ("Grid", f"{_e(_grid_shape(record))} voxels"),
+        ("Grid", f"{_grid_shape(record)} voxels"),
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
         ("Largest distance", _mm(record.max_distance_m)),
         *_modulus_rows(record.modulus),
-        ("Voxels required across the wall", _e(format_significant(record.min_voxels_across_wall))),
-        ("Timings", _e(_timings(record))),
+        (
+            "Voxels required across the wall",
+            _exact(
+                record.min_voxels_across_wall,
+                shown=format_significant(record.min_voxels_across_wall),
+            ),
+        ),
+        ("Timings", _timings(record)),
         ("Results file", _results_file(record, loaded)),
     ]
-    grid_json = json.dumps(record.grid, indent=2, sort_keys=True, ensure_ascii=False)
     parts = [
         f'<h2 id="analysis-{number}">Analysis {number}: {_e(record.name)}</h2>',
         _warnings_block(record.warnings),
     ]
     if hash_block := _model_hash_block(record, loaded):
         parts.append(hash_block)  # absent when the hashes agree: the default HTML is unchanged
-    parts.extend([_table(rows), _grid_block(grid_json)])
+    parts.extend([_table(rows), _grid_block(record.grid)])
     return "\n".join(parts)
 
 
@@ -612,13 +622,71 @@ def _units_note() -> str:
     )
 
 
-def _grid_block(grid_json: str) -> str:
+def _grid_block(grid: Mapping[str, object]) -> str:
+    """The stored grid provenance as a table: one row per stored value, keys sorted."""
+    rows = _provenance_rows("", grid)
+    table = _table(rows) if rows else "<p>Nothing is stored.</p>"
     if _FOR_PRINT.get():
-        return f"<h4>Grid provenance (stored, SI)</h4><pre>{_e(grid_json)}</pre>"
-    return (
-        "<details><summary>Grid provenance (stored, SI)</summary>"
-        f"<pre>{_e(grid_json)}</pre></details>"
-    )
+        return f"<h4>Grid provenance (stored, SI)</h4>{table}"
+    return f"<details><summary>Grid provenance (stored, SI)</summary>{table}</details>"
+
+
+# Stored grid keys that hold a count of voxels or cells, or a ratio: their SI unit is 1.
+# Keys with a unit suffix take the unit of ``_PARAMETER_UNITS``; a number under any other key
+# is shown as stored, without a unit, rather than being given one.
+_DIMENSIONLESS_KEYS = frozenset({"shape", "min_voxels_across_wall"})
+_DIMENSIONLESS_PREFIXES = ("voxels_across_",)
+_DIMENSIONLESS_SUFFIXES = ("_fraction", "_deviation", "_voxels", "_cells")
+
+
+def _provenance_unit(key: str) -> str | None:
+    """SI unit of a stored grid value named ``key``: ``""`` for unit 1, ``None`` if unknown."""
+    suffix = next((s for s in _PARAMETER_UNITS if key.endswith(s)), None)
+    if suffix is not None:
+        return _PARAMETER_UNITS[suffix]
+    if (
+        key in _DIMENSIONLESS_KEYS
+        or key.startswith(_DIMENSIONLESS_PREFIXES)
+        or key.endswith(_DIMENSIONLESS_SUFFIXES)
+    ):
+        return ""
+    return None
+
+
+def _provenance_rows(path: str, value: object, key: str = "") -> list[tuple[str, str]]:
+    """Rows ``(path, html)`` of a stored JSON value; nested objects and lists of them unfold.
+
+    ``key`` names the unit of a number (see :func:`_provenance_unit`).
+    """
+    if isinstance(value, dict):
+        if not value:
+            return [(path, "{}")] if path else []
+        rows: list[tuple[str, str]] = []
+        # A stored warning names its quantity next to its value: the unit follows it.
+        quantity = value.get("quantity")
+        for name in sorted(value, key=str):
+            unit_key = quantity if name == "value" and isinstance(quantity, str) else str(name)
+            child = f"{path}.{name}" if path else str(name)
+            rows.extend(_provenance_rows(child, value[name], unit_key))
+        return rows
+    if isinstance(value, list):
+        if any(isinstance(item, dict | list) for item in value):
+            rows = []
+            for index, item in enumerate(value):
+                rows.extend(_provenance_rows(f"{path}[{index}]", item, key))
+            return rows
+        return [(path, "[" + ", ".join(_provenance_value(key, item) for item in value) + "]")]
+    return [(path, _provenance_value(key, value))]
+
+
+def _provenance_value(key: str, value: object) -> str:
+    """One stored scalar: a number with its exact value in ``data-si``, else as in JSON."""
+    if isinstance(value, bool) or value is None:
+        return _e(json.dumps(value))
+    if isinstance(value, int | float):
+        unit = _provenance_unit(key)
+        return _e(repr(value)) if unit is None else _exact(value, unit)
+    return _e(value)
 
 
 def _table(rows: list[tuple[str, str]]) -> str:
@@ -717,12 +785,16 @@ def _wall(record: AnalysisRecord) -> str:
     if record.thinnest_wall_m is None:
         return "not found"
     voxels = record.voxels_across_thinnest_wall
-    across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
+    across = (
+        ""
+        if voxels is None
+        else f", {_exact(voxels, shown=format_significant(voxels, 3))} voxels across"
+    )
     value = _mm(record.thinnest_wall_m)
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
         value = f"{value} ± {_mm(uncertainty)}"
-    return f"{value} ({_e(record.thinnest_wall_source)}{_e(across)})"
+    return f"{value} ({_e(record.thinnest_wall_source)}{across})"
 
 
 def _volume(volume_m3: float) -> str:
@@ -764,18 +836,23 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
 
 
 def _timings(record: AnalysisRecord) -> str:
+    """Seconds per stage (HTML), rounded to milliseconds; the exact value is in ``data-si``."""
     if not record.timings_s:
         return "none recorded"
-    return ", ".join(f"{stage} {seconds:.3f} s" for stage, seconds in record.timings_s.items())
+    return ", ".join(
+        f"{_e(stage)} {_exact(seconds, 's', shown=f'{seconds:.3f} s')}"
+        for stage, seconds in record.timings_s.items()
+    )
 
 
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if isinstance(shape, list) and all(
-        isinstance(n, int) and not isinstance(n, bool) for n in shape
-    ):
-        return " x ".join(str(n) for n in shape)
-    return "unknown"
+    if not isinstance(shape, list):
+        return "unknown"
+    counts = [n for n in shape if isinstance(n, int) and not isinstance(n, bool)]
+    if len(counts) != len(shape):
+        return "unknown"
+    return " x ".join(_exact(n) for n in counts)
 
 
 def _results_file(record: AnalysisRecord, loaded: LoadedProject) -> str:

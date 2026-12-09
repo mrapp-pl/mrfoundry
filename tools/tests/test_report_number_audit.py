@@ -126,11 +126,13 @@ def test_method_results_with_a_source_row_are_class_b(block_project: Path) -> No
 def test_estimated_wall_and_its_uncertainty_are_own_method_results(block_project: Path) -> None:
     numbers = _audit(block_project)
     wall = _by_context(numbers, "Analysis 1", "Thinnest wall")
-    # Value ± uncertainty (both data-si), then the voxels across (no data-si).
-    assert [n.number_class for n in wall] == ["b", "b", "d"]
+    # Value ± uncertainty, then the voxels across: all data-si in the row of the estimate,
+    # so the voxel count (the estimate over the spacing) shares the row's own-method source.
+    assert [n.number_class for n in wall] == ["b", "b", "b"]
     assert wall[0].detail.startswith("Thinnest wall, analysis 1:")
     assert wall[1].detail.startswith("Thinnest wall uncertainty, analysis 1:")
-    assert all("Our own method" in n.detail for n in wall[:2])
+    assert wall[2].detail.startswith("Thinnest wall, analysis 1:")
+    assert all("Our own method" in n.detail for n in wall)
 
 
 def test_converted_values_without_a_source_row_are_class_a(block_project: Path) -> None:
@@ -163,27 +165,27 @@ def test_counts_of_the_project_section_carry_data_si(block_project: Path) -> Non
         assert [(n.number_class, n.detail) for n in found] == [("a", f"data-si {found[0].text}")]
 
 
-def test_counts_grid_shape_timings_and_provenance_are_unclassified(block_project: Path) -> None:
+def test_grid_shape_timings_and_provenance_carry_data_si(block_project: Path) -> None:
     numbers = _audit(block_project)
     grid = _by_context(numbers, "Analysis 1", "Grid")
     assert len(grid) == 3
-    assert {n.number_class for n in grid} == {"d"}
-    assert {n.number_class for n in _by_context(numbers, "Analysis 1", "Timings")} == {"d"}
-    provenance = [n for n in numbers if n.context.startswith("grid provenance JSON")]
-    assert provenance
-    # Stored values without data-si, apart from the hashes and versions it records.
-    identifiers = {n.detail for n in provenance if n.number_class == "c"}
-    assert identifiers <= {"SHA-256 hash", "version"}
-    assert any(n.number_class == "d" for n in provenance)
+    assert {n.number_class for n in grid} == {"a"}
+    assert {n.number_class for n in _by_context(numbers, "Analysis 1", "Timings")} == {"a"}
+    # The grid provenance is a table of named values (#544): the stored spacing is exact.
+    spacing = _by_context(numbers, "Analysis 1", "spacing_m")
+    assert spacing
+    assert all(n.number_class == "a" and n.detail == f"data-si {n.text} m" for n in spacing)
+    analysis = [n for n in numbers if n.section.startswith("Analysis 1")]
+    assert [n for n in analysis if n.number_class == "d"] == []
 
 
 def test_attribute_values_are_not_shown_numbers(block_project: Path) -> None:
     report = tool.read_report(block_project)
     numbers = tool.audit_html(report)
-    # The data-si value has many digits; outside the grid provenance (which shows the stored
-    # spacing as text) only the converted value is shown.
+    # The data-si value has many digits; in the spacing row (the grid provenance shows the
+    # stored spacing exactly) only the converted value is shown.
     assert 'data-si="0.0036363636363636364 m"' in report
-    shown = {n.text for n in numbers if not n.context.startswith("grid provenance JSON")}
+    shown = {n.text for n in numbers if n.context == "Voxel spacing (x, y, z)"}
     assert "0.0036363636363636364" not in shown
     assert "3.63636" in shown
 

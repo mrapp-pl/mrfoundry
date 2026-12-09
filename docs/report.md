@@ -117,11 +117,14 @@ The example block gives a modulus of 10.9091 mm with V = 384 cm3 and A = 352 cm2
 voxel-volume deviation line and the shape-factor comparison (see [cli.md](cli.md)).
 
 **Grid provenance.** A collapsed "Grid provenance (stored, SI)" section; click it to open the
-stored description of the grid as JSON, in SI units (meters): the generator name and version,
-the shape, spacing and origin, the number of inside cells, the SHA-256 of the voxel mask, the
-requested spacing, how the thinnest wall was estimated (every grid pass with its fill check),
-the voxels required across the wall, and the grid warnings. It is there for checking and
-reproducing a result, not for reading line by line.
+stored description of the grid as a table with one row per stored value, named by its key
+path (for example `generation.estimate_passes[0].fill_check.mesh_volume_m3`), in SI units: the
+generator name and version, the shape, spacing and origin, the number of inside cells, the
+SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
+grid pass with its fill check), the voxels required across the wall, and the grid warnings.
+Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
+its key, or none for a count or a ratio; a number under a key without a known unit is shown
+without one. It is there for checking and reproducing a result, not for reading line by line.
 
 ### Assumptions
 
