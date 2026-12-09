@@ -19,7 +19,8 @@ REBUILD_REL_TOL = 1e-9
 
 UP = (0.0, 0.0, 1.0)
 # Three separate risers: two upright (one with a neck, one without) and one lying along +x,
-# so that the round trip also covers a riser whose axis is not the z axis.
+# so that the compound also holds a riser whose axis is not the z axis. The signature does
+# not depend on position or orientation, so these tests do not check placement.
 RISERS = (
     CylinderRiserGeometry(0.06, 0.09, 0.04, 0.015, (0.05, 0.075, 0.1), UP),
     CylinderRiserGeometry(0.05, 0.08, 0.03, 0.0, (0.15, 0.075, 0.1), UP),
