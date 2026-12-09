@@ -4,7 +4,8 @@
 and builds a 1 m solid. A subnormal float (below ``sys.float_info.min``) is positive
 and finite, but OCCT cannot build a solid from it: it fails later with a misleading
 error or does not return at all. Both must be rejected up front with a ``ValueError``
-that names the parameter.
+that names the parameter. A subnormal value gets the same message as in the rules
+(``mrfoundry.rules``), from the shared check ``mrfoundry.core.validity.is_normal_positive``.
 """
 
 import sys
@@ -16,6 +17,12 @@ from mrfoundry.cad.solids import make_box_with_cylinder, make_cylindrical_riser
 
 SUBNORMAL_VALUES = [5e-324, sys.float_info.min / 2.0]
 """The smallest subnormal and one just below the smallest normal float."""
+
+SUBNORMAL_MESSAGE = (
+    "must be a normal float, not subnormal "
+    r"\(below the smallest normal float, so it has lost precision\)"
+)
+"""The message of a subnormal input, the same as in the rules."""
 
 RISER_KWARGS: dict[str, Any] = {
     "d_m": 0.1,
@@ -41,13 +48,13 @@ def test_riser_rejects_bool_dimension(field: str) -> None:
 @pytest.mark.parametrize("value", SUBNORMAL_VALUES)
 @pytest.mark.parametrize("field", ["d_m", "h_m", "neck_d_m"])
 def test_riser_rejects_subnormal_dimension(field: str, value: float) -> None:
-    with pytest.raises(ValueError, match=rf"{field} must be a finite positive number"):
+    with pytest.raises(ValueError, match=rf"{field} = .* {SUBNORMAL_MESSAGE}"):
         _riser(**{field: value})
 
 
 @pytest.mark.parametrize("value", SUBNORMAL_VALUES)
 def test_riser_rejects_subnormal_neck_height(value: float) -> None:
-    with pytest.raises(ValueError, match=r"neck_h_m must be a finite non-negative number"):
+    with pytest.raises(ValueError, match=rf"neck_h_m = .* {SUBNORMAL_MESSAGE}"):
         _riser(neck_h_m=value)
 
 
@@ -82,7 +89,7 @@ def test_box_rejects_bool_size_component(index: int) -> None:
 def test_box_rejects_subnormal_size_component(index: int, name: str, value: float) -> None:
     size = [0.1, 0.08, 0.05]
     size[index] = value
-    with pytest.raises(ValueError, match=rf"{name} must be a finite positive number"):
+    with pytest.raises(ValueError, match=rf"{name} = .* {SUBNORMAL_MESSAGE}"):
         make_box_with_cylinder(box_size_m=(size[0], size[1], size[2]))
 
 
@@ -97,5 +104,5 @@ def test_box_rejects_bool_cylinder_dimension(field: str) -> None:
 @pytest.mark.parametrize("field", ["cylinder_d_m", "cylinder_h_m"])
 def test_box_rejects_subnormal_cylinder_dimension(field: str, value: float) -> None:
     kwargs: dict[str, Any] = {field: value}
-    with pytest.raises(ValueError, match=rf"{field} must be a finite positive number"):
+    with pytest.raises(ValueError, match=rf"{field} = .* {SUBNORMAL_MESSAGE}"):
         make_box_with_cylinder(**kwargs)
