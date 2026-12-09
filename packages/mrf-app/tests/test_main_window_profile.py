@@ -189,8 +189,12 @@ def test_a_file_instead_of_a_directory_shows_the_problem(
     assert f"{file.resolve()}: not a directory" in window.profile_label.toolTip()
     assert window.forget_profile_action.isEnabled()
     window.set_language("pl")
-    assert _label_text(window) == f"Ścieżka profilu odlewni nie jest katalogiem: {file.resolve()}"
-    window.set_language("en")
+    try:
+        assert (
+            _label_text(window) == f"Ścieżka profilu odlewni nie jest katalogiem: {file.resolve()}"
+        )
+    finally:
+        window.set_language("en")
 
 
 def test_a_broken_profile_shows_the_problem(
