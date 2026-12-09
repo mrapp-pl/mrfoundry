@@ -138,6 +138,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    merge_stored_analyses,
     run_distance_analysis,
 )
 
@@ -721,7 +722,12 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project = loaded.project.model_copy(
             update={"casting_model": updated, "modified_at": datetime.now(UTC)}
         )
-        save_project(project, path, loaded.files, provenance=loaded.provenance)
+        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+        # Read the file again right before writing: an analysis that `mrf analyze` or the
+        # desktop app stored while this command ran is kept. Another casting model in the
+        # file raises ProjectMismatchError (a ValueError), reported by main() as `error:`.
+        merged = merge_stored_analyses(load_project(path), held)
+        save_project(merged.project, path, merged.files, provenance=merged.provenance)
     print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
     print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
     print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
