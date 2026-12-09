@@ -21,6 +21,7 @@ from mrfoundry.app.cli_profile import (
     register,
     run_profile,
 )
+from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
 from mrfoundry.core.profile import profile_content_hash
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -186,6 +187,30 @@ def test_a_refs_bib_that_is_not_utf8_is_one_error_line(tmp_path: Path) -> None:
     code, _out, err = _run("show", str(profile))
     assert code == EXIT_ERROR
     assert len(_lines(err, "error:")) == 1
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_show_reports_an_unreadable_refs_bib_like_the_checkers(tmp_path: Path, kind: str) -> None:
+    """The line ``tools/check_profile.py`` reports, not the raw UnicodeDecodeError; a
+    directory in place of refs.bib is not silently ignored."""
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    refs = profile / "refs.bib"
+    refs.unlink()
+    if kind == "not_utf8":
+        refs.write_bytes(b"\xff\xfe@misc{x,}")  # a UTF-16 byte order mark: not UTF-8
+    else:
+        refs.mkdir()
+    try:
+        load_bibtex_keys(refs)
+    except BIBTEX_READ_ERRORS as error:
+        expected = bibtex_read_error(refs, error)
+    else:
+        pytest.fail(f"{refs} is readable")
+    code, out, err = _run("show", str(profile))
+    assert code == EXIT_ERROR
+    assert out == ""
+    assert err.splitlines() == [f"error: {expected}"]
 
 
 def test_the_source_checkout_has_a_public_layer() -> None:
