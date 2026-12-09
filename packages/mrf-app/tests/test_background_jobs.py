@@ -7,7 +7,6 @@ may start. A failing job shows the same warning dialog as before the operations 
 the background. The models are generated in ``tmp_path``; no CAD files are committed.
 """
 
-import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -35,7 +34,11 @@ _OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in 
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -47,9 +50,6 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     created.show()
     qapp.processEvents()
     yield created
-    sys.path.insert(0, str(Path(__file__).parent))
-    from gui_window_cleanup import dispose_window
-
     created.set_language("en")
     dispose_window(qapp, created)
 
