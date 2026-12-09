@@ -162,3 +162,16 @@ def test_provenance_rejects_a_non_finite_step_parameter(value: float) -> None:
 )
 def test_every_stored_model_forbids_non_finite_floats(model: type[Any]) -> None:
     assert model.model_config.get("allow_inf_nan") is False
+
+
+def test_a_non_finite_literal_is_reported_as_damage_even_in_a_newer_schema(tmp_path: Path) -> None:
+    # The newer-schema check reads schema_version only from valid JSON; a NaN literal
+    # makes the document invalid, so the normal read reports it as damaged.
+    project_json = _project_json("NaN").replace(
+        f'"schema_version": {CURRENT_SCHEMA_VERSION}'.encode(),
+        f'"schema_version": {CURRENT_SCHEMA_VERSION + 1}'.encode(),
+    )
+    path = _write(tmp_path / "p.mrcast", project_json, _provenance_json())
+
+    with pytest.raises(CorruptedProjectError, match=r"project\.json is not valid JSON.*NaN"):
+        load_project(path)
