@@ -35,6 +35,7 @@ def make_window(
     dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> Iterator[Callable[..., "MainWindow"]]:
     from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
 
     from mrfoundry.app.main import create_main_window
 
@@ -52,9 +53,12 @@ def make_window(
         return window
 
     yield make
-    for window in windows:
-        window.set_language("en")
-        dispose_window(qapp, window)
+    # A test may leave unsaved changes: answer the "Unsaved changes" question with Discard.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            window.set_language("en")
+            dispose_window(qapp, window)
 
 
 def _finish_job(window: "MainWindow") -> None:
@@ -180,6 +184,24 @@ def test_reset_view_brings_the_camera_back_to_the_position_after_loading(
 
     window.reset_view_action.trigger()
     _assert_same_camera(_camera(window), loaded, scale)
+
+
+def test_reset_view_keeps_the_direction_the_mold_top_turned_the_view_to(
+    make_window: Callable[..., "MainWindow"], tmp_path: Path
+) -> None:
+    window = make_window()
+    project = tmp_path / "block.mrcast"
+    assert window.create_project(_stl_file(tmp_path / "block.stl"), "mm", project)
+    _finish_job(window)
+    assert window.project_path == project
+    assert window.set_mold_top("+y")
+    assert window.plotter is not None
+    turned = _camera(window)
+    scale = window.plotter.renderer.GetActiveCamera().GetDistance()
+
+    _move_camera(window)
+    window.reset_view_action.trigger()
+    _assert_same_camera(_camera(window), turned, scale)
 
 
 def test_reset_view_texts_are_translated(make_window: Callable[..., "MainWindow"]) -> None:
