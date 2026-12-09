@@ -6,6 +6,7 @@ masses are fictitious round numbers, not material data.
 """
 
 import math
+import sys
 
 import numpy as np
 import pytest
@@ -27,6 +28,18 @@ BOX_MAX = (0.2, 0.1, 0.3)
 BOX_VOLUME_M3 = 0.2 * 0.1 * 0.3
 DENSITY = 7000.0  # fictitious solid density, kg/m3
 UP_Z = (0.0, 0.0, 1.0)
+
+SUBNORMAL_VALUES = [5e-324, sys.float_info.min / 2.0]
+"""The smallest subnormal float and one just below the smallest normal float."""
+
+SUBNORMAL_MESSAGE = (
+    "must be a normal float, not subnormal "
+    r"\(below the smallest normal float, so it has lost precision\)"
+)
+"""The message of a subnormal input, the same as in the rules."""
+
+OUTSIDE_NORMAL_RANGE = "is outside the normal floating-point range"
+"""The start of the message of a computed value that is not a normal positive float."""
 
 
 def _box() -> SurfaceMesh:
@@ -226,6 +239,27 @@ def test_a_flat_mesh_has_no_height_along_up() -> None:
 
     with pytest.raises(ValueError, match="no extent"):
         casting_heights(flat, UP_Z, gate_level_m=0.0)
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize("value", SUBNORMAL_VALUES)
+@pytest.mark.parametrize("name", ["parting_plane_offset_m", "gate_level_m"])
+def test_a_subnormal_level_is_rejected(name: str, value: float, sign: float) -> None:
+    # A level may be zero or negative, but a nonzero one must be a normal float.
+    levels = {"parting_plane_offset_m": 0.1, name: sign * value}
+    with pytest.raises(ValueError, match=rf"{name} = .* {SUBNORMAL_MESSAGE}"):
+        casting_heights(_box(), UP_Z, **levels)
+
+
+def test_a_casting_height_that_is_subnormal_is_rejected() -> None:
+    # One corner lies a subnormal distance above the other two: the casting has an extent
+    # along up, but it is below the smallest normal float.
+    thin = SurfaceMesh.from_arrays(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, sys.float_info.min / 2.0]], [[0, 1, 2]]
+    )
+
+    with pytest.raises(ValueError, match=rf"casting_height_m = .* {OUTSIDE_NORMAL_RANGE}"):
+        casting_heights(thin, UP_Z, gate_level_m=0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -478,14 +512,37 @@ def test_riser_volumes_must_be_one_dimensional() -> None:
 
 
 @pytest.mark.parametrize("gating_mass_kg", [0.0, 1.0])
-def test_a_casting_mass_that_underflows_to_zero_is_rejected(gating_mass_kg: float) -> None:
-    # A positive but subnormal density times 0.006 m3 rounds to a mass of 0 kg.
-    with pytest.raises(ValueError, match="casting mass is not positive"):
+def test_a_casting_mass_that_underflows_is_rejected(gating_mass_kg: float) -> None:
+    # The smallest normal density times 0.006 m3 is a subnormal mass.
+    with pytest.raises(ValueError, match=rf"casting_mass_kg = .* {OUTSIDE_NORMAL_RANGE}"):
         mass_balance(
             _box(),
-            density_solid_kg_per_m3=5e-324,
+            density_solid_kg_per_m3=sys.float_info.min,
             riser_volumes_m3=(),
             gating_mass_kg=gating_mass_kg,
+        )
+
+
+def test_a_riser_mass_that_underflows_is_rejected() -> None:
+    # 1e-300 kg/m3 times 1e-10 m3 is a subnormal mass of 1e-310 kg; the casting mass,
+    # 6e-303 kg, is still a normal float.
+    with pytest.raises(ValueError, match=rf"riser_masses_kg\[1\] = .* {OUTSIDE_NORMAL_RANGE}"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=1e-300,
+            riser_volumes_m3=[1.0, 1e-10],
+            gating_mass_kg=0.0,
+        )
+
+
+def test_a_yield_that_underflows_is_rejected() -> None:
+    # A casting mass of 6e-303 kg over a gross mass of 1e308 kg underflows to zero.
+    with pytest.raises(ValueError, match=rf"yield_fraction = .* {OUTSIDE_NORMAL_RANGE}"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=1e-300,
+            riser_volumes_m3=(),
+            gating_mass_kg=1e308,
         )
 
 
@@ -547,6 +604,32 @@ def test_an_invalid_gating_mass_is_rejected(mass: float) -> None:
     with pytest.raises(ValueError, match="gating_mass_kg"):
         mass_balance(
             _box(), density_solid_kg_per_m3=DENSITY, riser_volumes_m3=(), gating_mass_kg=mass
+        )
+
+
+@pytest.mark.parametrize("value", SUBNORMAL_VALUES)
+def test_a_subnormal_density_is_rejected(value: float) -> None:
+    with pytest.raises(ValueError, match=rf"density_solid_kg_per_m3 = .* {SUBNORMAL_MESSAGE}"):
+        mass_balance(_box(), density_solid_kg_per_m3=value, riser_volumes_m3=(), gating_mass_kg=0.0)
+
+
+@pytest.mark.parametrize("value", SUBNORMAL_VALUES)
+def test_a_subnormal_riser_volume_is_rejected(value: float) -> None:
+    with pytest.raises(ValueError, match=rf"riser_volumes_m3\[1\] = .* {SUBNORMAL_MESSAGE}"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=DENSITY,
+            riser_volumes_m3=np.array([0.001, value]),
+            gating_mass_kg=0.0,
+        )
+
+
+@pytest.mark.parametrize("value", SUBNORMAL_VALUES)
+def test_a_subnormal_gating_mass_is_rejected(value: float) -> None:
+    # Zero is a valid gating mass (see the yield test above); a subnormal one is not.
+    with pytest.raises(ValueError, match=rf"gating_mass_kg = .* {SUBNORMAL_MESSAGE}"):
+        mass_balance(
+            _box(), density_solid_kg_per_m3=DENSITY, riser_volumes_m3=(), gating_mass_kg=value
         )
 
 
