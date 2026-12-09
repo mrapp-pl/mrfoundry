@@ -192,3 +192,19 @@ def test_doc_metadata_matches_code(value: str, doc_text: str) -> None:
         assert "`document_version` or `date`" in metadata
     assert names == expected
     assert ceiling == CONFIDENCE_CEILINGS[origin].value
+
+
+def test_doc_names_the_mrf_profile_commands(doc_text: str) -> None:
+    """The checker section names the shipped commands, linked to cli.md (issue #511)."""
+    checker = doc_text.split("## Checker\n", 1)[1].split("\n## ", 1)[0]
+    assert "`mrf profile check`" in checker
+    assert "`mrf profile show`" in checker
+    assert "(cli.md#mrf-profile)" in checker
+    cli_doc = (DOC.parent / "cli.md").read_text(encoding="utf-8")
+    assert "\n### `mrf profile`\n" in cli_doc  # the heading behind the anchor
+
+
+def test_doc_has_no_stale_not_implemented_claims(doc_text: str) -> None:
+    """CI runs ``tools/check_profile.py`` and ``mrf profile`` exists (issue #511)."""
+    assert "CI does not run" not in doc_text
+    assert "`mrf` has no `--profile` option" not in doc_text
