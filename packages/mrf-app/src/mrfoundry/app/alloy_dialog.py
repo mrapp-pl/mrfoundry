@@ -253,9 +253,11 @@ class AlloyDialog(QDialog):
     def current_text(self) -> str:
         """The alloy the project has now."""
         alloy_id = self._current_alloy_id
-        if alloy_id is None:
+        if alloy_id is None or not alloy_id.strip():
             return self.tr("Alloy of the project: not set")
-        if not any(choice.alloy_id == alloy_id for choice in self.offer.choices):
+        if self.offer.problem is None and not any(
+            choice.alloy_id == alloy_id for choice in self.offer.choices
+        ):
             return self.tr("Alloy of the project: {alloy} (not in the loaded materials)").format(
                 alloy=alloy_id
             )

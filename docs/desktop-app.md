@@ -32,8 +32,8 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a tool bar with
-  the **Analyze** button.
+- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a
+  tool bar with the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".

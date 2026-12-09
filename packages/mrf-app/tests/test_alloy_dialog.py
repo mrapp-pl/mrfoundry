@@ -378,3 +378,20 @@ def test_polish_texts(
     assert window.choose_alloy_dialog()
     assert shown[0].windowTitle() == "Stop projektu"
     assert f"Stop: {ALLOY_A}" in window.project_panel.info_text()
+
+
+def test_the_current_alloy_line_without_materials_or_with_a_blank_id(
+    qapp: "QApplication",
+) -> None:
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, AlloyProblem
+
+    nothing = AlloyOffer((), AlloyProblem.NO_PROFILE, is_draft=False)
+    for current, expected in (
+        (ALLOY_A, f"Alloy of the project: {ALLOY_A}"),  # nothing loaded to compare with
+        ("  ", "Alloy of the project: not set"),  # blank reads as not set, as in the panel
+    ):
+        dialog = AlloyDialog(nothing, profile_text=lambda: "profile", current_alloy_id=current)
+        try:
+            assert dialog.current_text() == expected
+        finally:
+            dialog.deleteLater()
