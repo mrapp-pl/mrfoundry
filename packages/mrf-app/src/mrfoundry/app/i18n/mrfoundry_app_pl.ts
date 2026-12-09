@@ -722,6 +722,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz projekt (.mrcast)</translation>
     </message>
     <message>
+        <source>Open &amp;recent</source>
+        <translation>Otwórz &amp;ostatnie</translation>
+    </message>
+    <message>
+        <source>&amp;Clear list</source>
+        <translation>&amp;Wyczyść listę</translation>
+    </message>
+    <message>
+        <source>Remove all projects from this list</source>
+        <translation>Usuń wszystkie projekty z tej listy</translation>
+    </message>
+    <message>
         <source>&amp;Save</source>
         <translation>Zapi&amp;sz</translation>
     </message>
@@ -908,6 +920,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Open project</source>
         <translation>Otwórz projekt</translation>
+    </message>
+    <message>
+        <source>Project not found</source>
+        <translation>Nie znaleziono projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} no longer exists at {path}. It was removed from the list of recent projects.</source>
+        <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
     </message>
     <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>

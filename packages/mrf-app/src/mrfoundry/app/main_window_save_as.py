@@ -111,6 +111,7 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
     window._project_path = target
     window._refresh_project(saved.loaded)
     window._set_modified(False)  # also sets the window title with the new file name
+    window._remember_project(target)
     window._job_done_message = _saved_message(target)
     if saved.not_merged is not None:
         QMessageBox.warning(

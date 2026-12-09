@@ -63,6 +63,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | --- | --- |
 | **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks whether to save them, after these questions and just before the import. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
+| **Open recent** | Lists the projects opened, created or saved most recently, newest first. Disabled while the list is empty. See [Open recent](#open-recent). |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
 | **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
@@ -82,6 +83,21 @@ and "STEP AP242 (*.step *.STEP *.stp *.STP)".
 If a file cannot be imported, a warning "Cannot open model" says why and the view keeps its
 content. If a project cannot be opened or saved, "Cannot open project" or "Cannot save project"
 says why.
+
+### Open recent
+
+**File > Open recent** lists the last 8 projects (`.mrcast` files) that were opened, created,
+saved or saved as, newest first, by file name with a number; the status bar shows the full path
+of the highlighted entry. A project opened or saved again moves to the top and is listed once.
+
+Choosing an entry opens the project as **File > Open project...** opens a chosen file: unsaved
+changes of the open project are offered for saving first ("Unsaved changes"), and "Cannot open
+project" says why a project cannot be opened. If the file no longer exists, "Project not found"
+says so and the entry is removed from the list. **Clear list** empties the list.
+
+The submenu is disabled while the list is empty and while the app is working (see
+[Closing while the app works](#closing-while-the-app-works)). The list is kept in the app's
+settings, next to the chosen language, so it is there again at the next start.
 
 ### STL unit question
 
@@ -426,9 +442,9 @@ was not changed gets no second question. Declining writes nothing.
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Find hot spots, Save, Save as, Export
-report, Export STEP, Quit, the Orientation menu, the Parting plane panel, the analyses list and
-the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
+conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
+Save as, Export report, Export STEP, Quit, the Orientation menu, the Parting plane panel, the
+analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
 disabled. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status
