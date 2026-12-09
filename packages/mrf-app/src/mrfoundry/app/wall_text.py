@@ -14,6 +14,10 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
   shows the value alone, next to the warning that the grid is too coarse and the estimate
   unreliable; so do analyses stored before the uncertainty was recorded.
 * A **given** thinnest wall is shown as given, without an uncertainty.
+* The **voxels across** the thinnest wall are never shown as the minimum when they are below
+  it: :func:`voxel_count_below` adds decimals until the shown count is smaller than the
+  minimum (3.996 against 4 is ``3.996``, not ``4``), so the line says why the grid is
+  too coarse.
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
@@ -30,7 +34,11 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
 from mrfoundry.core.units import m_to_mm
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 
 __all__ = [
@@ -38,6 +46,8 @@ __all__ = [
     "UNRESOLVED_SOLID_QUANTITIES",
     "format_length_mm",
     "format_with_uncertainty_mm",
+    "voxel_count_below",
+    "voxels_across_wall_text",
     "wall_not_determined",
 ]
 
@@ -45,12 +55,18 @@ PLUS_MINUS: Final = "±"
 """The plus-minus sign between a value and its uncertainty."""
 
 UNRESOLVED_SOLID_QUANTITIES: Final = frozenset(
-    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY}
+    {VOLUME_DEVIATION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY, UNRESOLVED_GAP_QUANTITY}
 )
-"""Warning quantities saying that part of the solid is not on the voxel grid."""
+"""Warning quantities saying that part of the solid is not resolved by the voxel grid.
+
+The gap quantity belongs here although it is not a missing wall: a closed gap makes the
+distance field next to it too large, so the thinnest wall is not determined either."""
 
 _SIGNIFICANT_DIGITS: Final = 4
 """Significant digits of a length shown without an uncertainty."""
+
+_PLAIN_MM_RANGE: Final = (1e-9, 1e12)
+"""Lengths in mm written in plain digits; outside this range the exponent form is kept."""
 
 # The rounding convention of the module docstring: the first three significant digits of
 # the uncertainty decide whether it keeps two significant digits or one.
@@ -61,9 +77,10 @@ _ROUND_UP_FROM: Final = 950
 def format_length_mm(length_m: float) -> str:
     """Format a length given in meters as millimeters (without the unit), 4 digits.
 
-    Never in exponent notation: ``format(..., "g")`` switches to it at 10000 mm and above,
-    so such a length is written as a whole number instead (``12345``, ``1000000``), and a
-    very small one in plain decimals (``0.00001234``).
+    Never in exponent notation for a plausible length: ``format(..., "g")`` switches to it at
+    10000 mm and above, so such a length is written as a whole number instead (``12345``,
+    ``1000000``), and a very small one in plain decimals (``0.00001234``). Only an absurd length
+    (below 1e-9 mm or from 1e12 mm; 1e308 mm would be 300 digits) keeps the exponent (``1e+308``).
 
     This deliberately differs from :func:`mrfoundry.core.units.format_significant` (used by
     the report) above 10000 mm: here every digit before the decimal point is kept
@@ -74,6 +91,9 @@ def format_length_mm(length_m: float) -> str:
     value_mm = m_to_mm(length_m)
     text = f"{value_mm:.{_SIGNIFICANT_DIGITS}g}"
     if "e" not in text:
+        return text
+    if not _PLAIN_MM_RANGE[0] <= abs(value_mm) < _PLAIN_MM_RANGE[1]:
+        # An absurd length (1e308 mm would be 300 digits): keep the exponent.
         return text
     exponent = math.floor(math.log10(abs(value_mm)))
     decimals = max(0, _SIGNIFICANT_DIGITS - 1 - exponent)
@@ -126,3 +146,31 @@ def wall_not_determined(
     if thinnest_wall_source != "estimated":
         return False
     return any(w.quantity in UNRESOLVED_SOLID_QUANTITIES for w in warnings)
+
+
+def voxel_count_below(value: float, minimum: float | None) -> str:
+    """Return a voxel count in fixed-point notation, with two decimals at least.
+
+    A count just below the ``minimum`` of a warning would round to the minimum itself
+    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
+    added until the shown number is smaller than ``minimum``.
+    """
+    text = f"{value:.2f}"
+    if minimum is None or not value < minimum:
+        return text
+    for decimals in range(3, 10):
+        if float(text) < minimum:
+            break
+        text = f"{value:.{decimals}f}"
+    return text
+
+
+def voxels_across_wall_text(value: float, minimum: float | None) -> str:
+    """Return the voxel count of the info line: one decimal, or more below the ``minimum``.
+
+    A count below the minimum is never shown as the minimum itself (3.996 against 4 would read
+    "4.0 (at least 4)"), so it is formatted as in the warning.
+    """
+    if minimum is not None and value < minimum:
+        return voxel_count_below(value, minimum)
+    return f"{value:.1f}"

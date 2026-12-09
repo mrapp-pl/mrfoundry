@@ -333,3 +333,35 @@ def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
     row = _row(render_project_file(path), "Mold top direction")
     assert "unit vector (0, 0, 1)" in row
     assert "e-" not in row
+
+
+def _wall_row(report: str) -> str:
+    match = re.search(r"Thinnest wall</th>\s*<td[^>]*>(.*?)</td>", report, re.S)
+    assert match, "no thinnest wall row"
+    return match.group(1)
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    ["voxel_volume_deviation", "unresolved_surface_fraction", "unresolved_gap_fraction"],
+)
+def test_an_estimate_lost_on_an_unresolved_grid_reads_not_determined(
+    tmp_path: Path, quantity: str
+) -> None:
+    lost = AnalysisWarning(code="out_of_range", message="x", quantity=quantity, value=0.5)
+    record = _record(wall_m=None, warnings=(lost,)).model_copy(
+        update={"thinnest_wall_source": "estimated"}
+    )
+    row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
+    assert "not determined" in row
+    assert "not found" not in row
+
+
+def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
+    other = AnalysisWarning(code="out_of_range", message="x", quantity="spacing_m", value=0.5)
+    record = _record(wall_m=None, warnings=(other,)).model_copy(
+        update={"thinnest_wall_source": "estimated"}
+    )
+    row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
+    assert "not found" in row
+    assert "not determined" not in row

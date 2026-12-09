@@ -1,0 +1,13 @@
+# FICTITIOUS riser margin, one for every mass.
+[[parameters]]
+id = "riser_modulus_margin"
+entry_id = "b_riser_margin"
+value = 1.33
+unit = "1"
+valid_range = { min = 1.0, max = 1.5, unit = "1" }
+description = "FICTITIOUS riser modulus margin of foundry B."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."

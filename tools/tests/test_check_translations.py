@@ -1,13 +1,26 @@
 """Tests for ``tools/check_translations.py``."""
 
 import importlib.util
-import shutil
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "check_translations.py"
+
+_CODE = """from PySide6.QtWidgets import QWidget
+
+
+class Panel(QWidget):
+    def texts(self) -> list[str]:
+        return [self.tr("Open"), self.tr("Close")]
+"""
+
+_MESSAGE = """        <message>
+            <source>{source}</source>
+            <translation{attributes}>{translation}</translation>
+        </message>
+"""
 
 
 def _load_tool() -> ModuleType:
@@ -19,36 +32,78 @@ def _load_tool() -> ModuleType:
     return module
 
 
-def _copy_i18n(tool: ModuleType, tmp_path: Path) -> Path:
-    target = tmp_path / "i18n"
-    shutil.copytree(tool.DEFAULT_I18N_DIRS[0], target)
-    return target
+def _app(tmp_path: Path, messages: list[tuple[str, str, str]]) -> Path:
+    """Write a small app module and a Polish ``.ts`` file; return the ``i18n`` directory.
+
+    ``messages`` holds ``(source, translation, type attribute or "")`` tuples.
+    """
+    app = tmp_path / "app"
+    i18n = app / "i18n"
+    i18n.mkdir(parents=True)
+    (app / "panel.py").write_text(_CODE, encoding="utf-8")
+    body = "".join(
+        _MESSAGE.format(
+            source=source,
+            translation=translation,
+            attributes=f' type="{kind}"' if kind else "",
+        )
+        for source, translation, kind in messages
+    )
+    (i18n / "app_pl.ts").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE TS>\n'
+        '<TS version="2.1" language="pl" sourcelanguage="en">\n'
+        f"    <context>\n        <name>Panel</name>\n{body}    </context>\n</TS>\n",
+        encoding="utf-8",
+    )
+    return i18n
 
 
-def test_committed_translations_are_in_sync() -> None:
+COMPLETE = [("Open", "Otwórz", ""), ("Close", "Zamknij", "")]
+
+
+def test_the_app_translations_are_complete() -> None:
     tool = _load_tool()
     assert tool.main([]) == 0
 
 
-def test_a_stale_qm_file_is_reported(tmp_path: Path) -> None:
+def test_a_complete_file_passes(tmp_path: Path) -> None:
     tool = _load_tool()
-    i18n = _copy_i18n(tool, tmp_path)
-    qm = next(i18n.glob("*.qm"))
-    qm.write_bytes(qm.read_bytes() + b"\x00")
-    problems = tool.check_directory(i18n)
+    i18n = _app(tmp_path, COMPLETE)
+    assert tool.check_directory(i18n) == []
+    assert tool.main([str(i18n)]) == 0
+
+
+def test_a_text_missing_from_the_file_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    problems = tool.check_directory(_app(tmp_path, COMPLETE[:1]))
     assert len(problems) == 1
-    assert "differs" in problems[0]
-    assert tool.main([str(i18n)]) == 1
+    assert "'Close' is in the code but not in the file" in problems[0]
 
 
-def test_missing_and_orphan_qm_files_are_reported(tmp_path: Path) -> None:
+def test_a_text_gone_from_the_code_is_reported(tmp_path: Path) -> None:
     tool = _load_tool()
-    i18n = _copy_i18n(tool, tmp_path)
-    qm = next(i18n.glob("*.qm"))
-    qm.rename(i18n / "orphan_xx.qm")
+    problems = tool.check_directory(_app(tmp_path, [*COMPLETE, ("Save", "Zapisz", "")]))
+    assert len(problems) == 1
+    assert "'Save' is no longer in the code" in problems[0]
+
+
+@pytest.mark.parametrize("kind", ["vanished", "obsolete"])
+def test_a_message_marked_gone_is_reported(tmp_path: Path, kind: str) -> None:
+    tool = _load_tool()
+    problems = tool.check_directory(_app(tmp_path, [*COMPLETE, ("Save", "Zapisz", kind)]))
+    assert problems == [
+        f"{tmp_path / 'app/i18n/app_pl.ts'}: Panel: 'Save' is no longer in the code ({kind})"
+    ]
+
+
+def test_unfinished_and_empty_translations_are_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, [("Open", "Otwórz", "unfinished"), ("Close", "", "")])
     problems = tool.check_directory(i18n)
-    assert any("missing" in problem for problem in problems)
-    assert any("no .ts source" in problem for problem in problems)
+    assert len(problems) == 2
+    assert "'Open' is not finished (unfinished)" in problems[0]
+    assert "'Close' has an empty translation" in problems[1]
+    assert tool.main([str(i18n)]) == 1
 
 
 def test_a_directory_without_ts_files_is_reported(tmp_path: Path) -> None:
@@ -58,23 +113,41 @@ def test_a_directory_without_ts_files_is_reported(tmp_path: Path) -> None:
     assert tool.main([str(tmp_path)]) == 1
 
 
-def test_lrelease_is_found_next_to_the_interpreter(
+def test_a_failing_lrelease_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    real = tool._qt_tool
+    fails = tmp_path / ("fail.cmd" if tool.sys.platform == "win32" else "fail.sh")
+    if tool.sys.platform == "win32":
+        fails.write_text("@echo broken 1>&2\r\n@exit /b 1\r\n", encoding="ascii")
+    else:
+        fails.write_text("#!/bin/sh\necho broken >&2\nexit 1\n", encoding="ascii")
+        fails.chmod(0o755)
+    monkeypatch.setattr(
+        tool, "_qt_tool", lambda name: str(fails) if name == "pyside6-lrelease" else real(name)
+    )
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert "pyside6-lrelease failed: broken" in problems[0]
+
+
+def test_qt_tool_is_found_next_to_the_interpreter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tool = _load_tool()
     fake = tmp_path / "pyside6-lrelease"
     fake.write_text("", encoding="ascii")
     monkeypatch.setattr(tool.sys, "executable", str(tmp_path / "python"))
-    assert tool._lrelease() == str(fake)
+    assert tool._qt_tool("pyside6-lrelease") == str(fake)
 
 
-def test_lrelease_falls_back_to_path_and_fails_when_absent(
+def test_qt_tool_falls_back_to_path_and_fails_when_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tool = _load_tool()
-    monkeypatch.setattr(tool.sys, "executable", str(tmp_path / "python"))  # no lrelease there
-    monkeypatch.setattr(tool.shutil, "which", lambda _name: "/somewhere/pyside6-lrelease")
-    assert tool._lrelease() == "/somewhere/pyside6-lrelease"
+    monkeypatch.setattr(tool.sys, "executable", str(tmp_path / "python"))  # no tool there
+    monkeypatch.setattr(tool.shutil, "which", lambda _name: "/somewhere/pyside6-lupdate")
+    assert tool._qt_tool("pyside6-lupdate") == "/somewhere/pyside6-lupdate"
     monkeypatch.setattr(tool.shutil, "which", lambda _name: None)
     with pytest.raises(FileNotFoundError, match="uv sync"):
-        tool._lrelease()
+        tool._qt_tool("pyside6-lupdate")
