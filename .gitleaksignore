@@ -7,3 +7,6 @@
 80e35ea3d494427fe8f57778929eb6d69e7b248d:tests/fixtures/profiles/fictitious_foundry_a/materials/fictitious_sleeve_a.toml:generic-api-key:17
 80e35ea3d494427fe8f57778929eb6d69e7b248d:tests/fixtures/profiles/fictitious_foundry_a/catalogs/filters/fictitious_vendor_a.toml:generic-api-key:19
 80e35ea3d494427fe8f57778929eb6d69e7b248d:packages/mrf-core/tests/test_materials_check.py:generic-api-key:277
+# The same false positive in squash commit ad859a3 on main (PR #391): 80e35ea above is not in
+# main's history, so its entry does not match. The value is a fictitious BibTeX key of a test.
+ad859a3f9870855767f77572bf2e4ef1e5d2d52b:packages/mrf-core/tests/test_materials_check.py:generic-api-key:277
