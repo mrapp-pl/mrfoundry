@@ -6,6 +6,7 @@ not literature or foundry values. The source keys are made up and are not real r
 """
 
 import math
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -1377,6 +1378,107 @@ def test_non_numbers_are_type_errors() -> None:
 def test_results_that_underflow_are_rejected() -> None:
     with pytest.raises(ValueError, match="floating-point range"):
         choke(1e-300, density=1e300)
+
+
+def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
+    # Inputs whose result (or an intermediate value) is a subnormal float: a nonzero value
+    # below sys.float_info.min that has lost precision. At least one call per rule family.
+    # Every input is a normal float, except in the G5 case (see there).
+    return [
+        (
+            "effective_head_m",
+            lambda: effective_head_m(
+                1e-300,
+                casting_height_above_gate_m=math.nextafter(2e-300, 0.0),
+                casting_height_m=math.nextafter(2e-300, 0.0),
+            ),
+        ),
+        (
+            "pour_time_s",
+            lambda: pour_time_sqrt_mass_s(
+                1e-20,
+                mass_basis="casting",
+                coefficient_s_per_sqrt_kg=1e-300,
+                coefficient_mass_basis="casting",
+                coefficient_source_keys=KEY,
+            ),
+        ),
+        ("choke_area_m2", lambda: choke(1e-300, density=1e12)),
+        ("2 g H", lambda: choke(gravity=1e-160, head_m=1e-160)),
+        (
+            "ingate_areas_m2\\[0\\]",
+            lambda: gating_areas(
+                1e-300,
+                ratio=(1.0, 2.0, 2.0),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=2,
+                ingate_split=(1e-11, 1.0 - 1e-11),
+            ),
+        ),
+        # The choke (sprue bottom) is 1e-20 of the ingate number: A_ch / r_choke is subnormal.
+        (
+            "scale of the gating ratio",
+            lambda: gating_areas(
+                1e-300,
+                ratio=(1e10, 1e20, 1e20),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=1,
+            ),
+        ),
+        # With normal inputs A_top >= A_bottom is never subnormal, so this G5 case needs a
+        # subnormal A_bottom; it relies on the input checks accepting subnormal inputs.
+        (
+            "sprue_top_area_m2",
+            lambda: sprue_top_area_m2(
+                1e-310, metal_level_to_sprue_top_m=0.1, metal_level_to_sprue_bottom_m=0.2
+            ),
+        ),
+        (
+            "flow_m3_per_s",
+            lambda: pour_flow_m3_per_s(1e-300, liquid_density_kg_per_m3=1e5, pour_time_s=1e5),
+        ),
+        (
+            "denominator of flow_m3_per_s",
+            lambda: pour_flow_m3_per_s(1e-305, liquid_density_kg_per_m3=1e-160, pour_time_s=1e-155),
+        ),
+        ("velocity of ingate 1", lambda: velocities((1e10,), flow=1e-300)),
+        # Area-proportional split: ingate 1 has a subnormal share of the total area.
+        ("fraction of ingate 1", lambda: velocities((1e-300, 1e10), flow=1e10, limit=10.0)),
+        ("flow of ingate 1", lambda: velocities((1e-10, 1.0), flow=1e-300)),
+        (
+            "from_capacity_m2",
+            lambda: filter_areas(
+                1e-300, filter_count=1, choke_area_m2=1e-3, capacity_kg_per_m2=1e10
+            ),
+        ),
+        (
+            "from_choke_m2",
+            lambda: filter_areas(
+                10.0, filter_count=1, choke_area_m2=1e-300, filter_to_choke_ratio=1e-10
+            ),
+        ),
+        ("loss_coefficient", lambda: _pour_mu(mass=1e-300, density=1e10, time_s=1e5)),
+        (
+            "coefficient_s_per_sqrt_kg",
+            lambda: pour_time_coefficient_from_pour(
+                1e308, pour_time_s=1e-160, mass_basis="casting"
+            ),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("name", "call"), _subnormal_calls())
+def test_subnormal_results_are_rejected(name: str, call: Callable[[], object]) -> None:
+    with pytest.raises(ValueError, match=f"{name} = .* is outside the normal floating-point"):
+        call()
+
+
+def test_the_smallest_normal_result_is_returned() -> None:
+    # sys.float_info.min itself is a normal float and is kept.
+    result = pour_flow_m3_per_s(sys.float_info.min, liquid_density_kg_per_m3=1.0, pour_time_s=1.0)
+    assert result.value == sys.float_info.min
 
 
 def test_sums_that_overflow_are_rejected() -> None:

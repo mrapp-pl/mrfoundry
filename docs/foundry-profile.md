@@ -68,7 +68,7 @@ Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checke
 
 - `source = "TODO(source)"` counts as given here; the checker then fails unless `--allow-todo` is given.
 - `sample_count` is at least 2. `dataset`, `sample_count` and `spread` are accepted only with `foundry_calibration` (`Parameter._check_parameter`, `profile.py:583`).
-- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:246`).
+- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:275`).
 
 An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:508`).
 
@@ -97,7 +97,7 @@ A profile value reaches a rule with the source key `profile:<id>@r<revision>#<en
 uv run python tools/check_profile.py --path DIR [--bib FILE] [--public-materials DIR] [--constants-dir DIR] [--allow-todo] [--release]
 ```
 
-Documented in its module docstring, `profile_check.py:1-34`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
+Documented in its module docstring, `profile_check.py:1-36`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
 
 ## Not implemented (as of this page)
 

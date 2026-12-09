@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from mrfoundry.core.bibtex import load_bibtex_keys
+from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import (
     UNLOADED_PATH_MESSAGE,
@@ -117,8 +117,8 @@ def check_materials(
     bibtex_keys: frozenset[str] | None = None
     try:
         bibtex_keys = load_bibtex_keys(bibtex_path)
-    except OSError as error:
-        errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+    except BIBTEX_READ_ERRORS as error:
+        errors.append(bibtex_read_error(bibtex_path, error))
     report = check_materials_with_keys(
         materials_dir,
         bibtex_path,

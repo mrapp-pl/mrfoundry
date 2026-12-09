@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from mrfoundry.core.bibtex import load_bibtex_keys, parse_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_read_error,
+    load_bibtex_keys,
+    parse_bibtex_keys,
+)
 from mrfoundry.core.constants import (
     TODO_SOURCE,
     Confidence,
@@ -203,6 +208,29 @@ def test_parse_bibtex_keys() -> None:
 def test_load_bibtex_keys(tmp_path: Path) -> None:
     path = write(tmp_path, "refs.bib", "% header only\n")
     assert load_bibtex_keys(path) == frozenset()
+
+
+# Not valid UTF-8: a UTF-16 byte order mark in front of an entry.
+NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", "missing"])
+def test_an_unreadable_bib_gives_one_checker_error_line(tmp_path: Path, kind: str) -> None:
+    path = tmp_path / "refs.bib"
+    if kind == "not_utf8":
+        path.write_bytes(NOT_UTF8_BIB)
+    elif kind == "directory":
+        path.mkdir()
+    try:
+        load_bibtex_keys(path)
+    except BIBTEX_READ_ERRORS as error:
+        message = bibtex_read_error(path, error)
+    else:
+        pytest.fail(f"{kind}: load_bibtex_keys did not raise")
+    assert message.startswith(f"{path}: cannot read BibTeX file: ")
+    assert "\n" not in message
+    if kind == "not_utf8":
+        assert "not valid UTF-8" in message
 
 
 def test_repository_refs_bib_parses() -> None:

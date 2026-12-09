@@ -8,10 +8,19 @@ import re
 from pathlib import Path
 from typing import Final
 
-__all__ = ["load_bibtex_keys", "parse_bibtex_keys"]
+__all__ = [
+    "BIBTEX_READ_ERRORS",
+    "bibtex_read_error",
+    "load_bibtex_keys",
+    "parse_bibtex_keys",
+]
 
 _ENTRY_RE: Final = re.compile(r"@(?P<type>[A-Za-z]+)\s*[{(]\s*(?P<key>[^,\s{}()]+)\s*,")
 _NON_ENTRY_TYPES: Final = frozenset({"comment", "string", "preamble"})
+
+BIBTEX_READ_ERRORS: Final = (OSError, UnicodeDecodeError)
+"""What :func:`load_bibtex_keys` raises for a file it cannot read: missing, not a regular
+file (a directory, for example), or not valid UTF-8."""
 
 
 def parse_bibtex_keys(text: str) -> frozenset[str]:
@@ -30,5 +39,24 @@ def parse_bibtex_keys(text: str) -> frozenset[str]:
 
 
 def load_bibtex_keys(path: Path) -> frozenset[str]:
-    """Read a ``.bib`` file (UTF-8) and return its entry keys."""
+    """Read a ``.bib`` file (UTF-8) and return its entry keys.
+
+    Raises:
+        OSError: if the file cannot be read (missing, a directory, ...).
+        UnicodeDecodeError: if the file is not valid UTF-8.
+    """
     return parse_bibtex_keys(path.read_text(encoding="utf-8"))
+
+
+def bibtex_read_error(path: Path, error: OSError | UnicodeDecodeError) -> str:
+    """The one error line a checker reports for a BibTeX file it cannot read.
+
+    ``error`` is what :func:`load_bibtex_keys` raised for ``path`` (one of
+    :data:`BIBTEX_READ_ERRORS`). The constants, materials and profile checkers all report
+    this line, so an unreadable file reads the same in each of them.
+    """
+    if isinstance(error, UnicodeDecodeError):
+        reason = f"not valid UTF-8 ({error.reason} at byte {error.start})"
+    else:
+        reason = str(error)
+    return f"{path}: cannot read BibTeX file: {reason}"
