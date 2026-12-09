@@ -711,7 +711,7 @@ jobs:
           Invoke-Mrf import "$work\input.step" -o "$work\project.mrcast"
           foreach ($schema in 'AP214', 'AP242') {
             $step = "$work\out-$schema.step"
-            Invoke-Mrf export-step "$work\project.mrcast" $step --schema $schema
+            Invoke-Mrf export-step "$work\project.mrcast" -o $step --schema $schema
             if (-not (Test-Path $step)) { throw "${schema}: $step was not written" }
             $size = (Get-Item $step).Length
             $head = Get-Content $step -TotalCount 1
