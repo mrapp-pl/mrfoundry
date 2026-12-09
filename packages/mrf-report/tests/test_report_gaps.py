@@ -265,11 +265,19 @@ def test_numbers_match_stored_values(tmp_path: Path) -> None:
     assert f"{m_to_mm(0.0123456789):.6g} mm" in report
     assert 'data-si="0.0123456789 m"' in report
     assert f"{m_to_mm(0.02):.6g} mm" in report  # largest distance
-    assert "(estimated, 10 voxels across)" in report
-    assert "Voxels required across the wall</th><td>4</td>" in report
-    assert "distance_field 0.123 s, mesh 2.000 s" in report
-    assert "scale to meters 0.001)" in report
-    assert "3 x 2 x 1 voxels" in report
+    assert '(estimated, <span data-si="10.0" title="10.0">10</span> voxels across)' in report
+    assert (
+        'Voxels required across the wall</th><td><span data-si="4.0" title="4.0">4</span></td>'
+    ) in report
+    assert (
+        'distance_field <span data-si="0.12345 s" title="0.12345 s">0.123 s</span>, '
+        'mesh <span data-si="2.0 s" title="2.0 s">2.000 s</span>'
+    ) in report
+    assert 'scale to meters <span data-si="0.001 m" title="0.001 m">0.001</span>)' in report
+    assert (
+        '<span data-si="3" title="3">3</span> x <span data-si="2" title="2">2</span> x '
+        '<span data-si="1" title="1">1</span> voxels'
+    ) in report
     assert "<code>input/part.stl</code>" in report
 
 

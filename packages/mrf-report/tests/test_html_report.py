@@ -117,7 +117,10 @@ def test_one_analysis_shows_millimeters_and_si(tmp_path: Path) -> None:
     assert "4 mm</span> x" in report  # spacing 0.004 m
     assert 'data-si="0.004 m"' in report
     assert 'data-si="0.04 m"' in report  # thinnest wall
-    assert "30 x 20 x 10 voxels" in report
+    assert (
+        '<span data-si="30" title="30">30</span> x <span data-si="20" title="20">20</span> x '
+        '<span data-si="10" title="10">10</span> voxels'
+    ) in report
     assert "No warnings." in report
     assert hashlib.sha256(RESULTS_BYTES).hexdigest() in report
     assert MODEL_SHA in report
@@ -297,7 +300,11 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the build identity rows of the versions table (#533): a diff of the rendered
 # fixture against main showed the two new rows ("Build commit" and "App version (mrf-app)",
 # both "not recorded" here) as the only change.
-_DEFAULT_REPORT_SHA256 = "d3e8a39ff738152dfcd12adbd6d65e81063048c60563802e363f763546a1c775"
+# Re-taken after the analysis numbers got a data-si span and the grid provenance became a
+# table (#544): a diff of the rendered fixture against main showed the scale to meters, the
+# grid shape, the voxels across the wall, the voxels required, the timings and the grid
+# provenance cells as the only change.
+_DEFAULT_REPORT_SHA256 = "802166eec9dc7bd5e7acb7e4e9795ed27996f2428c1e438639e9041c394c29fd"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
