@@ -25,7 +25,7 @@ from mrfoundry.analysis.calibration import (
 )
 from mrfoundry.core.profile import INPUT_QUANTITIES, SQRT_MASS_COEFFICIENT_UNIT, MassBasis
 from mrfoundry.core.units import is_si_unit
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import ValidityRange, WarningCode
 
 GRAVITY_M_PER_S2 = 10.0
 """Fictitious acceleration of the round trips; any positive value inverts exactly."""
@@ -469,6 +469,9 @@ def test_a_subnormal_loss_coefficient_is_excluded_like_a_non_positive_one(
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.quantity == LOSS_COEFFICIENT_QUANTITY
     assert warning.value == subnormal
+    # The warning's range must not contain the value it reports as out of range.
+    assert warning.valid_range == ValidityRange(min=sys.float_info.min, max=1.0, unit="1")
+    assert not warning.valid_range.contains(warning.value)
     assert "pour 1" in warning.message
     assert "subnormal" in warning.message
     assert "excluded" in warning.message
@@ -496,6 +499,19 @@ def test_the_smallest_normal_loss_coefficient_is_kept() -> None:
     )
     assert result.value.excluded == ()
     assert result.value.loss_coefficient == sys.float_info.min
+
+
+def test_a_subnormal_spread_is_rejected() -> None:
+    # Two normal values one float step apart: their sample standard deviation is a
+    # subnormal float, which has lost precision (a zero spread is kept, see above).
+    values = [sys.float_info.min, math.nextafter(sys.float_info.min, 1.0)]
+    match = "sample_std = .* is outside the normal floating-point range"
+    with pytest.raises(ValueError, match=match):
+        summarize_sample(values, name="mu")
+    with pytest.raises(ValueError, match=match):
+        calibrate_loss_coefficient(
+            values, poured_masses_kg=[1.0, 2.0], effective_heads_m=[0.1, 0.2]
+        )
 
 
 @pytest.mark.parametrize(

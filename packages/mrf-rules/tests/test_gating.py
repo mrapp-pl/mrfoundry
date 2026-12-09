@@ -247,6 +247,8 @@ def test_effective_head_lies_between_h_minus_c_over_2_and_h(
     above = fraction * height
     if head - above * above / (2.0 * height) <= 0.0:
         return
+    if 0.0 < above < sys.float_info.min:
+        return  # a subnormal P is rejected (issue #504)
     value = effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height).value
     assert head - height / 2.0 - 1e-12 * head <= value <= head
 
@@ -1501,6 +1503,30 @@ def test_subnormal_inputs_are_rejected(
 ) -> None:
     with pytest.raises(ValueError, match=f"{name}.* must be a normal float, not subnormal"):
         call(subnormal)
+
+
+@pytest.mark.parametrize("subnormal", [*SUBNORMALS, *(-value for value in SUBNORMALS)])
+def test_a_subnormal_casting_height_above_gate_is_rejected(subnormal: float) -> None:
+    # P may be zero and is clamped with a warning when negative, but a nonzero P must be a
+    # normal float like every other gating input (issue #504).
+    with pytest.raises(
+        ValueError, match=r"casting_height_above_gate_m = .* must be a normal float, not subnormal"
+    ):
+        effective_head_m(1.0, casting_height_above_gate_m=subnormal, casting_height_m=1.0)
+
+
+def test_a_zero_casting_height_above_gate_is_still_allowed() -> None:
+    result = effective_head_m(1.0, casting_height_above_gate_m=0.0, casting_height_m=1.0)
+    assert result.value == 1.0
+    assert result.warnings == ()
+
+
+def test_a_subnormal_p_over_c_keeps_the_effective_head_accurate() -> None:
+    # P / C = 1e-308 is subnormal, and H_eff = 1e-307 - 1 / (2e308) = 9.5e-308 is normal.
+    # C is at most the largest float, so a subnormal P / C needs P < 4 and its absolute
+    # error is then at most one step of the smallest normal float: H_eff stays accurate.
+    result = effective_head_m(1e-307, casting_height_above_gate_m=1.0, casting_height_m=1e308)
+    assert result.value == pytest.approx(9.5e-308, rel=1e-15)
 
 
 @pytest.mark.parametrize("subnormal", SUBNORMALS)

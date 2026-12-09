@@ -573,20 +573,20 @@ def test_size_rejects_results_outside_float_range(modulus_m: float, ratio: float
 
 
 def test_size_does_not_step_a_dimension_down_to_zero() -> None:
-    # H comes out as the smallest float, so one step lower is 0, where D and H have no
-    # modulus (0 / 0 without cooling end faces). Subnormal inputs may later be rejected
-    # (issue #246, finding 8); either way no ZeroDivisionError may escape.
-    try:
-        riser = size_cylindrical_riser(
+    # This ratio made H the smallest float, so one step lower was 0, where D and H have no
+    # modulus (0 / 0 without cooling end faces). Subnormal ratios are now rejected at the
+    # input (issue #504), so no ZeroDivisionError can escape; the zero guard in the float
+    # steps is defensive only.
+    with pytest.raises(
+        ValueError, match=r"height_to_diameter = .* must be a normal float, not subnormal"
+    ):
+        size_cylindrical_riser(
             0.25,
             height_to_diameter=math.ulp(0.0),
             height_to_diameter_source_keys=KEY,
             top_cools=False,
             bottom_cools=False,
-        ).value
-    except ValueError:
-        return
-    assert riser.modulus_m >= 0.25
+        )
 
 
 def test_full_chain_from_zone_modulus() -> None:

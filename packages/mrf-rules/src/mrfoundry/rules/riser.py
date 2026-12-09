@@ -211,7 +211,8 @@ def _reach_modulus(
     for _ in range(_MAX_NUDGES):
         lower_diameter = math.nextafter(diameter, 0.0)
         lower_height = math.nextafter(height, 0.0)
-        # A zero dimension has no modulus (0 / 0 for D = H = 0).
+        # A zero dimension has no modulus (0 / 0 for D = H = 0). Defensive only: D and H
+        # start as normal floats, and _MAX_NUDGES steps down cannot reach zero from there.
         if lower_diameter == 0.0 or lower_height == 0.0:
             break
         if _cylinder_modulus(lower_diameter, lower_height, end_faces) < required_m:

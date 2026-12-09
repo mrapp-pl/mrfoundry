@@ -33,11 +33,12 @@ with no key is used, but the result carries a ``missing_source`` warning
 (:mod:`mrfoundry.rules.sources`). ``g`` is a parameter, not a constant, until its entry in
 ``data/constants/`` has a source.
 
-Inputs are checked to be finite, normal floats and in range, and so are the computed
-values: a subnormal input, or inputs at the edges of the floating-point range that make a
-result (or a partial product inside one formula) overflow, underflow to zero or become
-subnormal, raise :class:`ValueError` instead of returning it silently. A "positive finite
-number" in the Raises sections below is also a normal float: a subnormal one is rejected.
+Inputs are checked to be finite, normal floats (or zero where a rule allows it) and in
+range, and so are the computed values: a subnormal input, or inputs at the edges of the
+floating-point range that make a result (or a partial product inside one formula) overflow,
+underflow to zero or become subnormal, raise :class:`ValueError` instead of returning it
+silently. A "positive finite number" in the Raises sections below is also a normal float:
+a subnormal one is rejected.
 """
 
 import math
@@ -258,16 +259,21 @@ absorbs the rounding of floating-point addition; it is not a physical value."""
 # ---------------------------------------------------------------------------
 
 
+def _not_subnormal(number: float, *, name: str) -> float:
+    # number is finite and nonzero here; only its magnitude must be a normal float.
+    if not is_normal_positive(abs(number)):
+        raise ValueError(
+            f"{name} = {number} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
+    return number
+
+
 def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
         raise ValueError(f"{name} = {value} must be positive")
-    if not is_normal_positive(number):
-        raise ValueError(
-            f"{name} = {value} must be a normal float, not subnormal (below the smallest "
-            "normal float, so it has lost precision)"
-        )
-    return number
+    return _not_subnormal(number, name=name)
 
 
 def _computed(value: float, *, name: str) -> float:
@@ -375,6 +381,7 @@ def effective_head_m(
         head_m: Metal head ``H``: the metal level above the reference gate level.
         casting_height_above_gate_m: ``P``. A value outside ``[0, C]`` is clamped to it
             with a warning, as the geometry may place the gate level outside the casting.
+            ``0`` is allowed; any other value must be a normal float.
         casting_height_m: Total casting height ``C`` along the mold's up direction.
 
     Returns:
@@ -383,14 +390,17 @@ def effective_head_m(
         no source keys.
 
     Raises:
-        ValueError: if ``H`` or ``C`` is not a positive finite number, ``P`` is not finite,
-            ``H_eff <= 0`` (the metal level is too low to fill the casting), or ``H_eff``
-            is a subnormal float (positive but below the smallest normal float).
+        ValueError: if ``H`` or ``C`` is not a positive finite number, ``P`` is not finite
+            or is a nonzero subnormal float, ``H_eff <= 0`` (the metal level is too low to
+            fill the casting), or ``H_eff`` is a subnormal float (positive but below the
+            smallest normal float).
         TypeError: if an input is not a number.
     """
     head = _positive(head_m, name="head_m")
     height = _positive(casting_height_m, name="casting_height_m")
     above = check_finite(casting_height_above_gate_m, name="casting_height_above_gate_m")
+    if above != 0.0:
+        _not_subnormal(above, name="casting_height_above_gate_m")
 
     warnings: tuple[RuleWarning, ...] = ()
     clamped = min(max(above, 0.0), height)
@@ -408,7 +418,11 @@ def effective_head_m(
                 ),
             ),
         )
-    # P (P / C) / 2 instead of P^2 / (2 C): P <= C, so this cannot overflow.
+    # P (P / C) / 2 instead of P^2 / (2 C): P <= C, so this cannot overflow. P / C and the
+    # term may underflow to a subnormal float or to zero without a check: C is at most the
+    # largest float, so a subnormal P / C needs P < 4, and the absolute error of the term
+    # is then at most one step of the smallest normal float, no more than one step of the
+    # normal H it is subtracted from. H_eff itself is checked below.
     effective = head - clamped * (clamped / height) / 2.0
     if not effective > 0.0:
         raise ValueError(

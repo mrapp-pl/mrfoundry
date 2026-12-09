@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import sys
 from collections.abc import Sequence
 from typing import Final, get_args
 
@@ -222,16 +223,21 @@ def _finite(value: object, *, name: str) -> float:
     return number
 
 
+def _not_subnormal(number: float, *, name: str) -> float:
+    # number is finite and positive here.
+    if not is_normal_positive(number):
+        raise ValueError(
+            f"{name} = {number} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
+    return number
+
+
 def _positive(value: object, *, name: str) -> float:
     number = _finite(value, name=name)
     if number <= 0.0:
         raise ValueError(f"{name} = {value} must be positive")
-    if not is_normal_positive(number):
-        raise ValueError(
-            f"{name} = {value} must be a normal float, not subnormal (below the smallest "
-            "normal float, so it has lost precision)"
-        )
-    return number
+    return _not_subnormal(number, name=name)
 
 
 def _sequence(values: Sequence[float], *, name: str) -> Sequence[float]:
@@ -289,10 +295,15 @@ def _span(values: Sequence[float], *, unit: str) -> ValidityRange:
 
 def _summary(values: Sequence[float]) -> SampleSummary:
     # statistics.mean and statistics.stdev sum exactly, so finite inputs never overflow.
+    # The mean lies between the normal values, but the spread of values a few float steps
+    # apart near the smallest normal float can be subnormal; zero is a valid spread.
+    sample_std = statistics.stdev(values)
+    if sample_std != 0.0:
+        _computed(sample_std, name="sample_std")
     return SampleSummary(
         count=len(values),
         mean=statistics.mean(values),
-        sample_std=statistics.stdev(values),
+        sample_std=sample_std,
         min=min(values),
         max=max(values),
     )
@@ -311,8 +322,9 @@ def summarize_sample(values: Sequence[float], *, name: str) -> SampleSummary:
         name: Name of the values for error messages.
 
     Raises:
-        ValueError: if a value is not a positive finite number, or there are fewer than
-            :data:`MIN_SAMPLE_COUNT` values.
+        ValueError: if a value is not a positive finite number, there are fewer than
+            :data:`MIN_SAMPLE_COUNT` values, or their sample standard deviation is a
+            subnormal float.
         TypeError: if ``values`` is not a sequence of numbers.
     """
     numbers = _positives(values, name=name)
@@ -345,8 +357,9 @@ def calibrate_loss_coefficient(
 
     Raises:
         ValueError: if a value is not finite, a mass or head is not positive or is
-            subnormal, the sequences differ in length, or fewer than
-            :data:`MIN_SAMPLE_COUNT` pours remain.
+            subnormal, the sequences differ in length, fewer than
+            :data:`MIN_SAMPLE_COUNT` pours remain, or the sample standard deviation of the
+            kept ``mu_i`` is a subnormal float.
         TypeError: if an argument is not a sequence of numbers.
     """
     name = "loss_coefficients"
@@ -373,6 +386,14 @@ def calibrate_loss_coefficient(
     def is_kept(mu: float) -> bool:
         return within_bounds(mu) and is_normal_positive(mu)
 
+    def valid_range(mu: float) -> ValidityRange:
+        if within_bounds(mu):
+            # A subnormal mu_i lies inside the closed bounds; report the normal range it
+            # lies outside. sys.float_info.min is the smallest normal float, a property of
+            # the float type, not a physical constant.
+            return ValidityRange(min=sys.float_info.min, max=bounds.max, unit=bounds.unit)
+        return bounds
+
     kept = [index for index, mu in enumerate(mus) if is_kept(mu)]
     excluded = tuple(
         ExcludedPour(index=index, loss_coefficient=mu)
@@ -386,7 +407,7 @@ def calibrate_loss_coefficient(
             code=WarningCode.OUT_OF_RANGE,
             quantity=LOSS_COEFFICIENT_QUANTITY,
             value=pour.loss_coefficient,
-            valid_range=bounds,
+            valid_range=valid_range(pour.loss_coefficient),
             message=(
                 f"pour {pour.index}: {LOSS_COEFFICIENT_QUANTITY} = {pour.loss_coefficient} "
                 f"{why_excluded(pour.loss_coefficient)}; the pour is excluded from the "
