@@ -31,7 +31,11 @@ _MM_PER_M = 1000.0
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -43,9 +47,6 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
         main_window.show()
     qapp.processEvents()
     yield main_window
-    sys.path.insert(0, str(Path(__file__).parent))
-    from gui_window_cleanup import dispose_window
-
     main_window.set_language("en")
     dispose_window(qapp, main_window)
 
