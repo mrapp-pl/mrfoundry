@@ -2,7 +2,7 @@
 
 > Status: describes the code on `main` (`packages/mrf-core/src/mrfoundry/core/profile.py`, `profile_check.py`). The decisions behind it are ADR 0016 (gating system calculation) and ADR 0017 (foundry profile). This page documents only what the code does. Fictitious example profiles are in `tests/fixtures/profiles/` (every value there is made up; real profiles never go into this repository).
 
-A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1393`). It is never found on a search path.
+A foundry profile is a directory that the caller passes explicitly (`load_profile`, `profile.py:1394`). It is never found on a search path.
 
 ## Directory layout
 
@@ -13,7 +13,7 @@ Module docstring, `profile.py:1-28`; the file names are `MANIFEST_FILE`, `REFS_F
 - `materials/*.toml`: the ADR 0010 material layer, loaded by `mrfoundry.core.materials` on top of the public one.
 - The section directories below, each holding `*.toml` data files directly in it.
 
-A `*.toml` file anywhere else (or with a non-lowercase suffix) is an error, never skipped; `materials/` is checked by the materials loader instead (`unexpected_profile_paths`, `profile.py:1161`; `load_profile`, `profile.py:1393`).
+A `*.toml` file anywhere else (or with a non-lowercase suffix) is an error, never skipped; `materials/` is checked by the materials loader instead (`unexpected_profile_paths`, `profile.py:1161`; `load_profile`, `profile.py:1394`).
 
 ## Sections
 
@@ -28,14 +28,14 @@ A `*.toml` file anywhere else (or with a non-lowercase suffix) is an error, neve
 | `catalogs/chills` | `records` | `chill` |
 | `protected` | `tables` | none |
 
-An array or record kind in the wrong section fails to load (`read_profile_file`, `profile.py:1123`). A data file needs at least one entry (`ProfileFile`, `profile.py:970`). Entry ids are unique across the profile (`load_profile`, `profile.py:1393`).
+An array or record kind in the wrong section fails to load (`read_profile_file`, `profile.py:1123`). A data file needs at least one entry (`ProfileFile`, `profile.py:970`). Entry ids are unique across the profile (`load_profile`, `profile.py:1394`).
 
 ## Manifest (`profile.toml`)
 
 `Manifest`, `profile.py:1004`. Fields: `id`, `name`, `schema_version`, `revision` (at least 1), `status`, `date`, `authors` (at least one), `content_hash`, `changelog`.
 
 - `schema_version`: only the values in `PROFILE_SCHEMA_VERSIONS` (`profile.py:150`) are accepted; today that is `1`.
-- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:144`). Every parameter, preset and table value resolved from a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1347`; `ProfileResolver._draft_warnings`, `profile.py:1791`).
+- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:144`). Every parameter, preset and table value resolved from a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1348`; `ProfileResolver._draft_warnings`, `profile.py:1792`).
 - A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1026`). `load_profile` also rejects a released profile whose content no longer matches the hash.
 - `changelog` entries have `revision`, `date`, `author`, `summary` and an optional `content_hash` (`ChangelogEntry`, `profile.py:990`). A changelog revision may not exceed the profile revision or repeat.
 - The content hash is SHA-256 over the canonical form of the manifest (without `content_hash`, `status`, `changelog`), `refs.bib`, all section files and `materials/*.toml` (`profile_content_hash`, `profile.py:1259`). Formatting does not change it.
@@ -85,11 +85,11 @@ Entry specifics (all in `profile.py`):
 
 ## Resolution order
 
-`ProfileResolver.parameter` (`profile.py:1839`; `ProfileResolver`, `profile.py:1646`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1481`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:1768`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1501`). Presets: the profile's, else the public one. Tables: the profile only.
+`ProfileResolver.parameter` (`profile.py:1840`; `ProfileResolver`, `profile.py:1647`): project override, then the profile, then the public constants (`data/constants`), then `None` (no hidden default). Among matching profile entries of one id the most specific `applies_to` wins (`_more_specific`, `profile.py:1482`); if none is more specific the resolver raises `ProfileResolutionError` (`ProfileResolver._most_specific`, `profile.py:1769`). Entries that would make this depend on file order are checker errors (`applies_to_conflicts`, `profile.py:1502`). Presets: the profile's, else the public one. Tables: the profile only.
 
 ## Source key
 
-A profile value reaches a rule with the source key `profile:<id>@r<revision>#<entry id>` (`profile_source_key`, `profile.py:1307`). The entry id is `entry_id` if given, else `id`.
+A profile value reaches a rule with the source key `profile:<id>@r<revision>#<entry id>` (`profile_source_key`, `profile.py:1308`). The entry id is `entry_id` if given, else `id`.
 
 ## Checker
 
