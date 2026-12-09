@@ -166,7 +166,7 @@ _CENTRAL_POSITIONS = [
     )
 )
 def test_flips_in_the_central_directory_entries(flips: list[tuple[int, int]]) -> None:
-    """Every central directory byte except the comment lengths (see the xfail test below)."""
+    """Every central directory byte except the comment lengths (see the test below)."""
     damaged = bytearray(_ORIGINAL)
     for position, mask in flips:
         damaged[position] ^= mask
@@ -180,31 +180,13 @@ def test_flips_in_the_end_record(flips: list[tuple[int, int]]) -> None:
     _assert_error_or_original(_flipped(_ORIGINAL, flips, low, high))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Real gap in load_project: a flipped bit in the file comment length of a central "
-        "directory entry makes the stdlib stop reading the directory early, so the later "
-        "entries (here results/field.npy) are dropped silently, with no error. The fix "
-        "belongs in archive.py (separate PR)."
-    ),
-)
-def test_comment_length_flip_silently_drops_a_file() -> None:
-    """Reproducer found by hypothesis: one bit, 5 entries become 4, no error."""
+def test_comment_length_flip_does_not_silently_drop_a_file() -> None:
+    """Reproducer found by hypothesis: one bit, 5 entries become 4; must raise an error."""
     damaged = bytearray(_ORIGINAL)
     damaged[_COMMENT_LENGTH_OFFSETS[-2] + 1] ^= 1  # comment length of "input/part.stl": +256
     _assert_error_or_original(bytes(damaged))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason=(
-        "Real gap in load_project_bytes: a damaged central directory offset makes BytesIO "
-        "raise ValueError (negative seek), which is not wrapped in CorruptedProjectError. "
-        "load_project on a file raises OSError there, which is wrapped. Fix is in archive.py."
-    ),
-)
 def test_load_project_bytes_wraps_a_negative_seek() -> None:
     damaged = bytearray(_ORIGINAL)
     damaged[_END_RECORD[0] + 16] ^= 1  # offset of the central directory in the end record
