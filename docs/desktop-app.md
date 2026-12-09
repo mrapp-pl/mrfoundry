@@ -71,7 +71,8 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
 New, Open project, Save and Save as use the standard keyboard shortcuts of the platform (the
-code binds them to the standard New, Open, Save and Save As keys).
+code binds them to the standard New, Open, Save and Save As keys). Windows has no standard Save
+As key, so there Save as uses Ctrl+Shift+S.
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
@@ -339,12 +340,16 @@ after a question (see [Replacing files](#replacing-files)). The status bar then 
   new file, merged with the analyses of the open file as **File > Save** merges them. The window
   then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
   file is read but not changed. Choosing the open file itself is the same as **File > Save**.
+  If the open file cannot be read (damaged, or replaced by a project of another casting model),
+  the project as the window holds it is still written to the new file, and "Analyses not
+  merged" says that analyses another program may have added to the open file are not in it.
 - **With a model opened by File > Open model** the dialog starts at the model's name with
   `.mrcast`. A new project is created from the model, as **New project from model...** creates
   it from the same file and unit (a STEP solid is stored too), and is opened. The model file
   must not have changed since it was opened; otherwise "Cannot save project" appears and
-  nothing is written. An analysis run before the project existed is not stored in it: the shown distance field is
-  cleared, and **Analysis > Analyze** stores the next analysis in the new project.
+  nothing is written. An analysis run before the project existed is not stored in it: the
+  shown distance field is cleared, and **Analysis > Analyze** stores the next analysis in the
+  new project.
 
 With the demo solid shown there is nothing to save, so Save as is disabled.
 
@@ -411,8 +416,8 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report and STEP export) ask before they replace an existing file.
-The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
+The save dialogs (new project, Save as, report and STEP export) ask before they replace an
+existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
 `.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
 file": "<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
 was not changed gets no second question. Declining writes nothing.

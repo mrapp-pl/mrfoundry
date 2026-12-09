@@ -53,6 +53,7 @@ __all__ = [
     "JobWorker",
     "OpenedProject",
     "RegistrySource",
+    "SavedAs",
     "SolidNotStored",
     "StepSchema",
     "create_project",
@@ -193,20 +194,42 @@ def save_project(path: Path, held: LoadedProject, report_stage: StageReporter) -
     return loaded
 
 
+@dataclass(frozen=True)
+class SavedAs:
+    """The result of :func:`save_project_as`."""
+
+    loaded: LoadedProject
+    """The project as written to the new file."""
+    not_merged: BaseException | None = None
+    """Why the open file could not be read or merged, so only the held project was written."""
+
+
 def save_project_as(
     source: Path, target: Path, held: LoadedProject, report_stage: StageReporter
-) -> LoadedProject:
+) -> SavedAs:
     """Write the project the window holds, opened from ``source``, to the new file ``target``.
 
     As :func:`save_project` does for ``source``, the analyses stored in ``source`` (when it
     still exists) are merged with ``held`` by ``mrfoundry.workflow.merge_stored_analyses``,
     so analyses another program added to the open file are kept. ``source`` is only read,
     never written. ``target`` is replaced if it exists: the save dialog asked first.
+
+    Save as is also the way to rescue unsaved changes when the open file is damaged, gone
+    unreadable or replaced by a project of another model, so then ``held`` alone is written
+    and the reason is returned in :attr:`SavedAs.not_merged`.
     """
     report_stage(STAGE_PROJECT_FILE)
-    loaded = merge_stored_analyses(load_project(source), held) if source.exists() else held
+    loaded, not_merged = held, None
+    if source.exists():
+        try:
+            loaded = merge_stored_analyses(load_project(source), held)
+        except (ProjectFileError, ProjectMismatchError, OSError) as error:
+            _log.warning(
+                "Analyses of %s not merged: %s: %s", source.name, type(error).__name__, error
+            )
+            loaded, not_merged = held, error
     write_project(loaded.project, target, loaded.files, provenance=loaded.provenance)
-    return loaded
+    return SavedAs(loaded=loaded, not_merged=not_merged)
 
 
 def save_shown_model_as_project(

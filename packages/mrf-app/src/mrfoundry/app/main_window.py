@@ -157,6 +157,15 @@ _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
 
 
+def save_as_shortcuts() -> list[QKeySequence]:
+    """Return the keys of File > Save as: the platform's standard Save As keys.
+
+    Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S is used.
+    """
+    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
+    return keys if keys else [QKeySequence("Ctrl+Shift+S")]
+
+
 def app_version() -> str:
     """Return the installed version of the ``mrf-app`` distribution."""
     try:
@@ -307,7 +316,7 @@ class MainWindow(QMainWindow):
         )
         self.file_menu.addAction(self.save_project_action)
         self.save_project_as_action = QAction(self)
-        self.save_project_as_action.setShortcut(QKeySequence.StandardKey.SaveAs)
+        self.save_project_as_action.setShortcuts(save_as_shortcuts())
         self.save_project_as_action.triggered.connect(self.save_as_dialog)
         self.file_menu.addAction(self.save_project_as_action)
         self.export_report_action = QAction(self)
@@ -1043,7 +1052,8 @@ class MainWindow(QMainWindow):
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
-        This is the one save dialog of the window (new project, report and STEP export).
+        This is the one save dialog of the window (new project, Save as, report and STEP
+        export).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled or the user declines to replace an existing file that the added suffix

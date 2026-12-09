@@ -1143,6 +1143,16 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <source>Save project as</source>
         <translation>Zapisz projekt jako</translation>
     </message>
+    <message>
+        <source>Analyses not merged</source>
+        <translation>Analizy nie zostały scalone</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses another program may have added to it are not in {new}:
+{reason}</source>
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
+{reason}</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>

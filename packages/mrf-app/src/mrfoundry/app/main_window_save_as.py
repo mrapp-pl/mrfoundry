@@ -22,9 +22,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
-from mrfoundry.project import LoadedProject
+from mrfoundry.app.error_texts import describe_error
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -83,7 +84,7 @@ def save_project_as(window: "MainWindow", target: Path) -> bool:
         return window._start_job(
             JOB_SAVE_PROJECT_AS,
             partial(background_jobs.save_project_as, source, target, held),
-            on_success=partial(_on_project_saved_as, window, target),
+            on_success=partial(_on_project_saved_as, window, source, target),
             on_failure=partial(window._show_project_error, target, saving=True),
         )
     result = window._import_result
@@ -105,12 +106,22 @@ def _same_file(first: Path, second: Path) -> bool:
         return first.resolve() == second.resolve()
 
 
-def _on_project_saved_as(window: "MainWindow", target: Path, loaded: object) -> None:
-    assert isinstance(loaded, LoadedProject)
+def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved: object) -> None:
+    assert isinstance(saved, background_jobs.SavedAs)
     window._project_path = target
-    window._refresh_project(loaded)
+    window._refresh_project(saved.loaded)
     window._set_modified(False)  # also sets the window title with the new file name
     window._job_done_message = _saved_message(target)
+    if saved.not_merged is not None:
+        QMessageBox.warning(
+            window,
+            QCoreApplication.translate("MainWindow", "Analyses not merged"),
+            QCoreApplication.translate(
+                "MainWindow",
+                "The project was saved as {new}, but the open file {old} could not be read, "
+                "so analyses another program may have added to it are not in {new}:\n{reason}",
+            ).format(new=target.name, old=source.name, reason=describe_error(saved.not_merged)),
+        )
 
 
 def _on_model_saved_as_project(window: "MainWindow", opened: object) -> None:

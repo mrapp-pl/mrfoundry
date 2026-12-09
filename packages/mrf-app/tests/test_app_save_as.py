@@ -133,7 +133,10 @@ def test_save_as_action_uses_the_standard_key_and_needs_something_to_save(
     action = window.save_project_as_action
     assert action in window.file_menu.actions()
     assert action.text() == "Save &as..."
-    assert action.shortcut() == QKeySequence(QKeySequence.StandardKey.SaveAs)
+    standard = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
+    # The platform's Save As keys, or Ctrl+Shift+S where Qt has none (Windows).
+    assert action.shortcuts() == (standard or [QKeySequence("Ctrl+Shift+S")])
+    assert action.shortcuts()
     # The demo solid is shown: there is nothing to save.
     assert not action.isEnabled()
     assert not window.save_as_dialog()
@@ -253,6 +256,72 @@ def test_save_as_after_open_model_creates_a_project_holding_the_model(
     assert reference.original_units == "mm"
     assert loaded.files[reference.path] == model.read_bytes()
     assert loaded.project.analyses == []
+
+
+@pytest.mark.parametrize("damage", ["garbage", "another model"])
+def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    window.mold_top_actions["+y"].trigger()
+    orientation = window.mold_orientation
+    if damage == "garbage":
+        project.write_bytes(b"not a project")
+    else:  # another program replaced the file with a project of another model
+        other = tmp_path / "other"
+        other.mkdir()
+        import trimesh
+
+        trimesh.creation.box(extents=[10.0, 20.0, 30.0]).export(
+            other / "block.stl", file_type="stl"
+        )
+        from mrfoundry.app.model_readers import build_reader_registry
+        from mrfoundry.workflow import create_project_from_import, import_casting_model
+
+        result = import_casting_model(other / "block.stl", "mm", registry=build_reader_registry())
+        create_project_from_import(result, project, overwrite=True)
+    old_bytes = project.read_bytes()
+    warnings: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.warning",
+        lambda _parent, title, text, *_args: warnings.append((title, text)),
+    )
+    rescue = tmp_path / "rescue.mrcast"
+
+    assert window.save_project_as(rescue)
+    _finish_job(window)
+
+    assert project.read_bytes() == old_bytes
+    assert window.project_path == rescue
+    stored = load_project(rescue).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == orientation
+    assert [title for title, _text in warnings] == ["Analyses not merged"]
+    assert "block.mrcast" in warnings[0][1]
+
+
+def test_save_as_after_open_model_drops_the_unstored_analysis(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    from mrfoundry.project import load_project
+
+    _open_stl_model(window, tmp_path)
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    _finish_job(window)
+    assert finished == [True]
+    assert window.shown_analysis is not None
+
+    assert window.save_project_as(tmp_path / "kept.mrcast")
+    _finish_job(window)
+
+    # The workflow stores an analysis only while it runs on a project.
+    assert load_project(tmp_path / "kept.mrcast").project.analyses == []
+    assert window.shown_analysis is None
+    assert window.project_panel.analyses_list.topLevelItemCount() == 0
 
 
 def test_save_as_after_open_model_does_not_store_a_changed_model(
