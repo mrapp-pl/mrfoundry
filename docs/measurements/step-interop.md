@@ -78,7 +78,13 @@ Test solids (built with `mrf-cad`, all in meters): the demo box with a cylinder
 (`make_box_with_cylinder`) and three T0 solids (`make_t0_solid`): an L junction, a cylinder and a
 sphere. A fifth solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
 `fuse_with_casting`): a 0.2 x 0.15 x 0.1 m box, riser 0.06 m in diameter and 0.09 m high, neck
-0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). Two more solids are the PLACEHOLDER T1 and T4 solids (`t1_placeholder`, `t4_placeholder`, `make_placeholder_solid` in `mrf-cad/placeholder_parts.py`): not real T1/T4 geometry, only the envelope comes from PLAN.md. The input STEP file of
+0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The same box fused
+with two cylindrical risers on its top face (`casting_with_two_risers`, `casting_with_risers`) and
+the two risers alone as a compound of two separate solids (`riser_solids`, `riser_solids`), both
+from `mrf-cad/risers.py`: riser 1 is 0.06 m in diameter and 0.09 m high with a neck 0.04 m in
+diameter and 0.015 m high at (0.05, 0.075, 0.1) m, riser 2 is 0.05 m in diameter and 0.08 m high
+without a neck at (0.15, 0.075, 0.1) m (test dimensions, the same as
+`mrf-cad/tests/test_casting_with_risers.py`, TODO(source): none). Two more solids are the PLACEHOLDER T1 and T4 solids (`t1_placeholder`, `t4_placeholder`, `make_placeholder_solid` in `mrf-cad/placeholder_parts.py`): not real T1/T4 geometry, only the envelope comes from PLAN.md. The input STEP file of
 each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
 measure validity, solids, faces and volume.
 
