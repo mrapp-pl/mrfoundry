@@ -184,6 +184,15 @@ def save_as_shortcuts() -> list[QKeySequence]:
     return keys if keys else [QKeySequence("Ctrl+Shift+S")]
 
 
+def quit_shortcuts() -> list[QKeySequence]:
+    """Return the keys of File > Quit: the platform's standard Quit keys.
+
+    Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
+    """
+    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.Quit)
+    return keys if keys else [QKeySequence("Ctrl+Q")]
+
+
 def app_version() -> str:
     """Return the installed version of the ``mrf-app`` distribution."""
     try:
@@ -357,6 +366,7 @@ class MainWindow(QMainWindow):
         self.file_menu.addAction(self.open_model_action)
         self.file_menu.addSeparator()
         self.quit_action = QAction(self)
+        self.quit_action.setShortcuts(quit_shortcuts())
         self.quit_action.triggered.connect(self.close)
         self.file_menu.addAction(self.quit_action)
 
@@ -387,6 +397,10 @@ class MainWindow(QMainWindow):
             self._mold_top_group.addAction(action)
             self.orientation_menu.addAction(action)
             self.mold_top_actions[axis] = action
+        self.orientation_menu.addSeparator()
+        self.reset_view_action = QAction(self)
+        self.reset_view_action.triggered.connect(self.reset_view)
+        self.orientation_menu.addAction(self.reset_view_action)
 
         self.language_menu = menu_bar.addMenu("")
         self._language_group = QActionGroup(self)
@@ -515,6 +529,8 @@ class MainWindow(QMainWindow):
                     direction=label
                 )
             )
+        self.reset_view_action.setText(self.tr("&Reset view"))
+        self.reset_view_action.setStatusTip(self.tr("Show the whole model in the 3D view"))
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.about_action.setText(self.tr("&About"))
@@ -1300,6 +1316,20 @@ class MainWindow(QMainWindow):
             smooth_shading=True,
             split_sharp_edges=True,
         )
+        self.reset_view()
+
+    @property
+    def has_shown_model(self) -> bool:
+        """Whether the 3D view shows a model (there is no 3D view without OpenGL)."""
+        return self.plotter is not None and self._model_actor is not None
+
+    def reset_view(self) -> None:
+        """Move the 3D view camera so that the whole model is shown, as after loading it.
+
+        The viewing direction is kept. Without a shown model nothing happens.
+        """
+        if self.plotter is None or self._model_actor is None:
+            return
         self.plotter.renderer.reset_camera()
 
     # -- distance-field analysis -------------------------------------------------------
@@ -1542,6 +1572,8 @@ class MainWindow(QMainWindow):
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
+        # Only the camera moves, so the view can be reset while a job runs.
+        self.reset_view_action.setEnabled(self.has_shown_model)
         self.project_panel.analyses_list.setEnabled(idle)
         has_model = self._loaded_project is not None and (
             self._loaded_project.project.casting_model is not None
