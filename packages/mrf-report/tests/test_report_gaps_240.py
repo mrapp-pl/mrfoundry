@@ -22,6 +22,11 @@ MODEL_BYTES = b"solid fake\nendsolid fake\n"
 MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
 
 
+def _count(number: int) -> str:
+    """A count cell as the report shows it: the stored number, its exact value in data-si."""
+    return f'<span data-si="{number}" title="{number}">{number}</span></td>'
+
+
 def _record(
     *,
     input_sha: str = MODEL_SHA,
@@ -77,7 +82,7 @@ def test_import_warnings_are_shown_in_a_block_and_counted(tmp_path: Path) -> Non
     assert "<strong>unit_unknown</strong>" in report
     assert "<strong>degenerate</strong>" in report
     assert 'class="warnings"' in report
-    assert "Import warnings</th><td>2</td>" in report
+    assert "Import warnings</th><td>" + _count(2) in report
 
 
 def test_no_import_warnings_leaves_the_report_without_the_block(tmp_path: Path) -> None:
@@ -98,7 +103,7 @@ def test_a_different_model_hash_is_flagged(tmp_path: Path) -> None:
     assert "model_hash_mismatch" in report
     assert f"<code>{other}</code>" in report
     assert f"<code>{MODEL_SHA}</code>" in report
-    assert "Analyses with a different model hash</th><td>1</td>" in report
+    assert "Analyses with a different model hash</th><td>" + _count(1) in report
 
 
 def test_a_matching_model_hash_is_not_flagged(tmp_path: Path) -> None:

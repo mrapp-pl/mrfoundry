@@ -29,6 +29,11 @@ MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
 RESULTS_PATH = "results/distance_field_001.npz"
 
 
+def _count(number: int) -> str:
+    """A count cell as the report shows it: the stored number, its exact value in data-si."""
+    return f'<span data-si="{number}" title="{number}">{number}</span></td>'
+
+
 def _record(
     *,
     spacing_m: float = 0.004,
@@ -100,7 +105,7 @@ def test_project_without_analyses(tmp_path: Path) -> None:
     assert "numpy" in report
     assert "9.9.9" in report
     assert "mm per original unit" not in report  # the scale is in meters per unit
-    assert "m per original unit" in report
+    assert 'data-si="0.001 m" title="0.001 m">0.001 m</span> per original unit' in report
     assert project_sha in report
 
 
@@ -144,7 +149,7 @@ def test_warnings_are_shown_prominently(tmp_path: Path) -> None:
     assert "only 2.5 voxels across the wall" in report
     assert "valid range [4, +inf]" in report
     assert "No warnings." not in report
-    assert "Warnings in all analyses</th><td>1</td>" in report
+    assert "Warnings in all analyses</th><td>" + _count(1) in report
 
 
 def test_project_hash_matches_sha256_of_the_file(tmp_path: Path) -> None:
@@ -287,7 +292,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # own html.py renders the same fixture to this hash, so for_print still changes nothing here.
 # Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
 # main's html.py at 4b4d8f1 renders the fixture to this hash too.
-_DEFAULT_REPORT_SHA256 = "afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa"
+# Re-taken after the counts and the scale to meters got a data-si span (#525): a diff of the
+# rendered fixture against main showed those three cells as the only change.
+_DEFAULT_REPORT_SHA256 = "fb210938d1da7bb3ea7683ad7084915b7531431e9ad3201c4f2b73a6fa4fbdd3"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
