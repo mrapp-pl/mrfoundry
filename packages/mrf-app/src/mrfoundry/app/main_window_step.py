@@ -24,11 +24,10 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
-from mrfoundry.app.error_texts import describe_error, log_error
+from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 
 if TYPE_CHECKING:
@@ -135,10 +134,11 @@ def _on_step_written(window: "MainWindow", output: object) -> None:
 
 def _show_step_export_error(window: "MainWindow", output: Path, error: BaseException) -> None:
     log_error(_log, f"STEP file {output.name}", error)
-    QMessageBox.warning(
+    show_error_dialog(
         window,
         QCoreApplication.translate("MainWindow", "Cannot export STEP"),
         QCoreApplication.translate(
             "MainWindow", "The STEP file {name} could not be written:\n{reason}"
         ).format(name=output.name, reason=describe_error(error)),
+        error,
     )

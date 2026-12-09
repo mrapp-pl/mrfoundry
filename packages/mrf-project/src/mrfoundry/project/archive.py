@@ -41,6 +41,7 @@ from mrfoundry.project.paths import (
     PROVENANCE_JSON,
     validate_data_file_name,
     validate_member_name,
+    validate_member_names_distinct_case,
 )
 
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 2 * 1024**3
@@ -99,7 +100,8 @@ def save_project(
             path is outside ``input/``, ``cad/`` and ``results/``, or the casting
             model file or a results file of a stored analysis is missing from
             ``files``.
-        UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on).
+        UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
+            two file paths differ only in letter case.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
     """
@@ -111,6 +113,7 @@ def save_project(
         raise ValueError(msg)
     for name in files:
         validate_data_file_name(name)
+    validate_member_names_distinct_case(files)
     if project.casting_model is not None and project.casting_model.path not in files:
         msg = f"casting model file {project.casting_model.path!r} is missing from files"
         raise ValueError(msg)
@@ -258,6 +261,7 @@ def _read_entries(
             msg = f"{source}: encrypted archive entry {info.filename!r} is not supported"
             raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
+    validate_member_names_distinct_case(info.filename for info in infos)
     if declared_bytes > max_uncompressed_bytes:
         msg = (
             f"{source} expands to {declared_bytes} bytes, "

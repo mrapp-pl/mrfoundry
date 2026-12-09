@@ -131,10 +131,12 @@ def window(qapp: "QApplication", settings_path: Path) -> Iterator["MainWindow"]:
         main_window.show()
     qapp.processEvents()
     yield main_window
+    sys.path.insert(0, str(Path(__file__).parent))
+    from gui_window_cleanup import dispose_window
+
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -> None:
