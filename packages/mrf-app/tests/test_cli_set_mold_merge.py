@@ -102,3 +102,28 @@ def test_another_casting_model_stored_meanwhile_is_an_error_and_is_kept(
     assert "another casting model" in errors[0]
     assert "updated" not in captured.out
     assert load_project(project) == replaced[0]
+
+
+def test_an_analysis_stored_while_only_the_top_was_set_is_kept(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = cli.load_project
+    calls: list[Path] = []
+
+    def load_then_analyze(path: Path) -> LoadedProject:
+        loaded = original(path)
+        calls.append(path)
+        if len(calls) == 1:
+            assert cli.main(["analyze", str(project), "--spacing-mm", "15"]) == cli.EXIT_OK
+        return loaded
+
+    monkeypatch.setattr(cli, "load_project", load_then_analyze)
+    code = cli.main(["set-mold", str(project), "--top", "+x"])
+    captured = capsys.readouterr()
+    assert code == cli.EXIT_OK, captured.err
+
+    after = original(project)
+    assert len(after.project.analyses) == 1
+    reference = after.project.casting_model
+    assert reference is not None
+    assert reference.mold_orientation == MoldOrientation.from_axis("+x")
