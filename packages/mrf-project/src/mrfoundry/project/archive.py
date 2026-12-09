@@ -16,6 +16,7 @@ the files out later cannot be tricked into writing outside its directory.
 import io
 import json
 import lzma
+import math
 import os
 import struct
 import zipfile
@@ -23,7 +24,7 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from pydantic import ValidationError
 
@@ -409,7 +410,11 @@ def _parse_json_object(entries: Mapping[str, bytes], name: str, source: Path) ->
         msg = f"{source} is not a valid .mrcast project file: {name} is missing"
         raise CorruptedProjectError(msg)
     try:
-        data = json.loads(content.decode("utf-8"))
+        data = json.loads(
+            content.decode("utf-8"),
+            parse_constant=_reject_non_finite_constant,
+            parse_float=_parse_finite_float,
+        )
     except UnicodeDecodeError as exc:
         msg = f"{source} is damaged: {name} is not valid UTF-8 ({exc})"
         raise CorruptedProjectError(msg) from exc
@@ -422,6 +427,21 @@ def _parse_json_object(entries: Mapping[str, bytes], name: str, source: Path) ->
         msg = f"{source} is damaged: {name} must contain a JSON object"
         raise CorruptedProjectError(msg)
     return data
+
+
+def _reject_non_finite_constant(literal: str) -> NoReturn:
+    # json.loads accepts NaN, Infinity and -Infinity, which RFC 8259 does not allow.
+    msg = f"{literal} is not a JSON number"
+    raise ValueError(msg)
+
+
+def _parse_finite_float(literal: str) -> float:
+    # A valid JSON number too large for a float (e.g. 1e999) would become infinity.
+    value = float(literal)
+    if not math.isfinite(value):
+        msg = f"number {literal} is out of the floating-point range"
+        raise ValueError(msg)
+    return value
 
 
 def _schema_version(project_raw: Mapping[str, Any], source: Path) -> int:
