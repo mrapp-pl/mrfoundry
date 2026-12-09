@@ -273,7 +273,9 @@ def test_numbers_match_stored_values(tmp_path: Path) -> None:
         'distance_field <span data-si="0.12345 s" title="0.12345 s">0.123 s</span>, '
         'mesh <span data-si="2.0 s" title="2.0 s">2.000 s</span>'
     ) in report
-    assert 'scale to meters <span data-si="0.001 m" title="0.001 m">0.001</span>)' in report
+    assert (
+        'scale to meters <span data-si="0.001 m" title="0.001 m">0.001 m</span> per original unit)'
+    ) in report
     assert (
         '<span data-si="3" title="3">3</span> x <span data-si="2" title="2">2</span> x '
         '<span data-si="1" title="1">1</span> voxels'

@@ -228,7 +228,7 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     assert record["input_model"]["sha256"] == built["model_sha"]  # hash of the imported model
     assert rows["Input length unit"].text == (
         f"{record['input_model']['source_unit']} (scale to meters "
-        f"{format_significant(record['input_model']['scale_to_m'], 12)})"
+        f"{format_significant(record['input_model']['scale_to_m'], 12)} m per original unit)"
     )
 
     shape = record["grid"]["shape"]

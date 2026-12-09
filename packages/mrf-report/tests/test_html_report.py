@@ -301,10 +301,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # fixture against main showed the two new rows ("Build commit" and "App version (mrf-app)",
 # both "not recorded" here) as the only change.
 # Re-taken after the analysis numbers got a data-si span and the grid provenance became a
-# table (#544): a diff of the rendered fixture against main showed the scale to meters, the
-# grid shape, the voxels across the wall, the voxels required, the timings and the grid
-# provenance cells as the only change.
-_DEFAULT_REPORT_SHA256 = "802166eec9dc7bd5e7acb7e4e9795ed27996f2428c1e438639e9041c394c29fd"
+# table (#544): a diff of the rendered fixture against main showed the scale to meters (now
+# "0.001 m per original unit", as in the import section), the grid shape, the voxels across
+# the wall, the voxels required, the timings and the grid provenance cells as the only change.
+_DEFAULT_REPORT_SHA256 = "4143b8a97a43265f658bde2b6e30b39c0182bf299b637a8ac0f17e2434fef15b"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:

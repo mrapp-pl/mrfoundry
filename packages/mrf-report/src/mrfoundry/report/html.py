@@ -246,9 +246,9 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
             + _exact(
                 record.input_model.scale_to_m,
                 "m",
-                shown=format_significant(record.input_model.scale_to_m, 12),
+                shown=f"{format_significant(record.input_model.scale_to_m, 12)} m",
             )
-            + ")",
+            + " per original unit)",
         ),
         ("Grid", f"{_grid_shape(record)} voxels"),
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
