@@ -304,7 +304,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # table (#544): a diff of the rendered fixture against main showed the scale to meters (now
 # "0.001 m per original unit", as in the import section), the grid shape, the voxels across
 # the wall, the voxels required, the timings and the grid provenance cells as the only change.
-_DEFAULT_REPORT_SHA256 = "4143b8a97a43265f658bde2b6e30b39c0182bf299b637a8ac0f17e2434fef15b"
+# Re-taken after the Assumptions row "Voxels required across the wall" got a data-si span
+# (#550): a diff of the rendered fixture against main showed that cell as the only change.
+_DEFAULT_REPORT_SHA256 = "b726ab37a897b5c9d7615d1a28e533325aa64b989c887d569f599689505875f7"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:

@@ -474,7 +474,10 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
         (
             who,
             "Voxels required across the wall",
-            _e(format_significant(record.min_voxels_across_wall)),
+            _exact(
+                record.min_voxels_across_wall,
+                shown=format_significant(record.min_voxels_across_wall),
+            ),
             "min_voxels_across_wall",
         ),
     ]
