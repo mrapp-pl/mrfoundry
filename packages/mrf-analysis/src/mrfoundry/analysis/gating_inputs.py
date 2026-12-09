@@ -29,6 +29,10 @@ function raises.
 The heights come from the mesh vertices, not from a voxel grid, so they carry no voxel
 error. For a faceted model of a curved surface they are those of the facets.
 
+A level may be zero or negative, but a nonzero level must be a normal float, and so must
+the casting height ``C``: a subnormal float (nonzero but below the smallest normal float)
+has lost precision and is rejected, with the same message as in the gating rules.
+
 Ingate snapping
 ---------------
 
@@ -75,7 +79,11 @@ Assumptions, which the report states with the result:
 * the density is the solid density for all three masses; the liquid density is used only
   to turn a mass flow into a volume flow (in the gating rules).
 
-The density is an input: this module holds no material value (rule 2).
+The density is an input: this module holds no material value (rule 2). The density and
+the riser volumes must be normal floats, and so must a nonzero gating mass; a subnormal
+input is rejected, as in the gating rules. Every computed mass and the yield must be a
+normal float too: one that leaves the normal float range (an overflow to infinity, or an
+underflow to a subnormal float or to zero) is rejected, never returned.
 
 Everything here is a pure function of its arguments: no I/O, no clock, no randomness. All
 lengths are in meters, volumes in m3, masses in kg (rule 1).
@@ -94,7 +102,13 @@ from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
 from mrfoundry.core.units import format_significant
-from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.core.validity import (
+    Result,
+    RuleWarning,
+    ValidityRange,
+    WarningCode,
+    is_normal_positive,
+)
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.surface_mesh import (
     VOLUME_UNRELIABLE_CODES,
@@ -230,18 +244,52 @@ def _finite(value: object, *, name: str) -> float:
     return number
 
 
+def _not_subnormal(number: float, *, name: str) -> float:
+    # number is finite and nonzero here; only its magnitude must be a normal float. The
+    # message is the one of the gating rules (mrfoundry.rules.gating).
+    if not is_normal_positive(abs(number)):
+        raise ValueError(
+            f"{name} = {number} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
+    return number
+
+
 def _positive(value: object, *, name: str) -> float:
     number = _finite(value, name=name)
     if number <= 0.0:
         raise ValueError(f"{name} = {value} must be positive")
-    return number
+    return _not_subnormal(number, name=name)
 
 
 def _non_negative(value: object, *, name: str) -> float:
     number = _finite(value, name=name)
     if number < 0.0:
         raise ValueError(f"{name} = {value} must not be negative")
-    return number
+    if number == 0.0:
+        return number
+    return _not_subnormal(number, name=name)
+
+
+def _level(value: object, *, name: str) -> float:
+    # A level along up may be zero or negative; a nonzero one must be a normal float.
+    number = _finite(value, name=name)
+    if number == 0.0:
+        return number
+    return _not_subnormal(number, name=name)
+
+
+def _computed(value: float, *, name: str) -> float:
+    # With valid inputs every computed height, mass and yield is positive and finite in
+    # exact arithmetic. Only inputs at the edges of the float range overflow to inf,
+    # underflow to zero, or give a subnormal float; never return that. The message is the
+    # one of the gating rules (mrfoundry.rules.gating).
+    if is_normal_positive(value):
+        return value
+    raise ValueError(
+        f"{name} = {value} is outside the normal floating-point range: the inputs are too "
+        "large or too small to compute it"
+    )
 
 
 def _mesh(mesh: object) -> SurfaceMesh:
@@ -318,18 +366,19 @@ def casting_heights(
 
     Raises:
         ValueError: ``up`` is not a finite unit vector of 3 components, neither level is
-            given, a given level is not finite, or the casting has no extent along ``up``.
+            given, a given level is not finite or is a nonzero subnormal float, the
+            casting has no extent along ``up``, or that extent is a subnormal float.
         TypeError: ``mesh`` is not a :class:`SurfaceMesh` or a level is not a number.
     """
     surface = _mesh(mesh)
     direction = _unit_vector(up)
     if gate_level_m is not None:
-        level = _finite(gate_level_m, name="gate_level_m")
+        level = _level(gate_level_m, name="gate_level_m")
         source: ReferenceLevelSource = "given"
         if parting_plane_offset_m is not None:
-            _finite(parting_plane_offset_m, name="parting_plane_offset_m")
+            _level(parting_plane_offset_m, name="parting_plane_offset_m")
     elif parting_plane_offset_m is not None:
-        level = _finite(parting_plane_offset_m, name="parting_plane_offset_m")
+        level = _level(parting_plane_offset_m, name="parting_plane_offset_m")
         source = "parting_plane"
     else:
         raise ValueError(
@@ -342,6 +391,7 @@ def casting_heights(
     height = top - bottom
     if not height > 0.0:
         raise ValueError(f"the casting has no extent along up = {direction.tolist()}")
+    _computed(height, name="casting_height_m")
 
     above = top - level
     clamped = min(max(above, 0.0), height)
@@ -522,11 +572,12 @@ def mass_balance(
         source belongs to the material record the caller took it from.
 
     Raises:
-        ValueError: The density or a riser volume is not a positive finite number, the
-            riser volumes are an array that is not one-dimensional, the gating mass is
-            negative or not finite, the surface mesh does not enclose the casting volume,
-            or the casting mass is not positive or the gross mass not finite in floating
-            point (a density so small or so large that the product leaves the float range).
+        ValueError: The density or a riser volume is not a positive finite number or is
+            a subnormal float, the riser volumes are an array that is not
+            one-dimensional, the gating mass is negative, not finite or a nonzero
+            subnormal float, the surface mesh does not enclose the casting volume, or a
+            computed mass or the yield is outside the normal float range (a density so
+            small or so large that a product leaves it).
         TypeError: An input has the wrong type.
     """
     density = _positive(density_solid_kg_per_m3, name="density_solid_kg_per_m3")
@@ -537,13 +588,11 @@ def mass_balance(
     gating = _non_negative(gating_mass_kg, name="gating_mass_kg")
     volume = enclosed_volume_m3(mesh)
 
-    casting_mass = density * volume
-    if not casting_mass > 0.0:
-        raise ValueError(
-            f"the casting mass is not positive: density_solid_kg_per_m3 = {density} times "
-            f"the volume {volume} m3 rounds to {casting_mass} kg"
-        )
-    riser_masses = tuple(density * riser for riser in risers)
+    casting_mass = _computed(density * volume, name="casting_mass_kg")
+    riser_masses = tuple(
+        _computed(density * riser, name=f"riser_masses_kg[{index}]")
+        for index, riser in enumerate(risers)
+    )
     try:
         gross = math.fsum((casting_mass, *riser_masses, gating))
     except OverflowError:
@@ -558,6 +607,6 @@ def mass_balance(
         riser_masses_kg=riser_masses,
         gating_mass_kg=gating,
         gross_poured_mass_kg=gross,
-        yield_fraction=casting_mass / gross,
+        yield_fraction=_computed(casting_mass / gross, name="yield_fraction"),
     )
     return Result[MassBalance](value=balance, unit="kg")
