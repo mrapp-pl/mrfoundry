@@ -146,17 +146,26 @@ def test_the_public_layer_is_required_outside_a_checkout(
 
 
 @pytest.mark.parametrize(
-    "argv",
+    ("argv", "message"),
     [
-        ["--alloy", ALLOY],
-        ["--profile", str(PROFILE_A)],
-        ["--alloy", ALLOY, "--profile", str(PROFILE_A), "--materials", str(PROFILE_A)],
+        (["--alloy", ALLOY], "one of the arguments --profile --materials is required"),
+        (["--profile", str(PROFILE_A)], "the following arguments are required: --alloy"),
+        (
+            ["--alloy", ALLOY, "--profile", str(PROFILE_A), "--materials", str(PROFILE_A)],
+            "argument --materials: not allowed with argument --profile",
+        ),
     ],
 )
-def test_usage_errors(project: Path, argv: list[str]) -> None:
+def test_usage_errors(
+    project: Path, capsys: pytest.CaptureFixture[str], argv: list[str], message: str
+) -> None:
+    capsys.readouterr()
     with pytest.raises(SystemExit) as raised:
         cli.main(["set-alloy", str(project), *argv])
     assert raised.value.code == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "mrf set-alloy: error:" in err
+    assert message in err
 
 
 def test_info_shows_the_alloy(project: Path, capsys: pytest.CaptureFixture[str]) -> None:

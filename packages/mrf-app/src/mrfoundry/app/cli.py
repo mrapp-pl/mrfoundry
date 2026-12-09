@@ -65,7 +65,8 @@ one of the source checkout, or the one given with ``--public-materials``.
 
 ``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
 (ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
-``mrf set-alloy`` reads a profile's materials only.
+``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
+but uses only its materials.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
