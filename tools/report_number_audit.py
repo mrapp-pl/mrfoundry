@@ -20,8 +20,9 @@ the project name, or a file name in a workflow step parameter (``source_file``,
 ``input_model``), or a version in a workflow step parameter or the grid provenance.
 ``d`` (unclassified)
     Every other number. These are the numbers that have neither a ``data-si`` value nor a
-    source row, e.g. the grid shape, timings, a count in a section heading, warning values
-    and the stored grid provenance (JSON). The detail says where the number stands.
+    source row, e.g. a count in a section heading, warning values, or a number of the stored
+    grid provenance under a key without a known unit. The detail says where the number
+    stands.
 
 A number is a maximal run of digits with an optional sign, decimal part and exponent that is
 not part of a word (``cm3``, ``SHA-256`` and ``distance_field_001`` hold none). Digits that
