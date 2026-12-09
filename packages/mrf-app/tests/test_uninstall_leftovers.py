@@ -51,10 +51,10 @@ def _settings_row() -> str:
 )
 def test_installer_readme_lists_each_settings_key(key: str, symbol: str) -> None:
     # Fails when a key changes in the code but not in the README, or the other way round.
+    assert key.count("/") == 1, key
     subkey, value = key.split("/")
     row = _settings_row()
 
-    assert f"key `{key}`" in row
     assert f"the key `{key}` is the value `{value}` under the subkey `{subkey}`" in row
     assert f"`{symbol}`" in row
 
