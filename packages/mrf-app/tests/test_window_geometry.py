@@ -20,12 +20,16 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
-_DEFAULT_SIZE_PX = (1280, 800)
-"""The main window's default size (``_DEFAULT_WINDOW_SIZE_PX`` in ``main_window.py``)."""
 _CHANGED_SIZE_PX = (700, 500)
 """Smaller than the offscreen test screen (800 x 800 px): Qt fits a restored geometry to the
 screen."""
 _CHANGED_POSITION_PX = (40, 60)
+
+
+def _default_size_px() -> tuple[int, int]:
+    from mrfoundry.app.main_window import _DEFAULT_WINDOW_SIZE_PX
+
+    return _DEFAULT_WINDOW_SIZE_PX
 
 
 def _settings(path: Path) -> "QSettings":
@@ -69,7 +73,7 @@ def test_a_new_window_has_the_size_and_position_of_the_last_closed_one(
     qapp: "QApplication", make_window: Callable[[], "MainWindow"]
 ) -> None:
     first = make_window()
-    assert (first.width(), first.height()) == _DEFAULT_SIZE_PX
+    assert (first.width(), first.height()) == _default_size_px()
     first.resize(*_CHANGED_SIZE_PX)
     first.move(*_CHANGED_POSITION_PX)
     qapp.processEvents()
@@ -105,6 +109,7 @@ def test_the_restored_layout_does_not_show_the_panels(
     first.field_panel.show()
     first.field_panel.setFloating(True)
     first.model_panel.show()
+    first.tool_bar.hide()  # as through the context menu of the menu bar
     qapp.processEvents()
     _close(qapp, first)
 
@@ -112,6 +117,7 @@ def test_the_restored_layout_does_not_show_the_panels(
 
     assert second.field_panel.isHidden()
     assert second.model_panel.isHidden()
+    assert not second.tool_bar.isHidden()
     second.field_panel.show()
     qapp.processEvents()
     assert second.field_panel.isFloating()
@@ -147,7 +153,7 @@ def test_a_corrupt_stored_value_leaves_the_default_layout(
 
     window = make_window()
 
-    assert (window.width(), window.height()) == _DEFAULT_SIZE_PX
+    assert (window.width(), window.height()) == _default_size_px()
     assert not window.field_panel.isFloating()
 
 
@@ -162,10 +168,10 @@ def test_restore_without_stored_values_restores_nothing(
     from mrfoundry.app.window_geometry import restore_window_layout
 
     window = QMainWindow()
-    window.resize(*_DEFAULT_SIZE_PX)
+    window.resize(*_default_size_px())
 
     assert restore_window_layout(_settings(tmp_path / "settings.ini"), window) == (False, False)
-    assert (window.width(), window.height()) == _DEFAULT_SIZE_PX
+    assert (window.width(), window.height()) == _default_size_px()
     window.deleteLater()
 
 
@@ -190,7 +196,7 @@ def test_save_then_restore_reports_both_parts_restored(
     save_window_layout(_settings(tmp_path / "settings.ini"), first)
 
     second, second_dock = window_with_dock()
-    second.resize(*_DEFAULT_SIZE_PX)
+    second.resize(*_default_size_px())
     second_dock.hide()
 
     assert restore_window_layout(_settings(tmp_path / "settings.ini"), second) == (True, True)

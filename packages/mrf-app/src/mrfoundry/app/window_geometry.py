@@ -7,10 +7,11 @@ in :mod:`mrfoundry.app.recent_projects`. A new window restores them once all its
 exist. The functions here are plain logic over a ``QSettings``; ``mrfoundry.app.main_window``
 calls them.
 
-Whether a dock panel is shown is not taken from the stored layout: the window shows its
-panels by what is loaded (a project, a model, an analysis), and a new window starts with none.
-A panel that was floating is therefore restored hidden and floats again where it was when the
-window shows it.
+Whether a dock panel or a tool bar is shown is not taken from the stored layout: the window
+shows its panels by what is loaded (a project, a model, an analysis), and a new window starts
+with none; the tool bar holds Analyze and starts shown even if it was hidden through the
+context menu. A panel that was floating is therefore restored hidden and floats again where it
+was when the window shows it.
 
 A stored value that is missing, not a byte array (for example written by hand or by another
 version) or rejected by Qt leaves the window's default size and layout, and never raises.
@@ -19,7 +20,7 @@ version) or rejected by Qt leaves the window's default size and layout, and neve
 from typing import Final
 
 from PySide6.QtCore import QByteArray, QSettings
-from PySide6.QtWidgets import QDockWidget, QMainWindow
+from PySide6.QtWidgets import QDockWidget, QMainWindow, QToolBar, QWidget
 
 WINDOW_GEOMETRY_SETTINGS_KEY: Final = "window/geometry"
 """QSettings key that stores ``QMainWindow.saveGeometry()`` of the main window."""
@@ -45,7 +46,8 @@ def restore_window_layout(settings: QSettings, window: QMainWindow) -> tuple[boo
     """Restore the geometry and the dock layout stored in ``settings`` on ``window``.
 
     Call it after all docks of ``window`` exist and after its default size is set, so the
-    default does not replace a restored geometry. Each dock panel keeps whether it is shown.
+    default does not replace a restored geometry. Each dock panel and tool bar keeps whether it
+    is shown.
 
     Returns:
         Whether the geometry and whether the dock layout were restored. ``False`` means the
@@ -57,11 +59,11 @@ def restore_window_layout(settings: QSettings, window: QMainWindow) -> tuple[boo
     state = _byte_array(settings.value(WINDOW_STATE_SETTINGS_KEY))
     state_restored = False
     if state is not None:
-        docks = window.findChildren(QDockWidget)
-        hidden = {dock: dock.isHidden() for dock in docks}
+        bars: list[QWidget] = [*window.findChildren(QDockWidget), *window.findChildren(QToolBar)]
+        hidden = {bar: bar.isHidden() for bar in bars}
         state_restored = window.restoreState(state, WINDOW_STATE_VERSION)
-        for dock, was_hidden in hidden.items():
-            dock.setHidden(was_hidden)
+        for bar, was_hidden in hidden.items():
+            bar.setHidden(was_hidden)
     return geometry_restored, state_restored
 
 
