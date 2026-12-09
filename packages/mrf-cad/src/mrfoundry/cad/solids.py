@@ -126,8 +126,9 @@ def make_box_with_cylinder(
     default dimensions are arbitrary demo geometry.
 
     Raises:
-        ValueError: a dimension is a ``bool``, not finite, or not positive and normal
-            (below ``sys.float_info.min``).
+        ValueError: a ``box_size_m`` component is a ``bool`` or not finite, or a
+            dimension is a ``bool``, not finite, or not positive and normal (below
+            ``sys.float_info.min``).
         RuntimeError: the OCCT boolean union fails.
     """
     _require_finite_vector("box_size_m", box_size_m)
