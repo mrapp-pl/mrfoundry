@@ -158,6 +158,7 @@ def test_dialog_offers_html_and_pdf_filters(window: "MainWindow") -> None:
     assert window.report_file_filters() == ["HTML reports (*.html)", "PDF files (*.pdf)"]
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_filter_writes_a_valid_pdf(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -185,6 +186,7 @@ def test_pdf_filter_writes_a_valid_pdf(
     assert window.statusBar().currentMessage() == "Report written: out.pdf"
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_suffix_wins_over_the_html_filter(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,6 +268,7 @@ def _answer_overwrite(monkeypatch: pytest.MonkeyPatch, answer: object) -> list[s
     return asked
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_typed_name_without_suffix_asks_before_replacing_an_existing_file(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -300,6 +303,7 @@ def test_typed_name_with_suffix_is_not_asked_again(
     assert asked == []
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_filter_replaces_the_suggested_html_suffix(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

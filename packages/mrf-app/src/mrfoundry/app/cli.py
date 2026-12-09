@@ -81,6 +81,7 @@ from typing import Final, TextIO
 
 import numpy as np
 
+from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
@@ -164,6 +165,7 @@ def build_registry() -> ReaderRegistry:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
+    use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)

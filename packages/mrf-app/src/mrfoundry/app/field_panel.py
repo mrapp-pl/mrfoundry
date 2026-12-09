@@ -137,6 +137,17 @@ def _voxel_count_below(value: float, minimum: float | None) -> str:
     return text
 
 
+def _voxels_across_wall_text(value: float, minimum: float | None) -> str:
+    """Return the voxel count of the info line: one decimal, or more below the ``minimum``.
+
+    A count below the minimum is never shown as the minimum itself (3.996 against 4 would read
+    "4.0 (at least 4)"), so it is formatted as in the warning.
+    """
+    if minimum is not None and value < minimum:
+        return _voxel_count_below(value, minimum)
+    return f"{value:.1f}"
+
+
 def format_mm(length_m: float, *, decimal_point: str = C_DECIMAL_POINT) -> str:
     """Format a length given in meters as a number of millimeters (without the unit).
 
@@ -346,7 +357,11 @@ class FieldPanel(QDockWidget):
         if analysis.voxels_across_thinnest_wall is not None and not undetermined:
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
-                    count=self.number(f"{analysis.voxels_across_thinnest_wall:.1f}"),
+                    count=self.number(
+                        _voxels_across_wall_text(
+                            analysis.voxels_across_thinnest_wall, analysis.min_voxels_across_wall
+                        )
+                    ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
                 )
             )
