@@ -232,6 +232,9 @@ def test_step_t_junction_has_no_unclassified_project_or_import_number(
     for key, si in (("vertex_count", "16"), ("triangle_count", "28"), ("extent_x_m", "0.1 m")):
         assert f'{key}=<span data-si="{si}" title="{si}">{si}</span>' in report, key
         assert shown[si.split()[0]] == f"data-si {si}"
+    contexts = {n.context for n in numbers if n.section == "Model import"}
+    for key in ("scale_to_m", "vertex_count", "triangle_count", "extent_x_m"):
+        assert f"import, parameter {key}" in contexts, key
 
 
 # --- hand-written HTML: edge cases of the extraction ------------------------------------
@@ -355,6 +358,19 @@ def test_names_file_names_and_json_versions_are_identifiers() -> None:
         ("5", "d"),
         ("7", "c"),
         ("12", "d"),
+    ]
+
+
+def test_a_data_si_value_after_a_parameter_names_the_parameter() -> None:
+    row = (
+        "<h2>Model import</h2><table><tr><td>import</td><td>t</td><td>"
+        'vertex_count=<span data-si="16" title="16">16</span>, '
+        'note=x <span data-si="0.1 m" title="0.1 m">0.1 m</span></td></tr></table>'
+    )
+    numbers = tool.audit_html(row)
+    assert [(n.text, n.number_class, n.context) for n in numbers] == [
+        ("16", "a", "import, parameter vertex_count"),
+        ("0.1", "a", "t"),
     ]
 
 
