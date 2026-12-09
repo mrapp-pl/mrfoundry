@@ -53,7 +53,7 @@ def test_prefix_must_be_the_directory() -> None:
     assert tool.check(["tests/golden/a.json", "tests/golden_notes/readme.txt"])
 
 
-def test_backslash_and_whitespace_are_normalised() -> None:
+def test_backslash_and_whitespace_are_normalized() -> None:
     assert tool.check(["tests\\golden\\a.json", "  tests/golden/b.json\r"]) == []
     assert tool.check(["tests\\golden\\a.json", "src/a.py\r"])
 
