@@ -106,8 +106,18 @@ def _check_cite(line: str, cite: re.Match[str]) -> str | None:
     if names_before is None:
         return f"{where} has no name the test can check"
     names = re.findall(r"`([\w.]+)`", names_before[1])
-    missing = [name for name in names if name.rsplit(".", 1)[-1] not in span]
-    return f"{missing} not at {where}" if missing else None
+    words = [name.rsplit(".", 1)[-1] for name in names]
+    missing = [name for name, word in zip(names, words, strict=True) if not _has_word(span, word)]
+    if missing:
+        return f"{missing} not at {where}"
+    if last > first and not _has_word(code[first - 1], words[0]):
+        return f"{where} does not start at {names[0]}"
+    return None
+
+
+def _has_word(text: str, word: str) -> bool:
+    """``word`` as a whole identifier, so ``parameter`` does not match ``parameter_id``."""
+    return re.search(rf"(?<![\w]){re.escape(word)}(?![\w])", text) is not None
 
 
 def _cites(doc_text: str) -> list[tuple[str, re.Match[str]]]:
@@ -117,7 +127,8 @@ def _cites(doc_text: str) -> list[tuple[str, re.Match[str]]]:
 def test_doc_cites_point_at_the_named_code(doc_text: str) -> None:
     """Every ``file.py:N`` cite in the page lands on the code it names (line numbers go stale).
 
-    A single line must contain the name; a range must exist and contain every name.
+    A single line must contain the name as a whole word; a range must exist, contain every
+    name and start at the line of the first name.
     """
     cites = _cites(doc_text)
     assert len(cites) >= 40
@@ -143,6 +154,8 @@ def test_doc_cites_point_at_the_named_code(doc_text: str) -> None:
         ("Module docstring, `profile.py:1-5`", "profile.py:1-5 is not the module docstring"),
         ("Records (`:1-2`): `ladle`", "record kinds ['ladle'] not in profile.py:1-2"),
         ("the class is at `profile.py:1`", "profile.py:1 has no name the test can check"),
+        ("`SECTIONS` (`profile.py:1-999`)", "profile.py:1-999 does not start at SECTIONS"),
+        ("`is_dr` (`profile.py:1-999`)", "['is_dr'] not at profile.py:1-999"),
     ],
 )
 def test_cite_check_catches_bad_cites(line: str, problem: str) -> None:
