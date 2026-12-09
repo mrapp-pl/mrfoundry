@@ -1,0 +1,23 @@
+# FICTITIOUS equipment of foundry B.
+[[records]]
+kind = "ladle"
+id = "b_ladle_1"
+capacity_kg = 333.0
+description = "FICTITIOUS lip-pour ladle."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."
+
+[[records]]
+kind = "mold"
+id = "b_no_bake"
+mold_class = "sand"
+material_id = "fictitious_no_bake_b"
+description = "FICTITIOUS no-bake mold type."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FB"
+date = "2026-12-02"
+reason = "FICTITIOUS test fixture value."

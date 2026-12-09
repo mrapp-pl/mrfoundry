@@ -534,6 +534,12 @@ stored (`mrf import` printed a warning, for example because the model is not a c
 or a STEP project made by the desktop app (which
 does not store a solid yet) has none and is an error. The error says which case applies.
 
+## Output encoding
+
+When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
+so characters such as `±` are not written in the Windows console code page. An interactive
+console keeps its own encoding.
+
 ## Exit codes and errors
 
 | Code | Meaning |
