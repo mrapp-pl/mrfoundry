@@ -1,0 +1,249 @@
+"""Hot spots and feeding zones of the main window.
+
+The fourth block of :mod:`mrfoundry.app.main_window` moved to its own module, following the
+pattern set by :mod:`mrfoundry.app.main_window_report`, :mod:`mrfoundry.app.main_window_step`
+and :mod:`mrfoundry.app.main_window_mold`:
+
+- Module-level functions that take the window as their first argument (``window: MainWindow``),
+  not mixin classes. ``MainWindow`` is imported only for type checking, so there is no import
+  cycle at run time, and mypy still checks every window attribute the functions use.
+- ``MainWindow`` keeps its public members (``zone_markers``, ``find_hot_spots``,
+  ``check_hot_spot_convergence``, ``find_feeding_routes``) and the private ones that the rest
+  of the window calls or connects as slots (``_update_hot_spot_action``,
+  ``_clear_feeding_zones``, ``_on_zone_selected``, ``_on_markers_visible``) as one-line members
+  that call the functions here. The job result handlers live only here.
+- Inside the functions the window's own methods are still called through the window
+  (``window._start_job(...)``). ``_start_job`` and the other background-job code stay in
+  ``MainWindow``, because every job uses them.
+- Translated texts keep the ``MainWindow`` translation context: every text is a literal
+  ``QCoreApplication.translate("MainWindow", "...")`` call, which ``pyside6-lupdate`` reads, so
+  the ``.ts`` files do not change.
+- Constants of the block move with it and are re-exported from ``main_window``.
+"""
+
+import logging
+from functools import partial
+from typing import TYPE_CHECKING, Final
+
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtWidgets import QMessageBox
+
+from mrfoundry.analysis.feeding import FeedingAnalysis
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence
+from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.feeding_zone_extras_job import (
+    STAGE_FEEDING_ROUTES,
+    STAGE_HOT_SPOT_CONVERGENCE,
+    run_feeding_routes,
+    run_hot_spot_convergence,
+)
+from mrfoundry.app.feeding_zone_job import analyze_shown_feeding_zones
+from mrfoundry.app.feeding_zone_panel import NO_ZONE
+from mrfoundry.app.feeding_zone_view import ZoneMarkerView
+from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
+from mrfoundry.app.hot_spot_markers import hot_spot_markers
+from mrfoundry.workflow import STAGE_HOT_SPOTS, FeedingZoneAnalysis
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+_log = logging.getLogger(__name__)
+
+JOB_HOT_SPOTS: Final = "hot_spots"
+"""Analysis > Find hot spots: hot spots and feeding zones of the shown analysis."""
+JOB_HOT_SPOT_CONVERGENCE: Final = "hot_spot_convergence"
+"""Feeding zones panel > Check convergence (h/2): the hot spots at h and h/2 compared."""
+JOB_FEEDING_ROUTES: Final = "feeding_routes"
+"""Feeding zones panel > Feeding routes: routes for the selected riser zones."""
+
+
+def zone_markers(window: "MainWindow") -> ZoneMarkerView | None:
+    """The hot spot markers in the 3D view, or ``None`` when there are none."""
+    return window._zone_markers
+
+
+def update_hot_spot_action(window: "MainWindow") -> None:
+    shown = window._shown is not None and window._surface_mesh is not None
+    window.find_hot_spots_action.setEnabled(shown and not window.is_busy)
+    window.feeding_zone_panel.set_busy(window.is_busy)
+
+
+def find_hot_spots(window: "MainWindow") -> bool:
+    """Find the hot spots and feeding zones of the shown analysis, in the background.
+
+    Asks first when the indicative cost of the step is large
+    (:func:`~mrfoundry.app.hot_spot_cost.hot_spot_step_cost`). Nothing is stored.
+    Returns ``False`` when there is nothing to do, a job runs or the user declines.
+    """
+    shown, mesh = window._shown, window._surface_mesh
+    if window.is_busy or shown is None or mesh is None:
+        return False
+    cost = hot_spot_step_cost(shown.inside_count)
+    if cost.warn:
+        panel = window.feeding_zone_panel
+        answer = QMessageBox.question(
+            window,
+            panel.cost_warning_title(),
+            panel.cost_warning_text(cost),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+    return window._start_job(
+        JOB_HOT_SPOTS,
+        partial(analyze_shown_feeding_zones, shown, mesh, None),
+        on_success=partial(_on_hot_spots_succeeded, window, shown),
+        on_failure=partial(_on_hot_spots_failed, window),
+        first_stage=STAGE_HOT_SPOTS,
+    )
+
+
+def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: object) -> None:
+    if shown is not window._shown or not isinstance(result, FeedingZoneAnalysis):
+        return
+    window.feeding_zone_panel.set_analysis(result)
+    window.feeding_zone_panel.show()
+    if window._zone_markers is not None:
+        window._zone_markers.clear()
+        window._zone_markers = None
+    if window.plotter is not None:
+        window._zone_markers = ZoneMarkerView(window.plotter)
+        window._zone_markers.show(
+            hot_spot_markers(result), visible=window.feeding_zone_panel.markers_visible
+        )
+
+
+def _on_hot_spots_failed(window: "MainWindow", error: BaseException) -> None:
+    log_error(_log, "finding hot spots", error)
+    show_error_dialog(
+        window,
+        QCoreApplication.translate("MainWindow", "Hot spots failed"),
+        QCoreApplication.translate(
+            "MainWindow", "The hot spots could not be found:\n{reason}"
+        ).format(reason=describe_error(error)),
+        error,
+    )
+
+
+def check_hot_spot_convergence(window: "MainWindow") -> bool:
+    """Compare the hot spots of the zones shown with those at h/2, in the background.
+
+    Asks first when the indicative cost of the whole check is large
+    (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
+    itself from the count at h). Nothing is stored. Returns ``False`` when there are no
+    zones, a job runs or the user declines.
+    """
+    shown, mesh = window._shown, window._surface_mesh
+    analysis = window.feeding_zone_panel.analysis
+    if window.is_busy or shown is None or mesh is None or analysis is None:
+        return False
+    panel = window.feeding_zone_panel
+    coarse_voxels = shown.inside_count
+    cost = convergence_check_cost(coarse_voxels)
+    if cost.warn:
+        answer = QMessageBox.question(
+            window,
+            panel.convergence_cost_title(),
+            panel.convergence_cost_text(cost),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return False
+    return window._start_job(
+        JOB_HOT_SPOT_CONVERGENCE,
+        partial(run_hot_spot_convergence, shown, mesh, analysis.requested_min_prominence_m),
+        on_success=partial(_on_convergence_succeeded, window, shown, analysis),
+        on_failure=partial(_on_convergence_failed, window),
+        first_stage=STAGE_HOT_SPOT_CONVERGENCE,
+    )
+
+
+def _extras_are_current(
+    window: "MainWindow", shown: ShownAnalysis, analysis: FeedingZoneAnalysis
+) -> bool:
+    """Whether a result computed for ``shown`` and ``analysis`` still fits the panel."""
+    return shown is window._shown and analysis is window.feeding_zone_panel.analysis
+
+
+def _on_convergence_succeeded(
+    window: "MainWindow", shown: ShownAnalysis, analysis: FeedingZoneAnalysis, result: object
+) -> None:
+    if not _extras_are_current(window, shown, analysis):
+        return
+    if isinstance(result, HotSpotConvergence):
+        window.feeding_zone_panel.set_convergence(result)
+
+
+def _on_convergence_failed(window: "MainWindow", error: BaseException) -> None:
+    log_error(_log, "checking the convergence of the hot spots", error)
+    show_error_dialog(
+        window,
+        QCoreApplication.translate("MainWindow", "Convergence check failed"),
+        QCoreApplication.translate(
+            "MainWindow", "The convergence of the hot spots could not be checked:\n{reason}"
+        ).format(reason=describe_error(error)),
+        error,
+    )
+
+
+def find_feeding_routes(window: "MainWindow") -> bool:
+    """Find the feeding routes for the riser zones selected in the panel, in the background.
+
+    There is no default riser zone. Nothing is stored. Returns ``False`` when no zone is
+    selected or a job runs.
+    """
+    shown = window._shown
+    analysis = window.feeding_zone_panel.analysis
+    risers = window.feeding_zone_panel.selected_zones
+    if window.is_busy or shown is None or analysis is None or not risers:
+        return False
+    return window._start_job(
+        JOB_FEEDING_ROUTES,
+        partial(run_feeding_routes, analysis.hot_spots, risers),
+        on_success=partial(_on_routes_succeeded, window, shown, analysis),
+        on_failure=partial(_on_routes_failed, window),
+        first_stage=STAGE_FEEDING_ROUTES,
+    )
+
+
+def _on_routes_succeeded(
+    window: "MainWindow", shown: ShownAnalysis, analysis: FeedingZoneAnalysis, result: object
+) -> None:
+    if not _extras_are_current(window, shown, analysis):
+        return
+    if isinstance(result, FeedingAnalysis):
+        window.feeding_zone_panel.set_routes(result)
+
+
+def _on_routes_failed(window: "MainWindow", error: BaseException) -> None:
+    log_error(_log, "finding the feeding routes", error)
+    show_error_dialog(
+        window,
+        QCoreApplication.translate("MainWindow", "Feeding routes failed"),
+        QCoreApplication.translate(
+            "MainWindow", "The feeding routes could not be found:\n{reason}"
+        ).format(reason=describe_error(error)),
+        error,
+    )
+
+
+def clear_feeding_zones(window: "MainWindow") -> None:
+    """Forget the zones and remove their markers (the analysis changes)."""
+    if window._zone_markers is not None:
+        window._zone_markers.clear()
+        window._zone_markers = None
+    window.feeding_zone_panel.set_analysis(None)
+    window.feeding_zone_panel.hide()
+
+
+def on_zone_selected(window: "MainWindow", zone: int) -> None:
+    if window._zone_markers is not None:
+        window._zone_markers.highlight(zone if zone != NO_ZONE else None)
+
+
+def on_markers_visible(window: "MainWindow", visible: bool) -> None:
+    if window._zone_markers is not None:
+        window._zone_markers.set_visible(visible)

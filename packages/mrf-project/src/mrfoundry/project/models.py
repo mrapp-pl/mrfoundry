@@ -52,10 +52,6 @@ _PositiveLength = Annotated[float, Field(gt=0.0)]
 _Duration = Annotated[float, Field(ge=0.0)]
 
 
-class _FrozenModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
 class _FiniteFrozenModel(BaseModel):
     """Frozen model whose floats must be finite, so that it round-trips through JSON."""
 
@@ -154,7 +150,7 @@ class PartingPlane(_FiniteFrozenModel):
     )
 
 
-class CastingModelRef(_FrozenModel):
+class CastingModelRef(_FiniteFrozenModel):
     """Reference to the imported casting model stored under ``input/``."""
 
     path: str = Field(description="Archive path of the model file, e.g. 'input/part.stl'.")
@@ -251,6 +247,17 @@ class ModulusRecord(_FiniteFrozenModel):
     reference_volume_m3: float | None = Field(
         default=None, gt=0.0, description="Volume enclosed by the surface mesh, for the check."
     )
+
+    def is_older_than(self, current_version: str) -> bool:
+        """Whether the record was computed with an older method version than ``current_version``.
+
+        Versions are whole numbers written as text (``"1"``, ``"2"``). A version that is not a
+        whole number cannot be compared and is never reported as older.
+        """
+        try:
+            return int(self.version) < int(current_version)
+        except ValueError:
+            return False
 
 
 _VoxelIndex = tuple[
@@ -462,7 +469,7 @@ class AnalysisRecord(_FiniteFrozenModel):
         return None if value is None else _file_under(value, RESULTS_DIR, "results file")
 
 
-class Project(_FrozenModel):
+class Project(_FiniteFrozenModel):
     """Content of ``project.json``."""
 
     schema_version: int = Field(
@@ -483,7 +490,7 @@ class Project(_FrozenModel):
     )
 
 
-class ProvenanceStep(_FrozenModel):
+class ProvenanceStep(_FiniteFrozenModel):
     """One recorded step of the workflow that produced the project content."""
 
     name: str = Field(min_length=1, description="Step name, e.g. 'import'.")
@@ -494,7 +501,7 @@ class ProvenanceStep(_FrozenModel):
     outputs: list[str] = Field(default_factory=list, description="Archive paths the step produced.")
 
 
-class Provenance(_FrozenModel):
+class Provenance(_FiniteFrozenModel):
     """Content of ``provenance.json``."""
 
     tool_versions: dict[str, str] = Field(

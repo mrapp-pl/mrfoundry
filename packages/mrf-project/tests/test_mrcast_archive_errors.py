@@ -1,5 +1,6 @@
 """Error-path tests for ``.mrcast`` archives: damaged entries and failed saves."""
 
+import io
 import json
 import os
 import zipfile
@@ -179,3 +180,49 @@ def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path
         data, left = _read_entry(archive, info, path, 150, 150)
     assert data == content
     assert left == 50
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"[" * 200_000 + b"]" * 200_000, b'{"schema_version": ' + b"9" * 20_000 + b"}"],
+    ids=["deep-nesting", "huge-integer"],
+)
+def test_json_that_breaks_the_parser_is_a_corrupted_project(tmp_path: Path, content: bytes) -> None:
+    path = _write_zip(tmp_path / "json.mrcast", _entries(**{"project.json": content}))
+
+    with pytest.raises(CorruptedProjectError, match=r"project\.json is not valid JSON"):
+        load_project(path)
+
+
+def test_read_entry_rejects_content_that_differs_from_the_declared_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write_zip(tmp_path / "size.mrcast", {PAYLOAD_NAME: b"0123456789"}, stored=True)
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo(PAYLOAD_NAME)
+        monkeypatch.setattr(archive, "open", lambda _info: io.BytesIO(b"0123"))
+        with pytest.raises(CorruptedProjectError, match="has 4 bytes, but its header declares 10"):
+            _read_entry(archive, info, path, 1000, 1000)
+
+
+def test_save_syncs_the_temp_file_before_replacing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, files = _small_project()
+    path = tmp_path / "bracket.mrcast"
+    calls: list[str] = []
+    real_replace = os.replace
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append("fsync"))
+
+    def recording_replace(src: str, dst: Path) -> None:
+        # The archive must be complete (readable) on disk when it is renamed.
+        with zipfile.ZipFile(src) as archive:
+            assert archive.testzip() is None
+        calls.append("replace")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", recording_replace)
+    save_project(project, path, files)
+
+    assert calls == ["fsync", "replace"]
+    assert load_project(path).project.name == "Bracket"
