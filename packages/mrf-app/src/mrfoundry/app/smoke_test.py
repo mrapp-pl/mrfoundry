@@ -18,6 +18,10 @@ its computation stack works there, and how long that takes.
   statically inside the check; the contract "Only mrfoundry.cad imports OCP" names this
   module as an allowed exception (``ignore_imports`` in ``pyproject.toml``, ADR 0008).
   The STEP reader is required: the run fails when ``mrfoundry.cad`` cannot be loaded.
+* User guide: ``docs/user/README.md`` must be in the bundle, load as Markdown, and every
+  link of it to another page of the guide must lead to a bundled page
+  (:mod:`mrfoundry.app.help_viewer`). A missing guide fails the run. The log line starts
+  with ``user guide:``.
 * Report: a project is created from the same kind of STEP solid and its HTML report and PDF
   report are rendered with ``mrfoundry.app.report_export``, the way ``mrf report`` does. The
   PDF goes through ``QTextDocument``, ``QPdfWriter`` and Qt's fonts, so a bundle without them
@@ -139,6 +143,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         _check_hot_spots(demo, log)
         _check_step(log)
         _check_refs_bib(log)
+        _check_user_guide(log)
         _check_report(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
@@ -318,6 +323,41 @@ def _check_refs_bib(log: _Log) -> None:
         raise RuntimeError(f"refs.bib missing from the bundle: {path}")
     keys = load_known_keys(path)
     log(f"refs.bib: {len(keys)} keys")
+
+
+def _check_user_guide(log: _Log) -> None:
+    """Check that the user guide is in the bundle and its index loads; raise on failure.
+
+    Every link of the index to another page of the guide must lead to a bundled page.
+    """
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.help_viewer import (
+        LinkKind,
+        classify_link,
+        markdown_links,
+        user_guide_dir,
+        user_guide_index,
+    )
+
+    index = user_guide_index()
+    if not index.is_file():
+        raise RuntimeError(f"user guide missing from the bundle: {index}")
+    links = markdown_links(index.read_text(encoding="utf-8"))
+    if not links:
+        raise RuntimeError(f"the user guide index has no links: {index}")
+    guide_dir = user_guide_dir()
+    index_url = QUrl.fromLocalFile(str(index))
+    pages: set[Path] = set()
+    for link in links:
+        kind, resolved = classify_link(index_url, QUrl(link), guide_dir)
+        if kind is LinkKind.MISSING:
+            raise RuntimeError(f"user guide page missing from the bundle: {link}")
+        if kind is LinkKind.PAGE:
+            pages.add(Path(resolved.toLocalFile()))
+    if not pages:
+        raise RuntimeError(f"the user guide index links to no page of the guide: {index}")
+    log(f"user guide: index loaded, {len(pages)} linked page(s), {len(links)} link(s)")
 
 
 def _check_step(log: _Log) -> None:
