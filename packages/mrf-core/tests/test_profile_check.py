@@ -4,7 +4,10 @@ The profiles are the fictitious fixtures of ``tests/fixtures/profiles/`` and cop
 changed here; every value, name and key is made up for the tests.
 """
 
+import os
 import shutil
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -419,12 +422,24 @@ NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
 
 
 def make_unreadable(bib: Path, kind: str) -> None:
-    """Put bytes that are not UTF-8, or a directory, at ``bib`` (replacing a file there)."""
+    """Put bytes that are not UTF-8, a directory or a dangling symbolic link at ``bib``.
+
+    A file already there is replaced.
+    """
     bib.unlink(missing_ok=True)
     if kind == "not_utf8":
         bib.write_bytes(NOT_UTF8_BIB)
-    else:
+    elif kind == "directory":
         bib.mkdir()
+    else:
+        bib.symlink_to(bib.parent / "no_such_file.bib")
+
+
+# A dangling symbolic link cannot be read either; symbolic links may need privileges on Windows.
+DANGLING_SYMLINK = pytest.param(
+    "dangling_symlink",
+    marks=pytest.mark.skipif(sys.platform == "win32", reason="symbolic links on Windows"),
+)
 
 
 @pytest.mark.parametrize("kind", ["not_utf8", "directory"])
@@ -463,7 +478,7 @@ def test_an_unreadable_public_bib_is_reported_once(
         assert bib_errors[0].startswith(f"{bib}: cannot read BibTeX file: ")
 
 
-@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", DANGLING_SYMLINK])
 def test_an_unreadable_profile_refs_bib_is_one_error_and_skips_key_checks(
     tmp_path: Path, kind: str
 ) -> None:
@@ -475,11 +490,56 @@ def test_an_unreadable_profile_refs_bib_is_one_error_and_skips_key_checks(
     assert len(report.errors) == 1, report.errors
     assert report.errors[0].startswith(f"{refs}: cannot read BibTeX file: ")
     assert report.file_count == 14
-    # The content hash covers refs.bib, so it is not compared: no stale-hash warning.
-    assert not any("stale" in warning for warning in report.warnings), report.warnings
+    stale = [warning for warning in report.warnings if "content_hash is stale" in warning]
+    # Bytes that are not UTF-8 cannot be hashed, so the hash is not compared. A refs.bib that
+    # is not a regular file is left out of the hash, which then differs as it did before.
+    assert len(stale) == (0 if kind == "not_utf8" else 1), report.warnings
 
 
-@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+@pytest.mark.parametrize("kind", ["directory", DANGLING_SYMLINK])
+def test_a_released_profile_whose_refs_bib_is_not_a_file_does_not_match_its_hash(
+    tmp_path: Path, kind: str
+) -> None:
+    """The content hash leaves out a refs.bib that is not a regular file, as before."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    errors = check(profile)
+    assert len(errors) == 2, errors
+    assert errors[0].startswith(f"{refs}: cannot read BibTeX file: ")
+    assert "does not match its content_hash" in errors[1]
+
+
+def test_a_released_profile_whose_refs_bib_is_not_utf8_skips_the_hash(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    refs = profile / "refs.bib"
+    make_unreadable(refs, "not_utf8")
+    errors = check(profile)
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{refs}: cannot read BibTeX file: not valid UTF-8 (")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_named_pipe_refs_bib_is_one_error_and_is_not_opened(tmp_path: Path) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    refs.unlink()
+    os.mkfifo(refs)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe refs.bib"
+    assert reports[0].errors == [f"{refs}: cannot read BibTeX file: not a regular file"]
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", DANGLING_SYMLINK])
 def test_an_unreadable_profile_refs_bib_blocks_a_release(tmp_path: Path, kind: str) -> None:
     profile = copy_profile(PROFILE_A, tmp_path / "a")
     refs = profile / "refs.bib"

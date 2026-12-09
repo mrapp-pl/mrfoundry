@@ -3,8 +3,9 @@
 The check fails (exit code 1) when:
 
 - the profile directory, its ``profile.toml`` or the public BibTeX file is missing, the public
-  BibTeX file or the profile's optional ``refs.bib`` cannot be read (not a file, not valid
-  UTF-8: one error each, and the keys it would hold are not checked), or the manifest fails
+  BibTeX file or the profile's optional ``refs.bib`` cannot be read (not a regular file, not
+  valid UTF-8: one error each, and the keys it would hold are not checked; a ``refs.bib``
+  that is not valid UTF-8 also leaves the content hash uncompared), or the manifest fails
   its schema (unknown ``schema_version``, a released profile without ``content_hash``, ...),
 - a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
   not be loaded (rule 11),
@@ -194,11 +195,16 @@ def check_profile(
 def _read_profile_keys(report: CheckReport, refs: Path) -> frozenset[str] | None:
     """The keys of the profile's optional ``refs.bib``: none when it is absent.
 
-    A ``refs.bib`` that exists but cannot be read (a directory, not valid UTF-8, ...) is one
-    error, and ``None`` is returned so that no key is checked against it.
+    A ``refs.bib`` that is there but cannot be read (a directory, a dangling symbolic link, not
+    valid UTF-8, ...) is one error, and ``None`` is returned so that no key is checked against
+    it. Anything else that is not a regular file (a named pipe, a device, ...) is not opened,
+    since reading it could wait forever.
     """
-    if not refs.exists():
+    if not refs.exists() and not refs.is_symlink():
         return frozenset()
+    if refs.exists() and not refs.is_file() and not refs.is_dir():
+        report.errors.append(bibtex_read_error(refs, OSError("not a regular file")))
+        return None
     try:
         return parse_bibtex_keys(refs.read_text(encoding="utf-8"))
     except BIBTEX_READ_ERRORS as error:
@@ -518,13 +524,14 @@ def _check_manifest(context: _Context) -> None:
         return
     where = context.directory / MANIFEST_FILE
     actual: str | None = None
-    if context.profile_keys is not None:
-        # The hash covers refs.bib: without a readable one (reported once) it is not compared.
-        try:
-            actual = profile_content_hash(context.directory)
-        except ProfileLoadError as error:
-            context.report.errors.append(str(error))
-            return
+    try:
+        actual = profile_content_hash(context.directory)
+    except ProfileLoadError as error:
+        context.report.errors.append(str(error))
+        return
+    except UnicodeDecodeError:
+        # The hash covers refs.bib, which is not valid UTF-8 (reported once): not compared.
+        pass
     if manifest.status == "released":
         if actual is not None and manifest.content_hash != actual:
             context.report.errors.append(
