@@ -82,7 +82,7 @@ jobs:
 
       # Every directory under tests/fixtures/profiles/ is checked, so a new fixture cannot go
       # unchecked. bash (also on Windows) runs with -e, so the loop stops at the first failing
-      # profile; each passing profile prints one "check_profile: OK" line.
+      # profile; each passing profile prints one "check_profile: OK" summary line.
       - name: Profile check (every fixture in tests/fixtures/profiles/)
         shell: bash
         run: |
