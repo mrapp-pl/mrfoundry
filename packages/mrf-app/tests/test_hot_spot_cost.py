@@ -29,6 +29,14 @@ def test_defaults_are_the_measurement_page_values() -> None:
     assert BLOCK_ONLY_MAX_VOXELS == 10_091_250
 
 
+def test_convergence_memory_per_voxel_is_the_measured_977() -> None:
+    # docs/measurements/hot-spots.md, "Re-measured after #377 and #378 (2026-12-08)", cloud
+    # table "--step convergence", row tilted_plate 1 009 714: 977 B per inside voxel at h
+    # (data/after-377-378-2026-12-08/cloud_hs_conv.json).
+    assert CONVERGENCE_MEMORY_BYTES_PER_VOXEL == 977
+    assert convergence_check_cost(1_009_714).memory_estimate_bytes == 1_009_714 * 977
+
+
 def test_time_range_covers_every_measured_row_at_or_above_the_threshold() -> None:
     # Medians of the table rows with >= 5e6 inside voxels: block 1e7, cylinder 5e6, plate 5e6.
     low, high = TIME_RANGE_AT_WARNING_S
@@ -153,10 +161,22 @@ def test_convergence_time_range_covers_the_rows_from_1e6_at_h() -> None:
             assert low <= seconds <= high
 
 
-def test_convergence_memory_estimate_is_not_below_a_measured_peak_from_1e6_at_h() -> None:
-    for voxels, _seconds, peak_mib in CONVERGENCE_ROWS:
-        if voxels >= 1_000_000:
-            assert convergence_check_cost(voxels).memory_estimate_bytes >= peak_mib * MIB
+# (inside voxels at h, "B/voxel at h") of the rows from 1.0e6 at h of the current cloud table
+# "--step convergence" (docs/measurements/hot-spots.md, "Re-measured after #377 and #378
+# (2026-12-08)"): block, block, tilted_plate, tilted_cylinder.
+CLOUD_CONVERGENCE_BYTES_PER_VOXEL_FROM_1E6 = [
+    (1_021_650, 599),
+    (3_000_000, 512),
+    (1_009_714, 977),
+    (1_010_137, 967),
+]
+
+
+def test_convergence_memory_estimate_is_not_below_a_measured_figure_from_1e6_at_h() -> None:
+    # The page rounds B/voxel to whole bytes (tilted_plate: 977.18 in the raw data), so the
+    # comparison is with the page's figure per voxel, not with the rounded MiB peak.
+    for voxels, bytes_per_voxel in CLOUD_CONVERGENCE_BYTES_PER_VOXEL_FROM_1E6:
+        assert convergence_check_cost(voxels).memory_estimate_bytes >= voxels * bytes_per_voxel
 
 
 def test_convergence_cost_is_far_below_the_hot_spot_step_estimate_at_h_over_2() -> None:
