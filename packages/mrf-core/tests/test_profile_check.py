@@ -71,6 +71,11 @@ def test_fixture_profiles_pass() -> None:
     draft = check_profile(PROFILE_B, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
     assert draft.ok
     assert any("is a draft" in warning for warning in draft.warnings)
+    # Same wording as `mrf profile show`: the resolver warns on every resolved value.
+    assert any(
+        "every parameter, preset and table value resolved with it carries a warning" in warning
+        for warning in draft.warnings
+    )
 
 
 LOSS = Path("process") / "loss_coefficient.toml"
