@@ -110,7 +110,8 @@ Dropping a file on the window opens it as the File menu does:
   starts **File > New project from model...** with that file: the [STL unit
   question](#stl-unit-question) for an STL file, then "Save the new project".
 
-The window takes exactly one file on this computer. Several files, a folder, a web address and
+The window takes exactly one file on this computer, and only reads it: a drop is always a copy,
+never a move, so the file stays where it is. Several files, a folder, a web address and
 any other suffix are refused: the pointer shows that the window does not take the drop. If such
 a drop arrives all the same, nothing changes and the status bar says why, for example "Drop one
 file at a time." or "<file name> is neither a project (.mrcast) nor a casting model in STL or

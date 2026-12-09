@@ -29,7 +29,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QCoreApplication, QMimeData, QTimer
+from PySide6.QtCore import QCoreApplication, QMimeData, Qt, QTimer
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 
 from mrfoundry.app.model_readers import model_format_for
@@ -102,7 +102,7 @@ def dropped_file(mime_data: QMimeData) -> DroppedFile | Refusal:
 def drag_enter(window: "MainWindow", event: QDragEnterEvent) -> None:
     """Accept a drag the window can open (no job runs, one known local file), refuse others."""
     if not window.is_busy and isinstance(dropped_file(event.mimeData()), DroppedFile):
-        event.acceptProposedAction()
+        _accept_as_copy(event)
     else:
         event.ignore()
 
@@ -118,8 +118,23 @@ def drop(window: "MainWindow", event: QDropEvent) -> None:
         event.ignore()
         window.statusBar().showMessage(refusal_text(found, event.mimeData()))
         return
-    event.acceptProposedAction()
+    _accept_as_copy(event)
+    if not event.isAccepted():
+        return
     QTimer.singleShot(0, window, partial(open_dropped_file, window, found))
+
+
+def _accept_as_copy(event: QDropEvent) -> None:
+    """Accept ``event`` as a copy, or refuse it when the source does not offer one.
+
+    The window only reads the file. Accepting a move the source proposed (for example
+    Shift+drag in a file manager) could make the file manager remove the original.
+    """
+    if event.possibleActions() & Qt.DropAction.CopyAction:
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+    else:
+        event.ignore()
 
 
 def open_dropped_file(window: "MainWindow", dropped: DroppedFile) -> bool:

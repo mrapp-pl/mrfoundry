@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtCore import QMimeData
+    from PySide6.QtCore import QMimeData, Qt
     from PySide6.QtGui import QDragEnterEvent, QDropEvent
     from PySide6.QtWidgets import QApplication
 
@@ -104,14 +104,16 @@ def _mime(*urls: str | Path) -> "QMimeData":
     return data
 
 
-def _drag_enter(window: "MainWindow", data: "QMimeData") -> "QDragEnterEvent":
+def _drag_enter(
+    window: "MainWindow", data: "QMimeData", actions: "Qt.DropAction | None" = None
+) -> "QDragEnterEvent":
     """Send a drag-enter event to the window; return it (accepted or not)."""
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QDragEnterEvent
 
     event = QDragEnterEvent(
         QPointF(10.0, 10.0),
-        Qt.DropAction.CopyAction,
+        Qt.DropAction.CopyAction if actions is None else actions,
         data,
         Qt.MouseButton.LeftButton,
         Qt.KeyboardModifier.NoModifier,
@@ -122,7 +124,9 @@ def _drag_enter(window: "MainWindow", data: "QMimeData") -> "QDragEnterEvent":
     return event
 
 
-def _drop(window: "MainWindow", data: "QMimeData") -> "QDropEvent":
+def _drop(
+    window: "MainWindow", data: "QMimeData", actions: "Qt.DropAction | None" = None
+) -> "QDropEvent":
     """Send a drop event to the window and process the events it posts; return it."""
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtGui import QDropEvent
@@ -130,7 +134,7 @@ def _drop(window: "MainWindow", data: "QMimeData") -> "QDropEvent":
 
     event = QDropEvent(
         QPointF(10.0, 10.0),
-        Qt.DropAction.CopyAction,
+        Qt.DropAction.CopyAction if actions is None else actions,
         data,
         Qt.MouseButton.LeftButton,
         Qt.KeyboardModifier.NoModifier,
@@ -259,10 +263,17 @@ def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
     from PySide6.QtWidgets import QInputDialog
 
     model = _stl_file(tmp_path / "part.stl")
-    monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: ("", False))
+    asked: list[str] = []
+
+    def cancel(_parent: object, title: str, *_args: object) -> tuple[str, bool]:
+        asked.append(title)
+        return "", False
+
+    monkeypatch.setattr(QInputDialog, "getItem", cancel)
 
     _drop(window, _mime(model))
 
+    assert asked == ["STL unit"]
     assert not window.is_busy
     assert window.project_path is None
     assert window.import_result is None
@@ -407,3 +418,30 @@ def test_the_polish_refusal_texts_are_translated(
     assert window.statusBar().currentMessage() == (
         "notes.txt nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP."
     )
+
+
+def test_a_drop_is_taken_as_a_copy_and_a_move_only_drag_is_refused(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtCore import Qt
+
+    # The window only reads the file: a proposed move must not make the source drop it.
+    project = _stl_project(window, tmp_path)
+    shown = _no_dialogs(monkeypatch)
+    both = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction
+    data = _mime(project)
+    data_drop = _mime(project)
+
+    enter = _drag_enter(window, data, both)
+    assert enter.isAccepted()
+    assert enter.dropAction() == Qt.DropAction.CopyAction
+    assert not _drag_enter(window, _mime(project), Qt.DropAction.MoveAction).isAccepted()
+    assert not _drop(window, _mime(project), Qt.DropAction.MoveAction).isAccepted()
+    assert not window.is_busy
+
+    dropped = _drop(window, data_drop, both)
+    assert dropped.isAccepted()
+    assert dropped.dropAction() == Qt.DropAction.CopyAction
+    _finish_job(window)
+    assert window.project_path == project
+    assert shown == []
