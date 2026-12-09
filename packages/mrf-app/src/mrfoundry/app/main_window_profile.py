@@ -130,6 +130,10 @@ def profile_status_text(window: "MainWindow") -> str:
         return QCoreApplication.translate(
             "MainWindow", "Foundry profile directory not found: {directory}"
         ).format(directory=check.directory)
+    if check.problem is ProfileProblem.NOT_A_DIRECTORY:
+        return QCoreApplication.translate(
+            "MainWindow", "Foundry profile path is not a directory: {directory}"
+        ).format(directory=check.directory)
     if check.problem is ProfileProblem.LOAD_ERROR:
         return QCoreApplication.translate(
             "MainWindow", "Foundry profile cannot be loaded: {message}"

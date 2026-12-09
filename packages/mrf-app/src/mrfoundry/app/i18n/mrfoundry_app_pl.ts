@@ -1301,6 +1301,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
     </message>
     <message>
+        <source>Foundry profile path is not a directory: {directory}</source>
+        <translation>Ścieżka profilu odlewni nie jest katalogiem: {directory}</translation>
+    </message>
+    <message>
         <source>Foundry profile cannot be loaded: {message}</source>
         <translation>Nie można wczytać profilu odlewni: {message}</translation>
     </message>
