@@ -5,10 +5,14 @@ stored in ``QSettings`` under one key, like the language in :mod:`mrfoundry.app.
 The functions here are plain logic over a ``QSettings``; the menu is built by
 ``mrfoundry.app.main_window``.
 
-Two entries name the same project when their resolved paths are equal (on Windows also
-ignoring the letter case, as the file system does), so a project is listed once. A stored
-value that is not a list of paths (for example written by hand or by another version) is
-ignored: the list then reads as empty or keeps only its valid entries, and never raises.
+Paths are stored resolved, and two entries name the same project when their paths are
+equal (on Windows also ignoring the letter case, as the file system does), so a project is
+listed once. Only a newly added or removed path is resolved: reading the list does not touch
+the file system, so a stored project on an unreachable network drive cannot stall the window.
+
+A stored value that is not a list of paths (for example written by hand or by another
+version) is ignored: the list then reads as empty or keeps only its valid entries, and never
+raises.
 """
 
 import os
@@ -36,7 +40,7 @@ def load_recent_projects(settings: QSettings) -> list[Path]:
     items = [value] if isinstance(value, str) else value
     if not isinstance(items, list):
         return []
-    paths = [Path(item) for item in items if isinstance(item, str) and item.strip()]
+    paths = [Path(item).absolute() for item in items if isinstance(item, str) and item.strip()]
     return _unique(paths)[:MAX_RECENT_PROJECTS]
 
 
@@ -53,7 +57,7 @@ def add_recent_project(settings: QSettings, path: Path) -> list[Path]:
 
 def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
     """Remove ``path`` from the recent projects in ``settings``; return the new list."""
-    key = _key(path)
+    key = _key(_resolved(path))
     paths = [entry for entry in load_recent_projects(settings) if _key(entry) != key]
     _store(settings, paths)
     return paths
@@ -93,4 +97,5 @@ def _resolved(path: Path) -> Path:
 
 
 def _key(path: Path) -> str:
-    return os.path.normcase(str(_resolved(path)))
+    """Compare ``path`` (absolute, already resolved when stored) as the file system does."""
+    return os.path.normcase(str(path))

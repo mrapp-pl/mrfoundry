@@ -104,6 +104,30 @@ def test_the_list_keeps_at_most_the_limit_dropping_the_oldest(tmp_path: Path) ->
     assert listed == projects[::-1][:MAX_RECENT_PROJECTS]
 
 
+def test_the_docs_state_the_limit() -> None:
+    from mrfoundry.app.recent_projects import MAX_RECENT_PROJECTS
+
+    docs = Path(__file__).resolve().parents[3] / "docs" / "desktop-app.md"
+    assert f"lists the last {MAX_RECENT_PROJECTS} projects" in docs.read_text(encoding="utf-8")
+
+
+def test_reading_the_list_does_not_resolve_the_stored_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.recent_projects import add_recent_project, load_recent_projects
+
+    settings = _settings(tmp_path / "settings.ini")
+    project = _project_file(tmp_path / "a.mrcast")
+    add_recent_project(settings, project)
+
+    # A stored project on an unreachable network drive must not stall the window.
+    def stalled(_path: Path, *_args: object, **_kwargs: object) -> Path:
+        raise AssertionError("the stored path was resolved")
+
+    monkeypatch.setattr(Path, "resolve", stalled)
+    assert load_recent_projects(settings) == [project]
+
+
 def test_remove_and_clear(tmp_path: Path) -> None:
     from mrfoundry.app.recent_projects import (
         add_recent_project,
