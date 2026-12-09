@@ -1,0 +1,380 @@
+"""Material > Alloy: choose the alloy of the open project in the window (:mod:`alloy_dialog`).
+
+The windows use a temporary INI ``QSettings`` and the fictitious profiles of
+``tests/fixtures/profiles`` (``a`` released, ``b`` draft), with no 3D view. The project is
+made in ``tmp_path`` with ``mrf import`` called in-process. The dialog's ``exec`` is patched:
+it selects an alloy (or none) and closes the dialog as the user would.
+"""
+
+import io
+import time
+from collections.abc import Callable, Iterator
+from contextlib import redirect_stdout
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+
+from mrfoundry.app.workflow_status import WorkflowStep
+
+if TYPE_CHECKING:
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.profile_setting import ProfileSettingCheck
+
+pytestmark = pytest.mark.gui
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
+PROFILE_A = FIXTURES / "fictitious_foundry_a"
+PROFILE_B = FIXTURES / "fictitious_foundry_b"
+PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
+ALLOY_A = "fictitious_steel_a"
+ALLOY_B = "fictitious_steel_b"
+DRAFT_WARNING = (
+    "This foundry profile is a draft: it has not been released. Its alloys may still change."
+)
+
+_WAIT_TIMEOUT_S = 120.0
+_POLL_INTERVAL_S = 0.001
+_BLOCK_M = np.array([0.12, 0.08, 0.04])
+
+
+def _settings(tmp_path: Path) -> "QSettings":
+    from PySide6.QtCore import QSettings
+
+    return QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+
+
+@pytest.fixture
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.main import create_main_window
+
+    windows: list[MainWindow] = []
+
+    def make() -> "MainWindow":
+        window = create_main_window(qapp, _settings(tmp_path), language="en", view_3d=False)
+        qapp.processEvents()
+        windows.append(window)
+        return window
+
+    yield make
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
+        for window in windows:
+            window.set_language("en")
+            dispose_window(qapp, window)
+
+
+def _finish_job(window: "MainWindow") -> None:
+    from PySide6.QtWidgets import QApplication
+
+    deadline = time.monotonic() + _WAIT_TIMEOUT_S
+    while window.is_busy:
+        assert time.monotonic() < deadline, "the background job did not finish"
+        QApplication.processEvents()
+        time.sleep(_POLL_INTERVAL_S)
+
+
+def _block_project(tmp_path: Path) -> Path:
+    """A project with an STL block, made by ``mrf import``."""
+    import trimesh
+
+    from mrfoundry.app import cli
+
+    block = trimesh.creation.box(extents=_BLOCK_M)
+    stl = tmp_path / "block.stl"
+    trimesh.Trimesh(np.asarray(block.vertices), block.faces, process=False).export(
+        stl, file_type="stl"
+    )
+    path = tmp_path / "block.mrcast"
+    with redirect_stdout(io.StringIO()):
+        assert cli.main(["import", str(stl), "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+    return path
+
+
+def _open(window: "MainWindow", project: Path) -> None:
+    assert window.open_project(project)
+    _finish_job(window)
+    assert window.project_path == project
+
+
+def _patch_exec(monkeypatch: pytest.MonkeyPatch, pick: str | None) -> list["AlloyDialog"]:
+    """Patch the dialog: it selects the alloy ``pick`` and presses OK, or cancels for ``None``."""
+    from mrfoundry.app.alloy_dialog import AlloyDialog
+
+    shown: list[AlloyDialog] = []
+
+    def fake_exec(dialog: AlloyDialog) -> int:
+        shown.append(dialog)
+        dialog.retranslate_ui()
+        if pick is None:
+            dialog.reject()
+        else:
+            assert dialog.select_alloy(pick)
+            dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(AlloyDialog, "exec", fake_exec)
+    return shown
+
+
+def _profile_check(directory: Path) -> "ProfileSettingCheck":
+    from mrfoundry.app.profile_setting import ProfileSettingCheck
+    from mrfoundry.core.profile import load_profile
+
+    profile = load_profile(directory, public_materials_dir=PUBLIC_MATERIALS)
+    return ProfileSettingCheck(directory, profile=profile)
+
+
+# -- what the dialog offers --------------------------------------------------------------
+
+
+def test_the_offer_lists_the_alloys_of_the_profile_or_says_why_there_are_none() -> None:
+    from mrfoundry.app.alloy_dialog import AlloyProblem, alloy_offer
+    from mrfoundry.app.profile_setting import ProfileProblem, ProfileSettingCheck
+
+    released = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    assert [choice.alloy_id for choice in released.choices] == [ALLOY_A]
+    assert released.problem is None
+    assert not released.is_draft
+
+    draft = alloy_offer(_profile_check(PROFILE_B), has_public_materials=True)
+    assert [choice.alloy_id for choice in draft.choices] == [ALLOY_B]
+    assert draft.is_draft
+
+    no_profile = ProfileSettingCheck(None, problem=ProfileProblem.NOT_SET)
+    assert alloy_offer(no_profile, has_public_materials=True).problem is AlloyProblem.NO_PROFILE
+    broken = ProfileSettingCheck(Path("x"), problem=ProfileProblem.LOAD_ERROR, message="bad")
+    assert alloy_offer(broken, has_public_materials=True).problem is AlloyProblem.NO_PROFILE
+    for check in (None, no_profile):
+        offer = alloy_offer(check, has_public_materials=False)
+        assert offer.problem is AlloyProblem.NO_PUBLIC_MATERIALS
+        assert offer.choices == ()
+
+
+def test_the_dialog_shows_each_alloy_as_the_registry_gives_it(qapp: "QApplication") -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, alloy_offer
+
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    dialog = AlloyDialog(offer, profile_text=lambda: "profile", current_alloy_id=None)
+    try:
+        assert dialog.windowTitle() == "Alloy of the project"
+        assert dialog.row_texts(0) == [
+            ALLOY_A,
+            "cast_steel",
+            "medium",
+            "user",
+            "foundry_measurement",
+            "none cited",
+        ]
+        item = dialog.alloy_list.topLevelItem(0)
+        assert item is not None
+        assert item.toolTip(0) == offer.choices[0].description
+        assert not dialog.notice_text()
+        assert dialog.current_text() == "Alloy of the project: not set"
+        ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        assert ok is not None
+        assert not ok.isEnabled()  # nothing selected yet
+        assert dialog.select_alloy(ALLOY_A)
+        assert ok.isEnabled()
+        assert not dialog.select_alloy("not_an_alloy")
+    finally:
+        dialog.deleteLater()
+
+
+def test_a_source_that_is_still_missing_is_marked(qapp: "QApplication") -> None:
+    from dataclasses import replace
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, alloy_offer
+
+    offer = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True)
+    choice = replace(offer.choices[0], source_keys=("key2020",), needs_source=True)
+    dialog = AlloyDialog(
+        AlloyOffer((choice,), None, is_draft=False),
+        profile_text=lambda: "profile",
+        current_alloy_id="gone_alloy",
+    )
+    try:
+        assert dialog.row_texts(0)[5] == "key2020 (TODO(source))"
+        assert dialog.current_text() == (
+            "Alloy of the project: gone_alloy (not in the loaded materials)"
+        )
+        assert dialog.selected_choice is None
+    finally:
+        dialog.deleteLater()
+
+
+# -- the window ----------------------------------------------------------------------------
+
+
+def test_choosing_the_alloy_sets_it_in_the_project_and_save_writes_it(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _block_project(tmp_path)
+    window = make_window()
+    assert not window.choose_alloy_action.isEnabled()  # no project
+    assert window.material_menu.menuAction() in window.menuBar().actions()
+    assert window.set_profile_dir(PROFILE_A) is not None
+    _open(window, project)
+    assert window.choose_alloy_action.isEnabled()
+    steps = window.workflow_steps_panel
+    assert "Alloy: not set" in window.project_panel.info_text()
+    assert steps.row_texts(WorkflowStep.ALLOY_AND_MOLD)[1] == "Not set"
+
+    shown = _patch_exec(monkeypatch, ALLOY_A)
+    window.choose_alloy_action.trigger()
+    assert len(shown) == 1
+    assert (
+        shown[0].profile_label.text() == "Foundry profile: Fictitious Foundry A (test fixture) (r2)"
+    )
+    assert not shown[0].notice_label.isVisibleTo(shown[0])
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.alloy_id == ALLOY_A
+    assert window.is_modified
+    assert window.windowTitle().startswith("*")
+    assert f"Alloy: {ALLOY_A}" in window.project_panel.info_text()
+    assert steps.row_texts(WorkflowStep.ALLOY_AND_MOLD)[1:] == ["Done", ""]
+    assert load_project(project).project.alloy_id is None  # not written before File > Save
+
+    window.save_project_action.trigger()
+    _finish_job(window)
+    assert not window.is_modified
+    assert load_project(project).project.alloy_id == ALLOY_A
+
+    other = make_window()
+    _open(other, project)
+    assert f"Alloy: {ALLOY_A}" in other.project_panel.info_text()
+    assert other.workflow_steps_panel.row_texts(WorkflowStep.ALLOY_AND_MOLD)[1] == "Done"
+    shown_again = _patch_exec(monkeypatch, None)
+    assert not other.choose_alloy_dialog()  # cancelled
+    assert shown_again[0].selected_choice is not None  # the project's alloy was preselected
+    assert shown_again[0].current_text() == f"Alloy of the project: {ALLOY_A}"
+    assert not other.is_modified
+
+
+def test_a_draft_profile_shows_the_draft_warning(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    project = _block_project(tmp_path)
+    window = make_window()
+    window.set_profile_dir(PROFILE_B)
+    _open(window, project)
+    shown = _patch_exec(monkeypatch, ALLOY_B)
+    assert window.choose_alloy_dialog()
+    dialog = shown[0]
+    assert dialog.profile_label.text() == (
+        "DRAFT foundry profile: Fictitious Foundry B (test fixture) (r1), not released"
+    )
+    assert dialog.notice_label.text() == DRAFT_WARNING
+    assert dialog.notice_label.isVisibleTo(dialog)
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.alloy_id == ALLOY_B
+
+
+@pytest.mark.parametrize("bundle", [False, True])
+def test_without_a_profile_or_public_materials_nothing_can_be_chosen(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    bundle: bool,
+) -> None:
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from mrfoundry.app import alloy_dialog
+
+    project = _block_project(tmp_path)
+    window = make_window()
+    _open(window, project)
+    if bundle:
+        monkeypatch.setattr(alloy_dialog, "public_layer", lambda: None)
+    shown: list[alloy_dialog.AlloyDialog] = []
+
+    def fake_exec(dialog: alloy_dialog.AlloyDialog) -> int:
+        shown.append(dialog)
+        dialog.accept()  # OK pressed with nothing to choose: the dialog stays open
+        assert dialog.result() != dialog.DialogCode.Accepted
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(alloy_dialog.AlloyDialog, "exec", fake_exec)
+    assert not window.choose_alloy_dialog()
+    dialog = shown[0]
+    expected = (
+        "There is no alloy to choose: this installation has no public materials, so no "
+        "foundry profile can be loaded."
+        if bundle
+        else "There is no alloy to choose: no foundry profile is loaded. Choose one with "
+        "File > Foundry profile."
+    )
+    assert dialog.notice_label.text() == expected
+    assert dialog.offer.choices == ()
+    assert not dialog.alloy_list.isVisibleTo(dialog)
+    ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert ok is not None
+    assert not ok.isEnabled()
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.alloy_id is None
+    assert not window.is_modified
+
+
+def test_the_alloy_is_not_set_while_a_job_runs(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.app.alloy_dialog import alloy_offer
+    from mrfoundry.app.main_window import MainWindow
+
+    project = _block_project(tmp_path)
+    window = make_window()
+    _open(window, project)
+    choice = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True).choices[0]
+    monkeypatch.setattr(MainWindow, "is_busy", property(lambda _self: True))
+    window._update_actions()
+    assert not window.choose_alloy_action.isEnabled()
+    assert not window.choose_alloy_dialog()
+    assert not window.set_alloy(choice)
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.alloy_id is None
+
+
+def test_polish_texts(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    project = _block_project(tmp_path)
+    window = make_window()
+    window.set_profile_dir(PROFILE_A)
+    _open(window, project)
+    window.set_language("pl")
+    assert window.material_menu.title() == "Mat&eriał"
+    assert window.choose_alloy_action.text() == "&Stop..."
+    assert "Stop: nie ustawiono" in window.project_panel.info_text()
+    shown = _patch_exec(monkeypatch, ALLOY_A)
+    assert window.choose_alloy_dialog()
+    assert shown[0].windowTitle() == "Stop projektu"
+    assert f"Stop: {ALLOY_A}" in window.project_panel.info_text()

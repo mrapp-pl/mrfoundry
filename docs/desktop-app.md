@@ -32,7 +32,7 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Orientation**, **Language** and **Help**, and a tool bar with
+- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a tool bar with
   the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
@@ -142,8 +142,9 @@ shows the result. It stays there while other messages come and go, and needs no 
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
 of the label shows the whole text and the chosen directory. The profile is read when the app
-starts and when a directory is chosen; a slow network share delays the window for that time. The analyses, the report and the project
-file do not use the profile yet.
+starts and when a directory is chosen; a slow network share delays the window for that time.
+Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
+[Alloy](#alloy)). The analyses and the report do not use the profile yet.
 
 ### Drag and drop
 
@@ -282,6 +283,40 @@ modified too. Choosing another mold top removes the plane, because its height is
 the mold top; the status bar says "The parting plane was removed: place it again for the new mold
 top."
 
+## Alloy
+
+**Material > Alloy...** sets the alloy of the open project (workflow step 4). The menu is a menu
+of its own, after the **Orientation** menu of steps 2 and 3, because the alloy belongs to the
+project and not to the foundry profile it is chosen from; the mold material of the same step
+will go there too once the project stores it. The entry is disabled without a project and while
+the app works.
+
+The dialog "Alloy of the project" lists the alloys of the foundry profile chosen with **File >
+Foundry profile** (the public materials with the profile's materials on top), the same alloys
+`mrf set-alloy --profile` accepts. Its first line is the profile line of the status bar (see
+[Foundry profile](#foundry-profile)); the next line shows the alloy the project has now, or
+"Alloy of the project: not set". Each alloy is one row with the columns **Alloy** (its id; the
+tool tip shows its description), **Family**, **Confidence**, **Layers**, **Origins** and
+**Sources**, exactly as the material files give them and not translated. Sources reads "none
+cited" when no entry cites a source, and ends with `(TODO(source))` when an entry's source is
+still missing. The list is read only: the app never adds, guesses or computes a material. Select
+an alloy and press **OK** (or double-click it); **Cancel** changes nothing.
+
+For a draft profile the dialog says "This foundry profile is a draft: it has not been released.
+Its alloys may still change." When there is nothing to choose, the list is hidden, **OK** stays
+disabled and the dialog says why:
+
+| Dialog | When |
+| --- | --- |
+| "There is no alloy to choose: no foundry profile is loaded. Choose one with File > Foundry profile." | No profile directory is chosen, or the chosen one does not load. |
+| "There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded." | The Windows installation and an installed package (see [Foundry profile](#foundry-profile)). |
+| "There is no alloy to choose: the loaded materials hold no alloy." | The profile loaded, but neither it nor the public materials define an alloy. |
+
+Choosing an alloy changes only the alloy of the project: the Project panel shows "Alloy:
+<alloy>" (or "Alloy: not set"), the "Workflow steps" panel turns step 4 to "Done", and the project
+is marked as modified until **File > Save** writes it, as for the mold top. The report shows the
+saved alloy. The model's mass stays a `TODO(source)`: no density with a source exists yet.
+
 ## The panels
 
 ### Casting model
@@ -345,7 +380,8 @@ The screenshot shows the demo solid after Analyze, made with `tools/screenshot_a
 
 Appears when a project is open. It shows the project name and file, the mold top and the
 parting plane (see [Mold top and parting plane](#mold-top-and-parting-plane); "Parting plane: not
-set" while there is none), and the list "Stored
+set" while there is none), the alloy ("Alloy: not set" while there is none, see [Alloy](#alloy)),
+and the list "Stored
 analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, **Modulus [mm]**
 and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
@@ -522,7 +558,8 @@ was not changed gets no second question. Declining writes nothing.
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
 conflict (New project, Open project, Open recent, Open model, Analyze, Find hot spots, Save,
-Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, the
+Save as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu,
+Material > Alloy, the
 Parting plane panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes"
 buttons of the Feeding zones panel) are disabled, and files dropped on the window are refused. A
 job cannot be interrupted.

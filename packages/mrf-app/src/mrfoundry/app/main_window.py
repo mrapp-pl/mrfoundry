@@ -25,6 +25,10 @@ The parting plane panel places a flat parting plane perpendicular to the mold to
 and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
 removes the parting plane, because its position is measured along the mold top.
 
+Material > Alloy sets the alloy of the project (workflow step 4) from the alloys of the
+foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
+project until File > Save.
+
 The analysis, the model import, opening, creating and saving a project, and the report
 export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
 the window stays responsive; the actions that would conflict are disabled meanwhile.
@@ -63,6 +67,7 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import (
+    alloy_dialog,
     background_jobs,
     main_window_analysis,
     main_window_drop,
@@ -73,6 +78,7 @@ from mrfoundry.app import (
     main_window_step,
     main_window_zones,
 )
+from mrfoundry.app.alloy_choice import AlloyChoice
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
@@ -424,6 +430,15 @@ class MainWindow(QMainWindow):
         self.reset_view_action.triggered.connect(self.reset_view)
         self.orientation_menu.addAction(self.reset_view_action)
 
+        # Workflow step 4 (alloy and mold) gets a menu of its own, right after the menu of
+        # steps 2 and 3: the alloy is a property of the project, not of the profile it comes
+        # from (File > Foundry profile), and the mold material of the same step belongs here
+        # too once the project stores it.
+        self.material_menu = menu_bar.addMenu("")
+        self.choose_alloy_action = QAction(self)
+        self.choose_alloy_action.triggered.connect(self.choose_alloy_dialog)
+        self.material_menu.addAction(self.choose_alloy_action)
+
         self.language_menu = menu_bar.addMenu("")
         self._language_group = QActionGroup(self)
         self._language_group.setExclusive(True)
@@ -570,6 +585,11 @@ class MainWindow(QMainWindow):
             )
         self.reset_view_action.setText(self.tr("&Reset view"))
         self.reset_view_action.setStatusTip(self.tr("Show the whole model in the 3D view"))
+        self.material_menu.setTitle(self.tr("Mat&erial"))
+        self.choose_alloy_action.setText(self.tr("&Alloy..."))
+        self.choose_alloy_action.setStatusTip(
+            self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
+        )
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
@@ -1146,6 +1166,16 @@ class MainWindow(QMainWindow):
         """Forget the stored foundry profile directory."""
         main_window_profile.forget_profile_dir(self)
 
+    # -- alloy -------------------------------------------------------------------------
+
+    def choose_alloy_dialog(self) -> bool:
+        """Show the alloy dialog for the open project and set the chosen alloy."""
+        return alloy_dialog.choose_alloy_dialog(self)
+
+    def set_alloy(self, choice: AlloyChoice) -> bool:
+        """Set the alloy of the open project to ``choice`` and mark the project modified."""
+        return alloy_dialog.set_alloy(self, choice)
+
     def _on_project_saved(self, path: Path, loaded: object) -> None:
         assert isinstance(loaded, LoadedProject)
         self._refresh_project(loaded)
@@ -1208,7 +1238,7 @@ class MainWindow(QMainWindow):
     def _set_modified(self, modified: bool) -> None:
         self._modified = modified
         self.setWindowTitle(self.window_title())
-        # Every change of the open project ends here (mold top, parting plane).
+        # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
 
     @property
@@ -1649,6 +1679,7 @@ class MainWindow(QMainWindow):
         self.save_project_action.setEnabled(idle and self._loaded_project is not None)
         self.save_project_as_action.setEnabled(idle and main_window_save_as.can_save_as(self))
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
+        self.choose_alloy_action.setEnabled(idle and self._loaded_project is not None)
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.profile_menu.menuAction().setEnabled(idle)
