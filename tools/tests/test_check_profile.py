@@ -16,6 +16,11 @@ import pytest
 TOOL = Path(__file__).resolve().parents[1] / "check_profile.py"
 REPO_ROOT = TOOL.parents[1]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
+# Every fixture profile directory, as the CI profile check loops over them; hidden
+# directories are skipped like the shell glob ``tests/fixtures/profiles/*/`` skips them.
+PROFILE_NAMES = sorted(
+    path.name for path in FIXTURES.glob("*") if path.is_dir() and not path.name.startswith(".")
+)
 
 
 def test_repo_root_is_the_parent_of_tools() -> None:
@@ -43,7 +48,12 @@ def test_running_as_script_exits_with_the_checker_status(
     assert calls == [REPO_ROOT]
 
 
-@pytest.mark.parametrize("name", ["fictitious_foundry_a", "fictitious_foundry_b"])
+def test_the_glob_finds_the_fixture_profiles() -> None:
+    assert len(PROFILE_NAMES) >= 2, PROFILE_NAMES
+    assert {"fictitious_foundry_a", "fictitious_foundry_b"} <= set(PROFILE_NAMES)
+
+
+@pytest.mark.parametrize("name", PROFILE_NAMES)
 def test_tool_script_passes_the_fixture_profiles(name: str) -> None:
     completed = subprocess.run(
         [sys.executable, str(TOOL), "--path", str(FIXTURES / name)],
