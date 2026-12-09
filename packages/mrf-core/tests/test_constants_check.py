@@ -116,6 +116,42 @@ def test_missing_bib_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     assert "cannot read BibTeX file" in capsys.readouterr().err
 
 
+# Not valid UTF-8: a UTF-16 byte order mark in front of an entry.
+NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
+
+
+def make_unreadable(bib: Path, kind: str) -> None:
+    """Replace ``bib`` by bytes that are not UTF-8, or by a directory."""
+    bib.unlink()
+    if kind == "not_utf8":
+        bib.write_bytes(NOT_UTF8_BIB)
+    else:
+        bib.mkdir()
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_an_unreadable_bib_is_one_error_and_skips_key_checks(tmp_path: Path, kind: str) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD, "b.toml": UNKNOWN_KEY})
+    make_unreadable(bib, kind)
+    report = check_constants(constants_dir, bib)
+    assert len(report.errors) == 1, report.errors
+    assert report.errors[0].startswith(f"{bib}: cannot read BibTeX file: ")
+    assert report.constant_count == 2
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_main_prints_an_unreadable_bib_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    _, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    make_unreadable(bib, kind)
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if str(bib) in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file: ")
+
+
 def test_bad_arguments_exit_2(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as info:
         main(["--no-such-option"], root=tmp_path)

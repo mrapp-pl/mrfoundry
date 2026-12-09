@@ -150,10 +150,15 @@ def _choose(monkeypatch: pytest.MonkeyPatch, target: Path, selected_filter: str)
     )
 
 
+def test_status_tip_names_both_report_formats(window: "MainWindow") -> None:
+    assert "HTML or PDF report" in window.export_report_action.statusTip()
+
+
 def test_dialog_offers_html_and_pdf_filters(window: "MainWindow") -> None:
     assert window.report_file_filters() == ["HTML reports (*.html)", "PDF files (*.pdf)"]
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_filter_writes_a_valid_pdf(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -181,6 +186,7 @@ def test_pdf_filter_writes_a_valid_pdf(
     assert window.statusBar().currentMessage() == "Report written: out.pdf"
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_suffix_wins_over_the_html_filter(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -262,6 +268,7 @@ def _answer_overwrite(monkeypatch: pytest.MonkeyPatch, answer: object) -> list[s
     return asked
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_typed_name_without_suffix_asks_before_replacing_an_existing_file(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -296,6 +303,7 @@ def test_typed_name_with_suffix_is_not_asked_again(
     assert asked == []
 
 
+@pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_filter_replaces_the_suggested_html_suffix(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -549,3 +557,36 @@ def test_no_question_without_unsaved_changes(
 
     assert asked == []
     assert output.exists()
+
+
+def test_typed_parting_plane_value_counts_as_unsaved_change_for_the_export(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value typed without Enter is committed first: the question shows, the report has it."""
+    from mrfoundry.project import load_project
+    from mrfoundry.report import render_project_file
+
+    output = tmp_path / "out.html"
+    project = _project(window, tmp_path)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.0125)
+    assert window.save_current_project()
+    _finish_job(window)
+    assert not window.is_modified
+    old_report = render_project_file(project)
+    window.parting_plane_panel.offset_spin.lineEdit().setText("20")  # no Enter, no focus-out
+    _stub_file_dialog(monkeypatch, output)
+    asked: list[str] = []
+    _answer_unsaved_question(monkeypatch, "Save and export", asked)
+
+    assert window.export_report_dialog()
+    _finish_job(window)
+
+    assert len(asked) == 1  # the typed value made the project modified
+    stored = load_project(project).project.casting_model
+    assert stored is not None
+    assert stored.parting_plane is not None
+    assert stored.parting_plane.offset_m == pytest.approx(0.020)
+    new_report = render_project_file(project)
+    assert new_report != old_report
+    assert output.read_text(encoding="utf-8") == new_report

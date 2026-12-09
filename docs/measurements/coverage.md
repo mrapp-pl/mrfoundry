@@ -52,3 +52,29 @@ An earlier local run on a Windows checkout (line coverage only, older commit) ga
 `mrf-project` and `mrf-workflow` together and 97 % for `mrf-app` and `mrf-cad` together. The same groups in the run
 above, by line: 98.9 % (1121 statements, 12 missing) and 96.9 % (3804 statements, 117 missing). The small
 differences come from the newer main (new modules) and Linux against Windows.
+
+## Second run
+
+Workflow run [47965642452](https://github.com/mrapp-pl/mrfoundry/actions/runs/47965642452) (`workflow_dispatch` on
+`main`, commit c4ea00a, which includes #333, #334 and #335): 3166 passed, 19 skipped, 23 deselected, 9 xfailed in
+30 min 22 s (the first run took 3 min 59 s; the run time is reported as it was measured, without analysis).
+
+The table is recomputed from the `coverage.json` of the artifact `coverage-report` of this run, with the same formula
+as the first run: Line = (statements - missing) / statements; Line + branch = (covered lines + covered branches) /
+(num_statements + num_branches). The total 95.6 % equals `percent_covered` (95.603) of that file.
+
+| Package | Statements | Missing | Branches | Missing branches | Line | Line + branch |
+|---|---:|---:|---:|---:|---:|---:|
+| mrf-analysis | 1375 | 12 | 278 | 13 | 99.1 % | 98.5 % |
+| mrf-app | 4445 | 115 | 1038 | 88 | 97.4 % | 96.3 % |
+| mrf-assistant | 0 | 0 | 0 | 0 | n/a | n/a |
+| mrf-cad | 636 | 0 | 156 | 0 | 100.0 % | 100.0 % |
+| mrf-core | 444 | 1 | 94 | 1 | 99.8 % | 99.6 % |
+| mrf-geometry | 637 | 12 | 128 | 7 | 98.1 % | 97.5 % |
+| mrf-mesh | 1116 | 16 | 236 | 15 | 98.6 % | 97.7 % |
+| mrf-project | 441 | 0 | 92 | 0 | 100.0 % | 100.0 % |
+| mrf-report | 274 | 0 | 86 | 0 | 100.0 % | 100.0 % |
+| mrf-rules | 163 | 0 | 50 | 0 | 100.0 % | 100.0 % |
+| mrf-workflow | 439 | 11 | 86 | 10 | 97.5 % | 96.0 % |
+| tools | 3981 | 318 | 1156 | 144 | 92.0 % | 91.0 % |
+| **total** | 13951 | 485 | 3400 | 278 | 96.5 % | 95.6 % |

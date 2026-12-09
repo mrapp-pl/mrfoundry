@@ -29,7 +29,7 @@ from mrfoundry.project import (
     ProvenanceStep,
     save_project,
 )
-from mrfoundry.project.paths import INPUT_DIR
+from mrfoundry.project.paths import INPUT_DIR, is_reserved_device_name
 
 __all__ = [
     "IMPORT_STEP_NAME",
@@ -229,11 +229,20 @@ def _sha256(path: Path) -> str:
 
 
 def _safe_file_name(name: str) -> str:
-    """Reduce ``name`` to characters that are safe in an archive entry on every system."""
+    """Reduce ``name`` to characters that are safe in an archive entry on every system.
+
+    A name that Windows reserves for a device (``CON.stl``, ``com1.stl``) gets an underscore
+    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``),
+    so the result is never rejected on save.
+    """
     original = Path(name)
     stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
     # The suffix selects the reader on re-import, so it must survive sanitizing.
-    return stem + _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)
+    safe = stem + _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)
+    if is_reserved_device_name(safe):
+        head, dot, rest = safe.partition(".")
+        safe = f"{head}_{dot}{rest}"
+    return safe
 
 
 def tool_versions(distributions: Iterable[str]) -> dict[str, str]:

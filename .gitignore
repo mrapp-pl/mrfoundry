@@ -11,6 +11,10 @@ build/
 dist/
 *.egg-info/
 
+# Compiled Qt translations: built from the committed .ts sources
+# (see packages/mrf-app/src/mrfoundry/app/translation_build.py)
+packages/mrf-app/src/mrfoundry/app/i18n/*.qm
+
 # Environment and secrets
 .env
 .env.*
@@ -43,3 +47,6 @@ Thumbs.db
 !tests/fixtures/**/*.stl
 !tests/fixtures/**/*.step
 !tests/fixtures/**/*.stp
+
+# Exception: stored project files written by older schema versions (see its README.md)
+!packages/mrf-project/tests/data/*.mrcast

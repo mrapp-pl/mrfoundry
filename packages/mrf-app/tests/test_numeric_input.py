@@ -220,3 +220,16 @@ def test_suffix_is_removed_exactly(language: str) -> None:
     spin = _spin(language)
     assert spin._bare("12,5 mm") == "12,5"
     assert spin._bare("12,5  mm") == "12,5 "  # the typed space stays, to be refused
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("typed", ["2e1", "1e1", "2E1", "12abc", "3,5e1", "e5", "2x2"])
+def test_keystroke_letter_inside_a_number_is_not_dropped_silently(
+    language: str, typed: str
+) -> None:
+    spin = _spin(language)
+    _type_keys(spin, typed)
+    assert typed in spin.lineEdit().text()  # shown as typed, the letter is not dropped
+    _confirm(spin)
+    # not 11 / 21 (letter dropped), not exponent notation (2e1 = 20): value is unchanged
+    assert spin.value() == pytest.approx(10.0)

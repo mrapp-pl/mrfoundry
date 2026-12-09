@@ -90,25 +90,39 @@ unsaved changes, the app asks "The project <name> has unsaved changes. Save them
 
 ## 7. Export the report
 
-**File > Export report...** writes the report of the project (HTML, or a draft PDF when you choose the PDF file type) **as saved in its file**, so
-save first. The report file must differ from the project file
+**File > Export report...** writes the report of the project (HTML, or a draft PDF when you choose the PDF file type) **as saved in its file**. With unsaved
+changes the app asks first and offers "Save and export". The report file must differ from the project file
 ([Report](../desktop-app.md#report)). From a terminal the same report is
 `mrf report project.mrcast -o report.html` ([cli.md](../cli.md#mrf-report)). How to read it:
 [report.md](../report.md).
 
 ## 8. Export the casting as a STEP file
 
-This is done with the command line today; the desktop app has no STEP export on `main` yet.
+**File > Export STEP...** writes the solid stored in the project to a STEP file. It asks for
+the file in the "Export STEP" dialog (suggested name: the project file name plus `-export`, for
+example `part-export.step`; `.step` is added when the name has no STEP suffix). The file type
+sets the schema: "STEP AP214" (the default) or "STEP AP242". When the file is written, the
+status bar says "STEP file written: <file>"; if it cannot be written, a "Cannot export STEP"
+message gives the reason ([STEP solid](../desktop-app.md#step-solid)).
+
+Only a project made from a STEP model has a solid: **File > New project from model...** with a
+STEP file stores it in the project's `cad/` folder, as `mrf import` does (so does **File > Save
+as...** of a STEP model opened with **Open model...**). The action is disabled without a
+project (also for a model opened with **Open model...**), for a project from an STL file, for a
+project whose solid could not be stored (the app showed a "Solid not stored" warning when it
+created the project) or that was made by an app version that did not store one yet, and while
+the app is working. The solid is checked before and after writing, and nothing is written if a
+check fails or if another program replaced the project file since it was opened.
+
+From a terminal the same export is:
 
 ```text
-mrf export-step project.mrcast out.step
+mrf export-step project.mrcast -o out.step
 ```
 
-It works only for a project made from a STEP model with `mrf import`, which stores the solid in
-the project's `cad/` folder. A project from an STL file, or one created in the desktop app from a
-STEP file, has no solid, and the command says so. Options (`--schema AP242`, `--solid`,
-`--force`), the checks and the exit codes: [mrf export-step](../cli.md#mrf-export-step). In the
-Windows installer the program is `mrf.exe` in the install folder.
+Options (`--schema AP242`, `--solid`, `--force`), the checks and the exit codes:
+[mrf export-step](../cli.md#mrf-export-step). In the Windows installer the program is `mrf.exe`
+in the install folder.
 
 ## The same from a terminal
 
@@ -116,7 +130,7 @@ Windows installer the program is `mrf.exe` in the install folder.
 mrf import part.step -o part.mrcast
 mrf analyze part.mrcast
 mrf report part.mrcast -o part.html
-mrf export-step part.mrcast part.step
+mrf export-step part.mrcast -o part-out.step
 ```
 
 All commands and their output: [cli.md](../cli.md).

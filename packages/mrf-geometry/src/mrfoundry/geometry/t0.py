@@ -85,20 +85,41 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
     and empty cells form the boundary. The result is watertight and has outward normals,
     without the need for a boolean engine.
 
+    The mesh is built with trimesh's vertex merging, which joins coordinates closer than
+    its merge tolerance (``trimesh.tol.merge``, 1e-8 m). A feature that small, such as a
+    box edge or the gap between two box faces, would collapse and leave the mesh open, so
+    it is rejected up front.
+
     Args:
         boxes: Boxes as ``(min_corner_m, max_corner_m)`` pairs.
 
     Returns:
         A watertight mesh of the union.
+
+    Raises:
+        ValueError: No box is given, a corner is not finite, a box has
+            ``max_corner <= min_corner`` on some axis, or two distinct face planes along an
+            axis are no farther apart than the merge tolerance.
     """
     if not boxes:
         raise ValueError("at least one box is required")
     lo = np.array([b[0] for b in boxes], dtype=np.float64)
     hi = np.array([b[1] for b in boxes], dtype=np.float64)
+    if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
+        raise ValueError("every box corner must be finite")
     if np.any(hi <= lo):
         raise ValueError("every box must have max_corner > min_corner on all axes")
 
     planes = [np.unique(np.concatenate([lo[:, a], hi[:, a]])) for a in range(3)]
+    merge_tolerance_m = float(trimesh.tol.merge)
+    for axis, axis_planes in enumerate(planes):
+        smallest_m = float(np.min(np.diff(axis_planes)))
+        if smallest_m <= merge_tolerance_m:
+            raise ValueError(
+                f"box faces along {'xyz'[axis]} are {smallest_m:.3g} m apart, which is not "
+                f"more than the vertex merge tolerance of {merge_tolerance_m:.3g} m; make "
+                "every box and every gap between box faces larger"
+            )
     mids = [0.5 * (p[:-1] + p[1:]) for p in planes]
     cx, cy, cz = np.meshgrid(*mids, indexing="ij")
     occupied = np.zeros(cx.shape, dtype=bool)
@@ -138,7 +159,7 @@ def boxes_union_mesh(boxes: Sequence[Box]) -> trimesh.Trimesh:
                 faces.append([base, base + 2, base + 3])
 
     mesh = trimesh.Trimesh(vertices=np.array(vertices), faces=np.array(faces), process=True)
-    if not mesh.is_watertight:  # pragma: no cover - guarded by construction
+    if not mesh.is_watertight:  # pragma: no cover - guarded by the checks above
         raise RuntimeError("box union mesh is not watertight")
     return mesh
 

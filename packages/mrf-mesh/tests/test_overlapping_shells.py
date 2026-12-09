@@ -1,6 +1,7 @@
 """Tests of the voxel fill of meshes with several closed shells (issue #23).
 
-Overlapping bodies give their union, voids inside a body stay empty, and the fill check of
+Overlapping bodies give their union, voids inside a body stay empty, bodies that only touch
+(issue #242) give their union without counting the shared face twice, and the fill check of
 the automatic spacing compares like with like when bodies overlap.
 """
 
@@ -10,6 +11,7 @@ import trimesh
 from numpy.typing import ArrayLike
 
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh import Alignment, generate_voxel_grid, layout_voxel_grid, voxelize
 from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
@@ -179,3 +181,30 @@ def test_explicit_spacing_reports_the_overlap_consistently() -> None:
     assert fill.voxel_volume_m3 == pytest.approx(0.002, rel=1e-9)
     assert fill.volume_deviation == pytest.approx(0.0, abs=1e-9)
     assert generated.grid.volume_m3 == pytest.approx(0.0015, rel=1e-9)
+
+
+def _touching_boxes() -> SurfaceMesh:
+    """Issue #242: a riser of the same footprint on a 100 mm box, sharing the rim edges."""
+    merged = _mesh(_box([0, 0, 0], [0.1, 0.1, 0.1]), _box([0, 0, 0.1], [0.1, 0.1, 0.15]))
+    mesh, separated = separate_touching_bodies(merged)
+    assert separated > 0
+    return mesh
+
+
+def test_touching_bodies_give_their_union_without_double_counting() -> None:
+    mesh = _touching_boxes()
+    layout = layout_voxel_grid(mesh.bounds_m, SPACING_M, Alignment.none())
+    fill = fill_material(mesh.triangles_m, layout, find_shells(mesh).face_weights)
+    assert fill.grid.volume_m3 == pytest.approx(0.0015, rel=1e-9)
+    assert _grid(mesh).volume_m3 == pytest.approx(0.0015, rel=1e-9)
+    # The shared face counts once: no voxel lies in both bodies.
+    assert fill.stacked_volume_m3 == pytest.approx(0.0015, rel=1e-9)
+
+
+def test_touching_bodies_pass_the_fill_check_of_the_automatic_spacing() -> None:
+    mesh = _touching_boxes()
+    generated = generate_voxel_grid(mesh)
+    quantities = {warning.quantity for warning in generated.warnings}
+    assert VOLUME_DEVIATION_QUANTITY not in quantities
+    assert UNRESOLVED_SURFACE_QUANTITY not in quantities
+    assert generated.grid.volume_m3 == pytest.approx(0.0015, rel=VOLUME_RTOL)

@@ -1,0 +1,17 @@
+# FICTITIOUS mold material of a test fixture profile.
+id = "fictitious_green_sand_a"
+kind = "mold"
+description = "FICTITIOUS green sand A, not a real material."
+
+[[properties]]
+property = "moisture_mass_fraction"
+value = 0.0333
+unit = "1"
+description = "FICTITIOUS."
+confidence = "medium"
+origin = "foundry_measurement"
+method = "FICTITIOUS"
+instrument = "FICTITIOUS"
+date = "2026-11-01"
+sample_reference = "FICTITIOUS-A"
+valid_range = { min = 0.0, max = 0.1, unit = "1" }

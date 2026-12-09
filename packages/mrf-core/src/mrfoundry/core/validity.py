@@ -23,6 +23,10 @@ __all__ = [
 ]
 
 
+_DIMENSIONLESS_UNIT = "1"
+"""SI unit of a dimensionless quantity; messages leave it out after a number."""
+
+
 class WarningCode(StrEnum):
     """Machine-readable kind of a :class:`RuleWarning`."""
 
@@ -32,6 +36,20 @@ class WarningCode(StrEnum):
     """The value is NaN or infinite."""
     MISSING_SOURCE = "missing_source"
     """The value depends on a constant whose source is still ``TODO(source)``."""
+    LOW_CONFIDENCE = "low_confidence"
+    """The value depends on data of low confidence or on a default value (ADR 0010)."""
+    INGATE_VELOCITY_EXCEEDED = "ingate_velocity_exceeded"
+    """The metal velocity at an ingate is above the velocity limit (ADR 0016)."""
+    UNVERIFIED_THRESHOLD = "unverified_threshold"
+    """The result uses a limit with no verified source for this alloy family (ADR 0016)."""
+    NO_VELOCITY_REDUCER = "no_velocity_reducer"
+    """A naturally pressurized gating system has no filter, vortex element or trap."""
+    FILTER_FREE_FALL = "filter_free_fall"
+    """A filter in a top-gated system, with the metal falling freely behind it."""
+    FILTER_REQUIRES_SPRUE_CHOKE = "filter_requires_sprue_choke"
+    """A filter in a gating system whose choke is not at the sprue bottom."""
+    SERIES_RUNNER_SPLIT = "series_runner_split"
+    """Several ingates on a one-side series runner: the even flow split may be optimistic."""
 
 
 class ValidityRange(BaseModel):
@@ -73,17 +91,21 @@ class ValidityRange(BaseModel):
     def check(self, value: float, *, quantity: str) -> RuleWarning | None:
         """Return a warning when ``value`` (in :attr:`unit`) is outside the range, else ``None``.
 
+        The message names the unit after each number, except the dimensionless unit
+        ``"1"``, which would read as a digit (``0.9 1``).
+
         Args:
             value: value to check, in :attr:`unit`.
             quantity: name of the checked quantity for the message, e.g. ``"modulus_m"``.
         """
+        suffix = "" if self.unit == _DIMENSIONLESS_UNIT else f" {self.unit}"
         if not math.isfinite(value):
             return RuleWarning(
                 code=WarningCode.NON_FINITE,
                 quantity=quantity,
                 value=value,
                 valid_range=self,
-                message=f"{quantity} = {value} {self.unit} is not a finite number",
+                message=f"{quantity} = {value}{suffix} is not a finite number",
             )
         if self.contains(value):
             return None
@@ -93,8 +115,8 @@ class ValidityRange(BaseModel):
             value=value,
             valid_range=self,
             message=(
-                f"{quantity} = {value} {self.unit} is outside the validity range "
-                f"[{self.min}, {self.max}] {self.unit}"
+                f"{quantity} = {value}{suffix} is outside the validity range "
+                f"[{self.min}, {self.max}]{suffix}"
             ),
         )
 
