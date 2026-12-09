@@ -101,8 +101,8 @@ to STEP, once as AP214 (the default) and once as AP242:
 
 ```console
 $ uv run mrf report demo-t0/cube.mrcast -o demo-t0/cube.html
-$ uv run mrf export-step demo-t0/cube.mrcast demo-t0/cube-ap214.step
-$ uv run mrf export-step demo-t0/cube.mrcast demo-t0/cube-ap242.step --schema AP242
+$ uv run mrf export-step demo-t0/cube.mrcast -o demo-t0/cube-ap214.step
+$ uv run mrf export-step demo-t0/cube.mrcast -o demo-t0/cube-ap242.step --schema AP242
 ```
 
 ```text
@@ -136,7 +136,7 @@ Import the exact solid from STEP instead and compare the `volume:` lines of the 
 $ uv run mrf import demo-t0/cylinder.step -o demo-t0/cylinder.mrcast
 $ uv run mrf run demo-t0/cylinder.mrcast
 $ uv run mrf report demo-t0/cylinder.mrcast -o demo-t0/cylinder.html
-$ uv run mrf export-step demo-t0/cylinder.mrcast demo-t0/cylinder-out.step
+$ uv run mrf export-step demo-t0/cylinder.mrcast -o demo-t0/cylinder-out.step
 ```
 
 ## 3. Plate and the L, T, X junctions
@@ -157,7 +157,7 @@ $ uv run mrf report demo-t0/t_junction.mrcast -o demo-t0/t_junction.html
 $ uv run mrf import demo-t0/x_junction.step -o demo-t0/x_junction.mrcast
 $ uv run mrf run demo-t0/x_junction.mrcast
 $ uv run mrf report demo-t0/x_junction.mrcast -o demo-t0/x_junction.html
-$ uv run mrf export-step demo-t0/t_junction.mrcast demo-t0/t_junction-out.step --schema AP242
+$ uv run mrf export-step demo-t0/t_junction.mrcast -o demo-t0/t_junction-out.step --schema AP242
 ```
 
 The sphere (`demo-t0/sphere.step`, `.stl`) is generated too and goes through the same

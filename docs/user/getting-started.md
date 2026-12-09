@@ -101,7 +101,7 @@ changes the app asks first and offers "Save and export". The report file must di
 This is done with the command line today; the desktop app has no STEP export on `main` yet.
 
 ```text
-mrf export-step project.mrcast out.step
+mrf export-step project.mrcast -o out.step
 ```
 
 It works only for a project made from a STEP model with `mrf import`, which stores the solid in
@@ -116,7 +116,7 @@ Windows installer the program is `mrf.exe` in the install folder.
 mrf import part.step -o part.mrcast
 mrf analyze part.mrcast
 mrf report part.mrcast -o part.html
-mrf export-step part.mrcast part.step
+mrf export-step part.mrcast -o part.step
 ```
 
 All commands and their output: [cli.md](../cli.md).
