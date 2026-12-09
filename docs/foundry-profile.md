@@ -100,8 +100,8 @@ mrf profile show DIR
 mrf profile check DIR [--public-materials DIR] [--constants-dir DIR] [--bib FILE] [--allow-todo]
 ```
 
-- `mrf profile check` runs the same check as `tools/check_profile.py` (`check_profile` in `profile_check.py`). From a source checkout it checks against the checkout's `data/materials` and `data/constants`. The Windows bundle does not include `data/`, so there both directories must be given with `--public-materials` and `--constants-dir`. Exit code 0 means success (warnings allowed), 1 means an error.
-- `mrf profile show` prints `id`, `revision`, `status`, the content hash as computed now and the number of entries per section. It validates only the manifest and the section files; everything else is left to `check`.
+- `mrf profile check` runs the same check as `tools/check_profile.py` (`check_profile` in `profile_check.py`). From a source checkout it checks against the checkout's `data/materials` and `data/constants`. The Windows bundle does not include `data/`, and an installed wheel has no checkout around it, so there both directories must be given with `--public-materials` and `--constants-dir`. Exit code 0 means success (warnings allowed), 1 means an error, 2 means an invalid command line ([cli.md](cli.md#exit-codes-and-errors)).
+- `mrf profile show` prints `id`, `revision`, `status`, the content hash as computed now and the number of entries per section. It only checks that the manifest and the section files load and that `refs.bib`, if there is one, can be read; everything else is left to `check`.
 - `mrf` cannot release a profile: `--release` stays in `tools/check_profile.py`.
 
 In a source checkout the same check runs as a tool:
