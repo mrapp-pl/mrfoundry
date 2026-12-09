@@ -66,6 +66,7 @@ def test_opengl_details_keep_vendor_renderer_and_version() -> None:
 
 
 @pytest.mark.gui
+@pytest.mark.usefixtures("pdf_fonts")
 def test_smoke_test_passes(tmp_path: Path) -> None:
     code, log = _run_smoke_test(tmp_path, dict(os.environ))
     assert code == 0, log
@@ -77,6 +78,7 @@ def test_smoke_test_passes(tmp_path: Path) -> None:
 
 
 @pytest.mark.gui
+@pytest.mark.usefixtures("pdf_fonts")
 def test_smoke_test_without_opengl_skips_the_3d_view_and_passes(tmp_path: Path) -> None:
     code, log = _run_smoke_test(tmp_path, {**os.environ, DISABLE_3D_VIEW_ENV: "1"})
     assert code == 0, log

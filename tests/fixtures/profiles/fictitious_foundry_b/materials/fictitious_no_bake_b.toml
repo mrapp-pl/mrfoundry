@@ -1,0 +1,17 @@
+# FICTITIOUS mold material of a test fixture profile.
+id = "fictitious_no_bake_b"
+kind = "mold"
+description = "FICTITIOUS no-bake sand B, not a real material."
+
+[[properties]]
+property = "binder_mass_fraction"
+value = 0.0111
+unit = "1"
+description = "FICTITIOUS."
+confidence = "medium"
+origin = "foundry_measurement"
+method = "FICTITIOUS"
+instrument = "FICTITIOUS"
+date = "2026-11-02"
+sample_reference = "FICTITIOUS-B"
+valid_range = { min = 0.0, max = 0.1, unit = "1" }
