@@ -270,7 +270,9 @@ Sets the mold top and the flat parting plane, the two choices the desktop app of
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are.
+as they are. Right before saving it reads the file again, so an analysis that `mrf analyze` or
+the desktop app stored while the command ran is kept; if the file then holds another casting
+model, the command stops with `error:` (exit 1) and leaves the file as it is.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
