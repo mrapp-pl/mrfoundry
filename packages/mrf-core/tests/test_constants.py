@@ -11,6 +11,7 @@ import pytest
 from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
     bibtex_read_error,
+    bibtex_read_message,
     load_bibtex_keys,
     parse_bibtex_keys,
 )
@@ -225,10 +226,12 @@ def test_an_unreadable_bib_gives_one_checker_error_line(tmp_path: Path, kind: st
         load_bibtex_keys(path)
     except BIBTEX_READ_ERRORS as error:
         message = bibtex_read_error(path, error)
+        without_path = bibtex_read_message(error)
     else:
         pytest.fail(f"{kind}: load_bibtex_keys did not raise")
     assert message.startswith(f"{path}: cannot read BibTeX file: ")
     assert "\n" not in message
+    assert message == f"{path}: {without_path}"
     if kind == "not_utf8":
         assert "not valid UTF-8" in message
 

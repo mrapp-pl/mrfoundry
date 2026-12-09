@@ -23,6 +23,10 @@ __all__ = [
 ]
 
 
+_DIMENSIONLESS_UNIT = "1"
+"""SI unit of a dimensionless quantity; messages leave it out after a number."""
+
+
 class WarningCode(StrEnum):
     """Machine-readable kind of a :class:`RuleWarning`."""
 
@@ -87,17 +91,21 @@ class ValidityRange(BaseModel):
     def check(self, value: float, *, quantity: str) -> RuleWarning | None:
         """Return a warning when ``value`` (in :attr:`unit`) is outside the range, else ``None``.
 
+        The message names the unit after each number, except the dimensionless unit
+        ``"1"``, which would read as a digit (``0.9 1``).
+
         Args:
             value: value to check, in :attr:`unit`.
             quantity: name of the checked quantity for the message, e.g. ``"modulus_m"``.
         """
+        suffix = "" if self.unit == _DIMENSIONLESS_UNIT else f" {self.unit}"
         if not math.isfinite(value):
             return RuleWarning(
                 code=WarningCode.NON_FINITE,
                 quantity=quantity,
                 value=value,
                 valid_range=self,
-                message=f"{quantity} = {value} {self.unit} is not a finite number",
+                message=f"{quantity} = {value}{suffix} is not a finite number",
             )
         if self.contains(value):
             return None
@@ -107,8 +115,8 @@ class ValidityRange(BaseModel):
             value=value,
             valid_range=self,
             message=(
-                f"{quantity} = {value} {self.unit} is outside the validity range "
-                f"[{self.min}, {self.max}] {self.unit}"
+                f"{quantity} = {value}{suffix} is outside the validity range "
+                f"[{self.min}, {self.max}]{suffix}"
             ),
         )
 

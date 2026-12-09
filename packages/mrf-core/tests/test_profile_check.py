@@ -9,11 +9,12 @@ import shutil
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mrfoundry.core import materials_check, profile_check
-from mrfoundry.core.bibtex import load_bibtex_keys
+from mrfoundry.core.bibtex import bibtex_read_error, load_bibtex_keys
 from mrfoundry.core.profile import (
     ProfileQuery,
     ProfileResolver,
@@ -517,6 +518,29 @@ def test_a_released_profile_whose_refs_bib_is_not_utf8_skips_the_hash(tmp_path: 
     errors = check(profile)
     assert len(errors) == 1, errors
     assert errors[0].startswith(f"{refs}: cannot read BibTeX file: not valid UTF-8 (")
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_a_refs_bib_that_cannot_be_opened_is_one_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, draft: bool
+) -> None:
+    """A regular refs.bib that cannot be opened (permission denied) is reported once, and the
+    content hash, which covers it, is not compared."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=draft)
+    refs = profile / "refs.bib"
+    denied = PermissionError(13, "Permission denied", str(refs))
+    read_text = Path.read_text
+
+    def read_text_denied(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == refs:
+            raise denied
+        return read_text(path, *args, **kwargs)
+
+    # Monkeypatched: a root user, as in some containers, could read a file without permissions.
+    monkeypatch.setattr(Path, "read_text", read_text_denied)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == [bibtex_read_error(refs, denied)]
+    assert not [warning for warning in report.warnings if "content_hash" in warning]
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
