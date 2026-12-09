@@ -7,21 +7,22 @@ rather than imported from ``mrfoundry.rules``, which ``mrf-analysis`` does not d
 from __future__ import annotations
 
 import math
+from typing import get_args
 
 import pytest
 
 from mrfoundry.analysis.calibration import (
     LOSS_COEFFICIENT_BOUNDS,
-    LOSS_COEFFICIENT_METHOD,
     LOSS_COEFFICIENT_QUANTITY,
     MIN_SAMPLE_COUNT,
-    POUR_TIME_COEFFICIENT_METHOD,
     POUR_TIME_COEFFICIENT_UNIT,
     ExcludedPour,
+    InputDomain,
     calibrate_loss_coefficient,
     calibrate_pour_time_coefficient,
     summarize_sample,
 )
+from mrfoundry.core.profile import INPUT_QUANTITIES, SQRT_MASS_COEFFICIENT_UNIT, MassBasis
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import WarningCode
 
@@ -111,7 +112,7 @@ def test_the_noise_free_round_trip_returns_the_pour_time_coefficient() -> None:
     assert times_s == [10.0, 20.0, 25.0, 50.0]
 
     result = calibrate_pour_time_coefficient(
-        times_s, masses_kg=masses_kg, effective_heads_m=[0.3, 0.25, 0.4, 0.5]
+        times_s, masses_kg=masses_kg, mass_basis="casting", effective_heads_m=[0.3, 0.25, 0.4, 0.5]
     )
 
     assert result.unit == POUR_TIME_COEFFICIENT_UNIT == "s/kg^0.5"
@@ -124,19 +125,19 @@ def test_the_noise_free_round_trip_returns_the_pour_time_coefficient() -> None:
     assert calibration.spread.count == 4
     assert calibration.spread.mean == pytest.approx(2.5, rel=1e-15)
     assert calibration.spread.sample_std == pytest.approx(0.0, abs=1e-15)
-    assert calibration.method == POUR_TIME_COEFFICIENT_METHOD
+    assert calibration.mass_basis == "casting"
     domain = calibration.input_domain
     assert (domain.mass_kg.min, domain.mass_kg.max, domain.mass_kg.unit) == (16.0, 400.0, "kg")
-    assert domain.effective_head_m is not None
-    assert (domain.effective_head_m.min, domain.effective_head_m.max) == (0.25, 0.5)
-    assert domain.effective_head_m.unit == "m"
+    assert domain.h_eff_m is not None
+    assert (domain.h_eff_m.min, domain.h_eff_m.max) == (0.25, 0.5)
+    assert domain.h_eff_m.unit == "m"
 
 
 def test_the_noisy_fit_matches_hand_computed_values() -> None:
     masses_kg = [4.0, 16.0, 36.0]
     times_s = [5.0, 9.0, 16.0]
 
-    result = calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg)
+    result = calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg, mass_basis="casting")
 
     calibration = result.value
     # sum(t * sqrt(m)) = 5 * 2 + 9 * 4 + 16 * 6 = 142; sum(m) = 56; s = 142 / 56 = 71 / 28.
@@ -149,14 +150,14 @@ def test_the_noisy_fit_matches_hand_computed_values() -> None:
     assert spread.sample_std == pytest.approx(math.sqrt(57.0) / 36.0, rel=1e-14)
     assert spread.min == 2.25
     assert spread.max == pytest.approx(8.0 / 3.0, rel=1e-15)
-    assert calibration.input_domain.effective_head_m is None
+    assert calibration.input_domain.h_eff_m is None
 
 
 def test_the_fit_minimizes_the_squared_residuals() -> None:
     masses_kg = [4.0, 16.0, 36.0]
     times_s = [5.0, 9.0, 16.0]
     fitted = calibrate_pour_time_coefficient(
-        times_s, masses_kg=masses_kg
+        times_s, masses_kg=masses_kg, mass_basis="casting"
     ).value.coefficient_s_per_sqrt_kg
 
     def residual(coefficient: float) -> float:
@@ -178,7 +179,9 @@ def test_the_noisy_round_trip_stays_near_the_true_coefficient() -> None:
         for m, noise in zip(masses_kg, relative_noise, strict=True)
     ]
 
-    calibration = calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg).value
+    calibration = calibrate_pour_time_coefficient(
+        times_s, masses_kg=masses_kg, mass_basis="casting"
+    ).value
 
     # The fit is a mass-weighted mean of s_i, so it lies within their span.
     assert calibration.spread.min <= calibration.coefficient_s_per_sqrt_kg
@@ -190,17 +193,49 @@ def test_the_noisy_round_trip_stays_near_the_true_coefficient() -> None:
     assert calibration.spread.max == pytest.approx(3.0 * 1.02, rel=1e-15)
 
 
+def test_the_fit_states_its_mass_basis() -> None:
+    calibration = calibrate_pour_time_coefficient(
+        [5.0, 9.0], masses_kg=[4.0, 16.0], mass_basis="gross_poured"
+    ).value
+    assert calibration.mass_basis == "gross_poured"
+
+
+def test_the_fit_rejects_an_unknown_mass_basis() -> None:
+    with pytest.raises(ValueError, match="mass_basis 'net' is not one of"):
+        calibrate_pour_time_coefficient(
+            [5.0, 9.0],
+            masses_kg=[4.0, 16.0],
+            mass_basis="net",  # type: ignore[arg-type]
+        )
+
+
+def test_the_unit_and_input_domain_match_the_profile_format() -> None:
+    assert POUR_TIME_COEFFICIENT_UNIT == SQRT_MASS_COEFFICIENT_UNIT
+    # Every InputDomain field is an input_domain quantity of a profile entry.
+    assert set(InputDomain.model_fields) <= set(INPUT_QUANTITIES)
+    domain = calibrate_pour_time_coefficient(
+        [5.0, 9.0], masses_kg=[4.0, 16.0], mass_basis="casting", effective_heads_m=[0.1, 0.2]
+    ).value.input_domain
+    for name in InputDomain.model_fields:
+        span = getattr(domain, name)
+        assert span is not None
+        assert span.unit == INPUT_QUANTITIES[name]
+
+
 def test_the_pour_time_fit_needs_two_pours() -> None:
     with pytest.raises(ValueError, match="at least 2"):
-        calibrate_pour_time_coefficient([10.0], masses_kg=[16.0])
+        calibrate_pour_time_coefficient([10.0], masses_kg=[16.0], mass_basis="casting")
 
 
 def test_the_pour_time_fit_needs_one_value_per_pour() -> None:
     with pytest.raises(ValueError, match="masses_kg has 1 values"):
-        calibrate_pour_time_coefficient([10.0, 20.0], masses_kg=[16.0])
+        calibrate_pour_time_coefficient([10.0, 20.0], masses_kg=[16.0], mass_basis="casting")
     with pytest.raises(ValueError, match="effective_heads_m has 3 values"):
         calibrate_pour_time_coefficient(
-            [10.0, 20.0], masses_kg=[16.0, 64.0], effective_heads_m=[0.1, 0.2, 0.3]
+            [10.0, 20.0],
+            masses_kg=[16.0, 64.0],
+            mass_basis="casting",
+            effective_heads_m=[0.1, 0.2, 0.3],
         )
 
 
@@ -213,7 +248,10 @@ def test_the_pour_time_fit_rejects_non_finite_and_non_positive_inputs(
     values[argument] = [values[argument][0], bad]
     with pytest.raises(ValueError, match=r"\[1\]"):
         calibrate_pour_time_coefficient(
-            values["times"], masses_kg=values["masses"], effective_heads_m=values["heads"]
+            values["times"],
+            masses_kg=values["masses"],
+            mass_basis="casting",
+            effective_heads_m=values["heads"],
         )
 
 
@@ -228,7 +266,7 @@ def test_the_pour_time_fit_rejects_values_beyond_the_float_range(
     times_s: list[float], masses_kg: list[float]
 ) -> None:
     with pytest.raises(ValueError, match="floating-point range"):
-        calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg)
+        calibrate_pour_time_coefficient(times_s, masses_kg=masses_kg, mass_basis="casting")
 
 
 # ---------------------------------------------------------------------------
@@ -259,11 +297,10 @@ def test_the_loss_coefficient_round_trips_through_the_choke_formula() -> None:
     assert calibration.spread.count == 4
     assert calibration.spread.sample_std == pytest.approx(0.0, abs=1e-14)
     assert calibration.excluded == ()
-    assert calibration.method == LOSS_COEFFICIENT_METHOD
     domain = calibration.input_domain
     assert (domain.mass_kg.min, domain.mass_kg.max) == (120.0, 900.0)
-    assert domain.effective_head_m is not None
-    assert (domain.effective_head_m.min, domain.effective_head_m.max) == (0.2, 0.5)
+    assert domain.h_eff_m is not None
+    assert (domain.h_eff_m.min, domain.h_eff_m.max) == (0.2, 0.5)
 
 
 def test_pours_outside_the_bounds_are_excluded_and_listed_with_a_warning() -> None:
@@ -293,8 +330,22 @@ def test_pours_outside_the_bounds_are_excluded_and_listed_with_a_warning() -> No
     assert (calibration.spread.min, calibration.spread.max) == (0.7, 0.9)
     domain = calibration.input_domain
     assert (domain.mass_kg.min, domain.mass_kg.max) == (100.0, 300.0)
-    assert domain.effective_head_m is not None
-    assert (domain.effective_head_m.min, domain.effective_head_m.max) == (0.2, 0.4)
+    assert domain.h_eff_m is not None
+    assert (domain.h_eff_m.min, domain.h_eff_m.max) == (0.2, 0.4)
+
+
+def test_the_warning_states_the_open_lower_bound() -> None:
+    # The closed ValidityRange [0, 1] cannot express the open lower bound of mu, so a
+    # warning for mu_i = 0 carries a range that contains its value; the message states
+    # the actual bounds (0, 1].
+    result = calibrate_loss_coefficient(
+        [0.0, 0.5, 0.6], poured_masses_kg=[1.0, 2.0, 3.0], effective_heads_m=[0.1, 0.2, 0.3]
+    )
+    (warning,) = result.warnings
+    assert warning.value == 0.0
+    assert warning.valid_range is not None
+    assert warning.valid_range.contains(0.0)
+    assert "outside (0.0, 1.0]" in warning.message
 
 
 def test_a_loss_coefficient_of_exactly_one_is_kept() -> None:
@@ -367,6 +418,11 @@ def test_the_bounds_match_the_gating_rules() -> None:
     assert LOSS_COEFFICIENT_QUANTITY == gating.LOSS_COEFFICIENT_QUANTITY
 
 
+def test_the_mass_bases_match_the_gating_rules() -> None:
+    gating = pytest.importorskip("mrfoundry.rules.gating")
+    assert set(get_args(MassBasis)) == {basis.value for basis in gating.MassBasis}
+
+
 def test_the_calibration_round_trips_through_the_gating_rules() -> None:
     gating = pytest.importorskip("mrfoundry.rules.gating")
     loss_coefficient = 0.55
@@ -420,7 +476,7 @@ def test_the_calibration_round_trips_through_the_gating_rules() -> None:
         mus, poured_masses_kg=masses_kg, effective_heads_m=heads_m
     ).value
     s_calibration = calibrate_pour_time_coefficient(
-        times_s, masses_kg=masses_kg, effective_heads_m=heads_m
+        times_s, masses_kg=masses_kg, mass_basis="gross_poured", effective_heads_m=heads_m
     ).value
 
     assert mu_calibration.loss_coefficient == pytest.approx(loss_coefficient, rel=1e-14)

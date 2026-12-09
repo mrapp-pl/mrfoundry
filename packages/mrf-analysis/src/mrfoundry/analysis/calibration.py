@@ -30,8 +30,9 @@ through the origin, which minimizes ``sum((t_i - s * sqrt(m_i))^2)``::
 
 in s/kg^0.5. The spread is that of the per-pour ``s_i = t_i / sqrt(m_i)``. All the pours
 of one fit must state their mass on the same basis (casting or gross poured mass, ADR 0016
-section 2); grouping the pours by mass basis and by their ``applies_to`` keys is the
-caller's job.
+section 2). The fit takes that basis as ``mass_basis`` and states it in its result, as ADR
+0017 section 6 requires of every fit of ``s``; grouping the pours by mass basis and by their
+``applies_to`` keys is the caller's job.
 
 Sample size and input domain
 ----------------------------
@@ -39,7 +40,17 @@ Sample size and input domain
 Every calibration needs at least :data:`MIN_SAMPLE_COUNT` pours after exclusions, the
 fewest that have a sample standard deviation. Every calibration reports the input domain
 of the pours it used: the span of their masses and effective heads, which a profile entry
-records as its ``input_domain`` (ADR 0017 section 2).
+records as its ``input_domain`` (ADR 0017 section 2). The field names of
+:class:`InputDomain` are the ``input_domain`` quantities of :mod:`mrfoundry.core.profile`
+(``mass_kg``, ``h_eff_m``).
+
+Inputs
+------
+
+The sequences are lists or tuples of Python ``int`` or ``float`` values, one per pour, in the
+same order. Other number types (NumPy arrays and scalars other than ``float64``,
+``Decimal``, ``Fraction``) raise ``TypeError``, as the rules' input checks do; convert them
+with ``list(map(float, values))`` first.
 
 Nothing here is a physical constant or a number from the literature: the bounds of ``mu``
 follow from its definition, the minimum sample count from the definition of the sample
@@ -51,18 +62,17 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, get_args
 
 from pydantic import BaseModel, ConfigDict
 
+from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT, MassBasis
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
 __all__ = [
     "LOSS_COEFFICIENT_BOUNDS",
-    "LOSS_COEFFICIENT_METHOD",
     "LOSS_COEFFICIENT_QUANTITY",
     "MIN_SAMPLE_COUNT",
-    "POUR_TIME_COEFFICIENT_METHOD",
     "POUR_TIME_COEFFICIENT_UNIT",
     "ExcludedPour",
     "InputDomain",
@@ -89,16 +99,9 @@ repeated here because analysis does not import rules; they follow from the defin
 ``mu``, not from a literature value. The lower bound is open, which a closed
 :class:`ValidityRange` cannot express, so the check is written out in this module."""
 
-POUR_TIME_COEFFICIENT_UNIT: Final = "s/kg^0.5"
-"""Unit of the pour time coefficient ``s`` (ADR 0016 section 2)."""
-
-LOSS_COEFFICIENT_METHOD: Final = "mrfoundry.analysis.calibration.loss_coefficient_mean"
-"""Method id of :func:`calibrate_loss_coefficient`: the mean of the kept ``mu_i``."""
-
-POUR_TIME_COEFFICIENT_METHOD: Final = (
-    "mrfoundry.analysis.calibration.pour_time_coefficient_least_squares_origin"
-)
-"""Method id of :func:`calibrate_pour_time_coefficient`: least squares through the origin."""
+POUR_TIME_COEFFICIENT_UNIT: Final = SQRT_MASS_COEFFICIENT_UNIT
+"""Unit of the pour time coefficient ``s``, ``"s/kg^0.5"`` (ADR 0016 section 2); the unit a
+profile parameter for ``s`` is stated in."""
 
 _MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid")
 
@@ -126,16 +129,19 @@ class SampleSummary(BaseModel):
 class InputDomain(BaseModel):
     """Span of the pours a calibration used, for a profile entry's ``input_domain``.
 
+    The field names are the ``input_domain`` quantities of a profile entry
+    (:data:`mrfoundry.core.profile.INPUT_QUANTITIES`), so a span maps to its key unchanged.
+
     Attributes:
         mass_kg: Smallest and largest mass of the pours, in kg.
-        effective_head_m: Smallest and largest effective head ``H_eff`` of the pours, in m;
-            ``None`` when the caller gave no heads.
+        h_eff_m: Smallest and largest effective head ``H_eff`` of the pours, in m; ``None``
+            when the caller gave no heads.
     """
 
     model_config = _MODEL_CONFIG
 
     mass_kg: ValidityRange
-    effective_head_m: ValidityRange | None
+    h_eff_m: ValidityRange | None
 
 
 class ExcludedPour(BaseModel):
@@ -160,7 +166,6 @@ class LossCoefficientCalibration(BaseModel):
         spread: Summary of the kept ``mu_i``; ``spread.count`` is the sample count.
         input_domain: Span of the gross poured masses and effective heads of the kept pours.
         excluded: The pours whose ``mu_i`` is outside ``(0, 1]``, in input order.
-        method: :data:`LOSS_COEFFICIENT_METHOD`.
     """
 
     model_config = _MODEL_CONFIG
@@ -169,7 +174,6 @@ class LossCoefficientCalibration(BaseModel):
     spread: SampleSummary
     input_domain: InputDomain
     excluded: tuple[ExcludedPour, ...]
-    method: str = LOSS_COEFFICIENT_METHOD
 
 
 class PourTimeCoefficientCalibration(BaseModel):
@@ -181,7 +185,7 @@ class PourTimeCoefficientCalibration(BaseModel):
         spread: Summary of the per-pour ``s_i = t_i / sqrt(m_i)``, in s/kg^0.5;
             ``spread.count`` is the sample count.
         input_domain: Span of the masses (and effective heads, if given) of the pours.
-        method: :data:`POUR_TIME_COEFFICIENT_METHOD`.
+        mass_basis: Which mass the fit is for, ``"casting"`` or ``"gross_poured"``.
     """
 
     model_config = _MODEL_CONFIG
@@ -189,7 +193,7 @@ class PourTimeCoefficientCalibration(BaseModel):
     coefficient_s_per_sqrt_kg: float
     spread: SampleSummary
     input_domain: InputDomain
-    method: str = POUR_TIME_COEFFICIENT_METHOD
+    mass_basis: MassBasis
 
 
 # ---------------------------------------------------------------------------
@@ -366,7 +370,7 @@ def calibrate_loss_coefficient(
         spread=spread,
         input_domain=InputDomain(
             mass_kg=_span([masses[index] for index in kept], unit="kg"),
-            effective_head_m=_span([heads[index] for index in kept], unit="m"),
+            h_eff_m=_span([heads[index] for index in kept], unit="m"),
         ),
         excluded=excluded,
     )
@@ -377,17 +381,20 @@ def calibrate_pour_time_coefficient(
     pour_times_s: Sequence[float],
     *,
     masses_kg: Sequence[float],
+    mass_basis: MassBasis,
     effective_heads_m: Sequence[float] | None = None,
 ) -> Result[PourTimeCoefficientCalibration]:
     """Return the pour time coefficient ``s`` fitted to measured pours.
 
     ``s = sum(t_i * sqrt(m_i)) / sum(m_i)``, the least-squares fit of ``t = s * sqrt(m)``
     through the origin. The sequences hold one value per pour, in the same order, and all
-    masses must be on one mass basis.
+    masses must be on ``mass_basis``.
 
     Args:
         pour_times_s: Measured pour time ``t_i`` of each pour, in s.
-        masses_kg: Mass ``m_i`` of each pour on the fit's mass basis, in kg.
+        masses_kg: Mass ``m_i`` of each pour on ``mass_basis``, in kg.
+        mass_basis: Which mass ``masses_kg`` holds, ``"casting"`` or ``"gross_poured"``
+            (ADR 0016 section 2); stated in the result.
         effective_heads_m: Effective head ``H_eff`` of each pour, in m, to report its span
             in the input domain; ``None`` to leave the head span out.
 
@@ -397,9 +404,13 @@ def calibrate_pour_time_coefficient(
     Raises:
         ValueError: if a value is not a positive finite number, the sequences differ in
             length, there are fewer than :data:`MIN_SAMPLE_COUNT` pours, or a computed
-            value is outside the floating-point range.
+            value is outside the floating-point range, or ``mass_basis`` is not a mass basis.
         TypeError: if an argument is not a sequence of numbers.
     """
+    if mass_basis not in get_args(MassBasis):
+        raise ValueError(
+            f"mass_basis {mass_basis!r} is not one of {', '.join(get_args(MassBasis))}"
+        )
     name = "pour_times_s"
     times = _positives(pour_times_s, name=name)
     masses = _positives(masses_kg, name="masses_kg")
@@ -427,8 +438,9 @@ def calibrate_pour_time_coefficient(
         spread=_summary(coefficients),
         input_domain=InputDomain(
             mass_kg=_span(masses, unit="kg"),
-            effective_head_m=None if heads is None else _span(heads, unit="m"),
+            h_eff_m=None if heads is None else _span(heads, unit="m"),
         ),
+        mass_basis=mass_basis,
     )
     return Result[PourTimeCoefficientCalibration](
         value=calibration, unit=POUR_TIME_COEFFICIENT_UNIT
