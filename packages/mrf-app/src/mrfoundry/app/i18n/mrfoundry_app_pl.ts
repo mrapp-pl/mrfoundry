@@ -628,6 +628,14 @@
         <translation>&amp;Zakończ</translation>
     </message>
     <message>
+        <source>&amp;Reset view</source>
+        <translation>&amp;Resetuj widok</translation>
+    </message>
+    <message>
+        <source>Show the whole model in the 3D view</source>
+        <translation>Pokaż cały model w widoku 3D</translation>
+    </message>
+    <message>
         <source>A&amp;nalysis</source>
         <translation>A&amp;naliza</translation>
     </message>
