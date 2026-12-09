@@ -104,6 +104,7 @@ from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
@@ -232,6 +233,9 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.parting_plane_panel)
         self.parting_plane_panel.hide()
         self.parting_plane_panel.offset_chosen.connect(self.set_parting_plane)
+        self.workflow_steps_panel = WorkflowStepsPanel(self)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.workflow_steps_panel)
+        self.workflow_steps_panel.hide()
         self.model_panel = ModelPanel(self)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.model_panel)
         self.model_panel.hide()
@@ -389,6 +393,7 @@ class MainWindow(QMainWindow):
         self.field_panel.retranslate_ui()
         self.feeding_zone_panel.retranslate_ui()
         self.project_panel.retranslate_ui()
+        self.workflow_steps_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
 
     def decimal_point(self) -> str:
@@ -915,6 +920,7 @@ class MainWindow(QMainWindow):
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
         self._loaded_project = loaded
         self.project_panel.set_project(loaded.project, self._project_path)
+        self.workflow_steps_panel.set_project(loaded)
         record = self._shown.record if self._shown is not None else None
         analyses = loaded.project.analyses
         index = analyses.index(record) if record is not None and record in analyses else None
@@ -965,6 +971,8 @@ class MainWindow(QMainWindow):
     def _set_modified(self, modified: bool) -> None:
         self._modified = modified
         self.setWindowTitle(self.window_title())
+        # Every change of the open project ends here (mold top, parting plane).
+        self.workflow_steps_panel.set_project(self._loaded_project)
 
     @property
     def mold_orientation(self) -> MoldOrientation | None:
@@ -1086,6 +1094,8 @@ class MainWindow(QMainWindow):
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
         self.project_panel.setVisible(loaded is not None)
         self.parting_plane_panel.setVisible(loaded is not None)
+        self.workflow_steps_panel.set_project(loaded)
+        self.workflow_steps_panel.setVisible(loaded is not None)
         self.setWindowTitle(self.window_title())
         self._update_actions()
 
