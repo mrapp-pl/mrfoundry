@@ -139,7 +139,8 @@ older project does not have reads `not recorded`.
   whether it was chosen (`--unit`, or in the app) or is the millimeter default of `mrf import`.
   A STEP file declares its own unit;
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
-  were assumed) or inconsistent units, and the line says so. If the user requested another unit
+  were assumed, or the unit requested at import was used) or inconsistent units, and the line
+  says so. If the user requested another unit
   and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with

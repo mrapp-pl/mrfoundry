@@ -54,13 +54,15 @@ usage: mrf import [-h] [--unit {mm,cm,m,in}] -o OUTPUT [--name NAME] [--force]
 
 Import a casting model into a new .mrcast project. STEP files declare their
 length unit; STL files do not, so --unit is assumed 'mm' when not given.
+--unit also applies to a STEP file that declares no unit.
 
 positional arguments:
   model                the STL or STEP file
 
 options:
   -h, --help           show this help message and exit
-  --unit {mm,cm,m,in}  length unit of an STL file (default: mm)
+  --unit {mm,cm,m,in}  length unit of an STL file, or of a STEP file that
+                       declares none (default: mm)
   -o, --output OUTPUT  the .mrcast project file to create
   --name NAME          project name (default: the model file name)
   --force              overwrite the project file if it exists
@@ -70,8 +72,10 @@ options:
 from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
-and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
-length unit is read as millimeters, and a `warning:` on stderr reads
+and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored
+with a `warning:` if it differs. A STEP file that declares no length unit is read in the `--unit`
+given, and a `warning:` on stderr reads `<file> declares no length unit; the requested unit
+'<unit>' was used`; without `--unit` it is read as millimeters, and the warning reads
 `<file> declares no length unit; millimeters were assumed`.
 
 A STEP file is also stored as a solid in the `cad/` folder of the project (`cad/<model file
