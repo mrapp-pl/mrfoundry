@@ -13,8 +13,15 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
 from mrfoundry.core.tables import PiecewiseLinearTable
-from mrfoundry.core.units import cm2_to_m2, cm_to_m, g_per_cm3_to_kg_per_m3, m2_to_cm2
+from mrfoundry.core.units import (
+    cm2_to_m2,
+    cm_to_m,
+    g_per_cm3_to_kg_per_m3,
+    is_si_unit,
+    m2_to_cm2,
+)
 from mrfoundry.core.validity import Result, ValidityRange, WarningCode
 from mrfoundry.rules.gating import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
@@ -41,6 +48,7 @@ from mrfoundry.rules.gating import (
     IngateVelocities,
     MassBasis,
     MoldClass,
+    PourTimeCoefficient,
     RunnerType,
     SystemType,
     check_filter_choke,
@@ -974,12 +982,41 @@ def test_s_inversion_round_trips_the_pour_time(
     assert result.warnings == ()
 
 
+@given(mass=positive, pour_time=positive, basis=st.sampled_from(list(MassBasis)))
+def test_s_from_a_pour_gives_back_its_pour_time(
+    mass: float, pour_time: float, basis: MassBasis
+) -> None:
+    # The other direction: G2 with the s of G9 gives back the measured pour time.
+    s = pour_time_coefficient_from_pour(mass, pour_time_s=pour_time, mass_basis=basis)
+    tau = pour_time_sqrt_mass_s(
+        mass,
+        mass_basis=basis,
+        coefficient_s_per_sqrt_kg=s.value.coefficient_s_per_sqrt_kg,
+        coefficient_mass_basis=s.value.mass_basis,
+        coefficient_source_keys=KEY,
+    )
+    assert tau.value == pytest.approx(pour_time, rel=1e-12)
+    assert tau.unit == "s"
+
+
 def test_s_inversion_by_hand() -> None:
     result = pour_time_coefficient_from_pour(25.0, pour_time_s=10.0, mass_basis=MassBasis.CASTING)
     assert result.value.coefficient_s_per_sqrt_kg == pytest.approx(2.0, rel=1e-15)
-    # The result unit is that of s^2 = t^2 / m, the field with integer exponents.
-    assert result.value.coefficient_squared_s2_per_kg == pytest.approx(4.0, rel=1e-15)
-    assert result.unit == "s2/kg"
+    assert result.value.mass_basis is MassBasis.CASTING
+    assert result.unit == "s/kg^0.5"
+
+
+def test_the_unit_of_s_is_an_si_unit_and_that_of_the_profile() -> None:
+    # The result unit of G9 is the unit a foundry profile states s in (ADR 0017), so a
+    # calibrated s can be stored in the profile as it is.
+    result = pour_time_coefficient_from_pour(25.0, pour_time_s=10.0, mass_basis="casting")
+    assert is_si_unit(result.unit)
+    assert result.unit == SQRT_MASS_COEFFICIENT_UNIT
+
+
+def test_the_pour_time_coefficient_holds_only_s_and_its_mass_basis() -> None:
+    # s is returned in s/kg^0.5 itself; no s^2 in s2/kg next to it (issue #451).
+    assert set(PourTimeCoefficient.model_fields) == {"coefficient_s_per_sqrt_kg", "mass_basis"}
 
 
 # ---------------------------------------------------------------------------
@@ -1139,10 +1176,6 @@ def test_the_rules_are_dimensionally_consistent(length: float, mass: float, time
         to(MASS_KG, 0, 1, 0), pour_time_s=tau, mass_basis=MassBasis.GROSS_POURED
     ).value.coefficient_s_per_sqrt_kg
     assert back(s, 0, -0.5, 1) == pytest.approx(2.0, rel=1e-12)
-    s_squared = pour_time_coefficient_from_pour(
-        to(MASS_KG, 0, 1, 0), pour_time_s=tau, mass_basis=MassBasis.GROSS_POURED
-    ).value.coefficient_squared_s2_per_kg
-    assert back(s_squared, 0, -1, 2) == pytest.approx(4.0, rel=1e-12)
 
 
 def test_the_sprue_taper_is_independent_of_gravity() -> None:
