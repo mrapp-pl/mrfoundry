@@ -1,0 +1,18 @@
+# FICTITIOUS sleeve catalog.
+[[records]]
+kind = "sleeve"
+id = "a_sleeve_80"
+product = "FICTITIOUS SLEEVE 80"
+sleeve_type = "exothermic"
+inner_diameter_m = 0.08
+height_m = 0.111
+wall_thickness_m = 0.0111
+material_id = "fictitious_sleeve_a"
+modulus_extension_factor = 1.111
+description = "FICTITIOUS sleeve."
+confidence = "medium"
+origin = "vendor_document"
+manufacturer = "Fictitious Vendor A"
+document_title = "Fictitious Sleeve and Filter Catalog A"
+document_version = "FICTITIOUS edition 1"
+source = { bibtex_key = "Fixture2026a", page = "1" }

@@ -76,9 +76,12 @@ Add new terms here in the same PR that first uses them.
 | szyjka nadlewu | riser neck | `riser_neck` | The connection between a riser and the casting. Not the neck between two feeding zones (see "neck" below). |
 | wysokość maksimum | prominence | `prominence_m` | Of a local maximum of the distance field: how far the field must descend from it before a higher maximum can be reached, `d_peak - d_saddle`. `None` for the highest maximum of a connected body. |
 | próg gorącego węzła | hot spot threshold (prominence threshold) | `min_prominence_m` | The prominence a maximum needs to count as a hot spot. Default: one voxel diagonal (`DEFAULT_MIN_PROMINENCE_DIAGONALS`), a numerical tolerance, not a physical constant; recorded in the provenance. |
-| jądro gorącego węzła | hot spot core | `core_voxel_count`, `core_centroid_m` | The voxels of a hot spot's zone, connected to the peak, whose distance is within the hot spot threshold of the peak: those that cannot be told from the peak on this grid. The reported position is the core voxel nearest to the core centroid. |
+| jądro gorącego węzła | hot spot core | `core_voxel_count`, `core_centroid_m` | The voxels of a hot spot's zone, connected to the peak, whose distance is within the hot spot threshold of the peak: those that cannot be told from the peak on this grid. The reported position is not the core centroid but is taken at the peak (`HotSpot.position_m`, `mrfoundry.analysis.hot_spots`, "Core and position"). |
 | kula wpisana | inscribed sphere | `inscribed_radius_m` | Largest sphere inside the casting around a point; its radius is the distance field there. |
 | przewężenie | neck | `neck_radius_m` | Narrowest passage between two touching feeding zones: the highest pass of the distance field between them. Not the riser neck. |
+| strefa z nadlewem | riser zone | `riser_zone` | The feeding zone a riser is assumed to sit in (at its hot spot); the zone a `FeedingRoute` ends at. Column "Riser zone" in the routes table. |
+| niedobór | deficit | `deficit_m`, `max_deficit_m` | Of a neck on a feeding route: `max(0, r_far_peak - r_neck)`, how much thinner the neck is than the thickest hot spot it has to feed, i.e. the padding it would need. A value, not a pass/fail check. |
+| odwrócenie | inversion | `inversion`, `inversion_m` | On a feeding route: a zone farther from the riser has a larger hot spot than a zone nearer to it. `inversion_m` is that excess of radius. |
 | kryterium Heuversa | Heuvers criterion | — | The inscribed spheres must grow toward the riser (Heuvers' circle method). |
 | izolowany gorący węzeł | isolated hot spot | — | A hot spot that cannot be fed by the Heuvers criterion: it needs its own riser, padding or a chill. |
 | droga zasilania | feeding route | `FeedingRoute` | The feeding zones and necks from a zone to a riser zone. ADR 0011 (proposed) says "feeding path"; not yet settled. |
@@ -92,6 +95,20 @@ Add new terms here in the same PR that first uses them.
 | sprawność nadlewu | riser feed efficiency | `feed_efficiency` | Largest fraction of the riser volume the pipe may take up. |
 | skurcz objętościowy | volumetric shrinkage | `shrinkage` | Fraction of the volume lost on solidification; input to the feed volume check. |
 
+## Grid convergence of hot spots
+
+The check that finds the hot spots again on a grid with half the voxel spacing (h/2) and compares them with those at h (ADR 0011; `mrfoundry.analysis.hot_spot_convergence`).
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| zbieżność (względem siatki) | grid convergence | `hot_spot_convergence` | Whether the hot spots depend on the voxel spacing. In the app: "Check convergence (h/2)" ("Sprawdź zbieżność (h/2)"). |
+| współczynnik zagęszczenia siatki | refinement factor | `REFINEMENT_FACTOR` | Ratio of the two voxel spacings, 2 (h to h/2). The voxel count grows with its cube. |
+| dopasowana para | matched pair | `HotSpotMatch` | A hot spot at h and one at h/2 that can be the same hot spot, as far as the two grids can tell. |
+| przesunięcie | shift | `shift_m` | Distance between the positions of a matched pair on the two grids. Not what decides convergence: where the geometry does not fix one position (the mid-plane of a plate) it can be several voxels. |
+| obszar położenia | position region | `POSITION_REGION_DEPTH_DIAGONALS` | Of a hot spot: the connected set of voxels of its feeding zone, containing the peak, whose distance is at least the peak distance minus one voxel diagonal. |
+| odsunięcie | offset | `offset_m` | Distance from the position at h to the nearest voxel center of the position region at h/2. |
+| granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
+
 ## Gating
 
 | Polish | English | Identifier | Notes |
@@ -103,7 +120,16 @@ Add new terms here in the same PR that first uses them.
 | wlew doprowadzający | ingate | `ingate` | |
 | zwężka | choke | `choke` | |
 | przełożenie układu | gating ratio | `gating_ratio` | |
-| układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | — | |
+| układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | `SystemType` | Values `pressurized`, `unpressurized`, `naturally_pressurized` (`mrfoundry.rules.gating`). |
+| układ naturalnie ciśnieniowy | naturally pressurized system | `naturally_pressurized` | Runs full without a downstream restriction; the sprue bottom is the choke. |
+| wysokość ciśnienia metalostatycznego | metal head | `head_m` | Metal level above the reference gate level, H. |
+| efektywna wysokość ciśnienia metalostatycznego | effective head | `effective_head_m` | H_eff = H − P²/(2·C) (ADR 0016). |
+| współczynnik wydatku (strat) | loss coefficient | `loss_coefficient` | μ in the choke formula, in (0, 1]. |
+| zbieżność wlewu głównego | sprue taper | `sprue_top_area_m2` | Sprue shaped like the falling stream. |
+| prędkość w wlewie doprowadzającym | ingate velocity | `ingate_velocity_m_per_s` | Mean velocity Q_i/A_i at one ingate. |
+| filtr piankowy | foam filter | `filter` | |
+| wydajność filtra | filter capacity | `capacity_kg_per_m2` | Mass of metal one square meter of filter face passes. |
+| forma piaskowa / trwała | sand / permanent mold | `MoldClass` | Mold class for the applicability of the choke formula. |
 | czas zalewania | pour time | `pour_time_s` | |
 | wydajność zalewania | pour rate | `pour_rate_kg_per_s` | |
 | masa zalewana (brutto) | (gross) poured mass | `poured_mass_kg` | |

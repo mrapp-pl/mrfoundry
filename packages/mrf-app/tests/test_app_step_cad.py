@@ -6,7 +6,7 @@ STEP does what ``mrf export-step`` does. The models are generated in ``tmp_path`
 
 import math
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,7 +34,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -49,8 +53,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
         created.set_language("en")
-        created.close()
-        qapp.processEvents()
+        dispose_window(qapp, created)
 
 
 @pytest.fixture
@@ -359,7 +362,7 @@ def test_export_step_typed_name_without_suffix_asks_before_replacing(
 
     assert window.export_step_dialog()
     _finish_job(window)
-    assert existing.read_bytes() != b"old"
+    assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
 def test_export_step_suggests_a_name_that_is_not_the_source_model(
@@ -504,7 +507,7 @@ def test_opened_project_asks_before_replacing_a_step_when_the_suffix_is_added(
     _finish_job(reopened)
 
     assert asked == ["again.step already exists. Do you want to replace it?"] * 2
-    assert existing.read_bytes() != b"old"
+    assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
 def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
@@ -528,7 +531,7 @@ def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
     _finish_job(reopened)
 
     assert asked == []
-    assert existing.read_bytes() != b"old"
+    assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
 def test_export_step_refuses_a_project_file_replaced_after_loading(

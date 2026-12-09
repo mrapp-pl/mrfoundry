@@ -10,6 +10,7 @@ import io
 import re
 import sys
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -36,7 +37,11 @@ _BOX_MM = (100.0, 80.0, 50.0)
 
 
 @pytest.fixture
-def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "MainWindow"]]:
+def make_window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator[Callable[[], "MainWindow"]]:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QMessageBox
 
@@ -63,8 +68,7 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         for window in windows:
             # Translators are installed application-wide: leave the next test in English.
             window.set_language("en")
-            window.close()
-        qapp.processEvents()
+            dispose_window(qapp, window)
 
 
 @pytest.fixture
@@ -445,7 +449,8 @@ def test_create_project_replaces_a_confirmed_existing_file(
     existing.write_bytes(b"old")
     assert window.create_project(step_file, None, existing, overwrite=True)
     _finish_job(window)
-    assert existing.read_bytes() != b"old"
+    with zipfile.ZipFile(existing) as archive:
+        assert "project.json" in archive.namelist()
     assert window.project_path == existing
 
 
@@ -616,6 +621,75 @@ def test_save_refuses_a_file_with_another_casting_model(
 
     assert shown == ["Cannot save project"]
     assert project.read_bytes() == before
+
+
+def test_analyze_refuses_a_file_that_holds_another_casting_model(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.workflow import create_project_from_import, import_casting_model
+
+    project = _new_project(window, step_file, tmp_path)
+    held = window.loaded_project
+    assert held is not None
+    # As "mrf import ... --force" does while the window is open.
+    other = import_casting_model(
+        _stl_file(tmp_path / "block.stl"), "mm", registry=window.reader_registry
+    )
+    create_project_from_import(other, project, overwrite=True)
+    before = project.read_bytes()
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.windowTitle()))
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+
+    assert finished == [False]
+    assert shown == ["Analysis not run"]
+    assert project.read_bytes() == before  # nothing was stored in the other model's file
+    assert window.loaded_project is held  # the window still holds its own model
+    assert window.shown_analysis is None
+
+
+def test_click_on_an_analysis_without_a_field_returns_to_the_shown_one(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.cli import main as mrf
+
+    project = _new_project(window, step_file, tmp_path)
+    _analyze(window, wait_until)
+    with redirect_stdout(io.StringIO()):
+        assert mrf(["analyze", str(project), "--no-field"]) == 0
+    window.save_project_action.trigger()  # the window reads the analysis of the command
+    _finish_job(window)
+    panel = window.project_panel
+    assert panel.analyses_list.topLevelItemCount() == 2
+    assert panel.selected_index == 0
+    shown_before = window.shown_analysis
+    assert shown_before is not None
+    dialogs: list[str] = []
+    monkeypatch.setattr(
+        QMessageBox, "information", lambda _parent, title, _text: dialogs.append(title)
+    )
+
+    panel.select(1)  # as a click on the row without a distance field
+
+    assert dialogs == ["No distance field"]
+    assert panel.selected_index == 0  # back on the analysis that is shown
+    assert window.shown_analysis is shown_before
 
 
 def test_failed_analysis_replaces_the_status_of_the_shown_one(

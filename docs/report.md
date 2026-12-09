@@ -96,10 +96,11 @@ numbers of that analysis.
 | Input length unit | The unit of the input and its scale to meters. |
 | Grid | The voxel grid size, for example `21 x 15 x 9 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
-| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not found` when none was determined. |
+| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
+| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v1, current v2); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
@@ -241,7 +242,13 @@ HTML report; the look is plainer. Known limitations:
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
   the inline SI values above replace them. The default HTML output is not affected.
 - Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
-  report. The warning block was not checked in this draft.
+  report. The warning block was checked on a project with an analysis warning
+  (`test_report_pdf.py`): the PDF text contains the "Warnings (N)" heading, the code, the
+  message and the stored values with their valid range. Visually, the heading is red and the
+  block has the 3 px red frame of the HTML, drawn around the block. The light red background
+  of the HTML is not drawn: Qt paints a background of a table or cell that is cut by a page
+  break down to the foot of the page, over the margin and the page number, so the PDF has the
+  frame only (a test renders the block across a page break and checks this).
 - Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
   `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
   writing a PDF that shows boxes.

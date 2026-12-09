@@ -34,7 +34,11 @@ _OS_ERROR_TEXT = "A file operation failed (disk, permissions, or the file is in 
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -47,8 +51,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     qapp.processEvents()
     yield created
     created.set_language("en")
-    created.close()
-    qapp.processEvents()
+    dispose_window(qapp, created)
 
 
 def _wait_until(condition: Callable[[], bool]) -> bool:

@@ -731,6 +731,20 @@ NOT_BUNDLED: dict[str, str] = {
     "Utilities/Conduit": "its users VTK::IOFides and VTK::fides are absent",
 }
 
+# Third-party code inside a vendored folder that is not compiled into the bundled DLLs, with
+# the reason (checked on 2026-12-08 against VTK v9.7.2 and the installed vtkhdf5 DLL).
+NOT_BUNDLED_PARTS: dict[str, str] = {
+    "ThirdParty/hdf5/vtkhdf5/src/H5FDsubfiling/mercury": (
+        "HDF5's Mercury utility code (LICENSE.txt, blob SHA-1 "
+        "dd5be6f149ed4fc5f3c9a6e2a73d48616d9a914b at v9.7.2) is compiled only into the "
+        "Subfiling VFD: ThirdParty/hdf5/vtkhdf5/CMakeLists.txt at v9.7.2 declares the option "
+        "HDF5_ENABLE_SUBFILING_VFD (OFF) and then sets it OFF again, stops with a fatal error "
+        "when it is ON on Windows, and src/H5FDsubfiling/CMakeLists.txt adds the Mercury "
+        "sources only if it is ON; vtkhdf5-9.7.2.dll has the message 'Subfiling VFD is not "
+        "enabled' and no 'mercury' string, so no Mercury code is in the bundle"
+    ),
+}
+
 # For header-only entries whose evidence is in the binaries: (DLL, bytes it holds), checked
 # by the tests against the installed wheel.
 BINARY_MARKERS: dict[str, tuple[str, str]] = {

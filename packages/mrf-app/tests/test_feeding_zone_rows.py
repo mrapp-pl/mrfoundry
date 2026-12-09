@@ -163,7 +163,7 @@ def test_ascii_missing_marker_for_the_console() -> None:
     assert all(cell.isascii() for cell in row.cells())
 
 
-def test_length_mm_text_and_picometre_residue() -> None:
+def test_length_mm_text_and_picometer_residue() -> None:
     assert length_mm_text(0.0069282) == "6.928"
     assert length_mm_text(None) == MISSING
     assert length_mm_text(1e-19) == "0"

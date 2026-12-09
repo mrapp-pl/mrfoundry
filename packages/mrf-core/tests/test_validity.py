@@ -76,6 +76,26 @@ def test_non_finite_gives_warning(value: float) -> None:
     assert warning.code is WarningCode.NON_FINITE
 
 
+def test_messages_name_the_unit() -> None:
+    out = UNIT_RANGE.check(2.0, quantity="length_m")
+    assert out is not None
+    assert out.message == "length_m = 2.0 m is outside the validity range [0.0, 1.0] m"
+    non_finite = UNIT_RANGE.check(math.inf, quantity="length_m")
+    assert non_finite is not None
+    assert non_finite.message == "length_m = inf m is not a finite number"
+
+
+def test_messages_leave_out_the_dimensionless_unit() -> None:
+    # "0.9 1" would read as 0.91 (issue #246).
+    ratio_range = ValidityRange(min=1.0, max=math.inf, unit="1")
+    out = ratio_range.check(0.9, quantity="margin")
+    assert out is not None
+    assert out.message == "margin = 0.9 is outside the validity range [1.0, inf]"
+    non_finite = ratio_range.check(math.nan, quantity="margin")
+    assert non_finite is not None
+    assert non_finite.message == "margin = nan is not a finite number"
+
+
 def test_check_range_rejects_unit_mismatch() -> None:
     with pytest.raises(ValueError, match="does not match"):
         check_range(0.5, unit="s", valid_range=UNIT_RANGE, quantity="time_s")
@@ -118,3 +138,20 @@ def test_result_json_round_trip() -> None:
     result = check_range(2.0, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
     restored = Result[float].model_validate_json(result.model_dump_json())
     assert restored == result
+
+
+@pytest.mark.parametrize(
+    ("code", "value"),
+    [
+        (WarningCode.INGATE_VELOCITY_EXCEEDED, "ingate_velocity_exceeded"),
+        (WarningCode.UNVERIFIED_THRESHOLD, "unverified_threshold"),
+        (WarningCode.NO_VELOCITY_REDUCER, "no_velocity_reducer"),
+        (WarningCode.FILTER_FREE_FALL, "filter_free_fall"),
+        (WarningCode.FILTER_REQUIRES_SPRUE_CHOKE, "filter_requires_sprue_choke"),
+        (WarningCode.SERIES_RUNNER_SPLIT, "series_runner_split"),
+    ],
+)
+def test_gating_warning_codes_keep_their_adr_0016_names(code: WarningCode, value: str) -> None:
+    # ADR 0016 names these codes; results and reports will carry the strings unchanged.
+    assert code.value == value
+    assert WarningCode(value) is code

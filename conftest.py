@@ -3,8 +3,12 @@
 Tests marked ``gui`` are skipped automatically when no usable Qt platform is available,
 for example on a headless Linux machine without ``DISPLAY``, ``WAYLAND_DISPLAY`` or
 ``QT_QPA_PLATFORM`` (set ``QT_QPA_PLATFORM=offscreen`` to run them headless).
+
+It also holds the fixtures shared by the test packages, such as ``qapp``, ``pdf_fonts`` and
+``dispose_window``.
 """
 
+import gc
 import importlib.util
 import os
 import sys
@@ -16,7 +20,7 @@ import pytest
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QCoreApplication
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QWidget
 
 
 def _gui_skip_reason() -> str | None:
@@ -134,6 +138,53 @@ def _no_unexpected_modal_dialog(request: pytest.FixtureRequest) -> Iterator[None
         guard.setattr(QDialog, "exec", refuse_exec)
         guard.setattr(QMessageBox, "exec", refuse_exec)
         yield
+
+
+@pytest.fixture
+def pdf_fonts(qapp: "QApplication") -> None:
+    """Skip a test that renders a PDF when this Qt platform has no fonts.
+
+    The PDF report refuses to render without fonts (``PdfFontsMissingError``). Qt's
+    ``offscreen`` platform on Windows has none, so those runs skip with this reason; the
+    native CI (Windows without ``QT_QPA_PLATFORM``, and Linux with its installed fonts) runs
+    the tests. Use it with ``@pytest.mark.usefixtures("pdf_fonts")``.
+    """
+    from PySide6.QtGui import QFontDatabase
+
+    if not QFontDatabase.families():
+        pytest.skip(
+            "no fonts on this Qt platform: the PDF report needs fonts "
+            "(QT_QPA_PLATFORM=offscreen on Windows has none); runs on native CI"
+        )
+
+
+def _dispose_window(qapp: "QApplication", window: "QWidget") -> None:
+    """Close ``window``, delete it, and run the pending events and the deferred delete."""
+    from PySide6.QtCore import QEvent
+    from shiboken6 import isValid
+
+    if not isValid(window):
+        return
+    window.close()
+    window.deleteLater()
+    qapp.processEvents()
+    qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+    gc.collect()
+
+
+@pytest.fixture
+def dispose_window() -> Callable[["QApplication", "QWidget"], None]:
+    """The teardown ``dispose_window(qapp, window)`` for fixtures that create a ``MainWindow``.
+
+    ``close()`` alone only hides the window: the Qt object, its widgets and its VTK plotter
+    stay alive until the process ends, so every test of a window-heavy file added to the
+    resident set (``test_app_projects.py`` needed about 5.3 GB, #244). ``dispose_window`` also
+    schedules the deletion and delivers the deferred-delete event, which a plain
+    ``processEvents`` does not do outside an event loop. A fixture, like ``qapp``, so the test
+    modules get it without importing a helper module through ``sys.path``.
+    """
+    return _dispose_window
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
