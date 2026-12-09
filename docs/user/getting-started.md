@@ -116,7 +116,7 @@ Windows installer the program is `mrf.exe` in the install folder.
 mrf import part.step -o part.mrcast
 mrf analyze part.mrcast
 mrf report part.mrcast -o part.html
-mrf export-step part.mrcast -o part.step
+mrf export-step part.mrcast -o part-out.step
 ```
 
 All commands and their output: [cli.md](../cli.md).
