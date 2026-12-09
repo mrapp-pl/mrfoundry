@@ -23,7 +23,7 @@ This example is not a real constant.
 |---|---|---|
 | `id` | yes | Unique across all files. Lowercase `snake_case`, starting with a letter. End it with the unit suffix (rule 1), e.g. `_m`, `_k`, `_kg_per_m3`. |
 | `value` | yes | A finite number in `unit`. It must lie inside `valid_range`. |
-| `unit` | yes | A coherent SI unit (rule 1): `"1"` for dimensionless, base and named derived symbols with integer exponents, `*` or `·` for products and at most one `/`, e.g. `"m"`, `"kg/m3"`, `"m/s2"`, `"W/(m*K)"`, `"1/K"`. Prefixed (`mm`, `g`) and non-SI units (`degC`, `min`) are rejected. |
+| `unit` | yes | A coherent SI unit (rule 1): `"1"` for dimensionless, base and named derived symbols with integer exponents or half-integer exponents after a caret (`^0.5`, `^-1.5`), `*` or `·` for products and at most one `/`, e.g. `"m"`, `"kg/m3"`, `"m/s2"`, `"W/(m*K)"`, `"1/K"`, `"s/kg^0.5"`. Other fractional exponents (`kg^0.25`, `kg0.5`) are rejected. Prefixed (`mm`, `g`) and non-SI units (`degC`, `min`) are rejected. |
 | `description` | yes | What the constant is and where it applies. English. |
 | `confidence` | yes | `"high"`, `"medium"` or `"low"`. |
 | `source` | yes | `{ bibtex_key = "...", page = "..." }`. The key must exist in [docs/theory/refs.bib](../../docs/theory/refs.bib). `page` is a string, e.g. `"123"`, `"45-47"` or `"Table 3"`. |

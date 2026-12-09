@@ -1,0 +1,2141 @@
+"""Foundry profile (ADR 0017): process data, catalogs and protected tables of one foundry.
+
+A foundry profile is a directory passed explicitly by the caller (never found on a search path),
+so a project can never pick up another foundry's data by accident::
+
+    <profile>/
+      profile.toml            manifest (id, name, schema_version, revision, status, ...)
+      refs.bib                optional: the profile's own references (vendor documents, ...)
+      process/*.toml          parameters, gating ratio presets, tables, and the records of
+                              ladles, basins, mold types and pour time methods
+      measurements/*.toml     measured pours (records)
+      catalogs/sleeves/*.toml, catalogs/filters/*.toml, catalogs/chills/*.toml   catalog records
+      protected/*.toml        tables from purchased standards (they stay with the licensee)
+      materials/*.toml        the ADR 0010 user/foundry layer, loaded by mrfoundry.core.materials
+
+Each data file holds one or more of four entry kinds: ``[[parameters]]`` (a scalar with unit,
+validity range and ``applies_to``), ``[[presets]]`` (a gating ratio preset in the schema of
+ADR 0016), ``[[records]]`` (a typed record per ``kind``, with closed, unit-suffixed fields) and
+``[[tables]]`` (a piecewise-linear table, never extrapolated). Every entry records its origin
+with the metadata that origin requires and a confidence within the origin's ceiling (ADR 0010
+section 3, extended by ADR 0017 section 2).
+
+:class:`ProfileResolver` resolves a parameter for a query in the order of ADR 0017 section 4:
+project override, then this profile, then the public layer (``data/constants``), then nothing.
+A profile value reaches a rule with the source key ``profile:<id>@r<revision>#<entry id>``.
+
+This module uses pydantic and the standard library only. Every value is SI (rule 1).
+"""
+
+import datetime
+import hashlib
+import json
+import math
+import re
+import tomllib
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Strict,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_message, parse_bibtex_keys
+from mrfoundry.core.constants import TODO_SOURCE, Confidence, Constant, SourceRef
+from mrfoundry.core.materials import (
+    CONFIDENCE_CEILINGS,
+    AlloyFamily,
+    MaterialKind,
+    MaterialLoadError,
+    MaterialRegistry,
+    Origin,
+    confidence_exceeds,
+    load_materials,
+    material_files,
+    missing_metadata,
+)
+from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.units import is_si_unit
+from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+
+__all__ = [
+    "APPLIES_TO_KEYS",
+    "INPUT_QUANTITIES",
+    "MANIFEST_FILE",
+    "MATERIALS_DIR",
+    "POUR_TIME_UNIT",
+    "PROFILE_ORIGINS",
+    "PROFILE_SCHEMA_VERSIONS",
+    "REFS_FILE",
+    "RESERVED_APPLIES_TO_KEYS",
+    "SECTIONS",
+    "SQRT_MASS_COEFFICIENT_UNIT",
+    "AppliesTo",
+    "BasinRecord",
+    "ChangelogEntry",
+    "ChillRecord",
+    "Conflict",
+    "DatasetRef",
+    "FilterRecord",
+    "LadleRecord",
+    "Manifest",
+    "MassRange",
+    "MoldRecord",
+    "Parameter",
+    "PourRecord",
+    "PourTimeMethodRecord",
+    "Preset",
+    "Profile",
+    "ProfileFile",
+    "ProfileLoadError",
+    "ProfileQuery",
+    "ProfileResolutionError",
+    "ProfileResolver",
+    "ProfileTable",
+    "ProjectOverride",
+    "Record",
+    "ResolutionLayer",
+    "Resolved",
+    "Section",
+    "SleeveRecord",
+    "Spread",
+    "applies_to_conflicts",
+    "canonical_bibtex",
+    "canonical_file_hash",
+    "canonical_json",
+    "choke_element",
+    "load_manifest",
+    "load_profile",
+    "profile_content_hash",
+    "profile_data_files",
+    "profile_source_key",
+    "read_profile_file",
+    "read_profile_refs",
+    "unexpected_profile_paths",
+]
+
+# ---------------------------------------------------------------------------
+# Vocabularies (ADR 0016 and ADR 0017). Plain literals: the gating enums live in mrf-rules.
+# ---------------------------------------------------------------------------
+
+MoldClass = Literal["sand", "permanent"]
+"""Mold class of ADR 0016 (the choke formula is stated for sand molds)."""
+
+SystemType = Literal["unpressurized", "pressurized", "naturally_pressurized"]
+"""Gating system type of ADR 0016."""
+
+FilterUse = Literal["required", "none"]
+"""Whether a filter is used. In ``applies_to``, ``"any"`` is the same as leaving the key out."""
+
+MassBasis = Literal["casting", "gross_poured"]
+"""Which mass a pour time coefficient s refers to (ADR 0016)."""
+
+ProfileStatus = Literal["draft", "released"]
+"""A released profile has a content hash that must match; a draft adds a warning to results."""
+
+ChokeElement = Literal["sprue_bottom", "runner", "ingate"]
+"""The element of a gating ratio ``[sprue_bottom, runner, ingate]`` that is the choke."""
+
+PROFILE_SCHEMA_VERSIONS: Final = frozenset({1})
+"""Manifest ``schema_version`` values this code understands; any other is rejected."""
+
+MANIFEST_FILE: Final = "profile.toml"
+REFS_FILE: Final = "refs.bib"
+MATERIALS_DIR: Final = "materials"
+
+POUR_TIME_UNIT: Final = "s"
+"""Unit of a pour time, e.g. the values of a ``chart`` method's mass-time table."""
+
+SQRT_MASS_COEFFICIENT_UNIT: Final = "s/kg^0.5"
+"""Unit of the pour time coefficient s in tau = s * sqrt(m); such a parameter needs
+``mass_basis``."""
+
+APPLIES_TO_KEYS: Final = (
+    "alloy_id",
+    "alloy_family",
+    "mold_type",
+    "mold",
+    "system",
+    "filter",
+    "mass_range_kg",
+)
+"""The closed list of ``applies_to`` keys (ADR 0017 section 4)."""
+
+RESERVED_APPLIES_TO_KEYS: Final = ("thickness_range_m",)
+"""Keys reserved until a local thickness measure is decided (ADR 0017 open question 7)."""
+
+INPUT_QUANTITIES: Final[Mapping[str, str]] = {
+    "mass_kg": "kg",
+    "h_eff_m": "m",
+    "pouring_temperature_k": "K",
+}
+"""Query inputs an ``input_domain`` or a table may refer to, with their SI units.
+
+``mass_kg`` is also what ``mass_range_kg`` in ``applies_to`` is matched against. The mass basis
+(casting or gross poured) is stated by the entry, e.g. ``mass_basis`` of a pour time
+coefficient. New quantities are added by PR.
+"""
+
+PROFILE_ORIGINS: Final = frozenset(
+    {
+        Origin.FOUNDRY_MEASUREMENT,
+        Origin.LITERATURE,
+        Origin.DEFAULT,
+        Origin.FOUNDRY_CALIBRATION,
+        Origin.VENDOR_DOCUMENT,
+        Origin.FOUNDRY_PRACTICE,
+    }
+)
+"""Origins a profile entry may have. ``lab_measurement`` and ``calphad`` describe material
+properties and belong in ``materials/``; ``foundry_calibration`` is accepted on parameters only."""
+
+_ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
+_DATE_PATTERN: Final = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_POUR_TIME_METHOD_PATTERN: Final = r"^(sqrt_mass|chart|manual|handbook_[a-z0-9_]+)$"
+_SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+
+# ---------------------------------------------------------------------------
+# Field types
+# ---------------------------------------------------------------------------
+
+
+def _strict_number(value: object) -> object:
+    """Reject anything but a TOML integer or float (no ``true`` as 1.0, no ``"5"`` as 5.0)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError(f"must be a number, not {value!r}")
+    return value
+
+
+def _finite(value: float) -> float:
+    if not math.isfinite(value):
+        raise ValueError("must be a finite number")
+    return value
+
+
+def _positive(value: float) -> float:
+    if not value > 0.0:
+        raise ValueError(f"must be above 0, not {value}")
+    return value
+
+
+def _non_negative(value: float) -> float:
+    if not value >= 0.0:
+        raise ValueError(f"must not be negative, not {value}")
+    return value
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("must not be blank")
+    return value
+
+
+def _si_unit(unit: str) -> str:
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} is not an SI unit (rule 1 in AGENTS.md)")
+    return unit
+
+
+def _date_from_toml(value: object) -> object:
+    # A TOML local date (date = 2026-01-31) arrives as datetime.date; keep the ISO string.
+    if isinstance(value, datetime.datetime):
+        raise ValueError("must be a calendar date (YYYY-MM-DD), not a date and time")
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    return value
+
+
+def _iso_date(value: str) -> str:
+    valid = _DATE_PATTERN.match(value) is not None
+    if valid:
+        try:
+            datetime.date.fromisoformat(value)
+        except ValueError:
+            valid = False
+    if not valid:
+        raise ValueError(f"{value!r} is not an ISO 8601 calendar date (YYYY-MM-DD)")
+    return value
+
+
+Number = Annotated[float, BeforeValidator(_strict_number), AfterValidator(_finite)]
+PositiveNumber = Annotated[
+    float, BeforeValidator(_strict_number), AfterValidator(_finite), AfterValidator(_positive)
+]
+NonNegativeNumber = Annotated[
+    float, BeforeValidator(_strict_number), AfterValidator(_finite), AfterValidator(_non_negative)
+]
+Text = Annotated[str, AfterValidator(_not_blank)]
+SiUnit = Annotated[str, AfterValidator(_si_unit)]
+IsoDate = Annotated[str, BeforeValidator(_date_from_toml), AfterValidator(_iso_date)]
+EntryId = Annotated[str, Field(pattern=_ID_PATTERN)]
+Count = Annotated[int, Strict()]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+def _bounds_are_numbers(value: object) -> object:
+    if isinstance(value, Mapping):
+        for bound in ("min", "max"):
+            if bound in value:
+                _strict_number(value[bound])
+    return value
+
+
+def _with_unit(value: object, unit: str, name: str) -> object:
+    """Complete ``{ min, max }`` with the unit implied by the quantity name."""
+    _bounds_are_numbers(value)
+    if isinstance(value, Mapping) and not isinstance(value, ValidityRange):
+        given = value.get("unit", unit)
+        if given != unit:
+            raise ValueError(f"{name} is in {unit!r}, not {given!r}")
+        return {**value, "unit": unit}
+    return value
+
+
+# ---------------------------------------------------------------------------
+# applies_to and queries
+# ---------------------------------------------------------------------------
+
+
+class MassRange(_Model):
+    """A mass range in kg: ``min`` included, ``max`` excluded, so ranges can tile without overlap.
+
+    ``max`` may be ``inf``. Adjacent ranges ``[0, 100)`` and ``[100, inf)`` do not overlap.
+    """
+
+    min: NonNegativeNumber
+    max: Annotated[float, BeforeValidator(_strict_number)]
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if math.isnan(self.max) or not self.max > self.min:
+            raise ValueError(f"max {self.max} kg must be above min {self.min} kg")
+        return self
+
+    def contains(self, mass_kg: float) -> bool:
+        """Whether ``mass_kg`` lies in ``[min, max)``."""
+        return self.min <= mass_kg < self.max
+
+    def overlaps(self, other: "MassRange") -> bool:
+        """Whether some mass lies in both ranges."""
+        return self.min < other.max and other.min < self.max
+
+
+class AppliesTo(_Model):
+    """Where an entry applies: every key given must match the query (ADR 0017 section 4).
+
+    A key that is left out matches any query. ``alloy_id`` implies the alloy's ``alloy_family``
+    (from the materials) and ``mold_type`` implies the ``mold`` class of that mold type record.
+    ``thickness_range_m`` is reserved and rejected until a thickness measure is decided.
+    """
+
+    alloy_id: EntryId | None = None
+    alloy_family: AlloyFamily | None = None
+    mold_type: EntryId | None = None
+    mold: MoldClass | None = None
+    system: SystemType | None = None
+    filter: FilterUse | None = None
+    mass_range_kg: MassRange | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reserved_and_any(cls, data: object) -> object:
+        if not isinstance(data, Mapping):
+            return data
+        for key in RESERVED_APPLIES_TO_KEYS:
+            if key in data:
+                raise ValueError(
+                    f"applies_to key {key!r} is reserved until a local thickness measure is "
+                    "decided (ADR 0017 open question 7)"
+                )
+        unknown = sorted(set(data) - set(APPLIES_TO_KEYS))
+        if unknown:
+            raise ValueError(
+                f"unknown applies_to key(s) {', '.join(unknown)}; "
+                f"known: {', '.join(APPLIES_TO_KEYS)}"
+            )
+        if data.get("filter") == "any":
+            return {key: value for key, value in data.items() if key != "filter"}
+        return data
+
+    @property
+    def keys(self) -> frozenset[str]:
+        """The keys that are given."""
+        return frozenset(key for key in APPLIES_TO_KEYS if getattr(self, key) is not None)
+
+    def describe(self) -> str:
+        """The given keys as ``key=value`` pairs, for messages and reports."""
+        parts = []
+        for key in APPLIES_TO_KEYS:
+            value = getattr(self, key)
+            if isinstance(value, MassRange):
+                parts.append(f"{key}=[{value.min}, {value.max})")
+            elif value is not None:
+                parts.append(f"{key}={getattr(value, 'value', value)}")
+        return ", ".join(parts) or "any"
+
+
+class ProfileQuery(_Model):
+    """What a value is needed for. Keys left out are unknown and match no entry that sets them.
+
+    ``inputs`` holds the values the result depends on (see :data:`INPUT_QUANTITIES`), e.g.
+    ``{"mass_kg": 62.5, "h_eff_m": 0.2}``; they are checked against an entry's ``input_domain``,
+    select a ``mass_range_kg`` and are the abscissa of a table. Every input is above 0.
+
+    ``mass_basis`` says which mass ``mass_kg`` is (casting or gross poured) and
+    ``pour_time_definition`` names the pour time method record the calculation uses. A
+    parameter that states either (the pour time coefficient s, a calibrated value) is checked
+    against them: a mismatch is an error, a missing one an ``out_of_range`` warning.
+    """
+
+    alloy_id: EntryId | None = None
+    alloy_family: AlloyFamily | None = None
+    mold_type: EntryId | None = None
+    mold: MoldClass | None = None
+    system: SystemType | None = None
+    filter: FilterUse | None = None
+    inputs: dict[str, PositiveNumber] = Field(default_factory=dict)
+    mass_basis: MassBasis | None = None
+    pour_time_definition: EntryId | None = None
+
+    @field_validator("inputs")
+    @classmethod
+    def _known_inputs(cls, inputs: dict[str, float]) -> dict[str, float]:
+        unknown = sorted(set(inputs) - set(INPUT_QUANTITIES))
+        if unknown:
+            raise ValueError(
+                f"unknown input(s) {', '.join(unknown)}; known: {', '.join(INPUT_QUANTITIES)}"
+            )
+        return inputs
+
+
+# ---------------------------------------------------------------------------
+# Provenance shared by every entry
+# ---------------------------------------------------------------------------
+
+
+class DatasetRef(_Model):
+    """A measurement file of the profile and its canonical hash (:func:`canonical_file_hash`)."""
+
+    file: Text
+    hash: Annotated[str, Field(pattern=_SHA256_PATTERN)]
+
+
+class Spread(_Model):
+    """Spread of the per-pour values behind a calibrated value: sample standard deviation,
+    minimum and maximum, in the unit of the value."""
+
+    std: NonNegativeNumber
+    min: Number
+    max: Number
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.min > self.max:
+            raise ValueError(f"spread min {self.min} is above max {self.max}")
+        return self
+
+
+class _Entry(_Model):
+    """Description, confidence, origin, source and the metadata the origin requires."""
+
+    _allows_calibration: ClassVar[bool] = False
+
+    description: Text
+    confidence: Confidence
+    origin: Origin
+    source: SourceRef | Literal["TODO(source)"] | None = None
+
+    method: Text | None = None
+    instrument: Text | None = None
+    date: IsoDate | None = None
+    sample_reference: Text | None = None
+    reason: Text | None = None
+    author: Text | None = None
+    manufacturer: Text | None = None
+    document_title: Text | None = None
+    document_version: Text | None = None
+    notes: Text | None = None
+
+    @model_validator(mode="after")
+    def _check_provenance(self) -> Self:
+        if self.origin not in PROFILE_ORIGINS:
+            raise ValueError(
+                f"origin {self.origin.value!r} describes material properties; put the value in "
+                "materials/ (ADR 0010)"
+            )
+        if self.origin is Origin.FOUNDRY_CALIBRATION and not self._allows_calibration:
+            raise ValueError("origin 'foundry_calibration' is accepted on parameters only")
+        for name in missing_metadata(
+            self.origin, lambda name: getattr(self, name, None) is not None
+        ):
+            raise ValueError(f"origin {self.origin.value!r} needs {name!r}")
+        ceiling = CONFIDENCE_CEILINGS[self.origin]
+        if confidence_exceeds(self.confidence, ceiling):
+            raise ValueError(
+                f"confidence {self.confidence.value!r} is above the ceiling {ceiling.value!r} "
+                f"for origin {self.origin.value!r}"
+            )
+        return self
+
+    @property
+    def needs_source(self) -> bool:
+        """Whether the source is still ``TODO(source)``."""
+        return self.source == TODO_SOURCE
+
+    @property
+    def source_keys(self) -> tuple[str, ...]:
+        """BibTeX keys this entry cites."""
+        return (self.source.bibtex_key,) if isinstance(self.source, SourceRef) else ()
+
+    @property
+    def entry_key(self) -> str:
+        """The id that names this entry in a source key; unique within a profile."""
+        raise NotImplementedError
+
+    def provenance_warnings(self, quantity: str) -> tuple[RuleWarning, ...]:
+        """Warnings any result using this entry must carry (rule 11, as for materials)."""
+        found: list[RuleWarning] = []
+        if self.needs_source:
+            found.append(
+                RuleWarning(
+                    code=WarningCode.MISSING_SOURCE,
+                    quantity=quantity,
+                    message=f"{quantity} has no source yet ({TODO_SOURCE})",
+                )
+            )
+        if self.confidence is Confidence.LOW or self.origin is Origin.DEFAULT:
+            found.append(
+                RuleWarning(
+                    code=WarningCode.LOW_CONFIDENCE,
+                    quantity=quantity,
+                    message=(
+                        f"{quantity} has {self.confidence.value} confidence "
+                        f"(origin: {self.origin.value})"
+                    ),
+                )
+            )
+        return tuple(found)
+
+
+# ---------------------------------------------------------------------------
+# Parameters
+# ---------------------------------------------------------------------------
+
+
+def _input_domain(value: object) -> object:
+    if not isinstance(value, Mapping):
+        return value
+    unknown = sorted(set(value) - set(INPUT_QUANTITIES))
+    if unknown:
+        raise ValueError(
+            f"unknown input_domain quantity(ies) {', '.join(unknown)}; "
+            f"known: {', '.join(INPUT_QUANTITIES)}"
+        )
+    return {
+        name: _with_unit(bounds, INPUT_QUANTITIES[name], f"input_domain {name}")
+        for name, bounds in value.items()
+    }
+
+
+class Parameter(_Entry):
+    """A scalar process value (``[[parameters]]``), e.g. the loss coefficient of the choke formula.
+
+    ``id`` is the parameter id the resolver looks up; several entries may share it with
+    different ``applies_to``. Each then needs an ``entry_id`` (the entry's own id in source keys)
+    unless its ``id`` is still unique in the profile. ``valid_range`` bounds the value itself;
+    ``input_domain`` bounds the query inputs the value may be used for (rule 11).
+
+    ``foundry_calibration`` needs ``dataset``, ``sample_count`` (at least two), ``spread``,
+    ``input_domain`` and ``pour_time_definition`` (the id of the pour time method record whose
+    definition the pours used). ``dataset``, ``sample_count`` and ``spread`` are accepted only for
+    that origin. A parameter in ``s/kg^0.5`` (the pour time coefficient s) needs ``mass_basis``.
+    """
+
+    _allows_calibration: ClassVar[bool] = True
+
+    id: EntryId
+    entry_id: EntryId | None = None
+    value: Number
+    unit: SiUnit
+    valid_range: Annotated[ValidityRange, BeforeValidator(_bounds_are_numbers)]
+    applies_to: AppliesTo = AppliesTo()
+    input_domain: Annotated[dict[str, ValidityRange] | None, BeforeValidator(_input_domain)] = None
+    dataset: DatasetRef | None = None
+    sample_count: Annotated[Count, Field(ge=2)] | None = None
+    spread: Spread | None = None
+    pour_time_definition: EntryId | None = None
+    mass_basis: MassBasis | None = None
+
+    @model_validator(mode="after")
+    def _check_parameter(self) -> Self:
+        if self.valid_range.unit != self.unit:
+            raise ValueError(
+                f"valid_range unit {self.valid_range.unit!r} differs from unit {self.unit!r}"
+            )
+        if not self.valid_range.contains(self.value):
+            raise ValueError(
+                f"value {self.value} is outside its own valid_range "
+                f"[{self.valid_range.min}, {self.valid_range.max}] {self.unit}"
+            )
+        if self.input_domain is not None and not self.input_domain:
+            raise ValueError("input_domain must name at least one input; leave it out instead")
+        if self.origin is not Origin.FOUNDRY_CALIBRATION:
+            for name in ("dataset", "sample_count", "spread"):
+                if getattr(self, name) is not None:
+                    raise ValueError(f"{name} is accepted only with origin 'foundry_calibration'")
+        is_s = self.unit == SQRT_MASS_COEFFICIENT_UNIT
+        if is_s and self.mass_basis is None:
+            raise ValueError(f"a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs mass_basis")
+        if not is_s and self.mass_basis is not None:
+            raise ValueError(
+                f"mass_basis is accepted only for a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r}"
+            )
+        return self
+
+    @property
+    def entry_key(self) -> str:
+        """``entry_id`` if given, else ``id``."""
+        return self.entry_id or self.id
+
+
+# ---------------------------------------------------------------------------
+# Presets (ADR 0016 section 4)
+# ---------------------------------------------------------------------------
+
+
+def choke_element(ratio: Sequence[float]) -> ChokeElement:
+    """Return the choke of a ratio ``[sprue_bottom, runner, ingate]``: the smallest element.
+
+    On a tie the sprue bottom wins (ADR 0016 section 3). A tie between runner and ingate below
+    the sprue bottom is read as the ingate, the choke of a pressurized system.
+    """
+    smallest = min(ratio)
+    if ratio[0] == smallest:
+        return "sprue_bottom"
+    if ratio[2] == smallest:
+        return "ingate"
+    return "runner"
+
+
+_SYSTEM_CHOKE: Final[Mapping[str, ChokeElement]] = {
+    "unpressurized": "sprue_bottom",
+    "naturally_pressurized": "sprue_bottom",
+    "pressurized": "ingate",
+}
+
+
+class Preset(_Entry):
+    """A gating ratio preset in the schema of ADR 0016: ``ratio = [sprue_bottom, runner, ingate]``.
+
+    The choke of the ratio must agree with ``system_type``: the sprue bottom for unpressurized
+    and naturally pressurized systems, the ingates for pressurized ones; otherwise the preset
+    fails validation. ``applies_to`` takes no ``system`` key: a query's ``system`` is matched
+    against ``system_type``.
+    """
+
+    id: EntryId
+    ratio: tuple[PositiveNumber, PositiveNumber, PositiveNumber]
+    system_type: SystemType
+    applies_to: AppliesTo = AppliesTo()
+
+    @model_validator(mode="after")
+    def _check_preset(self) -> Self:
+        if self.applies_to.system is not None:
+            raise ValueError("a preset states its system in system_type, not in applies_to")
+        choke = choke_element(self.ratio)
+        expected = _SYSTEM_CHOKE[self.system_type]
+        if choke != expected:
+            raise ValueError(
+                f"the choke of ratio {list(self.ratio)} is the {choke.replace('_', ' ')}, but a "
+                f"{self.system_type.replace('_', ' ')} system needs it at the "
+                f"{expected.replace('_', ' ')} (ADR 0016)"
+            )
+        return self
+
+    @property
+    def entry_key(self) -> str:
+        """The preset id."""
+        return self.id
+
+
+# ---------------------------------------------------------------------------
+# Records
+# ---------------------------------------------------------------------------
+
+
+class _Record(_Entry):
+    id: EntryId
+
+    @property
+    def entry_key(self) -> str:
+        """The record id."""
+        return self.id
+
+
+class LadleRecord(_Record):
+    """A ladle (``process/``): capacity and, for a bottom-pour ladle, its nozzle diameter."""
+
+    kind: Literal["ladle"]
+    capacity_kg: PositiveNumber
+    nozzle_diameter_m: PositiveNumber | None = None
+
+
+class BasinRecord(_Record):
+    """A pouring basin (``process/``): its height."""
+
+    kind: Literal["basin"]
+    height_m: PositiveNumber
+
+
+class MoldRecord(_Record):
+    """A mold type (``process/``), e.g. green sand or no-bake. Its id is the ``mold_type`` key.
+
+    ``mold_class`` is the ADR 0016 class it implies in ``applies_to``; ``material_id`` names an
+    ADR 0010 material of kind ``mold``; ``flask_heights_m`` lists the flask heights in use.
+    """
+
+    kind: Literal["mold"]
+    mold_class: MoldClass
+    material_id: EntryId
+    flask_heights_m: tuple[PositiveNumber, ...] = ()
+
+
+class PourTimeMethodRecord(_Record):
+    """A pour time method (``process/``) and the definition of the measured time.
+
+    ``method`` is an ADR 0016 method id (``sqrt_mass``, ``chart``, ``manual``,
+    ``handbook_<id>``). ``start_event`` and ``stop_event`` say when the time starts and stops.
+    ``sqrt_mass`` and ``chart`` need ``mass_basis``; ``chart`` names its ``table`` (a table id in
+    this profile, over ``mass_kg``).
+    """
+
+    kind: Literal["pour_time_method"]
+    method: Annotated[str, Field(pattern=_POUR_TIME_METHOD_PATTERN)]
+    start_event: Text
+    stop_event: Text
+    mass_basis: MassBasis | None = None
+    table: EntryId | None = None
+
+    @model_validator(mode="after")
+    def _check_method(self) -> Self:
+        if self.method in ("sqrt_mass", "chart") and self.mass_basis is None:
+            raise ValueError(f"method {self.method!r} needs mass_basis")
+        if (self.method == "chart") != (self.table is not None):
+            raise ValueError("table is required for, and only for, method 'chart'")
+        return self
+
+
+class PourRecord(_Record):
+    """One measured pour (``measurements/``, ADR 0017 section 6). Always a foundry measurement.
+
+    The head is given either as ``sprue_height_m`` (H), ``height_above_ingate_m`` (P) and
+    ``casting_height_m`` (C), or as ``h_eff_m`` with ``h_eff_method`` (how it was obtained).
+    ``pour_time_definition`` names the pour time method record whose definition the time uses;
+    ``ladle``, ``basin``, ``mold_type`` and ``filter`` name records of this profile (no
+    ``filter`` means no filter was used). ``casting_reference`` is pseudonymous.
+    """
+
+    kind: Literal["pour"]
+    casting_reference: Text
+    alloy_id: EntryId
+    casting_mass_kg: PositiveNumber
+    gross_poured_mass_kg: PositiveNumber
+    pour_time_s: PositiveNumber
+    pour_time_definition: EntryId
+    pouring_temperature_k: PositiveNumber
+    sprue_height_m: PositiveNumber | None = None
+    height_above_ingate_m: NonNegativeNumber | None = None
+    casting_height_m: PositiveNumber | None = None
+    h_eff_m: PositiveNumber | None = None
+    h_eff_method: Text | None = None
+    choke_area_m2: PositiveNumber
+    system: SystemType
+    mold_type: EntryId
+    ladle: EntryId | None = None
+    basin: EntryId | None = None
+    filter: EntryId | None = None
+
+    @model_validator(mode="after")
+    def _check_pour(self) -> Self:
+        if self.origin is not Origin.FOUNDRY_MEASUREMENT:
+            raise ValueError("a pour is a measurement: origin must be 'foundry_measurement'")
+        for name in ("date", "author"):
+            if getattr(self, name) is None:
+                raise ValueError(f"a pour needs {name!r}")
+        if self.gross_poured_mass_kg < self.casting_mass_kg:
+            raise ValueError("gross_poured_mass_kg must not be below casting_mass_kg")
+        hpc = (self.sprue_height_m, self.height_above_ingate_m, self.casting_height_m)
+        has_hpc = any(value is not None for value in hpc)
+        has_h_eff = self.h_eff_m is not None or self.h_eff_method is not None
+        if has_hpc == has_h_eff or (has_hpc and None in hpc):
+            raise ValueError(
+                "give either sprue_height_m, height_above_ingate_m and casting_height_m, or "
+                "h_eff_m with h_eff_method"
+            )
+        if has_h_eff and (self.h_eff_m is None or self.h_eff_method is None):
+            raise ValueError("h_eff_m and h_eff_method go together")
+        if (
+            self.height_above_ingate_m is not None
+            and self.casting_height_m is not None
+            and self.height_above_ingate_m > self.casting_height_m
+        ):
+            raise ValueError("height_above_ingate_m must not exceed casting_height_m")
+        if self.effective_head_m is not None and not self.effective_head_m > 0.0:
+            raise ValueError(
+                "the effective head H - P^2/(2*C) of sprue_height_m, height_above_ingate_m and "
+                f"casting_height_m is {self.effective_head_m} m; it must be above 0 (ADR 0016)"
+            )
+        return self
+
+    @property
+    def effective_head_m(self) -> float | None:
+        """H_eff of the pour: ``h_eff_m`` if given, else H - P^2/(2*C) (ADR 0016 section 3).
+
+        ``None`` only while the head fields are incomplete (validation then fails).
+        """
+        if self.h_eff_m is not None:
+            return self.h_eff_m
+        sprue, above, casting = (
+            self.sprue_height_m,
+            self.height_above_ingate_m,
+            self.casting_height_m,
+        )
+        if sprue is None or above is None or casting is None:
+            return None
+        return sprue - above**2 / (2.0 * casting)
+
+
+class SleeveRecord(_Record):
+    """A riser sleeve (``catalogs/sleeves/``), cylindrical: inner diameter, height and wall.
+
+    ``material_id`` names an ADR 0010 material of kind ``mold`` (for Solid, ADR 0014).
+    ``modulus_extension_factor`` is f in M_A = f * M_G, from the record's origin (usually the
+    vendor document). For cast steel, f comes from the public layer (ADR 0017 section 1); a
+    sleeve record's f serves other alloys, and steel only through a project override.
+    """
+
+    kind: Literal["sleeve"]
+    manufacturer: Text
+    product: Text
+    sleeve_type: Literal["insulating", "exothermic", "insulating_exothermic"]
+    inner_diameter_m: PositiveNumber
+    height_m: PositiveNumber
+    wall_thickness_m: PositiveNumber
+    material_id: EntryId
+    modulus_extension_factor: PositiveNumber | None = None
+
+
+class FilterRecord(_Record):
+    """A filter (``catalogs/filters/``, ADR 0016 section 6).
+
+    ``grade`` is the manufacturer's pore grade designation (e.g. ``"10 ppi"``), a label that is
+    never used in a calculation. A ``rectangular`` filter has ``length_m`` and ``width_m``, a
+    ``round`` one ``diameter_m``. ``capacity_kg_per_m2`` is f_c, ``min_area_ratio_to_choke`` is k
+    (filter face area at least k times the choke area), ``flow_rate_kg_per_s`` the flow capacity.
+    """
+
+    kind: Literal["filter"]
+    manufacturer: Text
+    product: Text
+    grade: Text
+    shape: Literal["rectangular", "round"]
+    length_m: PositiveNumber | None = None
+    width_m: PositiveNumber | None = None
+    diameter_m: PositiveNumber | None = None
+    thickness_m: PositiveNumber
+    capacity_kg_per_m2: PositiveNumber | None = None
+    min_area_ratio_to_choke: PositiveNumber | None = None
+    flow_rate_kg_per_s: PositiveNumber | None = None
+
+    @model_validator(mode="after")
+    def _check_shape(self) -> Self:
+        rectangular = (self.length_m, self.width_m)
+        if self.shape == "rectangular" and (None in rectangular or self.diameter_m is not None):
+            raise ValueError("a rectangular filter has length_m and width_m, not diameter_m")
+        if self.shape == "round" and (self.diameter_m is None or rectangular != (None, None)):
+            raise ValueError("a round filter has diameter_m, not length_m or width_m")
+        return self
+
+
+class ChillRecord(_Record):
+    """A chill (``catalogs/chills/``): ADR 0010 material, shape and dimensions, and who makes it.
+
+    A ``block`` has ``length_m``, ``width_m`` and ``thickness_m``; a ``cylinder`` has
+    ``diameter_m`` and ``length_m``. Give ``manufacturer`` or ``made_in_house = true``.
+    """
+
+    kind: Literal["chill"]
+    material_id: EntryId
+    shape: Literal["block", "cylinder"]
+    length_m: PositiveNumber
+    width_m: PositiveNumber | None = None
+    thickness_m: PositiveNumber | None = None
+    diameter_m: PositiveNumber | None = None
+    made_in_house: Annotated[bool, Strict()] = False
+
+    @model_validator(mode="after")
+    def _check_chill(self) -> Self:
+        block = (self.width_m, self.thickness_m)
+        if self.shape == "block" and (None in block or self.diameter_m is not None):
+            raise ValueError("a block chill has length_m, width_m and thickness_m")
+        if self.shape == "cylinder" and (self.diameter_m is None or block != (None, None)):
+            raise ValueError("a cylinder chill has diameter_m and length_m")
+        if (self.manufacturer is None) == (not self.made_in_house):
+            raise ValueError("give either manufacturer or made_in_house = true")
+        return self
+
+
+Record = Annotated[
+    LadleRecord
+    | BasinRecord
+    | MoldRecord
+    | PourTimeMethodRecord
+    | PourRecord
+    | SleeveRecord
+    | FilterRecord
+    | ChillRecord,
+    Field(discriminator="kind"),
+]
+"""A typed record, selected by its ``kind``."""
+
+
+# ---------------------------------------------------------------------------
+# Tables
+# ---------------------------------------------------------------------------
+
+
+class ProfileTable(_Entry):
+    """A piecewise-linear table y(x) (``[[tables]]``), e.g. a foundry's mass-time chart.
+
+    ``x_quantity`` names the query input it is evaluated at (one of :data:`INPUT_QUANTITIES`),
+    which also fixes the unit of ``x``. Between points the value is interpolated linearly;
+    outside the span nothing is extrapolated and the result has an ``out_of_range`` warning.
+    Like parameters, several tables may share an ``id`` with different ``applies_to``.
+    """
+
+    id: EntryId
+    entry_id: EntryId | None = None
+    x_quantity: str
+    x: tuple[Number, ...] = Field(min_length=2)
+    y: tuple[Number, ...] = Field(min_length=2)
+    y_unit: SiUnit
+    applies_to: AppliesTo = AppliesTo()
+
+    @field_validator("x_quantity")
+    @classmethod
+    def _known_quantity(cls, name: str) -> str:
+        if name not in INPUT_QUANTITIES:
+            raise ValueError(f"unknown x_quantity {name!r}; known: {', '.join(INPUT_QUANTITIES)}")
+        return name
+
+    @model_validator(mode="after")
+    def _check_table(self) -> Self:
+        self.table()
+        return self
+
+    @property
+    def entry_key(self) -> str:
+        """``entry_id`` if given, else ``id``."""
+        return self.entry_id or self.id
+
+    def table(self) -> PiecewiseLinearTable:
+        """The points as a :class:`PiecewiseLinearTable`."""
+        try:
+            return PiecewiseLinearTable.from_points(
+                self.x, self.y, x_unit=INPUT_QUANTITIES[self.x_quantity], y_unit=self.y_unit
+            )
+        except ValidationError as error:
+            raise ValueError(_format_validation_error(error)) from None
+
+
+# ---------------------------------------------------------------------------
+# Files and the manifest
+# ---------------------------------------------------------------------------
+
+
+class ProfileFile(_Model):
+    """The top level of one profile data file."""
+
+    parameters: tuple[Parameter, ...] = ()
+    presets: tuple[Preset, ...] = ()
+    records: tuple[Record, ...] = ()
+    tables: tuple[ProfileTable, ...] = ()
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        if not self.entries:
+            raise ValueError("a profile data file needs at least one entry")
+        return self
+
+    @property
+    def entries(self) -> tuple[Parameter | Preset | Record | ProfileTable, ...]:
+        """Every entry of the file."""
+        return (*self.parameters, *self.presets, *self.records, *self.tables)
+
+
+class ChangelogEntry(_Model):
+    """One line of the manifest's changelog.
+
+    ``content_hash`` is written by ``check_profile --release``: the hash the revision was
+    released with, so changed content cannot be released again under the same revision.
+    """
+
+    revision: Annotated[Count, Field(ge=1)]
+    date: IsoDate
+    author: Text
+    summary: Text
+    content_hash: Annotated[str, Field(pattern=_SHA256_PATTERN)] | None = None
+
+
+class Manifest(_Model):
+    """``profile.toml``: identity, revision, status and content hash of a profile."""
+
+    id: EntryId
+    name: Text
+    schema_version: Count
+    revision: Annotated[Count, Field(ge=1)]
+    status: ProfileStatus
+    date: IsoDate
+    authors: tuple[Text, ...] = Field(min_length=1)
+    content_hash: Annotated[str, Field(pattern=_SHA256_PATTERN)] | None = None
+    changelog: tuple[ChangelogEntry, ...] = ()
+
+    @field_validator("schema_version")
+    @classmethod
+    def _known_schema(cls, version: int) -> int:
+        if version not in PROFILE_SCHEMA_VERSIONS:
+            known = ", ".join(str(item) for item in sorted(PROFILE_SCHEMA_VERSIONS))
+            raise ValueError(f"unknown schema_version {version}; this program reads {known}")
+        return version
+
+    @model_validator(mode="after")
+    def _check_manifest(self) -> Self:
+        if self.status == "released":
+            if self.content_hash is None:
+                raise ValueError(
+                    "a released profile needs content_hash (run check_profile --release)"
+                )
+            entry = self.changelog_entry(self.revision)
+            if entry is None or entry.content_hash != self.content_hash:
+                raise ValueError(
+                    f"a released profile records its content_hash in the changelog entry of "
+                    f"revision {self.revision} (run check_profile --release)"
+                )
+        seen: set[int] = set()
+        for entry in self.changelog:
+            if entry.revision > self.revision:
+                raise ValueError(
+                    f"changelog revision {entry.revision} is above the profile revision "
+                    f"{self.revision}"
+                )
+            if entry.revision in seen:
+                raise ValueError(f"changelog revision {entry.revision} is given more than once")
+            seen.add(entry.revision)
+        return self
+
+    def changelog_entry(self, revision: int) -> ChangelogEntry | None:
+        """The changelog entry of a revision, or ``None``."""
+        return next((entry for entry in self.changelog if entry.revision == revision), None)
+
+
+@dataclass(frozen=True)
+class Section:
+    """A profile subdirectory: which arrays and record kinds its files may hold."""
+
+    arrays: frozenset[str]
+    record_kinds: frozenset[str] = frozenset()
+
+
+SECTIONS: Final[Mapping[str, Section]] = {
+    "process": Section(
+        frozenset({"parameters", "presets", "records", "tables"}),
+        frozenset({"ladle", "basin", "mold", "pour_time_method"}),
+    ),
+    "measurements": Section(frozenset({"records"}), frozenset({"pour"})),
+    "catalogs/sleeves": Section(frozenset({"records"}), frozenset({"sleeve"})),
+    "catalogs/filters": Section(frozenset({"records"}), frozenset({"filter"})),
+    "catalogs/chills": Section(frozenset({"records"}), frozenset({"chill"})),
+    "protected": Section(frozenset({"tables"})),
+}
+"""Profile subdirectories with data files (``*.toml`` directly in them), by relative path."""
+
+_HASH_EXCLUDED_MANIFEST_FIELDS: Final = ("content_hash", "status", "changelog")
+
+
+class ProfileLoadError(Exception):
+    """A profile cannot be read, parsed or validated, or its content hash does not match."""
+
+    def __init__(self, path: Path, message: str) -> None:
+        super().__init__(f"{path}: {message}")
+        self.path = path
+        self.message = message
+
+
+def _format_validation_error(error: ValidationError) -> str:
+    parts = []
+    for item in error.errors():
+        location = ".".join(str(part) for part in item["loc"])
+        message = item["msg"].removeprefix("Value error, ")
+        parts.append(f"{location}: {message}" if location else message)
+    return "; ".join(parts)
+
+
+def _read_toml(path: Path, error_type: Callable[[Path, str], Exception]) -> dict[str, Any]:
+    try:
+        with path.open("rb") as stream:
+            return tomllib.load(stream)
+    except OSError as error:
+        raise error_type(path, f"cannot read file: {error}") from error
+    except tomllib.TOMLDecodeError as error:
+        raise error_type(path, f"invalid TOML: {error}") from error
+
+
+def load_manifest(directory: Path) -> Manifest:
+    """Load and validate ``profile.toml`` of a profile directory.
+
+    Raises:
+        ProfileLoadError: if the directory or manifest is missing or the manifest is invalid.
+    """
+    if not directory.is_dir():
+        raise ProfileLoadError(directory, "profile directory does not exist")
+    path = directory / MANIFEST_FILE
+    raw = _read_toml(path, ProfileLoadError)
+    try:
+        return Manifest.model_validate(raw)
+    except ValidationError as error:
+        raise ProfileLoadError(path, _format_validation_error(error)) from error
+
+
+def read_profile_file(path: Path, section: str) -> ProfileFile:
+    """Load one data file of ``section`` (a key of :data:`SECTIONS`) and validate it.
+
+    Raises:
+        ProfileLoadError: if the file cannot be read, is not valid TOML, fails the schema, or
+            holds an array or record kind that does not belong in its section.
+    """
+    raw = _read_toml(path, ProfileLoadError)
+    rules = SECTIONS[section]
+    for name in raw:
+        if name in ("parameters", "presets", "records", "tables") and name not in rules.arrays:
+            raise ProfileLoadError(path, f"[[{name}]] does not belong in {section}/")
+    try:
+        parsed = ProfileFile.model_validate(raw)
+    except ValidationError as error:
+        raise ProfileLoadError(path, _format_validation_error(error)) from error
+    for record in parsed.records:
+        if record.kind not in rules.record_kinds:
+            raise ProfileLoadError(
+                path, f"record {record.id!r} of kind {record.kind!r} does not belong in {section}/"
+            )
+    return parsed
+
+
+def profile_data_files(directory: Path) -> tuple[tuple[str, Path], ...]:
+    """The data files of a profile as ``(section, path)``, sorted by path."""
+    found: list[tuple[str, Path]] = []
+    for section in SECTIONS:
+        folder = directory / section
+        if folder.is_dir():
+            found.extend(
+                (section, path)
+                for path in sorted(folder.glob("*.toml"))
+                if path.suffix == ".toml"  # glob ignores case on Windows
+            )
+    return tuple(sorted(found, key=lambda item: item[1].relative_to(directory).as_posix()))
+
+
+def unexpected_profile_paths(directory: Path) -> tuple[Path, ...]:
+    """Paths that look like profile data but would not be loaded (rule 11: never skipped).
+
+    These are ``*.toml`` files (in any letter case) outside ``profile.toml``, the section
+    directories and ``materials/``, and section files whose suffix is not lowercase. The
+    ``materials/`` directory is checked by the materials loader.
+    """
+    unexpected: list[Path] = []
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file() or path.suffix.lower() != ".toml":
+            continue
+        relative = path.relative_to(directory)
+        parent = relative.parent.as_posix()
+        if relative.parts[0] == MATERIALS_DIR:
+            continue
+        if relative.as_posix() == MANIFEST_FILE:
+            continue
+        if parent in SECTIONS and path.suffix == ".toml":
+            continue
+        unexpected.append(path)
+    return tuple(unexpected)
+
+
+# ---------------------------------------------------------------------------
+# Canonical hash
+# ---------------------------------------------------------------------------
+
+
+def _canonical(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _canonical(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_canonical(item) for item in value]
+    if isinstance(value, datetime.date | datetime.time):
+        return value.isoformat()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)  # 100.0, 1e2 and 100 are one number
+    return value
+
+
+def canonical_json(value: Any) -> str:
+    """Serialize parsed TOML data to canonical JSON: sorted keys, no blanks, dates as ISO text.
+
+    Formatting of the TOML source (whitespace, comments, key order, quoting, number notation)
+    does not change the result: a float with an integral value is written as that integer, so
+    ``100``, ``100.0`` and ``1e2`` are one number; other floats are written in Python's shortest
+    round-trip form. Whether a field must be an integer or a number is checked by the schema,
+    not by the hash.
+    """
+    return json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def canonical_bibtex(text: str) -> str:
+    """The canonical form of a ``refs.bib`` for the content hash.
+
+    Comment lines (first non-blank character ``%``, as in :mod:`mrfoundry.core.bibtex`) are
+    left out and every run of whitespace becomes one blank, as BibTeX itself reads it, so
+    re-indenting or re-wrapping does not change the hash. The order and text of the entries do.
+    """
+    lines = (line for line in text.splitlines() if not line.lstrip().startswith("%"))
+    return " ".join(" ".join(lines).split())
+
+
+def canonical_file_hash(path: Path) -> str:
+    """SHA-256 of one TOML file in canonical JSON form (the ``hash`` of a ``dataset``).
+
+    Raises:
+        ProfileLoadError: if the file cannot be read or is not valid TOML.
+    """
+    return _sha256(canonical_json(_read_toml(path, ProfileLoadError)))
+
+
+def read_profile_refs(directory: Path) -> str | None:
+    """The text of the profile's optional ``refs.bib``, or ``None`` when there is none.
+
+    A ``refs.bib`` that is there but cannot be read (a directory, a dangling symbolic link, not
+    valid UTF-8, ...) raises with the line the checkers report for it
+    (:func:`mrfoundry.core.bibtex.bibtex_read_error`). Anything else that is not a regular file
+    (a named pipe, a device, ...) is not opened, since reading it could wait forever.
+
+    Raises:
+        ProfileLoadError: if ``refs.bib`` is there but cannot be read.
+    """
+    refs = directory / REFS_FILE
+    if not refs.exists() and not refs.is_symlink():
+        return None
+    if refs.exists() and not refs.is_file() and not refs.is_dir():
+        raise ProfileLoadError(refs, bibtex_read_message(OSError("not a regular file")))
+    try:
+        return refs.read_text(encoding="utf-8")
+    except BIBTEX_READ_ERRORS as error:
+        raise ProfileLoadError(refs, bibtex_read_message(error)) from error
+
+
+def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool = False) -> str:
+    """The content hash of a profile (ADR 0017 section 2).
+
+    SHA-256 over the canonical JSON of ``[[relative path, content], ...]`` sorted by path, for
+    ``profile.toml`` (without ``content_hash``, ``status`` and ``changelog``, so releasing does
+    not change the hash), ``refs.bib`` (in :func:`canonical_bibtex` form), every section data
+    file and every ``materials/*.toml``. Each TOML file is parsed and written as
+    :func:`canonical_json`, so formatting does not change the hash.
+
+    ``omit_refs_not_a_regular_file`` leaves out a ``refs.bib`` that is not a regular file (a
+    directory, a dangling symbolic link, ...) as if there were none, instead of raising. The
+    checker uses it to still compare a released hash after it has reported that ``refs.bib``
+    once.
+
+    Raises:
+        ProfileLoadError: if a file cannot be read or is not valid TOML, or ``refs.bib`` cannot
+            be read (:func:`read_profile_refs`).
+    """
+    if omit_refs_not_a_regular_file and not (directory / REFS_FILE).is_file():
+        return _content_hash(directory, None)
+    return _content_hash(directory, read_profile_refs(directory))
+
+
+def _content_hash(directory: Path, refs_text: str | None) -> str:
+    """:func:`profile_content_hash` with the text of ``refs.bib`` already read (``None``: none)."""
+    items: list[tuple[str, Any]] = []
+    manifest = _read_toml(directory / MANIFEST_FILE, ProfileLoadError)
+    for name in _HASH_EXCLUDED_MANIFEST_FIELDS:
+        manifest.pop(name, None)
+    items.append((MANIFEST_FILE, manifest))
+    if refs_text is not None:
+        items.append((REFS_FILE, canonical_bibtex(refs_text)))
+    paths = [path for _, path in profile_data_files(directory)]
+    materials = directory / MATERIALS_DIR
+    if materials.is_dir():
+        paths.extend(material_files(materials))
+    for path in paths:
+        items.append((path.relative_to(directory).as_posix(), _read_toml(path, ProfileLoadError)))
+    items.sort(key=lambda item: item[0])
+    return _sha256(canonical_json([[name, content] for name, content in items]))
+
+
+# ---------------------------------------------------------------------------
+# The loaded profile
+# ---------------------------------------------------------------------------
+
+Entry = Parameter | Preset | Record | ProfileTable
+
+
+def profile_source_key(profile_id: str, revision: int, entry_key: str) -> str:
+    """The source key of a profile entry: ``profile:<id>@r<revision>#<entry id>``.
+
+    It matches ``BIBTEX_KEY_PATTERN`` (no blanks, commas, braces or parentheses), so a rule
+    accepts it like a BibTeX key (ADR 0017 section 4).
+    """
+    return f"profile:{profile_id}@r{revision}#{entry_key}"
+
+
+@dataclass(frozen=True)
+class Profile:
+    """A loaded foundry profile. Build it with :func:`load_profile`.
+
+    ``materials`` is the ADR 0010 registry: the public layer with the profile's ``materials/``
+    on top (or the public layer alone when the profile has none).
+    """
+
+    directory: Path
+    manifest: Manifest
+    parameters: tuple[Parameter, ...]
+    presets: tuple[Preset, ...]
+    records: tuple[Record, ...]
+    tables: tuple[ProfileTable, ...]
+    materials: MaterialRegistry
+    bibtex_keys: frozenset[str]
+    content_hash: str
+    paths: Mapping[str, Path] = field(default_factory=dict)
+    """The file each entry was loaded from, by entry key."""
+
+    @property
+    def id(self) -> str:
+        """The profile id."""
+        return self.manifest.id
+
+    @property
+    def revision(self) -> int:
+        """The profile revision."""
+        return self.manifest.revision
+
+    @property
+    def is_draft(self) -> bool:
+        """Whether the profile is a draft (every result then carries a warning)."""
+        return self.manifest.status == "draft"
+
+    @property
+    def entries(self) -> tuple[Entry, ...]:
+        """Every entry of the profile."""
+        return (*self.parameters, *self.presets, *self.records, *self.tables)
+
+    def source_key(self, entry_key: str) -> str:
+        """The source key of an entry of this profile."""
+        return profile_source_key(self.id, self.revision, entry_key)
+
+    def record(self, record_id: str) -> Record | None:
+        """The record with this id, or ``None``."""
+        return next((record for record in self.records if record.id == record_id), None)
+
+    def records_of(self, kind: str) -> tuple[Record, ...]:
+        """Every record of a kind, e.g. ``"sleeve"``."""
+        return tuple(record for record in self.records if record.kind == kind)
+
+    def preset(self, preset_id: str) -> Preset | None:
+        """The preset with this id, or ``None``."""
+        return next((preset for preset in self.presets if preset.id == preset_id), None)
+
+    def alloy_family(self, alloy_id: str) -> AlloyFamily | None:
+        """The family of an alloy in the materials, or ``None`` if it is not an alloy there."""
+        material = self.materials.get(alloy_id)
+        if material is None or material.material.kind is not MaterialKind.ALLOY:
+            return None
+        return material.material.family
+
+    def mold_class(self, mold_type: str) -> MoldClass | None:
+        """The mold class of a mold type record, or ``None`` if there is no such record."""
+        record = self.record(mold_type)
+        return record.mold_class if isinstance(record, MoldRecord) else None
+
+
+def _entries_with_paths(
+    files: Iterable[tuple[Path, ProfileFile]],
+) -> Iterator[tuple[Path, Entry]]:
+    for path, parsed in files:
+        for entry in parsed.entries:
+            yield path, entry
+
+
+def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
+    """Load a foundry profile directory.
+
+    Raises:
+        ProfileLoadError: if the manifest or a data file is invalid, a file looks like profile
+            data but would not load, an entry key repeats, ``refs.bib`` is there but cannot be
+            read (:func:`read_profile_refs`), the materials do not load on top of
+            ``public_materials_dir``, or a released profile's content does not match its
+            ``content_hash``.
+    """
+    manifest = load_manifest(directory)
+    for path in unexpected_profile_paths(directory):
+        raise ProfileLoadError(path, "looks like profile data but is not in a profile section")
+    files = [
+        (path, read_profile_file(path, section)) for section, path in profile_data_files(directory)
+    ]
+    paths: dict[str, Path] = {}
+    for path, entry in _entries_with_paths(files):
+        if entry.entry_key in paths:
+            raise ProfileLoadError(
+                path,
+                f"entry id {entry.entry_key!r} is already used in {paths[entry.entry_key]}; "
+                "give each entry a unique id (entry_id for parameters and tables)",
+            )
+        paths[entry.entry_key] = path
+    refs_text = read_profile_refs(directory)
+    content_hash = _content_hash(directory, refs_text)
+    if manifest.status == "released" and manifest.content_hash != content_hash:
+        raise ProfileLoadError(
+            directory / MANIFEST_FILE,
+            f"released profile {manifest.id!r} r{manifest.revision} does not match its "
+            f"content_hash (content changed after release: increase the revision, set status "
+            f'= "draft", then release again)',
+        )
+    bibtex_keys = frozenset() if refs_text is None else parse_bibtex_keys(refs_text)
+    materials_dir = directory / MATERIALS_DIR
+    try:
+        materials = (
+            load_materials(public_materials_dir, materials_dir)
+            if materials_dir.is_dir()
+            else load_materials(public_materials_dir)
+        )
+    except MaterialLoadError as error:
+        raise ProfileLoadError(error.path, error.message) from error
+    return Profile(
+        directory=directory,
+        manifest=manifest,
+        parameters=tuple(e for _, p in files for e in p.parameters),
+        presets=tuple(e for _, p in files for e in p.presets),
+        records=tuple(e for _, p in files for e in p.records),
+        tables=tuple(e for _, p in files for e in p.tables),
+        materials=materials,
+        bibtex_keys=bibtex_keys,
+        content_hash=content_hash,
+        paths=paths,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Matching and specificity
+# ---------------------------------------------------------------------------
+
+Implications = tuple[Callable[[str], AlloyFamily | None], Callable[[str], MoldClass | None]]
+"""How to find the family of an alloy id and the class of a mold type."""
+
+
+def _closure(applies_to: AppliesTo) -> frozenset[str]:
+    """The keys of an entry with the keys its keys imply."""
+    keys = set(applies_to.keys)
+    if "alloy_id" in keys:
+        keys.add("alloy_family")
+    if "mold_type" in keys:
+        keys.add("mold")
+    return frozenset(keys)
+
+
+def _implied_values(applies_to: AppliesTo, implications: Implications) -> dict[str, object]:
+    family_of, class_of = implications
+    values: dict[str, object] = {
+        key: getattr(applies_to, key) for key in applies_to.keys if key != "mass_range_kg"
+    }
+    if applies_to.alloy_id is not None and applies_to.alloy_family is None:
+        values["alloy_family"] = family_of(applies_to.alloy_id)
+    if applies_to.mold_type is not None and applies_to.mold is None:
+        values["mold"] = class_of(applies_to.mold_type)
+    return values
+
+
+def _more_specific(first: AppliesTo, second: AppliesTo) -> bool:
+    """Whether ``first`` is more specific than ``second`` (ADR 0017 section 4).
+
+    Every key of ``second`` is a key of ``first`` or implied by one of them, and ``first`` has
+    more keys counting the implied ones (so ``alloy_id`` is more specific than
+    ``alloy_family``).
+    """
+    return _closure(second) < _closure(first)
+
+
+@dataclass(frozen=True)
+class Conflict:
+    """Two entries with one id that a single query could both match, neither more specific."""
+
+    entry_id: str
+    first: str
+    second: str
+    message: str
+
+
+def applies_to_conflicts(
+    entries: Sequence[Parameter | ProfileTable], implications: Implications
+) -> tuple[Conflict, ...]:
+    """Find entries of one id that make a resolution depend on file order (checker errors).
+
+    Two entries conflict when some query can match both (equal values on their common keys,
+    after implications, and overlapping ``mass_range_kg``) and neither is more specific, unless
+    a third entry of that id is more specific than both and matches every query that matches
+    both: the resolver then picks the third entry, so the pair is not ambiguous.
+    """
+    conflicts: list[Conflict] = []
+    for index, first in enumerate(entries):
+        for second in entries[index + 1 :]:
+            if first.id != second.id or type(first) is not type(second):
+                continue
+            if _more_specific(first.applies_to, second.applies_to) or _more_specific(
+                second.applies_to, first.applies_to
+            ):
+                continue
+            if not _compatible(first.applies_to, second.applies_to, implications):
+                continue
+            if any(
+                third.id == first.id
+                and type(third) is type(first)
+                and third is not first
+                and third is not second
+                and _resolves_pair(
+                    third.applies_to, first.applies_to, second.applies_to, implications
+                )
+                for third in entries
+            ):
+                continue
+            both_mass = (
+                first.applies_to.mass_range_kg is not None
+                and second.applies_to.mass_range_kg is not None
+            )
+            same_keys = first.applies_to.keys == second.applies_to.keys
+            if both_mass and same_keys:
+                message = "overlapping mass_range_kg within one key set"
+            else:
+                message = (
+                    "a query can match both and neither is more specific "
+                    f"({first.applies_to.describe()} / {second.applies_to.describe()})"
+                )
+            conflicts.append(Conflict(first.id, first.entry_key, second.entry_key, message))
+    return tuple(conflicts)
+
+
+def _resolves_pair(
+    third: AppliesTo, first: AppliesTo, second: AppliesTo, implications: Implications
+) -> bool:
+    """Whether ``third`` is more specific than both and matches every query matching both.
+
+    A query that matches ``first`` and ``second`` satisfies the keys of both (with their
+    implied family and mold class) and lies in both mass ranges. ``third`` matches it when each
+    of its keys is among those with the same value and its mass range holds their intersection.
+    """
+    if not (_more_specific(third, first) and _more_specific(third, second)):
+        return False
+    known = {**_implied_values(first, implications), **_implied_values(second, implications)}
+    for key in third.keys - {"mass_range_kg"}:
+        if key not in known or known[key] is None or known[key] != getattr(third, key):
+            return False
+    if third.mass_range_kg is None:
+        return True
+    ranges = [item for item in (first.mass_range_kg, second.mass_range_kg) if item is not None]
+    if not ranges:
+        return False
+    low = max(item.min for item in ranges)
+    high = min(item.max for item in ranges)
+    return third.mass_range_kg.min <= low and high <= third.mass_range_kg.max
+
+
+def _compatible(first: AppliesTo, second: AppliesTo, implications: Implications) -> bool:
+    first_values = _implied_values(first, implications)
+    second_values = _implied_values(second, implications)
+    for key in first_values.keys() & second_values.keys():
+        one, other = first_values[key], second_values[key]
+        if one is not None and other is not None and one != other:
+            return False
+    first_mass, second_mass = first.mass_range_kg, second.mass_range_kg
+    return first_mass is None or second_mass is None or first_mass.overlaps(second_mass)
+
+
+# ---------------------------------------------------------------------------
+# Resolution
+# ---------------------------------------------------------------------------
+
+
+class ResolutionLayer(StrEnum):
+    """Where a resolved value comes from, first match wins (ADR 0017 section 4)."""
+
+    PROJECT_OVERRIDE = "project_override"
+    PROFILE = "profile"
+    PUBLIC = "public"
+
+
+class ProjectOverride(_Model):
+    """A value the engineer sets for one project (stored by the project, never in the profile).
+
+    Without ``source`` the result carries ``missing_source`` (ADR 0012). A value outside the
+    ``valid_range`` of the profile entry or public constant it overrides carries
+    ``out_of_range`` (rule 11). ``confidence`` is the engineer's own statement: ADR 0017 sets no
+    origin and so no confidence ceiling for overrides (an open question for a human).
+    """
+
+    parameter_id: EntryId
+    value: Number
+    unit: SiUnit
+    reason: Text
+    author: Text
+    date: IsoDate
+    confidence: Confidence
+    source: SourceRef | None = None
+
+
+Candidate = Parameter | Constant | ProjectOverride | Preset | ProfileTable
+"""Anything the resolver can return or report as overridden."""
+
+
+@dataclass(frozen=True)
+class Resolved[T]:
+    """A resolved value with its provenance (ADR 0017 section 4).
+
+    Attributes:
+        id: the parameter, preset or table id that was asked for.
+        result: the value with unit, warnings and source keys for the rule.
+        layer: where the value comes from.
+        confidence: the confidence of the values used (the lowest of them).
+        entry: the entry the value comes from.
+        overridden: every other matching candidate, in resolution order, as ``(layer, entry)``.
+    """
+
+    id: str
+    result: Result[T]
+    layer: ResolutionLayer
+    confidence: Confidence
+    entry: Candidate
+    overridden: tuple[tuple[ResolutionLayer, Candidate], ...] = ()
+
+
+class ProfileResolutionError(Exception):
+    """A query is contradictory, ambiguous in the profile, or asks for the wrong unit."""
+
+
+class ProfileResolver:
+    """Resolve values for a project: override, then profile, then public layer, then nothing.
+
+    Args:
+        profile: the project's foundry profile, or ``None`` for the public layer only.
+        constants: the public ``data/constants`` registry (entries match every query).
+        public_presets: the public gating ratio presets (ADR 0016 ``data/rulesets``).
+        public_materials: the public material registry, used when ``profile`` is ``None``.
+        overrides: the project's overrides.
+    """
+
+    def __init__(
+        self,
+        profile: Profile | None,
+        *,
+        constants: Mapping[str, Constant] | None = None,
+        public_presets: Sequence[Preset] = (),
+        public_materials: MaterialRegistry | None = None,
+        overrides: Sequence[ProjectOverride] = (),
+    ) -> None:
+        self._profile = profile
+        self._constants = dict(constants or {})
+        self._public_presets = tuple(public_presets)
+        self._public_materials = public_materials
+        by_id: dict[str, ProjectOverride] = {}
+        for override in overrides:
+            if override.parameter_id in by_id:
+                raise ProfileResolutionError(
+                    f"parameter {override.parameter_id!r} is overridden more than once"
+                )
+            by_id[override.parameter_id] = override
+        self._overrides = by_id
+
+    @property
+    def profile(self) -> Profile | None:
+        """The profile in use."""
+        return self._profile
+
+    # -- implications ---------------------------------------------------------------------
+
+    def _family_of(self, alloy_id: str) -> AlloyFamily | None:
+        if self._profile is not None:
+            return self._profile.alloy_family(alloy_id)
+        registry = self._public_materials
+        material = registry.get(alloy_id) if registry is not None else None
+        if material is None or material.material.kind is not MaterialKind.ALLOY:
+            return None
+        return material.material.family
+
+    def _class_of(self, mold_type: str) -> MoldClass | None:
+        return self._profile.mold_class(mold_type) if self._profile is not None else None
+
+    @property
+    def implications(self) -> Implications:
+        """How alloy ids imply families and mold types imply mold classes here."""
+        return (self._family_of, self._class_of)
+
+    def _where(self) -> str:
+        profile = self._profile
+        if profile is None:
+            return "the public layer (no foundry profile)"
+        return f"foundry profile {profile.id!r} r{profile.revision}"
+
+    def expand(self, query: ProfileQuery) -> ProfileQuery:
+        """Fill in the family implied by ``alloy_id`` and the class implied by ``mold_type``.
+
+        Raises:
+            ProfileResolutionError: if ``alloy_id`` is not an alloy in the materials, or
+                ``mold_type`` is not a mold record of the profile (a typo or another
+                foundry's id must not fall back to a less specific value, rule 11), or the
+                query states a family or class that contradicts its alloy or mold type.
+        """
+        update: dict[str, object] = {}
+        if query.alloy_id is not None:
+            family = self._family_of(query.alloy_id)
+            if family is None:
+                raise ProfileResolutionError(
+                    f"alloy {query.alloy_id!r} is not an alloy in the materials of {self._where()}"
+                )
+            if query.alloy_family not in (None, family):
+                raise ProfileResolutionError(
+                    f"alloy {query.alloy_id!r} is {family.value}, not "
+                    f"{query.alloy_family.value if query.alloy_family else None}"
+                )
+            update["alloy_family"] = family
+        if query.mold_type is not None:
+            mold_class = self._class_of(query.mold_type)
+            if mold_class is None:
+                raise ProfileResolutionError(
+                    f"mold type {query.mold_type!r} is not a mold record of {self._where()}"
+                )
+            if query.mold not in (None, mold_class):
+                raise ProfileResolutionError(
+                    f"mold type {query.mold_type!r} is a {mold_class} mold, not {query.mold}"
+                )
+            update["mold"] = mold_class
+        if query.pour_time_definition is not None:
+            method = self.record(query.pour_time_definition)
+            if not isinstance(method, PourTimeMethodRecord):
+                raise ProfileResolutionError(
+                    f"pour time definition {query.pour_time_definition!r} is not a pour time "
+                    f"method record of {self._where()}"
+                )
+        return query.model_copy(update=update) if update else query
+
+    @staticmethod
+    def _matches(applies_to: AppliesTo, query: ProfileQuery) -> bool:
+        for key in applies_to.keys:
+            if key == "mass_range_kg":
+                mass = query.inputs.get("mass_kg")
+                assert applies_to.mass_range_kg is not None
+                if mass is None or not applies_to.mass_range_kg.contains(mass):
+                    return False
+            elif getattr(query, key) != getattr(applies_to, key):
+                return False
+        return True
+
+    def matches(self, applies_to: AppliesTo, query: ProfileQuery) -> bool:
+        """Whether an ``applies_to`` matches a query (after implications)."""
+        return self._matches(applies_to, self.expand(query))
+
+    @staticmethod
+    def _most_specific[E: (Parameter, ProfileTable)](
+        matched: Sequence[E],
+    ) -> tuple[E, tuple[E, ...]]:
+        best = [
+            entry
+            for entry in matched
+            if not any(_more_specific(other.applies_to, entry.applies_to) for other in matched)
+        ]
+        if len(best) != 1:
+            names = ", ".join(entry.entry_key for entry in best)
+            raise ProfileResolutionError(
+                f"entries {names} of {matched[0].id!r} match the query and none is more "
+                "specific; run the profile checker"
+            )
+        chosen = best[0]
+        rest = sorted(
+            (entry for entry in matched if entry is not chosen),
+            key=lambda entry: -len(_closure(entry.applies_to)),
+        )
+        return chosen, tuple(rest)
+
+    # -- warnings ---------------------------------------------------------------------------
+
+    def _draft_warnings(self, quantity: str) -> tuple[RuleWarning, ...]:
+        profile = self._profile
+        if profile is None or not profile.is_draft:
+            return ()
+        return (
+            RuleWarning(
+                code=WarningCode.LOW_CONFIDENCE,
+                quantity=quantity,
+                message=(
+                    f"foundry profile {profile.id!r} r{profile.revision} is a draft: its values "
+                    "are not reviewed and released"
+                ),
+            ),
+        )
+
+    @staticmethod
+    def _domain_warnings(
+        domain: Mapping[str, ValidityRange] | None, query: ProfileQuery, quantity: str
+    ) -> tuple[RuleWarning, ...]:
+        found: list[RuleWarning] = []
+        for name, valid in (domain or {}).items():
+            given = query.inputs.get(name)
+            if given is None:
+                found.append(
+                    RuleWarning(
+                        code=WarningCode.OUT_OF_RANGE,
+                        quantity=quantity,
+                        valid_range=valid,
+                        message=(
+                            f"{quantity} is valid for {name} in [{valid.min}, {valid.max}] "
+                            f"{valid.unit}; {name} was not given, so this was not checked"
+                        ),
+                    )
+                )
+                continue
+            warning = valid.check(given, quantity=name)
+            if warning is not None:
+                found.append(
+                    warning.model_copy(
+                        update={
+                            "message": f"{quantity}: {warning.message} (input_domain)",
+                        }
+                    )
+                )
+        return tuple(found)
+
+    # -- parameters -------------------------------------------------------------------------
+
+    def parameter(
+        self, parameter_id: str, query: ProfileQuery, *, unit: str
+    ) -> Resolved[float] | None:
+        """Resolve a scalar parameter, or return ``None`` when no layer has it (ADR 0012: the
+        explicit parameter then stays required; there is no hidden default).
+
+        Raises:
+            ProfileResolutionError: if a candidate is not in ``unit``, the query contradicts
+                itself or names an unknown alloy, mold type or pour time definition, the
+                profile is ambiguous for it, or the chosen entry states another
+                ``mass_basis`` or ``pour_time_definition`` than the query.
+        """
+        expanded = self.expand(query)
+        candidates: list[tuple[ResolutionLayer, Parameter | Constant | ProjectOverride]] = []
+        override = self._overrides.get(parameter_id)
+        if override is not None:
+            candidates.append((ResolutionLayer.PROJECT_OVERRIDE, override))
+        if self._profile is not None:
+            matched = [
+                entry
+                for entry in self._profile.parameters
+                if entry.id == parameter_id and self._matches(entry.applies_to, expanded)
+            ]
+            if matched:
+                chosen, rest = self._most_specific(matched)
+                candidates.extend((ResolutionLayer.PROFILE, entry) for entry in (chosen, *rest))
+        constant = self._constants.get(parameter_id)
+        if constant is not None:
+            candidates.append((ResolutionLayer.PUBLIC, constant))
+        if not candidates:
+            return None
+        for _, candidate in candidates:
+            if candidate.unit != unit:
+                raise ProfileResolutionError(
+                    f"{parameter_id} is given in {candidate.unit!r}, but {unit!r} was asked for"
+                )
+        layer, entry = candidates[0]
+        result, confidence = self._parameter_result(parameter_id, entry, expanded)
+        if isinstance(entry, ProjectOverride) and len(candidates) > 1:
+            result = result.with_warnings(
+                *self._override_range_warnings(parameter_id, entry, candidates[1])
+            )
+        result = result.with_warnings(*self._draft_warnings(parameter_id))
+        return Resolved(
+            id=parameter_id,
+            result=result,
+            layer=layer,
+            confidence=confidence,
+            entry=entry,
+            overridden=tuple(candidates[1:]),
+        )
+
+    @staticmethod
+    def _override_range_warnings(
+        parameter_id: str,
+        override: ProjectOverride,
+        overridden: tuple[ResolutionLayer, Parameter | Constant | ProjectOverride],
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` when an override leaves the ``valid_range`` of the value it
+        replaces (the profile entry or public constant that would apply without it, rule 11)."""
+        layer, entry = overridden
+        if isinstance(entry, ProjectOverride):  # pragma: no cover - one override per id
+            return ()
+        warning = entry.valid_range.check(override.value, quantity=parameter_id)
+        if warning is None:
+            return ()
+        return (
+            warning.model_copy(
+                update={
+                    "message": (
+                        f"{warning.message} (project override; the range is that of the "
+                        f"{layer.value} value it overrides)"
+                    )
+                }
+            ),
+        )
+
+    @staticmethod
+    def _basis_warnings(
+        parameter_id: str, entry: Parameter, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check the entry's ``mass_basis`` and ``pour_time_definition`` against the query.
+
+        Raises:
+            ProfileResolutionError: if the query states another basis or definition (ADR 0016
+                and ADR 0017 section 6: a value is valid only with the ones it was made for).
+        """
+        found: list[RuleWarning] = []
+        checks = (
+            ("mass_basis", entry.mass_basis, query.mass_basis),
+            ("pour_time_definition", entry.pour_time_definition, query.pour_time_definition),
+        )
+        for name, stated, given in checks:
+            if stated is None:
+                continue
+            if given is None:
+                found.append(
+                    RuleWarning(
+                        code=WarningCode.OUT_OF_RANGE,
+                        quantity=parameter_id,
+                        message=(
+                            f"{parameter_id} is valid only with {name} {stated!r}; {name} was "
+                            "not given, so this was not checked"
+                        ),
+                    )
+                )
+            elif given != stated:
+                raise ProfileResolutionError(
+                    f"{parameter_id} ({entry.entry_key}) is valid only with {name} "
+                    f"{stated!r}, but the query has {given!r}"
+                )
+        return tuple(found)
+
+    def _parameter_result(
+        self, parameter_id: str, entry: Parameter | Constant | ProjectOverride, query: ProfileQuery
+    ) -> tuple[Result[float], Confidence]:
+        if isinstance(entry, ProjectOverride):
+            warnings: list[RuleWarning] = []
+            if entry.source is None:
+                warnings.append(
+                    RuleWarning(
+                        code=WarningCode.MISSING_SOURCE,
+                        quantity=parameter_id,
+                        value=entry.value,
+                        message=(
+                            f"{parameter_id} = {entry.value} is a project override without a "
+                            f"source ({TODO_SOURCE})"
+                        ),
+                    )
+                )
+            if entry.confidence is Confidence.LOW:
+                warnings.append(
+                    RuleWarning(
+                        code=WarningCode.LOW_CONFIDENCE,
+                        quantity=parameter_id,
+                        message=f"{parameter_id} is a project override of low confidence",
+                    )
+                )
+            keys = (entry.source.bibtex_key,) if entry.source is not None else ()
+            result = Result[float](
+                value=entry.value, unit=entry.unit, warnings=tuple(warnings), source_keys=keys
+            )
+            return result, entry.confidence
+        if isinstance(entry, Constant):
+            return entry.as_result(), entry.confidence
+        assert self._profile is not None
+        range_warning = entry.valid_range.check(entry.value, quantity=parameter_id)
+        warnings = [
+            *([] if range_warning is None else [range_warning]),
+            *entry.provenance_warnings(parameter_id),
+            *self._domain_warnings(entry.input_domain, query, parameter_id),
+            *self._basis_warnings(parameter_id, entry, query),
+        ]
+        result = Result[float](
+            value=entry.value,
+            unit=entry.unit,
+            warnings=tuple(warnings),
+            source_keys=(self._profile.source_key(entry.entry_key), *entry.source_keys),
+        )
+        return result, entry.confidence
+
+    # -- presets ----------------------------------------------------------------------------
+
+    def _preset_applies(self, preset: Preset, query: ProfileQuery) -> bool:
+        if query.system is not None and query.system != preset.system_type:
+            return False
+        return self._matches(preset.applies_to, query)
+
+    def preset(
+        self, preset_id: str, query: ProfileQuery
+    ) -> Resolved[tuple[float, float, float]] | None:
+        """Resolve a preset chosen by id: the profile's, else the public one, else ``None``.
+
+        A preset that does not apply to the query (its ``applies_to``, or ``system_type``
+        against the query's ``system``) is returned with an ``out_of_range`` warning (rule 11).
+        """
+        expanded = self.expand(query)
+        candidates: list[tuple[ResolutionLayer, Preset]] = []
+        own = self._profile.preset(preset_id) if self._profile is not None else None
+        if own is not None:
+            candidates.append((ResolutionLayer.PROFILE, own))
+        public = next((p for p in self._public_presets if p.id == preset_id), None)
+        if public is not None:
+            candidates.append((ResolutionLayer.PUBLIC, public))
+        if not candidates:
+            return None
+        layer, chosen = candidates[0]
+        warnings = list(chosen.provenance_warnings(preset_id))
+        if not self._preset_applies(chosen, expanded):
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=preset_id,
+                    message=(
+                        f"preset {preset_id} is for a {chosen.system_type} system with "
+                        f"{chosen.applies_to.describe()}; the query does not match it"
+                    ),
+                )
+            )
+        keys = chosen.source_keys
+        if layer is ResolutionLayer.PROFILE:
+            assert self._profile is not None
+            keys = (self._profile.source_key(chosen.entry_key), *keys)
+        result = Result[tuple[float, float, float]](
+            value=chosen.ratio,
+            unit="1",
+            warnings=(*warnings, *self._draft_warnings(preset_id)),
+            source_keys=keys,
+        )
+        return Resolved(
+            id=preset_id,
+            result=result,
+            layer=layer,
+            confidence=chosen.confidence,
+            entry=chosen,
+            overridden=tuple(candidates[1:]),
+        )
+
+    def presets(self, query: ProfileQuery) -> tuple[Preset, ...]:
+        """The presets that apply to a query: the profile's, then public ones it does not
+        override by id."""
+        expanded = self.expand(query)
+        own = self._profile.presets if self._profile is not None else ()
+        own_ids = {preset.id for preset in own}
+        public = tuple(preset for preset in self._public_presets if preset.id not in own_ids)
+        return tuple(preset for preset in (*own, *public) if self._preset_applies(preset, expanded))
+
+    # -- tables -----------------------------------------------------------------------------
+
+    def table_value(
+        self, table_id: str, query: ProfileQuery, *, unit: str
+    ) -> Resolved[float | None] | None:
+        """Evaluate the most specific matching table at the query input it is defined over.
+
+        Returns ``None`` when the profile has no matching table. Outside the table, or when
+        the input is not given, the result has no value and an ``out_of_range`` warning.
+
+        Raises:
+            ProfileResolutionError: if a matching table is not in ``unit`` (its ``y_unit``),
+                the query is invalid, or the profile is ambiguous for the query.
+        """
+        if self._profile is None:
+            return None
+        expanded = self.expand(query)
+        matched = [
+            table
+            for table in self._profile.tables
+            if table.id == table_id and self._matches(table.applies_to, expanded)
+        ]
+        if not matched:
+            return None
+        for table in matched:
+            if table.y_unit != unit:
+                raise ProfileResolutionError(
+                    f"{table_id} ({table.entry_key}) is given in {table.y_unit!r}, but {unit!r} "
+                    "was asked for"
+                )
+        chosen, rest = self._most_specific(matched)
+        at = expanded.inputs.get(chosen.x_quantity)
+        if at is None:
+            result = Result[float | None](
+                value=None,
+                unit=chosen.y_unit,
+                warnings=(
+                    RuleWarning(
+                        code=WarningCode.OUT_OF_RANGE,
+                        quantity=table_id,
+                        valid_range=chosen.table().domain,
+                        message=(
+                            f"{table_id} is a table over {chosen.x_quantity}, which was not given"
+                        ),
+                    ),
+                ),
+            )
+        else:
+            result = chosen.table().evaluate_result(at, quantity=table_id)
+        result = result.with_warnings(
+            *chosen.provenance_warnings(table_id), *self._draft_warnings(table_id)
+        ).with_source_keys(self._profile.source_key(chosen.entry_key), *chosen.source_keys)
+        return Resolved(
+            id=table_id,
+            result=result,
+            layer=ResolutionLayer.PROFILE,
+            confidence=chosen.confidence,
+            entry=chosen,
+            overridden=tuple((ResolutionLayer.PROFILE, table) for table in rest),
+        )
+
+    # -- records and materials --------------------------------------------------------------
+
+    def record(self, record_id: str) -> Record | None:
+        """A record of the profile by id (catalog items and process records), or ``None``."""
+        return self._profile.record(record_id) if self._profile is not None else None
+
+    def records(self, kind: str) -> tuple[Record, ...]:
+        """Every record of a kind in the profile."""
+        return self._profile.records_of(kind) if self._profile is not None else ()
+
+    @property
+    def materials(self) -> MaterialRegistry | None:
+        """The material registry: the profile's layered on the public one, or the public one."""
+        return self._profile.materials if self._profile is not None else self._public_materials

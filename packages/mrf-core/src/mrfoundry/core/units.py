@@ -291,7 +291,13 @@ SI_UNIT_SYMBOLS: Final = frozenset(
 )
 """Unit symbols accepted in SI unit strings. Prefixed (mm, g) and non-SI (degC, min) are not."""
 
-_TERM_RE: Final = re.compile(r"(?P<symbol>[A-Za-z]+)(?:\^?(?P<exponent>-?[1-9][0-9]*))?")
+_TERM_RE: Final = re.compile(
+    r"(?P<symbol>[A-Za-z]+)"
+    r"(?:\^?(?P<exponent>-?[1-9][0-9]*)|\^(?P<half_exponent>-?(?:0|[1-9][0-9]*)\.5))?"
+)
+"""One factor of a unit string: a symbol with an optional integer exponent (``m2``, ``m^-1``) or
+a half-integer exponent written with a caret (``kg^0.5``, ``s^-1.5``). Half exponents occur in
+coefficients of square-root laws, e.g. the pour time coefficient s in ``s/kg^0.5`` (ADR 0016)."""
 _PRODUCT_SEPARATORS_RE: Final = re.compile(r"[*·]")
 
 
@@ -308,9 +314,11 @@ def is_si_unit(unit: str) -> bool:
     """Return whether ``unit`` is a coherent SI unit string.
 
     Accepted forms: ``"1"`` (dimensionless), a product of SI symbols with optional integer
-    exponents (``"m"``, ``"m2"``, ``"m^-1"``, ``"kg*m2"``, ``"N·m"``), optionally divided by
-    one term or by a parenthesized product (``"kg/m3"``, ``"m/s2"``, ``"W/(m*K)"``,
-    ``"1/K"``).
+    exponents (``"m"``, ``"m2"``, ``"m^-1"``, ``"kg*m2"``, ``"N·m"``) or half-integer
+    exponents after a caret (``"kg^0.5"``, ``"m^1.5"``, ``"s*kg^-0.5"``), optionally divided
+    by one term or by a parenthesized product (``"kg/m3"``, ``"m/s2"``, ``"W/(m*K)"``,
+    ``"1/K"``, ``"s/kg^0.5"``). Other fractional exponents (``"kg^0.25"``, ``"kg0.5"``,
+    ``"kg^.5"``) are rejected.
     Prefixed units (``"mm"``, ``"g"``) and non-SI units (``"degC"``, ``"min"``) are rejected.
     Whitespace is not allowed.
     """

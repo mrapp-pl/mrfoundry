@@ -20,7 +20,11 @@ from mrfoundry.app.wall_text import (
 )
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY, VOLUME_DEVIATION_QUANTITY
+from mrfoundry.mesh.fill_check import (
+    UNRESOLVED_GAP_QUANTITY,
+    UNRESOLVED_SURFACE_QUANTITY,
+    VOLUME_DEVIATION_QUANTITY,
+)
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
@@ -97,6 +101,11 @@ def test_only_an_estimate_on_an_unresolved_grid_is_not_determined() -> None:
     # Stored before the generator left such estimates out: the value is not shown either.
     assert wall_not_determined(0.09, "estimated", [_warning(UNRESOLVED_SURFACE_QUANTITY)])
     assert not wall_not_determined(0.006, "given", lost)
+    # A closed gap: the distance field next to it is too large, so the wall is not determined.
+    closed_gap = [_warning(UNRESOLVED_GAP_QUANTITY)]
+    assert wall_not_determined(None, "estimated", closed_gap)
+    assert wall_not_determined(0.09, "estimated", closed_gap)
+    assert not wall_not_determined(0.006, "given", closed_gap)
     assert not wall_not_determined(0.09, "estimated", [_warning("spacing_m")])
     assert not wall_not_determined(None, None, lost)
 
@@ -203,6 +212,48 @@ def test_a_wall_on_an_unresolved_grid_is_not_determined(
     assert table.wall_cell_text(record) == "not determined"
 
 
+@pytest.mark.parametrize(
+    ("quantities", "spacing_only"),
+    [
+        ([UNRESOLVED_GAP_QUANTITY], True),
+        # A closed gap next to a lost wall: the thinnest wall settles only the wall.
+        ([UNRESOLVED_SURFACE_QUANTITY, UNRESOLVED_GAP_QUANTITY], True),
+        ([UNRESOLVED_SURFACE_QUANTITY], False),
+        ([VOLUME_DEVIATION_QUANTITY], False),
+    ],
+)
+def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
+    quantities: list[str], spacing_only: bool
+) -> None:
+    import io
+
+    from mrfoundry.app.cli import _print_analysis_notes
+
+    record = _record(thinnest_wall_m=None, warnings=[_warning(q) for q in quantities])
+    err = io.StringIO()
+    _print_analysis_notes(record, err)
+    hints = [line for line in err.getvalue().splitlines() if line.startswith("hint:")]
+    assert len(hints) == 1
+    assert "--spacing-mm" in hints[0]
+    assert ("--thinnest-wall-mm" not in hints[0]) is spacing_only
+
+
+@pytest.mark.gui
+def test_a_closed_gap_makes_the_wall_not_determined(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    record = _record(
+        thinnest_wall_m=None,
+        voxels_across_thinnest_wall=None,
+        warnings=[_warning(UNRESOLVED_GAP_QUANTITY)],
+    )
+    panel, table = FieldPanel(), ProjectPanel()
+    panel.set_result(_shown(record))
+    assert _NOT_DETERMINED in panel.info_text()
+    assert table.wall_cell_text(record) == "not determined"
+
+
 @pytest.mark.gui
 def test_the_new_wall_texts_are_translated(qapp: "QApplication", polish: None) -> None:
     from mrfoundry.app.field_panel import FieldPanel
@@ -216,3 +267,24 @@ def test_the_new_wall_texts_are_translated(qapp: "QApplication", polish: None) -
     panel.set_result(_shown(lost))
     assert _translated("FieldPanel", _NOT_DETERMINED) in panel.info_text()
     assert table.wall_cell_text(lost) == _translated("ProjectPanel", "not determined")
+
+
+@pytest.mark.parametrize(
+    ("length_m", "expected"),
+    [(1e305, "1e+308"), (1e-303, "1e-300"), (1.5e20, "1.5e+23")],
+)
+def test_an_absurd_length_keeps_the_exponent_instead_of_hundreds_of_digits(
+    length_m: float, expected: str
+) -> None:
+    assert format_length_mm(length_m) == expected
+
+
+def test_the_report_mirrors_the_unresolved_quantities() -> None:
+    from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+    from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES
+
+    assert {
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    } == _UNRESOLVED_SOLID_QUANTITIES

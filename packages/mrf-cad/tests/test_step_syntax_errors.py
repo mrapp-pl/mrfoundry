@@ -1,0 +1,62 @@
+"""STEP files with a syntax error inside an entity are rejected, not imported (#240).
+
+OCCT's ``ReadFile`` returns ``IFSelect_RetDone`` even when it reports an incorrect syntax in an
+entity; the entity is then dropped and the shape comes out wrong without a warning. Every STEP
+file here is a box written by :func:`write_step` with one vertex coordinate replaced textually
+in ``tmp_path``. No CAD files are committed.
+"""
+
+from pathlib import Path
+
+import pytest
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+from mrfoundry.cad import StepError, StepReader, read_step, write_step
+from mrfoundry.geometry.model_readers import ModelImportError
+
+BOX_M = (0.1, 0.2, 0.3)
+# A vertex of the box in the file (millimeters).
+_POINT = "CARTESIAN_POINT('',(0.,0.,300.));"
+
+
+def _box_with_coordinate(tmp_path: Path, coordinate: str) -> Path:
+    source = tmp_path / "source.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), source)
+    text = source.read_text(encoding="latin-1")
+    assert _POINT in text
+    text = text.replace(_POINT, f"CARTESIAN_POINT('',(0.,0.,{coordinate}));", 1)
+    path = tmp_path / "broken.step"
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+# The variants reproduced in #240: not-a-number, infinity, a word and an empty field.
+BAD_COORDINATES = ["NaN", "nan", "inf", "abc", "", "1.#QNAN"]
+
+
+@pytest.mark.parametrize("coordinate", BAD_COORDINATES)
+def test_entity_syntax_error_raises_step_error(tmp_path: Path, coordinate: str) -> None:
+    path = _box_with_coordinate(tmp_path, coordinate)
+    with pytest.raises(StepError, match=r"^STEP file has syntax errors"):
+        read_step(path)
+
+
+def test_step_reader_rejects_a_file_with_an_entity_syntax_error(tmp_path: Path) -> None:
+    path = _box_with_coordinate(tmp_path, "NaN")
+    with pytest.raises(ModelImportError, match=r"^STEP file has syntax errors"):
+        StepReader().read(path, None)
+
+
+def test_the_message_names_the_file_and_the_parser_report(tmp_path: Path) -> None:
+    path = _box_with_coordinate(tmp_path, "NaN")
+    with pytest.raises(StepError) as excinfo:
+        read_step(path)
+    message = str(excinfo.value)
+    assert str(path) in message
+    assert "Line " in message  # OCCT's parser report carries the line number
+
+
+def test_the_unchanged_coordinate_still_reads(tmp_path: Path) -> None:
+    # Control: the same file with the original coordinate.
+    path = _box_with_coordinate(tmp_path, "300.")
+    assert not read_step(path).IsNull()

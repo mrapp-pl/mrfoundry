@@ -5,12 +5,16 @@ from __future__ import annotations
 import json
 import math
 import tracemalloc
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
 from scipy import ndimage
+from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
 from mrfoundry.analysis.hot_spots import (
     DEFAULT_MIN_PROMINENCE_DIAGONALS,
     HOT_SPOT_METHOD,
@@ -122,8 +126,8 @@ def test_compact_solids_have_the_hot_spot_at_the_center(name: str) -> None:
         + np.asarray(solid.mesh.vertices_m).max(axis=0) / 2
     )
     h = analysis.field.grid.max_spacing_m
-    # The reported voxel is the core voxel nearest the core centroid: within half a voxel
-    # diagonal of the center when the core is symmetric about it.
+    # The reported voxel is the highest voxel nearest to the middle of the highest voxels:
+    # within half a voxel diagonal of the center when they are symmetric about it.
     assert np.linalg.norm(np.asarray(spot.position_m) - center) <= math.sqrt(3) / 2 * h + 1e-12
     assert np.linalg.norm(np.asarray(spot.core_centroid_m) - center) <= h
     assert solid.inscribed_radius_m is not None
@@ -139,6 +143,9 @@ def test_plate_core_is_the_mid_plane() -> None:
     # center of the plate.
     assert spot.core_voxel_count > 0.5 * (0.2 / H) ** 2
     np.testing.assert_allclose(spot.core_centroid_m, (0.0, 0.0, 0.0), atol=H)
+    # The grid samples the mid-plane evenly: all of it holds the peak value with equal
+    # neighbors, so the position is its middle, within half a voxel diagonal of the center.
+    assert np.linalg.norm(spot.position_m) <= math.sqrt(3) / 2 * H + 1e-12
 
 
 def test_x_junction_hot_spot_is_in_the_crossing() -> None:
@@ -150,6 +157,260 @@ def test_x_junction_hot_spot_is_in_the_crossing() -> None:
     assert abs(y) <= 0.01 + H
     # The inscribed radius at the crossing is larger than in a plate (10 mm).
     assert spot.inscribed_radius_m > 0.01 + H / 2
+
+
+def _distance_to_segment(
+    point: tuple[float, float, float], start: np.ndarray, end: np.ndarray
+) -> float:
+    p = np.asarray(point)
+    along = float(np.clip(np.dot(p - start, end - start) / np.dot(end - start, end - start), 0, 1))
+    return float(np.linalg.norm(p - (start + along * (end - start))))
+
+
+def _junction_axis(solid: t0.T0Solid) -> tuple[np.ndarray, np.ndarray]:
+    """Segment of the centers of the largest inscribed spheres of an L or T junction: the
+    center of the largest circle of the section (``mrfoundry.geometry.t0``), from one end
+    face to the other less the radius."""
+    t = solid.parameters["thickness_m"]
+    depth = solid.parameters["depth_m"]
+    radius = solid.inscribed_radius_m
+    assert radius is not None
+    if solid.name == "l_junction":
+        x, y = radius, radius  # touches both outer faces x = 0 and y = 0
+    else:
+        x, y = 0.0, 5.0 * t / 8.0
+    return np.array([x, y, radius]), np.array([x, y, depth - radius])
+
+
+# The T0 junctions of the issue #241 review, at its spacings: the core follows the
+# mid-planes of the plates, so its centroid lay 15 to 21 mm from the junction (94 mm for an
+# L with 400 mm legs).
+JUNCTIONS = {
+    "l_junction": T0_SOLIDS["l_junction"],
+    "t_junction": T0_SOLIDS["t_junction"],
+    "l_junction_long_legs": t0.l_junction(0.02, 0.4, 0.04),
+    "t_junction_long_web": t0.t_junction(0.02, 0.2, 0.3, 0.04),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "spacing_m"),
+    [
+        ("l_junction", None),
+        ("l_junction", H),
+        ("t_junction", None),
+        ("t_junction", H),
+        ("l_junction_long_legs", 0.004),
+        ("t_junction_long_web", 0.004),
+    ],
+)
+def test_junction_hot_spot_is_at_the_junction(name: str, spacing_m: float | None) -> None:
+    solid = JUNCTIONS[name]
+    analysis = _analyze(solid.mesh, spacing_m)
+    (spot,) = analysis.hot_spots
+    start, end = _junction_axis(solid)
+    diagonal = math.sqrt(sum(step * step for step in analysis.field.grid.spacing_m))
+    # The voxel holding a point of the axis has its center within half a diagonal of it;
+    # the overestimate of the field (up to one diagonal, module docstring "Threshold") can
+    # give the same or a higher value to a neighbor of that voxel, hence one diagonal. It
+    # is below the 10 mm of the M1 acceptance (ADR 0011, "To verify") at these spacings.
+    assert _distance_to_segment(spot.position_m, start, end) <= diagonal
+    # The core centroid, reported unchanged, is pulled along the plates.
+    assert _distance_to_segment(spot.core_centroid_m, start, end) > diagonal
+    _assert_partition(analysis)
+
+
+def test_position_breaks_ties_by_the_neighbors() -> None:
+    # An L junction 20 mm thick at 4 mm: five voxels across each leg, so the corner and the
+    # mid-planes of the legs have the same distance (12 mm) and the same regional maximum.
+    # The corner voxel has more of the thick section around it.
+    solid = JUNCTIONS["l_junction_long_legs"]
+    analysis = _analyze(solid.mesh, 0.004)
+    (spot,) = analysis.hot_spots
+    field = analysis.field
+    grid = field.grid
+    start, end = _junction_axis(solid)
+    highest = np.argwhere(grid.mask & (field.values_m == spot.inscribed_radius_m))
+    centers = np.asarray(grid.origin_m) + (highest + 0.5) * np.asarray(grid.spacing_m)
+    reach = max(_distance_to_segment(tuple(c), start, end) for c in centers)
+    # The highest value reaches more than half way down the 400 mm legs ...
+    assert reach > solid.parameters["leg_m"] / 2
+    # ... but the position is the corner, within one voxel diagonal of the axis.
+    diagonal = math.sqrt(sum(step * step for step in grid.spacing_m))
+    assert _distance_to_segment(spot.position_m, start, end) <= diagonal
+    assert field.values_m[spot.index] == spot.inscribed_radius_m
+
+
+def _hot_set_distances_m(solid: t0.T0Solid, point_m: np.ndarray) -> tuple[float, float]:
+    """Distance from a point, in the frame of a T0 cylinder, plate or junction, to the set
+    of the centers of its largest inscribed spheres (its flat maximum) and to the middle of
+    that set."""
+    p = np.asarray(point_m, dtype=np.float64)
+    if solid.name == "plate":
+        t = solid.parameters["thickness_m"]
+        half = np.array(
+            [(solid.parameters["length_m"] - t) / 2, (solid.parameters["width_m"] - t) / 2, 0.0]
+        )
+        return float(np.linalg.norm(p - np.clip(p, -half, half))), float(np.linalg.norm(p))
+    if solid.name == "cylinder":
+        reach = solid.parameters["height_m"] / 2 - solid.parameters["radius_m"]
+        start, end = np.array([0.0, 0.0, -reach]), np.array([0.0, 0.0, reach])
+    elif solid.name == "x_junction":
+        radius = solid.inscribed_radius_m
+        assert radius is not None
+        depth = solid.parameters["depth_m"]
+        start, end = np.array([0.0, 0.0, radius]), np.array([0.0, 0.0, depth - radius])
+    else:
+        start, end = _junction_axis(solid)
+    middle = (start + end) / 2
+    return _distance_to_segment(tuple(p), start, end), float(np.linalg.norm(p - middle))
+
+
+def _tilted(
+    solid: t0.T0Solid, angles_deg: tuple[float, float, float]
+) -> tuple[SurfaceMesh, Callable[[Any], np.ndarray]]:
+    """The solid rotated about the center of its bounding box by the extrinsic x, y, z
+    angles, and the map of a point of the rotated solid back to the frame of the solid."""
+    vertices = np.asarray(solid.mesh.vertices_m, dtype=np.float64)
+    center = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+    rotation = Rotation.from_euler("xyz", angles_deg, degrees=True)
+    mesh = SurfaceMesh.from_arrays(
+        rotation.apply(vertices - center) + center,
+        np.asarray(solid.mesh.faces),
+        merge_vertices=False,
+    )
+
+    def back(point_m: Any) -> np.ndarray:
+        return np.asarray(rotation.inv().apply(np.asarray(point_m) - center) + center)
+
+    return mesh, back
+
+
+@pytest.mark.parametrize(("name", "angles_deg"), [("plate", (5, 3, 0)), ("cylinder", (1, 2, 0))])
+def test_position_on_a_tilted_flat_maximum_lies_on_it(
+    name: str, angles_deg: tuple[float, float, float]
+) -> None:
+    # Module docstring, "Core and position", limitation: on a flat maximum tilted against
+    # the grid the position lies on the flat maximum (the mid-plane, the axis), not
+    # necessarily in its middle; the core centroid lies in the middle.
+    solid = T0_SOLIDS[name]
+    mesh, back = _tilted(solid, angles_deg)
+    analysis = _analyze(mesh)
+    (spot,) = analysis.hot_spots
+    assert not spot.warnings
+    diagonal = math.sqrt(sum(step * step for step in analysis.field.grid.spacing_m))
+    # The voxel holding a point of the flat maximum has its center within half a diagonal;
+    # the overestimate of the field can give a neighbor the highest value (see
+    # test_junction_hot_spot_is_at_the_junction), hence one diagonal.
+    to_set, to_middle = _hot_set_distances_m(solid, back(spot.position_m))
+    assert to_set <= diagonal
+    # Measured, module docstring: here the position is farther from the middle than the
+    # 10 mm of the M1 acceptance (ADR 0011, "To verify").
+    assert to_middle > 0.01
+    # The core is the whole flat maximum, symmetric about its middle.
+    assert _hot_set_distances_m(solid, back(spot.core_centroid_m))[1] <= diagonal
+    _assert_partition(analysis)
+
+
+TILT_ANGLES_DEG = ((1, 2, 0), (5, 3, 0), (33, -12, 7), (10, 20, 30))
+"""Rotations of the tilted-solid measurement of the module docstring, extrinsic x, y, z."""
+
+TILTED_SOLIDS = ("cylinder", "plate", "l_junction", "t_junction", "x_junction")
+
+# Measured (module docstring, "Core and position"), in meters, the largest over the
+# rotations and the two grids: the distance from the position to the flat maximum, ...
+TILTED_TO_FLAT_MAXIMUM_M = {
+    "cylinder": 0.0047,
+    "plate": 0.0019,
+    "l_junction": 0.0016,
+    "t_junction": 0.0020,
+    "x_junction": 0.0017,
+}
+# ... to its middle ...
+TILTED_TO_MIDDLE_M = {
+    "cylinder": 0.0528,
+    "plate": 0.0549,
+    "l_junction": 0.0381,
+    "t_junction": 0.0339,
+    "x_junction": 0.0308,
+}
+# ... and the shift of the position between h = 4 mm and h/2.
+TILTED_SHIFT_M = {
+    "cylinder": 0.0670,
+    "plate": 0.0479,
+    "l_junction": 0.0581,
+    "t_junction": 0.0524,
+    "x_junction": 0.0309,
+}
+
+
+@pytest.mark.slow
+def test_position_on_junctions_over_a_sweep_of_spacings() -> None:
+    # The junction measurement of the module docstring ("Core and position"): the default
+    # grid and every requested spacing from 1.5 to 5 mm in steps of 0.05 mm.
+    spacings: list[float | None] = [None, *(round(0.0015 + 0.00005 * k, 5) for k in range(71))]
+    worst: dict[str, tuple[float, float]] = {}
+    for name in ("l_junction", "t_junction"):
+        solid = T0_SOLIDS[name]
+        for spacing_m in spacings:
+            analysis = _analyze(solid.mesh, spacing_m)
+            (spot,) = analysis.hot_spots
+            diagonal = math.sqrt(sum(step * step for step in analysis.field.grid.spacing_m))
+            to_axis = _hot_set_distances_m(solid, np.asarray(spot.position_m))[0]
+            if to_axis > worst.get(name, (0.0, 0.0))[0]:
+                worst[name] = (to_axis, to_axis / diagonal)
+    assert worst["l_junction"][0] == pytest.approx(0.0036, abs=1e-4)
+    assert worst["t_junction"][0] == pytest.approx(0.0043, abs=1e-4)
+    assert max(ratio for _, ratio in worst.values()) == pytest.approx(0.52, abs=0.01)
+
+
+@pytest.mark.slow
+def test_position_on_tilted_solids() -> None:
+    # The tilted-solid measurement of the module docstring ("Core and position").
+    to_set: dict[str, float] = {}
+    to_middle: dict[str, float] = {}
+    warned = []
+    for name in TILTED_SOLIDS:
+        solid = T0_SOLIDS[name]
+        for angles_deg in TILT_ANGLES_DEG:
+            mesh, back = _tilted(solid, angles_deg)
+            for spacing_m in (None, H):
+                analysis = _analyze(mesh, spacing_m)
+                (spot,) = analysis.hot_spots
+                if spot.warnings:
+                    warned.append((name, angles_deg, spacing_m))
+                    continue
+                diagonal = math.sqrt(sum(s * s for s in analysis.field.grid.spacing_m))
+                on_set, off_middle = _hot_set_distances_m(solid, back(spot.position_m))
+                assert on_set <= diagonal
+                to_set[name] = max(to_set.get(name, 0.0), on_set)
+                to_middle[name] = max(to_middle.get(name, 0.0), off_middle)
+    # The plate rotated by (1, 2, 0) degrees at 2.5 mm holds an unresolved maximum: its
+    # core is cut at the saddle and the hot spot warns (module docstring, "Warnings").
+    assert warned == [("plate", (1, 2, 0), H)]
+    assert to_set == pytest.approx(TILTED_TO_FLAT_MAXIMUM_M, abs=1e-4)
+    assert to_middle == pytest.approx(TILTED_TO_MIDDLE_M, abs=1e-4)
+
+
+@pytest.mark.slow
+def test_convergence_on_tilted_solids() -> None:
+    # The convergence check h vs h/2 at 4 mm on the tilted solids (module docstring, "Core
+    # and position"): the position moves along the flat maximum, but the coarse position
+    # still lies in the fine core, so the check does not warn.
+    shifts: dict[str, float] = {}
+    warned = []
+    for name in TILTED_SOLIDS:
+        for angles_deg in TILT_ANGLES_DEG:
+            mesh, _ = _tilted(T0_SOLIDS[name], angles_deg)
+            convergence = hot_spot_convergence(mesh, 0.004)
+            (match,) = convergence.comparison.matches
+            if convergence.warnings:
+                warned.append((name, angles_deg))
+                continue
+            assert match.position_converged
+            shifts[name] = max(shifts.get(name, 0.0), match.shift_m)
+    assert warned == [("plate", (1, 2, 0))]
+    assert shifts == pytest.approx(TILTED_SHIFT_M, abs=1e-4)
 
 
 def test_dumbbell_has_two_hot_spots_and_one_neck() -> None:

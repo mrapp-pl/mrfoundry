@@ -17,6 +17,7 @@ import math
 import os
 import re
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -30,9 +31,15 @@ from OCP.gp import gp_Pnt, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
+from OCP.Message import Message, Message_Gravity
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-from OCP.StepGeom import StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
+from OCP.StepGeom import (
+    StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
+)
+from OCP.StepRepr import StepRepr_RepresentationContext
+from OCP.StepShape import StepShape_ShapeRepresentation
 from OCP.TCollection import TCollection_HAsciiString
 from OCP.TopoDS import TopoDS_Shape
 
@@ -84,6 +91,17 @@ _FILE_LENGTH_UNIT = "MM"
 # Relative tolerance for recognizing a declared unit as one of the known length units.
 _UNIT_MATCH_RTOL = 1e-9
 
+# The OCCT classes of a geometric context that assigns units: with an uncertainty block
+# (``GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT``, as OCCT itself writes) and without one.
+type _UnitContext = (
+    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
+    | StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext
+)
+_UNIT_CONTEXT_TYPES = (
+    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
+    StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
+)
+
 
 class StepError(RuntimeError):
     """A STEP file could not be read or written."""
@@ -105,9 +123,55 @@ existing bound for them: ``PROPERTY_RTOL`` in ``mrf-cad/tests/test_t0_solids.py`
 there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 
 The same value is used for position and orientation, scaled to the size of the shape: the
-centre of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
+center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
 each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` times volume times
 diagonal squared. The repository has no separate bound for these quantities."""
+
+
+@contextlib.contextmanager
+def _occt_messages_silenced() -> Iterator[None]:
+    """Keep OCCT's transfer statistics and warnings off stdout while the block runs.
+
+    The default OCCT messenger (``Message::DefaultMessenger``) has a stream printer that
+    writes to the C++ standard output with its own ANSI colors and the path of the file; the
+    CLI would print it in the middle of its own output. ``Message_Printer.SetTraceLevel``
+    (OCCT "Message" module) sets the lowest gravity a printer prints; ``Message_Fail`` is the
+    highest, so the printers stay quiet and the trace levels are restored afterwards. Errors
+    are reported by the return statuses of the reader and writer, which this module checks.
+    """
+    printers = list(Message.DefaultMessenger_s().Printers())
+    saved = [printer.GetTraceLevel() for printer in printers]
+    try:
+        for printer in printers:
+            printer.SetTraceLevel(Message_Gravity.Message_Fail)
+        yield
+    finally:
+        for printer, level in zip(printers, saved, strict=True):
+            printer.SetTraceLevel(level)
+
+
+_BS = "\\"  # one backslash, the Part 21 escape character
+
+
+def _part21_ascii(text: str) -> str:
+    r"""Encode ``text`` as ASCII with the ISO 10303-21 escapes for other characters.
+
+    Part 21 strings are ASCII; a character outside it is written as ``\X2\`` plus four
+    hex digits (UTF-16 code unit) per character plus ``\X0\``, or ``\X4\`` plus eight hex
+    digits (ISO 10646 code point) for characters above U+FFFF. OCCT writes such escapes
+    through unchanged and decodes them when it reads the header (checked with OCCT 8.0).
+    Backslashes and apostrophes in ``text`` are escaped by OCCT itself.
+    """
+    out: list[str] = []
+    for char in text:
+        code = ord(char)
+        if code < 0x80:
+            out.append(char)
+        elif code <= 0xFFFF:
+            out.append(f"{_BS}X2{_BS}{code:04X}{_BS}X0{_BS}")
+        else:
+            out.append(f"{_BS}X4{_BS}{code:08X}{_BS}X0{_BS}")
+    return "".join(out)
 
 
 # The OCCT writer is configured through process-wide parameters; one writer at a time.
@@ -122,17 +186,22 @@ class StepLengthUnit:
         name: ``"mm"``, ``"cm"``, ``"m"`` or ``"in"`` when the unit is one of those,
             otherwise the lower-case name from the file, e.g. ``"foot"``.
         scale_to_m: Length of one file unit in meters.
-        declared: ``False`` when the file declares no usable length unit; OCCT then
-            assumes millimeters, and so does this record.
+        declared: ``False`` when no context used by a shape representation declares a
+            usable length unit; OCCT then assumes millimeters, and so does this record.
         consistent: ``False`` when representations in the file declare different units.
             OCCT converts each representation with its own unit; ``name`` and
             ``scale_to_m`` describe the first one.
+        partly_declared: ``True`` when some shape representations reference a context
+            with a usable length unit and others reference one without. OCCT then scales
+            only the former; the latter keep their coordinates, read as millimeters.
+            ``name`` and ``scale_to_m`` describe the declared unit.
     """
 
     name: str
     scale_to_m: float
     declared: bool = True
     consistent: bool = True
+    partly_declared: bool = False
 
 
 def read_step(path: str | Path) -> TopoDS_Shape:
@@ -143,7 +212,8 @@ def read_step(path: str | Path) -> TopoDS_Shape:
 
     Raises:
         FileNotFoundError: the file does not exist.
-        StepError: the file cannot be parsed or contains no transferable shape.
+        StepError: the file cannot be parsed, has syntax errors in an entity, or contains
+            no transferable shape.
     """
     return read_step_with_unit(path)[0]
 
@@ -153,23 +223,30 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
 
     Raises:
         FileNotFoundError: the file does not exist.
-        StepError: the file cannot be parsed or contains no transferable shape.
+        StepError: the file cannot be parsed, has syntax errors in an entity, or contains
+            no transferable shape.
     """
     file_path = Path(path)
     if not file_path.is_file():
         raise FileNotFoundError(f"STEP file not found: {file_path}")
 
     reader = STEPControl_Reader()
-    if reader.ReadFile(str(file_path)) != IFSelect_RetDone:
+    with _occt_messages_silenced():
+        read_status = reader.ReadFile(str(file_path))
+    if read_status != IFSelect_RetDone:
         raise StepError(f"cannot parse STEP file: {file_path}")
     unit = _declared_length_unit(reader)
     # Must be set after ReadFile: the reader then scales the file units to meters.
     reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
-    if reader.TransferRoots() == 0 or reader.NbShapes() == 0:
+    with _occt_messages_silenced():
+        transferred = reader.TransferRoots()
+    if transferred == 0 or reader.NbShapes() == 0:
         raise StepError(f"STEP file contains no transferable shape: {file_path}")
     shape = reader.OneShape()
     if shape.IsNull():
         raise StepError(f"STEP file produced an empty shape: {file_path}")
+    # After the checks above, so a file with no geometry at all keeps its own message.
+    _reject_syntax_errors(reader, file_path)
     if not unit.declared:
         # OCCT scales only declared units, so the coordinates come back unchanged: they are
         # millimeters (the assumed unit) and must be converted to meters here.
@@ -184,23 +261,72 @@ def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
     return BRepBuilderAPI_Transform(shape, transformation, True).Shape()
 
 
-def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
-    """Find the length unit of the geometric contexts in a parsed STEP file.
+def _reject_syntax_errors(reader: STEPControl_Reader, file_path: Path) -> None:
+    """Reject a file in which the OCCT parser reported syntax errors.
 
-    OCCT computes the conversion factor of each context's unit (SI units with a prefix and
-    conversion-based units such as the inch) as millimeters per file unit.
+    ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
+    example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
+    wrong without a warning (#240). The parser records such errors as fails in the model's
+    global check (``Interface_InterfaceModel::GlobalCheck``), each with the line number.
+    Entity-level fails (``IsErrorEntity``) are not used: OCCT also sets them for entities
+    that parse correctly but are incomplete in meaning (observed for a unit without
+    ``LENGTH_UNIT()``, which the reader handles by reporting the unit as undeclared).
+    """
+    check = reader.StepModel().GlobalCheck()
+    messages = [check.CFail(number, True) for number in range(1, check.NbFails() + 1)]
+    if messages:
+        raise StepError(
+            f"STEP file has syntax errors ({len(messages)} reported by the parser, "
+            f"first: {messages[0]}); the geometry would be incomplete: {file_path}"
+        )
+
+
+def _shape_contexts(reader: STEPControl_Reader) -> list[StepRepr_RepresentationContext | None]:
+    """Distinct contexts referenced by the shape representations of the file.
+
+    OCCT converts the coordinates of each shape representation with the unit of the context
+    it references; a context no shape representation references does not affect the shape.
     """
     model = reader.StepModel()
-    factors_mm: list[float] = []
+    contexts: list[StepRepr_RepresentationContext | None] = []
     for index in range(1, model.NbEntities() + 1):
         entity = model.Value(index)
-        if not isinstance(entity, StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx):
+        if not isinstance(entity, StepShape_ShapeRepresentation):
+            continue
+        context = entity.ContextOfItems()
+        # OCP returns the same Python object for the same OCCT entity while it is alive (the
+        # list keeps it alive). ``model.Number`` cannot be used: it returned 0 for every
+        # entity with the OCP build in uv.lock.
+        # A shape representation whose context OCCT could not resolve (``None``, e.g. a
+        # complex entity of an unregistered combination) has no usable unit either.
+        if context is None or not any(context is seen for seen in contexts):
+            contexts.append(context)
+    return contexts
+
+
+def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
+    """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
+
+    A context assigns a unit with or without an uncertainty block; OCCT parses the two forms
+    as different classes (:data:`_UNIT_CONTEXT_TYPES`) and applies the unit in both. OCCT
+    computes the conversion factor of each context's unit (SI units with a prefix and
+    conversion-based units such as the inch) as millimeters per file unit.
+    """
+    factors_mm: list[float] = []
+    undeclared = 0
+    for entity in _shape_contexts(reader):
+        if not isinstance(entity, _UNIT_CONTEXT_TYPES):
+            undeclared += 1
             continue
         context = STEPConstruct_UnitContext()
-        status = context.ComputeFactors(entity.GlobalUnitAssignedContext())
+        # The status is ignored on purpose: it is not 0 when the context also assigns a unit
+        # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
+        context.ComputeFactors(entity.GlobalUnitAssignedContext())
         factor_mm = context.LengthFactor()
-        if status == 0 and context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
+        if context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
             factors_mm.append(factor_mm)
+        else:
+            undeclared += 1
     if not factors_mm:
         return StepLengthUnit(name="mm", scale_to_m=mm_to_m(1.0), declared=False)
     scale_to_m = mm_to_m(factors_mm[0])
@@ -208,7 +334,10 @@ def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
         math.isclose(factor, factors_mm[0], rel_tol=_UNIT_MATCH_RTOL) for factor in factors_mm
     )
     return StepLengthUnit(
-        name=_unit_name(scale_to_m, reader), scale_to_m=scale_to_m, consistent=consistent
+        name=_unit_name(scale_to_m, reader),
+        scale_to_m=scale_to_m,
+        consistent=consistent,
+        partly_declared=undeclared > 0,
     )
 
 
@@ -255,7 +384,7 @@ def write_step(
             time, so exporting the same shape twice gives identical bytes.
         verify: read the written file back (before it is moved into place) and compare it
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
-            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the centre of
+            faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
             mass and inertia matrix (position and orientation) within the tolerances described at
             :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
             :class:`StepVerificationError` is raised and the target is left untouched.
@@ -314,32 +443,32 @@ def write_step(
 
 
 def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
-    """Centre of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
+    """Center of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
     properties = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, properties)
-    centre = properties.CentreOfMass()
+    center = properties.CentreOfMass()
     inertia = properties.MatrixOfInertia()
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
     low, high = box.CornerMin(), box.CornerMax()
     return (
-        (centre.X(), centre.Y(), centre.Z()),
+        (center.X(), center.Y(), center.Z()),
         [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
         low.Distance(high),
     )
 
 
 def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str]:
-    """Differences in position and orientation: centre of mass and inertia matrix."""
-    want_centre, want_inertia, diagonal = _mass_properties(shape)
-    got_centre, got_inertia, _ = _mass_properties(restored)
+    """Differences in position and orientation: center of mass and inertia matrix."""
+    want_center, want_inertia, diagonal = _mass_properties(shape)
+    got_center, got_inertia, _ = _mass_properties(restored)
     problems: list[str] = []
-    centre_tolerance = STEP_VERIFY_RTOL * diagonal
-    shift = math.dist(got_centre, want_centre)
-    if shift > centre_tolerance:
+    center_tolerance = STEP_VERIFY_RTOL * diagonal
+    shift = math.dist(got_center, want_center)
+    if shift > center_tolerance:
         problems.append(
-            f"centre of mass moved by {format_significant(shift, 3)} m "
-            f"(tolerance {format_significant(centre_tolerance, 3)} m)"
+            f"center of mass moved by {format_significant(shift, 3)} m "
+            f"(tolerance {format_significant(center_tolerance, 3)} m)"
         )
     inertia_tolerance = STEP_VERIFY_RTOL * abs(volume_m3(shape)) * diagonal**2
     if any(
@@ -355,11 +484,11 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
 
     The file must be readable, pass :func:`mrfoundry.cad.solids.is_valid`, have the same
     number of solids, shells and faces as ``shape``, and agree in volume and area within
-    :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the centre of
+    :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the center of
     mass and the inertia matrix about the origin, within the tolerances described at
     :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. Not checked:
     the numbers of edges and vertices, the surface types, and the geometry between these
-    integral quantities (a mirror through a plane that leaves the centre of mass and all
+    integral quantities (a mirror through a plane that leaves the center of mass and all
     second moments unchanged is not seen); ``passed`` does not mean the geometry is identical.
 
     Returns:
@@ -425,11 +554,12 @@ def _set_writer_parameter(name: str, value: str) -> None:
 def _set_header(writer: STEPControl_Writer, timestamp: str, file_name: str) -> None:
     """Set the FILE_NAME time stamp and name (``APIHeaderSection_MakeHeader``).
 
-    OCCT otherwise writes the current time and, as name, ``Open CASCADE Shape Model``.
+    OCCT otherwise writes the current time and, as name, ``Open CASCADE Shape Model``. A name
+    with characters outside ASCII is written with Part 21 escapes (:func:`_part21_ascii`).
     """
     header = APIHeaderSection_MakeHeader(writer.Model())
     header.SetTimeStamp(TCollection_HAsciiString(timestamp))
-    header.SetName(TCollection_HAsciiString(file_name))
+    header.SetName(TCollection_HAsciiString(_part21_ascii(file_name)))
 
 
 def _renumber_products(text: str, base: str) -> str:
@@ -477,10 +607,14 @@ def _write_step_file(
             _set_writer_parameter("write.step.unit", _FILE_LENGTH_UNIT)
             # The shape is in meters; the writer converts it to the file unit.
             writer.Model().SetLocalLengthUnit(_SHAPE_UNIT_MM)
-            if writer.Transfer(shape, STEPControl_AsIs) != IFSelect_RetDone:
+            with _occt_messages_silenced():
+                transfer_status = writer.Transfer(shape, STEPControl_AsIs)
+            if transfer_status != IFSelect_RetDone:
                 raise StepError(f"cannot translate shape to STEP {schema}")
             _set_header(writer, timestamp, file_name)
-            if writer.Write(str(file_path)) != IFSelect_RetDone:
+            with _occt_messages_silenced():
+                write_status = writer.Write(str(file_path))
+            if write_status != IFSelect_RetDone:
                 raise StepError(f"cannot write STEP file: {file_path}")
             _normalize_product_index(file_path)
         finally:

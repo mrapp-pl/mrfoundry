@@ -11,13 +11,13 @@ An AI assistant guides the conversation with the casting engineer, but all calcu
 
 > **Status:** early stage. What works on `main` today:
 >
-> - **Command line (`mrf`):** `import` (STL or STEP into a `.mrcast` project), `analyze` (distance-field analysis), `info`, `report` (self-contained HTML report) and `export-step` (a stored solid to a STEP file). See [docs/cli.md](docs/cli.md).
-> - **Desktop app:** opens a casting model or a `.mrcast` project, runs the distance-field analysis, shows a slice of the field in 3D, saves the project and exports the HTML report; English and Polish interface. It has no STEP export in the menus yet (that is `mrf export-step`). See [docs/desktop-app.md](docs/desktop-app.md).
-> - **Windows installer:** an Inno Setup setup `.exe` with the app, `mrf.exe` and the `.mrcast` file association, built by CI; it is not code-signed and no release has been published. See [installer/README.md](installer/README.md) and [docs/measurements/sprint0-installer.md](docs/measurements/sprint0-installer.md).
+> - **Command line (`mrf`):** `import` (STL or STEP into a `.mrcast` project), `analyze` and `run` (distance-field analysis; `run` runs every step available today), `info`, `set-mold` (mold top and parting plane), `hot-spots` (hot spots and feeding zones of a stored analysis; nothing is stored), `report` (self-contained HTML report, or a draft PDF when the output name ends in `.pdf`) and `export-step` (a stored solid to a STEP file). See [docs/cli.md](docs/cli.md) and [docs/user/](docs/user/).
+> - **Desktop app:** opens a casting model or a `.mrcast` project, runs the distance-field analysis, shows a slice of the field in 3D, sets the mold top and parting plane, finds hot spots and feeding zones (Analysis > Find hot spots, and a Feeding zones panel), saves the project, exports the report (HTML or draft PDF) and exports a STEP file (File > Export STEP); English and Polish interface. See [docs/desktop-app.md](docs/desktop-app.md) and [docs/user/](docs/user/).
+> - **Windows installer:** an Inno Setup setup `.exe` with the app, `mrf.exe` and the `.mrcast` file association, built by CI. CI builds are unsigned. A release from a `v*` tag requires the signing secrets, which are not configured yet, and the tag build fails without them (`.github/workflows/build-windows.yml:134`), so there is no release yet. See [installer/README.md](installer/README.md) and [docs/measurements/sprint0-installer.md](docs/measurements/sprint0-installer.md).
 >
-> The rules engine and the assistant are not implemented yet: the `mrf-rules` and `mrf-assistant` packages are empty, so there are no risers, gating or numbers from rules yet.
+> The assistant is not implemented yet: `mrf-assistant` contains only a docstring. The `mrf-rules` package has a cylindrical riser sizing function, but the app and the CLI do not call it yet, so the rules package does not propose risers or gating.
 
-Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The command-line tool is described in [docs/cli.md](docs/cli.md), the desktop app in [docs/desktop-app.md](docs/desktop-app.md). The `.mrcast` project file format is described in [docs/mrcast-format.md](docs/mrcast-format.md).
+Rules for working on the code, including for AI agents, are in [AGENTS.md](AGENTS.md). Foundry terminology is in [docs/GLOSSARY.md](docs/GLOSSARY.md). The command-line tool is described in [docs/cli.md](docs/cli.md), the desktop app in [docs/desktop-app.md](docs/desktop-app.md). The `.mrcast` project file format is described in [docs/mrcast-format.md](docs/mrcast-format.md). The foundry profile format is described in [docs/foundry-profile.md](docs/foundry-profile.md). The user guide starts at [docs/user/](docs/user/README.md).
 
 ## Development
 
@@ -41,7 +41,7 @@ Workflows in [`.github/workflows/`](.github/workflows/):
 
 | Workflow | What it runs |
 | --- | --- |
-| `CI` | On pushes to `main` and `integration/**` and on pull requests, on Ubuntu and Windows: the commands above plus `tools/check_constants.py` and, on Linux only, `tools/check_translations.py` (the committed `.qm` files match the `.ts` sources). |
+| `CI` | On pushes to `main` and `integration/**` and on pull requests, on Ubuntu and Windows: the commands above plus `tools/check_constants.py` and, on Linux only, `tools/check_translations.py` (the `.ts` translation sources are complete; the `.qm` files are compiled, not committed). |
 | `Geometry` | The `mrf-cad` tests (OCP/OpenCASCADE): on changes to that package (pushes to `main`, pull requests) and nightly. |
 | `Nightly` | Daily and on demand: `pytest -m slow`, the M0 acceptance report, the mesh convergence study and the EDT benchmark with repetitions; a median time more than 20 % above the previous nightly is reported as a warning, never a failure. |
 | `Build Windows` | On pull requests, on pushes to `main` that change the bundle inputs (installer, package sources, dependencies, build tools) and on demand: PyInstaller onedir bundle, license notice check, smoke tests, an inventory of the native binaries in the bundle, the Inno Setup installer and install, upgrade and uninstall tests. |

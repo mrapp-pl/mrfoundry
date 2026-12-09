@@ -260,6 +260,68 @@ def test_main_hot_spots_warns_when_a_baseline_case_is_not_ok_now(
     assert "block/3000000vox" in md.read_text(encoding="utf-8").split("not ok")[-1]
 
 
+def test_hot_spots_key_has_step_unless_zones(tmp_path: Path) -> None:
+    tool = _load_tool()
+    plain = _hs_entry("block", 1e6, 1.0)
+    zones = _hs_entry("block", 1e6, 1.0)
+    zones["result"]["step"] = "zones"
+    conv = _hs_entry("block", 1e6, 4.0)
+    conv["result"]["step"] = "convergence"
+    assert tool.hot_spots_case_key(plain["result"]) == "block/1000000vox"
+    assert tool.hot_spots_case_key(zones["result"]) == "block/1000000vox"
+    run = _write_hs(tmp_path / "h.json", [zones, conv])
+    assert tool.read_run(run) == {"block/1000000vox": 1.0, "block/1000000vox/convergence": 4.0}
+
+
+def test_partial_cases_lists_cases_with_fewer_repetitions_than_runs() -> None:
+    tool = _load_tool()
+    summary = tool.summarize([{"a": 1.0, "b": 2.0}, {"a": 1.0}])
+    assert tool.partial_cases(summary) == [("b", 1, 2)]
+    assert tool.partial_cases(tool.summarize([{"a": 1.0}, {"a": 1.0}])) == []
+
+
+def test_main_hot_spots_warns_when_a_case_is_ok_in_only_some_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The audit's case: tilted_plate ok in 1 of 2 runs, same median as the baseline.
+    tool = _load_tool()
+    base = tmp_path / "base.json"
+    base.write_text(
+        json.dumps(tool.summarize([{"block/1000000vox": 1.0, "tilted_plate/1000000vox": 2.0}])),
+        encoding="utf-8",
+    )
+    run1 = _write_hs(
+        tmp_path / "1.json",
+        [_hs_entry("block", 1e6, 1.0), _hs_entry("tilted_plate", 1e6, 2.0)],
+    )
+    run2 = _write_hs(
+        tmp_path / "2.json",
+        [_hs_entry("block", 1e6, 1.0), _hs_entry("tilted_plate", 1e6, 0.0, status="aborted")],
+    )
+    md = tmp_path / "r.md"
+    args = [str(run1), str(run2), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]
+    assert tool.main([*args, "--kind", "hot-spots", "--markdown", str(md)]) == 0
+    out = capsys.readouterr().out
+    assert (
+        "::warning title=Hot-spots benchmark case partial::tilted_plate/1000000vox was ok in "
+        "only 1 of 2 runs"
+    ) in out
+    assert "block/1000000vox was ok" not in out
+    assert "tilted_plate/1000000vox (1 of 2)" in md.read_text(encoding="utf-8")
+
+
+def test_main_edt_warns_when_a_case_is_missing_from_some_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    run1 = _write_run(tmp_path / "1.json", [_row("cube", 1.0), _row("tee", 2.0)])
+    run2 = _write_run(tmp_path / "2.json", [_row("cube", 1.0), _row("tee", 2.0, error="boom")])
+    assert tool.main([str(run1), str(run2), "--out", str(tmp_path / "s.json")]) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=EDT benchmark case partial::tee/fixed/2mm was ok in only 1 of 2" in out
+    assert "cube/fixed/2mm was ok" not in out
+
+
 def test_main_hot_spots_has_no_missing_warning_when_every_case_is_still_ok(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

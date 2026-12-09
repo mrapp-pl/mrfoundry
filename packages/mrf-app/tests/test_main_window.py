@@ -118,7 +118,11 @@ def settings_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def window(qapp: "QApplication", settings_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    settings_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -133,8 +137,7 @@ def window(qapp: "QApplication", settings_path: Path) -> Iterator["MainWindow"]:
     yield main_window
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -> None:

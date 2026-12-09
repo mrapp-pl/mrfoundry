@@ -171,6 +171,14 @@ the step added ([hot-spots.md](../measurements/hot-spots.md#result)):
   measured value, so it overestimates large models (at 5.0 x 10^6 voxels it gives about 2.8 GiB
   where 828 MiB were measured). The time range is 5.66 to 12.50 s, the three rows at or above
   5 x 10^6 voxels. Both come from one loaded machine and are a rough guide.
+- The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the
+  hot spots on both, the comparison) was measured too
+  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)):
+  at 1.0 x 10^6 inside voxels at h it took 4.41 s (block) to 20.37 s (tilted plate) and added
+  475 to 1064 MiB; the block at 3.0 x 10^6 took 14.82 s and added 1442 MiB. The question in the
+  app gives 4.4 to 20.4 s and 1105 bytes per inside voxel at h (the highest measured value at
+  1 x 10^6 and above), from 625 000 inside voxels at h. Tilted shapes were measured up to
+  1.0 x 10^6 at h only, the block up to 3.0 x 10^6; beyond that the figures are an extrapolation.
 - The step loads the stored distance field and imports the model again first, so a run of
   `mrf hot-spots` takes longer than the step alone. That extra time was not measured.
 
@@ -195,9 +203,10 @@ Measured on a shared CI runner, not on a PC of a user
 - Any PC like the one a casting engineer uses (TODO(source), see the first paragraph).
 - Real casting models, and models larger than the sizes above, in the app and in `mrf`.
 - Rotating and zooming the 3D view.
-- The convergence check at h/2 and the feeding routes of
-  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md), which the app runs from the
-  Feeding zones panel: their time and memory, apart from the hot-spot step at h/2 that the
-  question before a large check estimates, and a hot spot run on an unloaded machine.
+- The convergence check at h/2 beyond 3 x 10^6 inside voxels at h (the tilted shapes beyond
+  10^6), the feeding routes of
+  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md) beyond the one-zone and
+  three-zone shapes of the measurement, and a hot spot run on an unloaded machine. The check
+  itself was measured, see above.
 
 If something is slow or stops with an error, see [troubleshooting.md](troubleshooting.md).

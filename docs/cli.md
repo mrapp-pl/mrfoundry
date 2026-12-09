@@ -8,7 +8,8 @@ In a checkout of the repository, run it with `uv run mrf ...`. In the Windows in
 `mrf.exe`, a console program in the same folder as `mrfoundry.exe` (see
 [installer/README.md](../installer/README.md)).
 
-The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL.
+The output below was produced by the commands shown, on a 120 x 80 x 40 mm block as STL
+(`mrf profile` on the fictitious profiles of the test fixtures).
 
 ## Commands
 
@@ -32,6 +33,7 @@ positional arguments:
                  (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
+    profile      show or check a foundry profile directory
 
 options:
   -h, --help     show this help message and exit
@@ -61,6 +63,9 @@ options:
   --name NAME          project name (default: the model file name)
   --force              overwrite the project file if it exists
 ```
+
+`--name` must be a non-blank, single-line text (a usage error otherwise). The `-o` file must differ
+from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit; a STEP file that declares no
@@ -95,6 +100,10 @@ volume: 0.000384 m3
 ```
 
 The size and volume are printed in meters and cubic meters, the units the project stores.
+There is no volume line when the surface is not watertight, and the line reads
+`volume: not available (see the warnings)` when an import warning says that the volume
+enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
+of one of its bodies, or overlapping bodies.
 For a STEP file the output has `reader: step` and the unit read from the file.
 
 ### `mrf analyze`
@@ -124,7 +133,8 @@ options:
   --no-field            store only the provenance, not the distance field
 ```
 
-`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers.
+`--spacing-mm` and `--thinnest-wall-mm` must be positive, finite numbers, not smaller than the
+smallest normal float (about 2.2e-308); a smaller value is a usage error.
 
 ```text
 $ mrf analyze block.mrcast
@@ -150,7 +160,8 @@ shape-factor values `r/k` are only a comparison, not the modulus. The thinnest w
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
 until it settles; when the grid does not resolve the whole solid it prints
 `not determined`. Warnings are printed on stderr as `warning: ...`, with a `hint:` line when
-a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help. Warnings do not change the
+a finer `--spacing-mm` or a given `--thinnest-wall-mm` would help (for a closed gap only a
+finer `--spacing-mm` helps). Warnings do not change the
 exit code.
 
 ### `mrf run`
@@ -248,13 +259,20 @@ analyses: 0
 
 The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` indented by two spaces.
 
+A stored analysis whose modulus was computed with an older modulus method version gets one more
+line, right after its `modulus:` line, for example
+`modulus note: computed with an older modulus method (v1, current v2); run the analysis again (mrf analyze)`.
+It is absent for a current modulus and for an analysis without a modulus.
+
 ### `mrf set-mold`
 
 Sets the mold top and the flat parting plane, the two choices the desktop app offers in its
 Orientation menu and parting plane panel, and saves them in the project. It replaces the
 casting model's `mold_orientation` and `parting_plane` (validated like the app does),
 updates the modification date and leaves the files, the provenance and the stored analyses
-as they are.
+as they are. Right before saving it reads the file again, so an analysis that `mrf analyze` or
+the desktop app stored while the command ran is kept; if the file then holds another casting
+model, the command stops with `error:` (exit 1) and leaves the file as it is.
 
 - `--top AXIS`: the model axis that points to the mold top, one of `+x -x +y -y +z -z`. A
   negative axis must be written with an equals sign: `--top=-z`. Another mold top removes
@@ -302,7 +320,9 @@ place for zones yet (schema 4 is pending).
 
 ```text
 $ mrf hot-spots --help
-usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X]
+                     [--convergence] [--riser-zone N]
+                     project
 
 Find the hot spots and feeding zones in the distance field stored in the
 project and print them with their moduli (geometric method, ADR 0011:
@@ -319,6 +339,12 @@ options:
   --min-prominence-mm X
                         prominence a maximum needs to be a hot spot, in mm
                         (default: one voxel diagonal)
+  --convergence         also compare the hot spots at the spacing of the
+                        analysis (h) with those at h/2 (about 8 times as many
+                        voxels: slower, needs more memory)
+  --riser-zone N        also print the feeding routes and the Heuvers check
+                        for a riser at zone N, as numbered in the zone list;
+                        repeat for several risers (no default)
 ```
 
 `--analysis N` is 1-based, as `mrf info` lists the analyses (`analysis 1:`, ...). Without it,
@@ -338,12 +364,47 @@ $ mrf hot-spots dumbbell.mrcast
 hot spots of dumbbell.mrcast (analysis 1, geometric method)
 min prominence: 6.928 mm
 zones: 2
-zone 1: position (18, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
-zone 2: position (102, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 1: position (22, 18, 18) mm, r = 20 mm, prominence -, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
+zone 2: position (98, 18, 18) mm, r = 20 mm, prominence 16 mm, V = 65.28 cm3, M = 6.338 mm, A cooling = 103 cm2, A contact = 0.64 cm2, k = 3.156, warnings: 0
 necks: 1
 neck: zones 1-2, radius 4 mm
 k = r / M is a number for comparison only, not a classification
 total time: 0.016 s
+```
+
+`--convergence` also runs the hot-spot search at the voxel spacing h of the analysis and at h/2
+and prints the two counts, the matched pairs and the hot spots without a match. The grid at h/2
+has about eight times as many voxels, so the check runs only when asked. `--riser-zone N` may be
+given more than once and has no default: it prints the feeding route of every other zone to the
+riser zones, with the Heuvers check at each neck (the radius of the neck, the largest hot spot
+behind it and the padding the neck would need, the deficit). A number outside the zone list (1 to
+the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. The
+verdict is the one of the feeding zone panel (`HotSpotComparison.agrees`): every hot spot has a
+counterpart on the other grid and, for every match, the offset (the distance from the position at
+h to the position region at h/2) is within its limit. The shift alone does not decide it (see the
+glossary), so each `match:` line also gives the offset and its limit, and the last lines give the
+largest of each and `result: converged` or `result: not converged: the hot spots depend on the
+grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
+stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
+memory, and says the figures come from one computer only. The
+convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
+`match:` lines refer to that grid, not necessarily to the zone table above. Both
+parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
+For the dumbbell above:
+
+```text
+$ mrf hot-spots dumbbell.mrcast --convergence --riser-zone 1
+...
+convergence: spacing h = 4 mm, h/2 = 2 mm
+hot spots: 2 at h, 2 at h/2, 2 matched
+match: zone 1 at h = zone 1 at h/2: position (22, 18, 18) mm -> (21, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+match: zone 2 at h = zone 2 at h/2: position (98, 18, 18) mm -> (99, 19, 19) mm, shift 1.732 mm, offset 1.732 mm (limit 5.196 mm), r = 20 -> 20 mm
+largest shift 1.732 mm, largest offset 1.732 mm, limit 5.196 mm
+result: converged: every hot spot has a counterpart on the other grid and its position is within its offset limit (the shift can exceed the limit where the geometry does not fix one position)
+feeding routes: riser zones 1
+route: zone 2 to riser zone 1 via 2 -> 1, bottleneck radius 4 mm, max deficit 16 mm
+neck: zones 1-2, radius 4 mm, far peak zone 2 r = 20 mm, deficit 16 mm
+unfed zones: none
 ```
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2 (the project stores SI), with four significant digits and no exponent, as in the zone table of the desktop app. Per
@@ -422,7 +483,7 @@ file is read back and compared with the solid: it must pass the same validity ch
 same numbers of solids, shells and faces, and agree in volume and area within a relative
 tolerance of 1e-6 (the repository's existing bound for OCCT's numerical volume and area,
 `STEP_VERIFY_RTOL`). The same tolerance, scaled to the size of the solid (bounding-box diagonal,
-and volume times diagonal squared for the inertia matrix), applies to the centre of mass and the
+and volume times diagonal squared for the inertia matrix), applies to the center of mass and the
 inertia matrix, so a solid that comes back moved, mirrored or as a bare shell fails. The check is
 not a proof that the geometry is identical: it compares these integral quantities and counts, not
 every surface. It also adds one STEP parse and some integrations per export. The check
@@ -432,12 +493,13 @@ would have replaced is left unchanged).
 
 ```text
 $ mrf export-step --help
-usage: mrf export-step [-h] [--schema {AP214,AP242}] [--solid NAME] [--force]
-                       project output
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
 
 Write a solid from the cad/ folder of the project to a STEP file, after the
 OCCT validity check (BRepCheck). The new file is read back and compared with
-the solid (validity, numbers of solids, shells and faces, volume, area, centre
+the solid (validity, numbers of solids, shells and faces, volume, area, center
 of mass, inertia); on a mismatch nothing is written. A project imported from
 an STL file has no solid, nor has a STEP import whose solid could not be
 stored (mrf import warns then). AP242 is written as AP242DIS, the Draft
@@ -445,15 +507,31 @@ International Standard version of AP242.
 
 positional arguments:
   project               the .mrcast project file
-  output                the STEP file to create
+  output                the STEP file to create (the older form of
+                        -o/--output; give only one of them)
 
 options:
   -h, --help            show this help message and exit
+  -o, --output OUTPUT   the STEP file to create
   --schema {AP214,AP242}
                         STEP application protocol (default: AP214)
   --solid NAME          the solid in cad/, e.g. casting.step (default: the
                         only solid of the project)
   --force               overwrite the STEP file if it exists
+```
+
+The STEP file is given with `-o/--output`, like the output of `mrf import` and `mrf report`.
+The older form, the STEP file as the second positional argument (`mrf export-step
+casting.mrcast out.step`), still works. Giving both forms, or neither, is a usage error (exit
+code 2):
+
+```text
+$ mrf export-step casting.mrcast out.step -o other.step
+usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
+                       [--solid NAME] [--force]
+                       project [output]
+mrf export-step: error: give the STEP file either with -o/--output or as the second argument, not both
+(exit 2)
 ```
 
 `--schema AP242` writes `AP242DIS`, the Draft International Standard version of AP242 (OCCT's
@@ -463,7 +541,7 @@ exactly one `.step` or `.stp` file in `cad/`; with several, the error lists thei
 file itself.
 
 ```text
-$ mrf export-step casting.mrcast out.step --schema AP242
+$ mrf export-step casting.mrcast -o out.step --schema AP242
 wrote out.step
 solid: cad/casting.step
 schema: AP242
@@ -471,7 +549,7 @@ validity check: passed
 read-back check: passed
 volume: 0.000384 m3
 
-$ mrf export-step block.mrcast out.step          # imported from an STL file
+$ mrf export-step block.mrcast -o out.step       # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh
 (exit 1)
 ```
@@ -481,6 +559,104 @@ one (see above); a project imported from an STL file, a STEP import whose solid 
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
 or a STEP project made by the desktop app (which
 does not store a solid yet) has none and is an error. The error says which case applies.
+
+### `mrf profile`
+
+Shows or checks a foundry profile directory (ADR 0017). `mrf profile show` prints the identity
+of the profile (`id`, `revision`, `status`), its content hash as computed now, and the number of
+entries per section (`materials/` counts files: one material per file). It only checks that the
+manifest and the section files load and that `refs.bib`, if there is one, can be read (a
+directory or a file that is not valid UTF-8 in its place is an error, with the same message as
+`mrf profile check`). `mrf profile check` runs the full check of
+`tools/check_profile.py`: schema, units, origins, sources, references, `applies_to` conflicts and
+the content hash, against the public materials and constants. Releasing a profile
+(`tools/check_profile.py --release`) writes into the profile and stays in the tool. No other
+command takes a profile yet.
+
+```text
+$ mrf profile --help
+usage: mrf profile [-h] ACTION ...
+
+Show or check a foundry profile directory (ADR 0017).
+
+positional arguments:
+  ACTION
+    show      print the identity, content hash and entry counts of a profile
+    check     check a profile against the schema and the public layer
+
+options:
+  -h, --help  show this help message and exit
+
+$ mrf profile check --help
+usage: mrf profile check [-h] [--public-materials DIR] [--constants-dir DIR]
+                         [--bib FILE] [--allow-todo]
+                         DIR
+
+Check a foundry profile directory: schema, units, origins, sources,
+references, applies_to conflicts and the content hash, against the public
+materials and constants.
+
+positional arguments:
+  DIR                   the profile directory
+
+options:
+  -h, --help            show this help message and exit
+  --public-materials DIR
+                        the public data/materials (default: the one of the
+                        source checkout)
+  --constants-dir DIR   the public data/constants (default: the one of the
+                        source checkout)
+  --bib FILE            the public BibTeX file (default: docs/theory/refs.bib
+                        of the app)
+  --allow-todo          report TODO(source) sources as warnings instead of
+                        errors
+```
+
+Run from a source checkout, `check` uses the checkout's `data/materials` and `data/constants`.
+The Windows bundle does not include `data/`, so there both directories must be given with
+`--public-materials` and `--constants-dir`; without them the command reports that the public
+layer is not bundled and exits with status 1. A directory given with either option must exist.
+The bibliography defaults to `docs/theory/refs.bib`, which the bundle includes.
+
+Results go to stdout, warnings and errors to stderr, one `warning:` or `error:` line each. A
+draft profile, or a released profile whose content no longer matches its stored
+`content_hash`, gets a warning; `check` fails (exit 1) when it finds an error.
+
+The examples run on the fictitious profiles in `tests/fixtures/profiles` (test fixtures, not
+real foundry data):
+
+```text
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_a
+profile fictitious_foundry_a: Fictitious Foundry A (test fixture)
+revision: r2 (released)
+content_hash: 243eb08ec1a6620459a1c4f96cfbd4e0bcccb6958b08d40761e60a0b0009754a
+sections: 6
+section process: 14 entries in 6 file(s)
+section measurements: 2 entries in 1 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section catalogs/filters: 1 entry in 1 file(s)
+section catalogs/chills: 1 entry in 1 file(s)
+section materials: 4 material(s)
+
+$ mrf profile check tests/fixtures/profiles/fictitious_foundry_a
+check: OK: profile 'fictitious_foundry_a' r2 (released), 23 entries in 14 file(s), 0 error(s), 0 warning(s)
+
+$ mrf profile show tests/fixtures/profiles/fictitious_foundry_b
+profile fictitious_foundry_b: Fictitious Foundry B (test fixture)
+revision: r1 (draft)
+content_hash: a011df5b06571e941e25041a23f33dfd8cec344eab2a5a08c29d2bc75ffa10f3
+sections: 3
+section process: 8 entries in 5 file(s)
+section catalogs/sleeves: 1 entry in 1 file(s)
+section materials: 2 material(s)
+warning: profile 'fictitious_foundry_b' r1 is a draft; every parameter, preset and table value resolved with it carries a warning
+```
+
+## Output encoding
+
+When stdout or stderr is redirected to a file or a pipe (not a console), `mrf` writes UTF-8,
+so characters such as `±` are not written in the Windows console code page. An interactive
+console keeps its own encoding.
 
 ## Exit codes and errors
 
