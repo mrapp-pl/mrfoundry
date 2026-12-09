@@ -1381,9 +1381,18 @@ def test_results_that_underflow_are_rejected() -> None:
 
 
 def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
-    # Normal inputs whose result (or an intermediate value) is a subnormal float: a nonzero
-    # value below sys.float_info.min that has lost precision. One call per rule family.
+    # Inputs whose result (or an intermediate value) is a subnormal float: a nonzero value
+    # below sys.float_info.min that has lost precision. At least one call per rule family.
+    # Every input is a normal float, except in the G5 case (see there).
     return [
+        (
+            "effective_head_m",
+            lambda: effective_head_m(
+                1e-300,
+                casting_height_above_gate_m=math.nextafter(2e-300, 0.0),
+                casting_height_m=math.nextafter(2e-300, 0.0),
+            ),
+        ),
         (
             "pour_time_s",
             lambda: pour_time_sqrt_mass_s(
@@ -1407,6 +1416,19 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
                 ingate_split=(1e-11, 1.0 - 1e-11),
             ),
         ),
+        # The choke (sprue bottom) is 1e-20 of the ingate number: A_ch / r_choke is subnormal.
+        (
+            "scale of the gating ratio",
+            lambda: gating_areas(
+                1e-300,
+                ratio=(1e10, 1e20, 1e20),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=1,
+            ),
+        ),
+        # With normal inputs A_top >= A_bottom is never subnormal, so this G5 case needs a
+        # subnormal A_bottom; it relies on the input checks accepting subnormal inputs.
         (
             "sprue_top_area_m2",
             lambda: sprue_top_area_m2(
@@ -1422,6 +1444,8 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
             lambda: pour_flow_m3_per_s(1e-305, liquid_density_kg_per_m3=1e-160, pour_time_s=1e-155),
         ),
         ("velocity of ingate 1", lambda: velocities((1e10,), flow=1e-300)),
+        # Area-proportional split: ingate 1 has a subnormal share of the total area.
+        ("fraction of ingate 1", lambda: velocities((1e-300, 1e10), flow=1e10, limit=10.0)),
         ("flow of ingate 1", lambda: velocities((1e-10, 1.0), flow=1e-300)),
         (
             "from_capacity_m2",

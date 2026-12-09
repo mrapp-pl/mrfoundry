@@ -359,7 +359,8 @@ def effective_head_m(
 
     Raises:
         ValueError: if ``H`` or ``C`` is not a positive finite number, ``P`` is not finite,
-            or ``H_eff <= 0`` (the metal level is too low to fill the casting).
+            ``H_eff <= 0`` (the metal level is too low to fill the casting), or ``H_eff``
+            is a subnormal float (positive but below the smallest normal float).
         TypeError: if an input is not a number.
     """
     head = _positive(head_m, name="head_m")
@@ -389,6 +390,7 @@ def effective_head_m(
             f"the effective head H - P^2/(2 C) = {effective} m is not positive "
             f"(H = {head} m, P = {clamped} m, C = {height} m): the metal level is too low"
         )
+    effective = _computed(effective, name="effective_head_m")
     return Result[float](value=effective, unit="m", warnings=warnings)
 
 
@@ -758,8 +760,8 @@ def gating_areas(
     Raises:
         ValueError: as :func:`choke_location`; also if ``A_ch`` is not a positive finite
             number, ``ingate_count`` is below 1, the split does not match the count or
-            does not add up to 1, a source key is invalid, or an area overflows or
-            underflows.
+            does not add up to 1, a source key is invalid, or an area or the scale
+            ``A_ch / r_choke`` overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     choke_area = _positive(choke_area_m2, name="choke_area_m2")
@@ -774,7 +776,9 @@ def gating_areas(
         GatingElement.RUNNER: parts.runner,
         GatingElement.INGATE: parts.ingate,
     }[choke]
-    scale = choke_area / choke_number
+    # An intermediate value: a subnormal scale would pass its lost precision on to areas
+    # that are normal again.
+    scale = _computed(choke_area / choke_number, name="scale of the gating ratio")
 
     def area(number: float, name: str) -> float:
         return _computed(scale * number, name=name)
@@ -950,7 +954,8 @@ def ingate_velocities(
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
             are no areas, the split does not match them or does not add up to 1, a source
             key is invalid, the limit is stated verified without source keys, or a flow, a
-            velocity or the total area overflows or underflows.
+            velocity, an area-proportional fraction or the total area overflows or
+            underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
@@ -973,7 +978,12 @@ def ingate_velocities(
         )
     if flow_split is None:
         total_area = _sum(areas, name="total ingate area")
-        fractions = tuple(area / total_area for area in areas)
+        # A subnormal share would pass its lost precision on to a flow and a velocity that
+        # are normal again.
+        fractions = tuple(
+            _computed(area / total_area, name=f"fraction of ingate {index + 1}")
+            for index, area in enumerate(areas)
+        )
     else:
         fractions = _split(flow_split, count=len(areas), name="flow_split")
 
