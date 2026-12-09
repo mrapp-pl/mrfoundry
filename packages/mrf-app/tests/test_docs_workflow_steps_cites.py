@@ -7,9 +7,13 @@ carry no line numbers, because lines move with every change to a file that many 
 :mod:`ast` and fails when
 
 - a cited file does not exist or a cited name is not defined in it (rename the cite);
-- the doc has a backticked ``file:N`` line cite (cite the symbol instead);
+- the doc has a line number after a ``.py`` path, in backticks or not (cite the symbol);
 - the doc has a backticked ``.py`` path or ``::`` cite that the cite pattern does not read;
 - the cite pattern no longer finds the doc's cites.
+
+Only names defined directly in the module or class body count: a name defined inside a
+module-level ``if`` or ``try`` block, or an attribute set in ``__init__``, is reported as
+missing, so pick another cite for it.
 
 ``app/`` in a cite is short for ``packages/mrf-app/src/mrfoundry/app/``, as the page says.
 """
@@ -18,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from functools import cache
 from pathlib import Path
 
@@ -37,8 +42,12 @@ _CITE = re.compile(rf"`({_PATH})::([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)`")
 _FILE = re.compile(rf"`({_PATH})`")
 # A backticked span with a line number, ":N" or ":N-M": the page must not have any.
 _LINE_CITE = re.compile(r"`[^`\s]+:\d+(?:-\d+)?`")
-# Any backticked span that names a .py file or holds "::": each must be a _CITE or a _FILE.
-_ANY_CODE_REF = re.compile(r"`[^`\s]*(?:\.py\b|::)[^`\s]*`")
+# A line number after a .py path anywhere in the text, also outside backticks and in links
+# ("cli.py:198", "cli.py#L198", "cli.py` line 198").
+_LINE_AFTER_PATH = re.compile(r"\.py`?(?::\d|#L\d|\s+lines?\s+\d)")
+# Any backticked span that names a .py file or holds "::", spaces included: each must be a
+# _CITE or a _FILE.
+_ANY_CODE_REF = re.compile(r"`[^`\n]*(?:\.py\b|::)[^`\n]*`")
 
 _Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
 
@@ -102,8 +111,25 @@ def test_the_doc_has_cites() -> None:
 
 
 def test_the_doc_has_no_line_numbers() -> None:
-    line_cites = sorted(set(_LINE_CITE.findall(_doc_text())))
+    text = _doc_text()
+    line_cites = sorted(set(_LINE_CITE.findall(text)))
     assert not line_cites, f"cite the symbol as path.py::name, not a line: {line_cites}"
+    after_path = sorted({text[m.start() - 30 : m.end()] for m in _LINE_AFTER_PATH.finditer(text)})
+    assert not after_path, f"cite the symbol as path.py::name, not a line: {after_path}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["see app/cli.py:198", "[cli](../app/cli.py#L198)", "`app/cli.py` line 198"],
+)
+def test_line_numbers_outside_backticks_are_found(text: str) -> None:
+    assert _LINE_AFTER_PATH.search(text)
+
+
+def test_a_cite_with_spaces_is_not_read() -> None:
+    text = "`app/cli.py :: _import`"
+    assert _ANY_CODE_REF.findall(text) == [text]
+    assert not _CITE.findall(text)
 
 
 def test_every_code_reference_is_read() -> None:
@@ -126,28 +152,50 @@ def test_cited_symbol_is_defined(path: str, name: str) -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("name", "defined"),
-    [
-        ("_parser", True),
-        ("EXIT_ERROR", True),
-        ("_no_such_function", False),
-        ("_parser.commands", False),  # a local variable of a function is not a cite target
-        ("main.argv", False),
-    ],
-)
-def test_defines_reads_module_level_names(name: str, defined: bool) -> None:
-    assert _defines("app/cli.py", name) is defined
+_FIXTURE = """
+LIMIT: int = 3
+NAME = "x"
+
+
+def outer() -> None:
+    def inner() -> None:
+        pass
+
+
+class Panel:
+    field: int = 1
+    other = 2
+
+    def text(self) -> str:
+        local = "y"
+        return local
+
+    class Inner:
+        pass
+"""
 
 
 @pytest.mark.parametrize(
     ("name", "defined"),
     [
-        ("Project", True),
-        ("Project.alloy_id", True),
-        ("Project.no_such_field", False),
-        ("Project.alloy_id.default", False),
+        ("LIMIT", True),
+        ("NAME", True),
+        ("outer", True),
+        ("Panel", True),
+        ("Panel.field", True),
+        ("Panel.other", True),
+        ("Panel.text", True),
+        ("Panel.Inner", True),
+        ("missing", False),
+        ("outer.inner", False),  # a nested function is not a cite target
+        ("Panel.text.local", False),  # nor is a local variable
+        ("Panel.missing", False),
+        ("Panel.field.real", False),
+        ("LIMIT.real", False),
     ],
 )
-def test_defines_reads_class_fields(name: str, defined: bool) -> None:
-    assert _defines("packages/mrf-project/src/mrfoundry/project/models.py", name) is defined
+def test_defines_reads_module_and_class_names(
+    monkeypatch: pytest.MonkeyPatch, name: str, defined: bool
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "_module", lambda _path: ast.parse(_FIXTURE))
+    assert _defines("fixture.py", name) is defined
