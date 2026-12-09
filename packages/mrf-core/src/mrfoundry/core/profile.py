@@ -142,7 +142,7 @@ MassBasis = Literal["casting", "gross_poured"]
 """Which mass a pour time coefficient s refers to (ADR 0016)."""
 
 ProfileStatus = Literal["draft", "released"]
-"""A released profile has a content hash that must match; a draft adds a warning to results."""
+"""Released: the content hash must match. Draft: each value resolved with the profile warns."""
 
 ChokeElement = Literal["sprue_bottom", "runner", "ingate"]
 """The element of a gating ratio ``[sprue_bottom, runner, ingate]`` that is the choke."""

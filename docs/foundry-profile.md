@@ -35,7 +35,7 @@ An array or record kind in the wrong section fails to load (`read_profile_file`,
 `Manifest`, `profile.py:1004`. Fields: `id`, `name`, `schema_version`, `revision` (at least 1), `status`, `date`, `authors` (at least one), `content_hash`, `changelog`.
 
 - `schema_version`: only the values in `PROFILE_SCHEMA_VERSIONS` (`profile.py:150`) are accepted; today that is `1`.
-- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:144`). Every parameter, preset and table value resolved from a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1348`; `ProfileResolver._draft_warnings`, `profile.py:1792`).
+- `status`: `draft` or `released` (`ProfileStatus`, `profile.py:144`). Every parameter, preset and table value resolved with a draft profile carries a `low_confidence` warning (`Profile.is_draft`, `profile.py:1348`; `ProfileResolver._draft_warnings`, `profile.py:1792`).
 - A `released` manifest needs `content_hash`, and the changelog entry of the current `revision` must record the same hash (`Manifest._check_manifest`, `profile.py:1026`). `load_profile` also rejects a released profile whose content no longer matches the hash.
 - `changelog` entries have `revision`, `date`, `author`, `summary` and an optional `content_hash` (`ChangelogEntry`, `profile.py:990`). A changelog revision may not exceed the profile revision or repeat.
 - The content hash is SHA-256 over the canonical form of the manifest (without `content_hash`, `status`, `changelog`), `refs.bib`, all section files and `materials/*.toml` (`profile_content_hash`, `profile.py:1259`). Formatting does not change it.
