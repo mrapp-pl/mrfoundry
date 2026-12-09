@@ -70,11 +70,22 @@ _HASH_CHUNK_BYTES = 1024**2
 # small formatting helpers so the flag need not be threaded through every section.
 _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
 
+# The modulus method version of the program that renders the report, or ``None`` when the caller
+# gave none (the report then has no "older method" note). Set by ``render_html``.
+_CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_current_modulus_version", default=None
+)
 
-def render_project_file(path: str | os.PathLike[str], *, for_print: bool = False) -> str:
+
+def render_project_file(
+    path: str | os.PathLike[str],
+    *,
+    for_print: bool = False,
+    current_modulus_version: str | None = None,
+) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print`` is passed to :func:`render_html`.
+    ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
@@ -83,10 +94,21 @@ def render_project_file(path: str | os.PathLike[str], *, for_print: bool = False
     """
     source = Path(path)
     project_sha256 = _sha256_file(source)
-    return render_html(load_project(source), project_sha256=project_sha256, for_print=for_print)
+    return render_html(
+        load_project(source),
+        project_sha256=project_sha256,
+        for_print=for_print,
+        current_modulus_version=current_modulus_version,
+    )
 
 
-def render_html(loaded: LoadedProject, *, project_sha256: str, for_print: bool = False) -> str:
+def render_html(
+    loaded: LoadedProject,
+    *,
+    project_sha256: str,
+    for_print: bool = False,
+    current_modulus_version: str | None = None,
+) -> str:
     """Return the HTML report of ``loaded``.
 
     ``project_sha256`` is the SHA-256 (hex) of the ``.mrcast`` file as it is on disk; a
@@ -96,11 +118,18 @@ def render_html(loaded: LoadedProject, *, project_sha256: str, for_print: bool =
     ``<details>`` (a PDF): the exact SI value is printed inline after every converted
     number, the grid provenance sits under a normal heading, and tables carry plain cell
     padding and label widths. The default output (``False``) is unchanged.
+
+    ``current_modulus_version`` is the modulus method version of the calling program. A stored
+    modulus with an older version gets a note to run the analysis again; the report package
+    does not depend on the analysis package, so the caller passes the version. ``None`` (the
+    default) adds no note.
     """
     token = _FOR_PRINT.set(for_print)
+    version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     try:
         return _render(loaded, project_sha256)
     finally:
+        _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
 
@@ -667,12 +696,23 @@ def _modulus_rows(modulus: ModulusRecord | None) -> list[tuple[str, str]]:
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
     reference = modulus.reference_volume_m3
+    current = _CURRENT_MODULUS_VERSION.get()
+    note: list[tuple[str, str]] = []
+    if current is not None and modulus.is_older_than(current):
+        note.append(
+            (
+                "Modulus note",
+                f"computed with an older modulus method (v{_e(modulus.version)}, current "
+                f"v{_e(current)}); run the analysis again",
+            )
+        )
     return [
         (
             "Solidification modulus",
             "undefined" if modulus.modulus_m is None else _mm(modulus.modulus_m),
         ),
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
+        *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),
         ("Modulus cooling area A", _area(modulus.cooling_area_m2)),
         ("Modulus contact area", _area(modulus.contact_area_m2)),
