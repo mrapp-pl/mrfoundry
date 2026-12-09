@@ -96,6 +96,29 @@ def test_messages_leave_out_the_dimensionless_unit() -> None:
     assert non_finite.message == "margin = nan is not a finite number"
 
 
+@pytest.mark.parametrize(
+    ("valid_range", "text"),
+    [
+        (UNIT_RANGE, "[0.0, 1.0] m"),
+        (ValidityRange(min=0.5, max=2.5, unit="1"), "[0.5, 2.5]"),
+        (ValidityRange(min=1.0, max=math.inf, unit="1"), "[1.0, inf]"),
+        (ValidityRange(min=-math.inf, max=1800.0, unit="K"), "[-inf, 1800.0] K"),
+        (ValidityRange(min=0.0, max=math.inf, unit="W/(m2*K)"), "[0.0, inf] W/(m2*K)"),
+    ],
+    ids=["dimensional", "dimensionless", "dimensionless-open-max", "open-min", "open-max"],
+)
+def test_format_bounds(valid_range: ValidityRange, text: str) -> None:
+    # The dimensionless unit "1" is left out, as in check (issues #246 and #509).
+    assert valid_range.format_bounds() == text
+
+
+def test_check_writes_the_range_with_format_bounds() -> None:
+    for valid_range in (UNIT_RANGE, ValidityRange(min=1.0, max=math.inf, unit="1")):
+        out = valid_range.check(-1.0, quantity="q")
+        assert out is not None
+        assert out.message.endswith(f"outside the validity range {valid_range.format_bounds()}")
+
+
 def test_check_range_rejects_unit_mismatch() -> None:
     with pytest.raises(ValueError, match="does not match"):
         check_range(0.5, unit="s", valid_range=UNIT_RANGE, quantity="time_s")
@@ -155,3 +178,10 @@ def test_gating_warning_codes_keep_their_adr_0016_names(code: WarningCode, value
     # ADR 0016 names these codes; results and reports will carry the strings unchanged.
     assert code.value == value
     assert WarningCode(value) is code
+
+
+@pytest.mark.parametrize(
+    ("unit", "suffix"), [("m", " m"), ("W/(m2*K)", " W/(m2*K)"), ("1", "")], ids=str
+)
+def test_unit_suffix_leaves_out_the_dimensionless_unit(unit: str, suffix: str) -> None:
+    assert ValidityRange(min=0.0, max=1.0, unit=unit).unit_suffix() == suffix

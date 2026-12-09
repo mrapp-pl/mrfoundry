@@ -589,7 +589,7 @@ class Parameter(_Entry):
         if not self.valid_range.contains(self.value):
             raise ValueError(
                 f"value {self.value} is outside its own valid_range "
-                f"[{self.valid_range.min}, {self.valid_range.max}] {self.unit}"
+                f"{self.valid_range.format_bounds()}"
             )
         if self.input_domain is not None and not self.input_domain:
             raise ValueError("input_domain must name at least one input; leave it out instead")
@@ -1818,8 +1818,8 @@ class ProfileResolver:
                         quantity=quantity,
                         valid_range=valid,
                         message=(
-                            f"{quantity} is valid for {name} in [{valid.min}, {valid.max}] "
-                            f"{valid.unit}; {name} was not given, so this was not checked"
+                            f"{quantity} is valid for {name} in {valid.format_bounds()}; "
+                            f"{name} was not given, so this was not checked"
                         ),
                     )
                 )
