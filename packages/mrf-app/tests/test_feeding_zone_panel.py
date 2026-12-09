@@ -493,7 +493,7 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
         "The whole check took about 4.4 to 20.4 s on the measurement computer "
         "for 1 million voxels at h and more; fewer voxels took less."
     ) in text
-    assert "about 1.0 GiB" in text  # 1e6 voxels x 1105 B (measured: 896 to 1064 MiB)
+    assert "about 0.9 GiB" in text  # 1e6 voxels x 977 B (measured from 1e6: 584 to 941 MiB)
     assert "measured only on a plain block" not in text  # 1e6 at h: all shapes were measured
     assert "extrapolation" not in text
     assert "do not include that" not in text
