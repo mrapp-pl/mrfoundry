@@ -75,6 +75,19 @@ jobs:
       - name: Materials check
         run: uv run python tools/check_materials.py
 
+      # ADR 0017 section 3 and AGENTS.md rule 7: a profile.toml may only live under the
+      # fictitious fixtures in tests/fixtures/profiles/<id>/; real profiles never enter this repo.
+      - name: Profile location guard (profile.toml only in tests/fixtures/profiles/)
+        run: uv run python tools/check_profile_locations.py
+
+      # One command per step: on Windows the default shell (pwsh) only fails a step on the
+      # exit code of its last command.
+      - name: Profile check (fictitious_foundry_a)
+        run: uv run python tools/check_profile.py --path tests/fixtures/profiles/fictitious_foundry_a
+
+      - name: Profile check (fictitious_foundry_b)
+        run: uv run python tools/check_profile.py --path tests/fixtures/profiles/fictitious_foundry_b
+
       - name: Geometry fixtures manifest (licence + SHA-256 per file)
         run: uv run python tools/check_fixtures_manifest.py
 
