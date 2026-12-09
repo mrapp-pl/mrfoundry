@@ -105,7 +105,7 @@ solid to STEP:
 
 ```console
 $ uv run mrf report demo-placeholders/t1.mrcast -o demo-placeholders/t1.html
-$ uv run mrf export-step demo-placeholders/t1.mrcast demo-placeholders/t1-out.step
+$ uv run mrf export-step demo-placeholders/t1.mrcast -o demo-placeholders/t1-out.step
 ```
 
 ```text
@@ -145,7 +145,7 @@ warnings: 0
 ```console
 $ uv run mrf hot-spots demo-placeholders/t4.mrcast
 $ uv run mrf report demo-placeholders/t4.mrcast -o demo-placeholders/t4.html
-$ uv run mrf export-step demo-placeholders/t4.mrcast demo-placeholders/t4-out.step
+$ uv run mrf export-step demo-placeholders/t4.mrcast -o demo-placeholders/t4-out.step
 ```
 
 ```text

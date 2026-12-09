@@ -5,9 +5,9 @@ returns a :class:`~mrfoundry.core.validity.Result` with its warnings and the sou
 the parameters it used. The equations, by ID:
 
 * ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``.
-* ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``; also a foundry's
-  mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by the engineer
-  (:func:`pour_time_manual_s`).
+* ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``, ``s`` in s/kg^0.5;
+  also a foundry's mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by
+  the engineer (:func:`pour_time_manual_s`).
 * ``G3`` choke area, :func:`choke_area_m2`: ``A_ch = m / (rho_l mu t sqrt(2 g H_eff))``.
 * ``G4`` choke location and element areas, :func:`choke_location` and
   :func:`gating_areas`: ``A_x = A_ch r_x / r_choke``.
@@ -18,7 +18,7 @@ the parameters it used. The equations, by ID:
 * ``G8`` loss coefficient of one pour, :func:`loss_coefficient_from_pour`: ``G3`` solved for
   ``mu`` (calibration, ADR 0017).
 * ``G9`` pour time coefficient of one pour, :func:`pour_time_coefficient_from_pour`: ``G2``
-  solved for ``s`` (calibration, ADR 0017).
+  solved for ``s``, ``s = t / sqrt(m)`` in s/kg^0.5 (calibration, ADR 0017).
 
 The qualitative layout checks of ADR 0016 section 5 (:func:`check_velocity_reducer`,
 :func:`check_filter_free_fall`, :func:`check_filter_choke`,
@@ -34,11 +34,12 @@ with no key is used, but the result carries a ``missing_source`` warning
 ``data/constants/`` has a source.
 
 Inputs are checked to be finite and in range, and so are the computed values: inputs at
-the edges of the floating-point range that make a result overflow or underflow raise
-:class:`ValueError` instead of returning it silently.
+the edges of the floating-point range that make a result overflow, underflow to zero or
+become subnormal raise :class:`ValueError` instead of returning it silently.
 """
 
 import math
+import sys
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Final, NamedTuple
@@ -260,12 +261,15 @@ def _positive(value: float, *, name: str) -> float:
 def _computed(value: float, *, name: str) -> float:
     # With positive finite inputs every computed area, time, flow and velocity is positive
     # and finite in exact arithmetic. Only inputs at the edges of the float range overflow
-    # to inf or underflow to zero; never return that.
-    if math.isfinite(value) and value > 0.0:
+    # to inf, underflow to zero, or give a subnormal float (a nonzero value below the
+    # smallest normal float, which has lost precision); never return that.
+    # sys.float_info.min is the smallest normal float, a property of the float type and not
+    # a physical constant, so it is not a magic number under rule 2 of AGENTS.md.
+    if math.isfinite(value) and value >= sys.float_info.min:
         return value
     raise ValueError(
-        f"{name} = {value} is outside the floating-point range: the inputs are too large or "
-        "too small to compute it"
+        f"{name} = {value} is outside the normal floating-point range: the inputs are too "
+        "large or too small to compute it"
     )
 
 
@@ -279,7 +283,7 @@ def _sum(values: Sequence[float], *, name: str) -> float:
 
 
 def _quotient(numerator: float, denominator: float, *, name: str) -> float:
-    # The denominator is a product of positive inputs; it can underflow to 0 or overflow.
+    # The denominator is a product of positive inputs; it can underflow or overflow.
     divisor = _computed(denominator, name=f"denominator of {name}")
     return _computed(numerator / divisor, name=name)
 
@@ -355,7 +359,8 @@ def effective_head_m(
 
     Raises:
         ValueError: if ``H`` or ``C`` is not a positive finite number, ``P`` is not finite,
-            or ``H_eff <= 0`` (the metal level is too low to fill the casting).
+            ``H_eff <= 0`` (the metal level is too low to fill the casting), or ``H_eff``
+            is a subnormal float (positive but below the smallest normal float).
         TypeError: if an input is not a number.
     """
     head = _positive(head_m, name="head_m")
@@ -385,6 +390,7 @@ def effective_head_m(
             f"the effective head H - P^2/(2 C) = {effective} m is not positive "
             f"(H = {head} m, P = {clamped} m, C = {height} m): the metal level is too low"
         )
+    effective = _computed(effective, name="effective_head_m")
     return Result[float](value=effective, unit="m", warnings=warnings)
 
 
@@ -421,7 +427,9 @@ def pour_time_sqrt_mass_s(
     Args:
         mass_kg: Mass ``m`` on the basis ``mass_basis``.
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
-        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5.
+        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5, the unit of a foundry profile
+            (ADR 0017) and of the ``s`` that :func:`pour_time_coefficient_from_pour`
+            computes from one pour.
         coefficient_mass_basis: The mass basis ``s`` is stated for.
         coefficient_source_keys: BibTeX keys of the source of ``s``; ``()`` when it has
             none.
@@ -752,8 +760,8 @@ def gating_areas(
     Raises:
         ValueError: as :func:`choke_location`; also if ``A_ch`` is not a positive finite
             number, ``ingate_count`` is below 1, the split does not match the count or
-            does not add up to 1, a source key is invalid, or an area overflows or
-            underflows.
+            does not add up to 1, a source key is invalid, or an area or the scale
+            ``A_ch / r_choke`` overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     choke_area = _positive(choke_area_m2, name="choke_area_m2")
@@ -768,7 +776,9 @@ def gating_areas(
         GatingElement.RUNNER: parts.runner,
         GatingElement.INGATE: parts.ingate,
     }[choke]
-    scale = choke_area / choke_number
+    # An intermediate value: a subnormal scale would pass its lost precision on to areas
+    # that are normal again.
+    scale = _computed(choke_area / choke_number, name="scale of the gating ratio")
 
     def area(number: float, name: str) -> float:
         return _computed(scale * number, name=name)
@@ -944,7 +954,8 @@ def ingate_velocities(
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
             are no areas, the split does not match them or does not add up to 1, a source
             key is invalid, the limit is stated verified without source keys, or a flow, a
-            velocity or the total area overflows or underflows.
+            velocity, an area-proportional fraction or the total area overflows or
+            underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
@@ -967,7 +978,12 @@ def ingate_velocities(
         )
     if flow_split is None:
         total_area = _sum(areas, name="total ingate area")
-        fractions = tuple(area / total_area for area in areas)
+        # A subnormal share would pass its lost precision on to a flow and a velocity that
+        # are normal again.
+        fractions = tuple(
+            _computed(area / total_area, name=f"fraction of ingate {index + 1}")
+            for index, area in enumerate(areas)
+        )
     else:
         fractions = _split(flow_split, count=len(areas), name="flow_split")
 
@@ -1373,15 +1389,13 @@ class PourTimeCoefficient(BaseModel):
     """A pour time coefficient ``s`` with the mass basis it is stated for.
 
     Attributes:
-        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5.
-        coefficient_squared_s2_per_kg: ``s^2 = t^2 / m`` in s2/kg, the unit of the result.
+        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5, the unit of the result.
         mass_basis: The mass basis of the mass it was computed from.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     coefficient_s_per_sqrt_kg: float
-    coefficient_squared_s2_per_kg: float
     mass_basis: MassBasis
 
 
@@ -1399,27 +1413,21 @@ def pour_time_coefficient_from_pour(
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
 
     Returns:
-        A :class:`PourTimeCoefficient` with ``s_i`` and ``s_i^2``. The unit of ``s``,
-        s/kg^0.5, has a half exponent that SI unit strings do not accept yet (ADR 0016
-        section 2), so the result unit is ``"s2/kg"``, the unit of
-        ``coefficient_squared_s2_per_kg`` (ADR 0016 section 2, option (b)); ``s_i`` keeps
-        its unit in its field name. No warnings and no source keys.
+        A :class:`PourTimeCoefficient` with ``s_i`` and its mass basis, in ``"s/kg^0.5"``:
+        the half exponent of ADR 0016 section 2, the unit of the ``s`` parameter of
+        :func:`pour_time_sqrt_mass_s` and of a foundry profile (ADR 0017), so a calibrated
+        ``s`` goes back into ``G2`` as it is. No warnings and no source keys.
 
     Raises:
         ValueError: if an input is not a positive finite number, the mass basis is
-            unknown, or ``s_i`` or ``s_i^2`` overflows or underflows.
+            unknown, or ``s_i`` overflows or underflows.
         TypeError: if an input is not a number.
     """
     mass = _positive(mass_kg, name="mass_kg")
     time = _positive(pour_time_s, name="pour_time_s")
     basis = _enum(MassBasis, mass_basis, name="mass_basis")
     coefficient = _quotient(time, math.sqrt(mass), name="coefficient_s_per_sqrt_kg")
-    squared = _computed(coefficient * coefficient, name="coefficient_squared_s2_per_kg")
     return Result[PourTimeCoefficient](
-        value=PourTimeCoefficient(
-            coefficient_s_per_sqrt_kg=coefficient,
-            coefficient_squared_s2_per_kg=squared,
-            mass_basis=basis,
-        ),
-        unit="s2/kg",
+        value=PourTimeCoefficient(coefficient_s_per_sqrt_kg=coefficient, mass_basis=basis),
+        unit="s/kg^0.5",
     )

@@ -6,6 +6,7 @@ not literature or foundry values. The source keys are made up and are not real r
 """
 
 import math
+import sys
 from collections.abc import Callable
 from typing import Any
 
@@ -13,8 +14,15 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from mrfoundry.core.profile import SQRT_MASS_COEFFICIENT_UNIT
 from mrfoundry.core.tables import PiecewiseLinearTable
-from mrfoundry.core.units import cm2_to_m2, cm_to_m, g_per_cm3_to_kg_per_m3, m2_to_cm2
+from mrfoundry.core.units import (
+    cm2_to_m2,
+    cm_to_m,
+    g_per_cm3_to_kg_per_m3,
+    is_si_unit,
+    m2_to_cm2,
+)
 from mrfoundry.core.validity import Result, ValidityRange, WarningCode
 from mrfoundry.rules.gating import (
     CASTING_HEIGHT_ABOVE_GATE_QUANTITY,
@@ -41,6 +49,7 @@ from mrfoundry.rules.gating import (
     IngateVelocities,
     MassBasis,
     MoldClass,
+    PourTimeCoefficient,
     RunnerType,
     SystemType,
     check_filter_choke,
@@ -974,12 +983,41 @@ def test_s_inversion_round_trips_the_pour_time(
     assert result.warnings == ()
 
 
+@given(mass=positive, pour_time=positive, basis=st.sampled_from(list(MassBasis)))
+def test_s_from_a_pour_gives_back_its_pour_time(
+    mass: float, pour_time: float, basis: MassBasis
+) -> None:
+    # The other direction: G2 with the s of G9 gives back the measured pour time.
+    s = pour_time_coefficient_from_pour(mass, pour_time_s=pour_time, mass_basis=basis)
+    tau = pour_time_sqrt_mass_s(
+        mass,
+        mass_basis=basis,
+        coefficient_s_per_sqrt_kg=s.value.coefficient_s_per_sqrt_kg,
+        coefficient_mass_basis=s.value.mass_basis,
+        coefficient_source_keys=KEY,
+    )
+    assert tau.value == pytest.approx(pour_time, rel=1e-12)
+    assert tau.unit == "s"
+
+
 def test_s_inversion_by_hand() -> None:
     result = pour_time_coefficient_from_pour(25.0, pour_time_s=10.0, mass_basis=MassBasis.CASTING)
     assert result.value.coefficient_s_per_sqrt_kg == pytest.approx(2.0, rel=1e-15)
-    # The result unit is that of s^2 = t^2 / m, the field with integer exponents.
-    assert result.value.coefficient_squared_s2_per_kg == pytest.approx(4.0, rel=1e-15)
-    assert result.unit == "s2/kg"
+    assert result.value.mass_basis is MassBasis.CASTING
+    assert result.unit == "s/kg^0.5"
+
+
+def test_the_unit_of_s_is_an_si_unit_and_that_of_the_profile() -> None:
+    # The result unit of G9 is the unit a foundry profile states s in (ADR 0017), so a
+    # calibrated s can be stored in the profile as it is.
+    result = pour_time_coefficient_from_pour(25.0, pour_time_s=10.0, mass_basis="casting")
+    assert is_si_unit(result.unit)
+    assert result.unit == SQRT_MASS_COEFFICIENT_UNIT
+
+
+def test_the_pour_time_coefficient_holds_only_s_and_its_mass_basis() -> None:
+    # s is returned in s/kg^0.5 itself; no s^2 in s2/kg next to it (issue #451).
+    assert set(PourTimeCoefficient.model_fields) == {"coefficient_s_per_sqrt_kg", "mass_basis"}
 
 
 # ---------------------------------------------------------------------------
@@ -1139,10 +1177,6 @@ def test_the_rules_are_dimensionally_consistent(length: float, mass: float, time
         to(MASS_KG, 0, 1, 0), pour_time_s=tau, mass_basis=MassBasis.GROSS_POURED
     ).value.coefficient_s_per_sqrt_kg
     assert back(s, 0, -0.5, 1) == pytest.approx(2.0, rel=1e-12)
-    s_squared = pour_time_coefficient_from_pour(
-        to(MASS_KG, 0, 1, 0), pour_time_s=tau, mass_basis=MassBasis.GROSS_POURED
-    ).value.coefficient_squared_s2_per_kg
-    assert back(s_squared, 0, -1, 2) == pytest.approx(4.0, rel=1e-12)
 
 
 def test_the_sprue_taper_is_independent_of_gravity() -> None:
@@ -1344,6 +1378,107 @@ def test_non_numbers_are_type_errors() -> None:
 def test_results_that_underflow_are_rejected() -> None:
     with pytest.raises(ValueError, match="floating-point range"):
         choke(1e-300, density=1e300)
+
+
+def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
+    # Inputs whose result (or an intermediate value) is a subnormal float: a nonzero value
+    # below sys.float_info.min that has lost precision. At least one call per rule family.
+    # Every input is a normal float, except in the G5 case (see there).
+    return [
+        (
+            "effective_head_m",
+            lambda: effective_head_m(
+                1e-300,
+                casting_height_above_gate_m=math.nextafter(2e-300, 0.0),
+                casting_height_m=math.nextafter(2e-300, 0.0),
+            ),
+        ),
+        (
+            "pour_time_s",
+            lambda: pour_time_sqrt_mass_s(
+                1e-20,
+                mass_basis="casting",
+                coefficient_s_per_sqrt_kg=1e-300,
+                coefficient_mass_basis="casting",
+                coefficient_source_keys=KEY,
+            ),
+        ),
+        ("choke_area_m2", lambda: choke(1e-300, density=1e12)),
+        ("2 g H", lambda: choke(gravity=1e-160, head_m=1e-160)),
+        (
+            "ingate_areas_m2\\[0\\]",
+            lambda: gating_areas(
+                1e-300,
+                ratio=(1.0, 2.0, 2.0),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=2,
+                ingate_split=(1e-11, 1.0 - 1e-11),
+            ),
+        ),
+        # The choke (sprue bottom) is 1e-20 of the ingate number: A_ch / r_choke is subnormal.
+        (
+            "scale of the gating ratio",
+            lambda: gating_areas(
+                1e-300,
+                ratio=(1e10, 1e20, 1e20),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=1,
+            ),
+        ),
+        # With normal inputs A_top >= A_bottom is never subnormal, so this G5 case needs a
+        # subnormal A_bottom; it relies on the input checks accepting subnormal inputs.
+        (
+            "sprue_top_area_m2",
+            lambda: sprue_top_area_m2(
+                1e-310, metal_level_to_sprue_top_m=0.1, metal_level_to_sprue_bottom_m=0.2
+            ),
+        ),
+        (
+            "flow_m3_per_s",
+            lambda: pour_flow_m3_per_s(1e-300, liquid_density_kg_per_m3=1e5, pour_time_s=1e5),
+        ),
+        (
+            "denominator of flow_m3_per_s",
+            lambda: pour_flow_m3_per_s(1e-305, liquid_density_kg_per_m3=1e-160, pour_time_s=1e-155),
+        ),
+        ("velocity of ingate 1", lambda: velocities((1e10,), flow=1e-300)),
+        # Area-proportional split: ingate 1 has a subnormal share of the total area.
+        ("fraction of ingate 1", lambda: velocities((1e-300, 1e10), flow=1e10, limit=10.0)),
+        ("flow of ingate 1", lambda: velocities((1e-10, 1.0), flow=1e-300)),
+        (
+            "from_capacity_m2",
+            lambda: filter_areas(
+                1e-300, filter_count=1, choke_area_m2=1e-3, capacity_kg_per_m2=1e10
+            ),
+        ),
+        (
+            "from_choke_m2",
+            lambda: filter_areas(
+                10.0, filter_count=1, choke_area_m2=1e-300, filter_to_choke_ratio=1e-10
+            ),
+        ),
+        ("loss_coefficient", lambda: _pour_mu(mass=1e-300, density=1e10, time_s=1e5)),
+        (
+            "coefficient_s_per_sqrt_kg",
+            lambda: pour_time_coefficient_from_pour(
+                1e308, pour_time_s=1e-160, mass_basis="casting"
+            ),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(("name", "call"), _subnormal_calls())
+def test_subnormal_results_are_rejected(name: str, call: Callable[[], object]) -> None:
+    with pytest.raises(ValueError, match=f"{name} = .* is outside the normal floating-point"):
+        call()
+
+
+def test_the_smallest_normal_result_is_returned() -> None:
+    # sys.float_info.min itself is a normal float and is kept.
+    result = pour_flow_m3_per_s(sys.float_info.min, liquid_density_kg_per_m3=1.0, pour_time_s=1.0)
+    assert result.value == sys.float_info.min
 
 
 def test_sums_that_overflow_are_rejected() -> None:

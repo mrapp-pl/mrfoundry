@@ -4,11 +4,16 @@ The profiles are the fictitious fixtures of ``tests/fixtures/profiles/`` and cop
 changed here; every value, name and key is made up for the tests.
 """
 
+import os
 import shutil
+import sys
+import threading
 from pathlib import Path
 
 import pytest
 
+from mrfoundry.core import materials_check, profile_check
+from mrfoundry.core.bibtex import load_bibtex_keys
 from mrfoundry.core.profile import (
     ProfileQuery,
     ProfileResolver,
@@ -365,6 +370,221 @@ def test_missing_directory_and_bib(tmp_path: Path) -> None:
     assert any("cannot read BibTeX file" in error for error in report.errors)
 
 
+@pytest.mark.parametrize("profile", [PROFILE_A, PROFILE_B])
+def test_a_missing_bib_is_reported_once(tmp_path: Path, profile: Path) -> None:
+    """The profile and its materials/ share the public BibTeX file: one error, not two."""
+    bib = tmp_path / "missing.bib"
+    copy = copy_profile(profile, tmp_path / "p")
+    for report in (
+        check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
+        release_profile(copy, bib, public_materials_dir=PUBLIC_MATERIALS),
+    ):
+        bib_errors = [error for error in report.errors if str(bib) in error]
+        assert len(bib_errors) == 1, report.errors
+        assert "cannot read BibTeX file" in bib_errors[0]
+
+
+def test_the_public_bib_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The profile and its materials/ are checked against one read of the public BibTeX file."""
+    reads: list[Path] = []
+
+    def counting_load(path: Path) -> frozenset[str]:
+        reads.append(path)
+        return load_bibtex_keys(path)
+
+    monkeypatch.setattr(profile_check, "load_bibtex_keys", counting_load)
+    monkeypatch.setattr(materials_check, "load_bibtex_keys", counting_load)
+    report = check_profile(PROFILE_A, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.ok, report.errors
+    assert reads == [PUBLIC_BIB]
+
+
+def test_a_missing_bib_adds_no_unknown_key_errors(tmp_path: Path) -> None:
+    """A key the public BibTeX file would hold is not reported when that file cannot be read."""
+    bib = tmp_path / "public.bib"
+    bib.write_text(FIXTURE_BIB, encoding="utf-8")
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    edit(
+        profile / "process" / "riser_practice.toml",
+        'reason = "FICTITIOUS test fixture value."\n',
+        'reason = "FICTITIOUS test fixture value."\n'
+        'source = { bibtex_key = "Fixture2000", page = "1" }\n',
+    )
+    assert check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS).errors == []
+    missing = tmp_path / "missing.bib"
+    errors = check_profile(profile, missing, public_materials_dir=PUBLIC_MATERIALS).errors
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{missing}: cannot read BibTeX file")
+
+
+# Not valid UTF-8: a UTF-16 byte order mark in front of an entry.
+NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
+
+
+def make_unreadable(bib: Path, kind: str) -> None:
+    """Put bytes that are not UTF-8, a directory or a dangling symbolic link at ``bib``.
+
+    A file already there is replaced.
+    """
+    bib.unlink(missing_ok=True)
+    if kind == "not_utf8":
+        bib.write_bytes(NOT_UTF8_BIB)
+    elif kind == "directory":
+        bib.mkdir()
+    else:
+        bib.symlink_to(bib.parent / "no_such_file.bib")
+
+
+# A dangling symbolic link cannot be read either; symbolic links may need privileges on Windows.
+DANGLING_SYMLINK = pytest.param(
+    "dangling_symlink",
+    marks=pytest.mark.skipif(sys.platform == "win32", reason="symbolic links on Windows"),
+)
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_an_unreadable_public_bib_is_one_error_and_skips_key_checks(
+    tmp_path: Path, kind: str
+) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    edit(
+        profile / "process" / "riser_practice.toml",
+        'reason = "FICTITIOUS test fixture value."\n',
+        'reason = "FICTITIOUS test fixture value."\n'
+        'source = { bibtex_key = "Fixture2000", page = "1" }\n',
+    )
+    bib = tmp_path / "public.bib"
+    make_unreadable(bib, kind)
+    errors = check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS).errors
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{bib}: cannot read BibTeX file: ")
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+@pytest.mark.parametrize("profile", [PROFILE_A, PROFILE_B])
+def test_an_unreadable_public_bib_is_reported_once(
+    tmp_path: Path, profile: Path, kind: str
+) -> None:
+    """The profile and its materials/ share the public BibTeX file: one error, not two."""
+    bib = tmp_path / "public.bib"
+    make_unreadable(bib, kind)
+    copy = copy_profile(profile, tmp_path / "p")
+    for report in (
+        check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
+        release_profile(copy, bib, public_materials_dir=PUBLIC_MATERIALS),
+    ):
+        bib_errors = [error for error in report.errors if str(bib) in error]
+        assert len(bib_errors) == 1, report.errors
+        assert bib_errors[0].startswith(f"{bib}: cannot read BibTeX file: ")
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", DANGLING_SYMLINK])
+def test_an_unreadable_profile_refs_bib_is_one_error_and_skips_key_checks(
+    tmp_path: Path, kind: str
+) -> None:
+    """Profile A cites its refs.bib from entries and materials/; none of that is reported."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert len(report.errors) == 1, report.errors
+    assert report.errors[0].startswith(f"{refs}: cannot read BibTeX file: ")
+    assert report.file_count == 14
+    stale = [warning for warning in report.warnings if "content_hash is stale" in warning]
+    # Bytes that are not UTF-8 cannot be hashed, so the hash is not compared. A refs.bib that
+    # is not a regular file is left out of the hash, which then differs as it did before.
+    assert len(stale) == (0 if kind == "not_utf8" else 1), report.warnings
+
+
+@pytest.mark.parametrize("kind", ["directory", DANGLING_SYMLINK])
+def test_a_released_profile_whose_refs_bib_is_not_a_file_does_not_match_its_hash(
+    tmp_path: Path, kind: str
+) -> None:
+    """The content hash leaves out a refs.bib that is not a regular file, as before."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    errors = check(profile)
+    assert len(errors) == 2, errors
+    assert errors[0].startswith(f"{refs}: cannot read BibTeX file: ")
+    assert "does not match its content_hash" in errors[1]
+
+
+def test_a_released_profile_whose_refs_bib_is_not_utf8_skips_the_hash(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    refs = profile / "refs.bib"
+    make_unreadable(refs, "not_utf8")
+    errors = check(profile)
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{refs}: cannot read BibTeX file: not valid UTF-8 (")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_named_pipe_refs_bib_is_one_error_and_is_not_opened(tmp_path: Path) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    refs.unlink()
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(refs)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe refs.bib"
+    assert reports[0].errors == [f"{refs}: cannot read BibTeX file: not a regular file"]
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory", DANGLING_SYMLINK])
+def test_an_unreadable_profile_refs_bib_blocks_a_release(tmp_path: Path, kind: str) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    before = (profile / "profile.toml").read_text(encoding="utf-8")
+    report = release_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert len(report.errors) == 2, report.errors
+    assert report.errors[0].startswith(f"{refs}: cannot read BibTeX file: ")
+    assert report.errors[1] == f"{profile}: not released: the check failed"
+    assert (profile / "profile.toml").read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_main_prints_each_unreadable_bib_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    bib = tmp_path / "public.bib"
+    make_unreadable(bib, kind)
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unreadable(refs, kind)
+    argv = ["--path", str(profile), "--bib", str(bib)]
+    assert main([*argv, "--public-materials", str(PUBLIC_MATERIALS)], root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    for path in (bib, refs):
+        lines = [line for line in err.splitlines() if f"error: {path}:" in line]
+        assert len(lines) == 1, err
+        assert lines[0].startswith(f"error: {path}: cannot read BibTeX file: ")
+    assert "2 error(s)" in err
+
+
+@pytest.mark.parametrize("with_materials", [True, False])
+def test_missing_public_materials_are_reported_once(tmp_path: Path, with_materials: bool) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    if not with_materials:
+        shutil.rmtree(profile / "materials")
+    missing = tmp_path / "no_materials"
+    for bib in (PUBLIC_BIB, tmp_path / "missing.bib"):
+        report = check_profile(profile, bib, public_materials_dir=missing)
+        materials_errors = [error for error in report.errors if str(missing) in error]
+        assert materials_errors == [f"{missing}: materials directory does not exist"]
+        assert len(report.errors) == len(set(report.errors)), report.errors
+
+
 # ---------------------------------------------------------------------------
 # Release
 # ---------------------------------------------------------------------------
@@ -502,3 +722,13 @@ def test_main_checks_and_releases(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert excinfo.value.code == 2
     with pytest.raises(SystemExit):
         main([], root=root)
+
+
+def test_main_prints_a_missing_bib_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bib = tmp_path / "missing.bib"
+    argv = ["--path", str(PROFILE_A), "--bib", str(bib)]
+    assert main([*argv, "--public-materials", str(PUBLIC_MATERIALS)], root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if str(bib) in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")

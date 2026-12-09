@@ -60,7 +60,7 @@ def test_mrf_raises_with_the_failing_subcommand_and_exit_code(
 ) -> None:
     monkeypatch.setattr(tool.subprocess, "run", lambda *a, **k: _completed(2, stderr="boom"))
     with pytest.raises(RuntimeError, match="mrf export-step failed with exit code 2"):
-        tool._mrf("export-step", "p.mrcast", "out.step")
+        tool._mrf("export-step", "p.mrcast", "-o", "out.step")
 
 
 def test_run_freecad_passes_files_and_paths_in_the_environment(
@@ -164,7 +164,7 @@ def fake_pipeline(
         if args[0] == "import":
             Path(args[args.index("-o") + 1]).write_text("project", encoding="utf-8")
         elif args[0] == "export-step":
-            Path(args[2]).write_text("step", encoding="utf-8")
+            Path(args[args.index("-o") + 1]).write_text("step", encoding="utf-8")
         return ""
 
     def fake_run_freecad(
@@ -243,6 +243,8 @@ def test_run_asks_mrf_for_each_import_and_schema(
     assert len(ours) == 2 * n_models
     assert len(reverse) == 2 * n_models
     assert sorted({c[c.index("--schema") + 1] for c in ours}) == ["AP214", "AP242"]
+    # Every export names its STEP file with -o, not the older positional output.
+    assert all(len(c) > 3 and c[2] == "-o" for c in exports)
 
 
 def test_run_fails_when_freecad_volume_is_off(
