@@ -36,6 +36,11 @@ REPORT_TAGS = {
 }  # fmt: skip
 
 
+def _count(number: int) -> str:
+    """A count cell as the report shows it: the stored number, its exact value in data-si."""
+    return f'<span data-si="{number}" title="{number}">{number}</span></td>'
+
+
 def _record(
     *,
     name: str = "mrfoundry.analysis.distance_field",
@@ -207,8 +212,8 @@ def test_project_without_casting_model(tmp_path: Path) -> None:
     assert "No casting model is imported." in report
     assert "No analysis is stored" in report
     assert "Alloy</th><td>not set</td>" in report
-    assert "Stored analyses</th><td>0</td>" in report
-    assert "Warnings in all analyses</th><td>0</td>" in report
+    assert "Stored analyses</th><td>" + _count(0) in report
+    assert "Warnings in all analyses</th><td>" + _count(0) in report
     assert "not recorded (no constants registry yet)" in report
 
 
@@ -223,8 +228,8 @@ def test_several_analyses_with_and_without_warnings(tmp_path: Path) -> None:
     assert report.count("No warnings.") == 1
     assert "Warnings (2)" in report
     assert "Warnings (1)" in report
-    assert "Warnings in all analyses</th><td>3</td>" in report
-    assert "Stored analyses</th><td>3</td>" in report
+    assert "Warnings in all analyses</th><td>" + _count(3) in report
+    assert "Stored analyses</th><td>" + _count(3) in report
     for number in (1, 2, 3):
         assert f"Analysis {number} version" in report
     # Sections keep the stored order: the warning-free analysis is the first one.
