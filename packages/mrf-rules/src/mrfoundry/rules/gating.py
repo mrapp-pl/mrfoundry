@@ -5,9 +5,9 @@ returns a :class:`~mrfoundry.core.validity.Result` with its warnings and the sou
 the parameters it used. The equations, by ID:
 
 * ``G1`` effective head, :func:`effective_head_m`: ``H_eff = H - P^2 / (2 C)``.
-* ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``; also a foundry's
-  mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by the engineer
-  (:func:`pour_time_manual_s`).
+* ``G2`` pour time, :func:`pour_time_sqrt_mass_s`: ``tau = s sqrt(m)``, ``s`` in s/kg^0.5;
+  also a foundry's mass-time chart (:func:`pour_time_chart_s`) and a pour time entered by
+  the engineer (:func:`pour_time_manual_s`).
 * ``G3`` choke area, :func:`choke_area_m2`: ``A_ch = m / (rho_l mu t sqrt(2 g H_eff))``.
 * ``G4`` choke location and element areas, :func:`choke_location` and
   :func:`gating_areas`: ``A_x = A_ch r_x / r_choke``.
@@ -18,7 +18,7 @@ the parameters it used. The equations, by ID:
 * ``G8`` loss coefficient of one pour, :func:`loss_coefficient_from_pour`: ``G3`` solved for
   ``mu`` (calibration, ADR 0017).
 * ``G9`` pour time coefficient of one pour, :func:`pour_time_coefficient_from_pour`: ``G2``
-  solved for ``s`` (calibration, ADR 0017).
+  solved for ``s``, ``s = t / sqrt(m)`` in s/kg^0.5 (calibration, ADR 0017).
 
 The qualitative layout checks of ADR 0016 section 5 (:func:`check_velocity_reducer`,
 :func:`check_filter_free_fall`, :func:`check_filter_choke`,
@@ -421,7 +421,9 @@ def pour_time_sqrt_mass_s(
     Args:
         mass_kg: Mass ``m`` on the basis ``mass_basis``.
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
-        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5.
+        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5, the unit of a foundry profile
+            (ADR 0017) and of the ``s`` that :func:`pour_time_coefficient_from_pour`
+            computes from one pour.
         coefficient_mass_basis: The mass basis ``s`` is stated for.
         coefficient_source_keys: BibTeX keys of the source of ``s``; ``()`` when it has
             none.
@@ -1373,15 +1375,13 @@ class PourTimeCoefficient(BaseModel):
     """A pour time coefficient ``s`` with the mass basis it is stated for.
 
     Attributes:
-        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5.
-        coefficient_squared_s2_per_kg: ``s^2 = t^2 / m`` in s2/kg, the unit of the result.
+        coefficient_s_per_sqrt_kg: ``s`` in s/kg^0.5, the unit of the result.
         mass_basis: The mass basis of the mass it was computed from.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     coefficient_s_per_sqrt_kg: float
-    coefficient_squared_s2_per_kg: float
     mass_basis: MassBasis
 
 
@@ -1399,27 +1399,21 @@ def pour_time_coefficient_from_pour(
         mass_basis: What ``mass_kg`` is: ``casting`` or ``gross_poured``.
 
     Returns:
-        A :class:`PourTimeCoefficient` with ``s_i`` and ``s_i^2``. The unit of ``s``,
-        s/kg^0.5, has a half exponent that SI unit strings do not accept yet (ADR 0016
-        section 2), so the result unit is ``"s2/kg"``, the unit of
-        ``coefficient_squared_s2_per_kg`` (ADR 0016 section 2, option (b)); ``s_i`` keeps
-        its unit in its field name. No warnings and no source keys.
+        A :class:`PourTimeCoefficient` with ``s_i`` and its mass basis, in ``"s/kg^0.5"``:
+        the half exponent of ADR 0016 section 2, the unit of the ``s`` parameter of
+        :func:`pour_time_sqrt_mass_s` and of a foundry profile (ADR 0017), so a calibrated
+        ``s`` goes back into ``G2`` as it is. No warnings and no source keys.
 
     Raises:
         ValueError: if an input is not a positive finite number, the mass basis is
-            unknown, or ``s_i`` or ``s_i^2`` overflows or underflows.
+            unknown, or ``s_i`` overflows or underflows.
         TypeError: if an input is not a number.
     """
     mass = _positive(mass_kg, name="mass_kg")
     time = _positive(pour_time_s, name="pour_time_s")
     basis = _enum(MassBasis, mass_basis, name="mass_basis")
     coefficient = _quotient(time, math.sqrt(mass), name="coefficient_s_per_sqrt_kg")
-    squared = _computed(coefficient * coefficient, name="coefficient_squared_s2_per_kg")
     return Result[PourTimeCoefficient](
-        value=PourTimeCoefficient(
-            coefficient_s_per_sqrt_kg=coefficient,
-            coefficient_squared_s2_per_kg=squared,
-            mass_basis=basis,
-        ),
-        unit="s2/kg",
+        value=PourTimeCoefficient(coefficient_s_per_sqrt_kg=coefficient, mass_basis=basis),
+        unit="s/kg^0.5",
     )
