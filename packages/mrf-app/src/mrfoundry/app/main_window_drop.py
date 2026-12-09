@@ -18,6 +18,13 @@ when the drag enters the window, so no drop cursor is shown; so is every drag wh
 background job runs. If such a drop still arrives, the status bar says why and nothing
 changes.
 
+A dock panel that the user has floated is its own top-level window, and Qt routes a drag only
+within the top-level window under the cursor. While a panel floats, it therefore takes drops
+itself and an event filter of the window (:func:`forward_floating_dock_drops`) hands its
+drag-enter, drag-move and drop events to the same handlers, so a file dropped on a floating
+panel is handled exactly as a drop on the window. A docked panel takes no drops, and Qt passes
+its drags on to the window as before.
+
 The accepted drop is handled after the drop event has returned (a zero-time single shot):
 opening asks questions in modal dialogs, and a modal dialog inside the drop event would keep
 the program the file was dragged from waiting until the dialog is closed.
@@ -29,8 +36,9 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QCoreApplication, QMimeData, Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QMimeData, QObject, Qt, QTimer
+from PySide6.QtGui import QDragMoveEvent, QDropEvent
+from PySide6.QtWidgets import QDockWidget
 
 from mrfoundry.app.model_readers import model_format_for
 from mrfoundry.geometry.model_readers import UnsupportedFormatError
@@ -99,8 +107,12 @@ def dropped_file(mime_data: QMimeData) -> DroppedFile | Refusal:
     return DroppedFile(path, DropKind.MODEL)
 
 
-def drag_enter(window: "MainWindow", event: QDragEnterEvent) -> None:
-    """Accept a drag the window can open (no job runs, one known local file), refuse others."""
+def drag_enter(window: "MainWindow", event: QDragMoveEvent) -> None:
+    """Accept a drag the window can open (no job runs, one known local file), refuse others.
+
+    Also used for the drag-move events of a floating dock panel (a ``QDragEnterEvent`` is a
+    ``QDragMoveEvent``).
+    """
     if not window.is_busy and isinstance(dropped_file(event.mimeData()), DroppedFile):
         _accept_as_copy(event)
     else:
@@ -122,6 +134,45 @@ def drop(window: "MainWindow", event: QDropEvent) -> None:
     if not event.isAccepted():
         return
     QTimer.singleShot(0, window, partial(open_dropped_file, window, found))
+
+
+class _FloatingDockDrops(QObject):
+    """Event filter that hands the drag and drop events of floating dock panels to the window."""
+
+    def __init__(self, window: "MainWindow") -> None:
+        super().__init__(window)
+        self._window = window
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Handle a drag or drop on a floating dock panel as one on the window."""
+        if not (isinstance(watched, QDockWidget) and watched.isFloating()):
+            return False
+        if isinstance(event, QDragMoveEvent) and event.type() in (
+            QEvent.Type.DragEnter,
+            QEvent.Type.DragMove,
+        ):
+            drag_enter(self._window, event)
+            return True
+        if isinstance(event, QDropEvent) and event.type() is QEvent.Type.Drop:
+            drop(self._window, event)
+            return True
+        return False
+
+
+def forward_floating_dock_drops(window: "MainWindow") -> None:
+    """Make every dock panel of ``window`` pass the drops it gets while floating to the window.
+
+    Covers the dock panels that ``window`` has when this is called, so the window calls it
+    after creating all of them. A panel takes drops only while it floats (``topLevelChanged``);
+    docked, it leaves them to the window, which Qt routes them to as for any other child
+    widget. A floating panel checks the drag again on every drag-move, so a drag that entered
+    before a job started shows no drop cursor once it runs.
+    """
+    drops = _FloatingDockDrops(window)
+    for dock in window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly):
+        dock.installEventFilter(drops)
+        dock.setAcceptDrops(dock.isFloating())
+        dock.topLevelChanged.connect(dock.setAcceptDrops)
 
 
 def _accept_as_copy(event: QDropEvent) -> None:
