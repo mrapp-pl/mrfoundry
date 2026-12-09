@@ -53,7 +53,7 @@ from mrfoundry.core.materials import (
     load_materials,
     material_files,
 )
-from mrfoundry.core.materials_check import check_materials
+from mrfoundry.core.materials_check import check_materials_with_keys
 from mrfoundry.core.profile import (
     MANIFEST_FILE,
     MATERIALS_DIR,
@@ -108,7 +108,8 @@ class CheckReport:
 class _Context:
     directory: Path
     report: CheckReport
-    public_keys: frozenset[str]
+    public_keys: frozenset[str] | None
+    """Keys of the public BibTeX file; ``None`` when it could not be read (reported once)."""
     profile_keys: frozenset[str]
     materials: MaterialRegistry | None
     files: list[tuple[Path, ProfileFile]]
@@ -147,7 +148,7 @@ def check_profile(
         report.manifest = load_manifest(profile_dir)
     except ProfileLoadError as error:
         report.errors.append(str(error))
-    public_keys: frozenset[str] = frozenset()
+    public_keys: frozenset[str] | None = None
     try:
         public_keys = load_bibtex_keys(bibtex_path)
     except OSError as error:
@@ -168,7 +169,13 @@ def check_profile(
             report.errors.append(str(error))
 
     materials = _check_materials(
-        report, profile_dir, bibtex_path, public_materials_dir, profile_keys, allow_todo
+        report,
+        profile_dir,
+        bibtex_path,
+        public_keys,
+        public_materials_dir,
+        profile_keys,
+        allow_todo,
     )
     context = _Context(profile_dir, report, public_keys, profile_keys, materials, files, allow_todo)
     _check_entries(context)
@@ -183,24 +190,24 @@ def _check_materials(
     report: CheckReport,
     profile_dir: Path,
     bibtex_path: Path,
+    public_keys: frozenset[str] | None,
     public_materials_dir: Path,
     profile_keys: frozenset[str],
     allow_todo: bool,
 ) -> MaterialRegistry | None:
     materials_dir = profile_dir / MATERIALS_DIR
     if materials_dir.is_dir():
-        materials_report = check_materials(
+        # The public BibTeX file was read once above, and a read error reported once.
+        materials_report = check_materials_with_keys(
             materials_dir,
             bibtex_path,
+            public_keys,
             allow_todo=allow_todo,
             public_layer=False,
             public_dir=public_materials_dir,
             extra_bibtex_keys=profile_keys,
         )
-        # The materials checker reads the same public BibTeX file as check_profile, so an
-        # input problem the profile already reported (a missing --bib) is not listed again.
-        reported = set(report.errors)
-        report.errors.extend(error for error in materials_report.errors if error not in reported)
+        report.errors.extend(materials_report.errors)
         report.warnings.extend(materials_report.warnings)
         report.file_count += materials_report.file_count
         report.entry_count += materials_report.entry_count
@@ -260,7 +267,11 @@ def _check_entries(context: _Context) -> None:
                             f"{where}: bibtex_key {key!r} of a vendor document is not in the "
                             f"profile's {REFS_FILE}"
                         )
-                elif key not in context.public_keys and key not in context.profile_keys:
+                elif (
+                    context.public_keys is not None
+                    and key not in context.public_keys
+                    and key not in context.profile_keys
+                ):
                     report.errors.append(
                         f"{where}: bibtex_key {key!r} is neither in the public refs.bib nor in "
                         f"the profile's {REFS_FILE}"

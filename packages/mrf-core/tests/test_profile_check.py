@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from mrfoundry.core import materials_check, profile_check
+from mrfoundry.core.bibtex import load_bibtex_keys
 from mrfoundry.core.profile import (
     ProfileQuery,
     ProfileResolver,
@@ -369,13 +371,47 @@ def test_missing_directory_and_bib(tmp_path: Path) -> None:
 def test_a_missing_bib_is_reported_once(tmp_path: Path, profile: Path) -> None:
     """The profile and its materials/ share the public BibTeX file: one error, not two."""
     bib = tmp_path / "missing.bib"
+    copy = copy_profile(profile, tmp_path / "p")
     for report in (
         check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
-        release_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
+        release_profile(copy, bib, public_materials_dir=PUBLIC_MATERIALS),
     ):
         bib_errors = [error for error in report.errors if str(bib) in error]
         assert len(bib_errors) == 1, report.errors
         assert "cannot read BibTeX file" in bib_errors[0]
+
+
+def test_the_public_bib_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The profile and its materials/ are checked against one read of the public BibTeX file."""
+    reads: list[Path] = []
+
+    def counting_load(path: Path) -> frozenset[str]:
+        reads.append(path)
+        return load_bibtex_keys(path)
+
+    monkeypatch.setattr(profile_check, "load_bibtex_keys", counting_load)
+    monkeypatch.setattr(materials_check, "load_bibtex_keys", counting_load)
+    report = check_profile(PROFILE_A, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.ok, report.errors
+    assert reads == [PUBLIC_BIB]
+
+
+def test_a_missing_bib_adds_no_unknown_key_errors(tmp_path: Path) -> None:
+    """A key the public BibTeX file would hold is not reported when that file cannot be read."""
+    bib = tmp_path / "public.bib"
+    bib.write_text(FIXTURE_BIB, encoding="utf-8")
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    edit(
+        profile / "process" / "riser_practice.toml",
+        'reason = "FICTITIOUS test fixture value."\n',
+        'reason = "FICTITIOUS test fixture value."\n'
+        'source = { bibtex_key = "Fixture2000", page = "1" }\n',
+    )
+    assert check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS).errors == []
+    missing = tmp_path / "missing.bib"
+    errors = check_profile(profile, missing, public_materials_dir=PUBLIC_MATERIALS).errors
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{missing}: cannot read BibTeX file")
 
 
 @pytest.mark.parametrize("with_materials", [True, False])
