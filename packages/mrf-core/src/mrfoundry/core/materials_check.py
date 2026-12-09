@@ -52,6 +52,7 @@ __all__ = [
     "PUBLIC_LAYER_ORIGINS",
     "CheckReport",
     "check_materials",
+    "check_materials_with_keys",
     "main",
 ]
 
@@ -110,16 +111,55 @@ def check_materials(
         extra_bibtex_keys: further keys a source may cite, e.g. those of a foundry profile's
             own ``refs.bib`` (ADR 0017).
     """
-    report = CheckReport()
     if not materials_dir.is_dir():
-        report.errors.append(f"{materials_dir}: materials directory does not exist")
-        return report
+        return _missing_directory_report(materials_dir)
+    errors: list[str] = []
     bibtex_keys: frozenset[str] | None = None
     try:
         bibtex_keys = load_bibtex_keys(bibtex_path)
     except OSError as error:
-        report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+        errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+    report = check_materials_with_keys(
+        materials_dir,
+        bibtex_path,
+        bibtex_keys,
+        allow_todo=allow_todo,
+        public_layer=public_layer,
+        public_dir=public_dir,
+        extra_bibtex_keys=extra_bibtex_keys,
+    )
+    report.errors[:0] = errors
+    return report
 
+
+def check_materials_with_keys(
+    materials_dir: Path,
+    bibtex_path: Path,
+    bibtex_keys: frozenset[str] | None,
+    *,
+    allow_todo: bool = False,
+    public_layer: bool = True,
+    public_dir: Path | None = None,
+    extra_bibtex_keys: frozenset[str] = frozenset(),
+) -> CheckReport:
+    """:func:`check_materials` with the keys of ``bibtex_path`` already read by the caller.
+
+    A caller that checks more than the materials against the same BibTeX file (the foundry
+    profile checker) reads the file once and reports a read error once.
+
+    Args:
+        materials_dir: directory with one material per file.
+        bibtex_path: the BibTeX file ``bibtex_keys`` were read from, named in the errors.
+        bibtex_keys: its keys, or ``None`` when the caller could not read it and has reported
+            that; the source keys are then not checked against it.
+        allow_todo: as in :func:`check_materials`.
+        public_layer: as in :func:`check_materials`.
+        public_dir: as in :func:`check_materials`.
+        extra_bibtex_keys: as in :func:`check_materials`.
+    """
+    if not materials_dir.is_dir():
+        return _missing_directory_report(materials_dir)
+    report = CheckReport()
     for path in unloaded_layer_paths(materials_dir):
         report.errors.append(f"{path}: {UNLOADED_PATH_MESSAGE}")
     origins: dict[str, Path] = {}
@@ -169,9 +209,13 @@ def check_materials(
                     f"{where}: data license {entry.license!r} is not accepted in the public "
                     "layer until the license question is settled; keep it in a user layer"
                 )
-    if report.ok:
+    if report.ok and bibtex_keys is not None:
         _check_layering(report, materials_dir, public_layer=public_layer, public_dir=public_dir)
     return report
+
+
+def _missing_directory_report(materials_dir: Path) -> CheckReport:
+    return CheckReport(errors=[f"{materials_dir}: materials directory does not exist"])
 
 
 def _check_layering(

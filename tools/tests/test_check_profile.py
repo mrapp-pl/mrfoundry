@@ -90,3 +90,25 @@ def test_tool_script_refuses_to_release_changed_content_under_one_revision(
     assert completed.returncode == 1
     assert "not released: revision 2 was released with content hash" in completed.stderr
     assert manifest.read_text(encoding="utf-8") == before
+
+
+def test_tool_script_reports_a_missing_bib_once(tmp_path: Path) -> None:
+    bib = tmp_path / "missing.bib"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(TOOL),
+            "--path",
+            str(FIXTURES / "fictitious_foundry_a"),
+            "--bib",
+            str(bib),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO_ROOT,
+    )
+    assert completed.returncode == 1
+    lines = [line for line in completed.stderr.splitlines() if str(bib) in line]
+    assert len(lines) == 1, completed.stderr
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")
