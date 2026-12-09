@@ -2,6 +2,77 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AlloyDialog</name>
+    <message>
+        <source>Alloy of the project</source>
+        <translation>Stop projektu</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Family</source>
+        <translation>Rodzina</translation>
+    </message>
+    <message>
+        <source>Confidence</source>
+        <translation>Wiarygodność</translation>
+    </message>
+    <message>
+        <source>Layers</source>
+        <translation>Warstwy</translation>
+    </message>
+    <message>
+        <source>Origins</source>
+        <translation>Pochodzenie</translation>
+    </message>
+    <message>
+        <source>Sources</source>
+        <translation>Źródła</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded.</source>
+        <translation>Nie ma stopu do wyboru: ta instalacja nie ma publicznych materiałów, więc nie można wczytać profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: no foundry profile is loaded. Choose one with File &gt; Foundry profile.</source>
+        <translation>Nie ma stopu do wyboru: nie wczytano profilu odlewni. Wybierz go w menu Plik &gt; Profil odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: the loaded materials hold no alloy.</source>
+        <translation>Nie ma stopu do wyboru: wczytane materiały nie zawierają żadnego stopu.</translation>
+    </message>
+    <message>
+        <source>This foundry profile is a draft: it has not been released. Its alloys may still change.</source>
+        <translation>Ten profil odlewni jest wersją roboczą: nie został wydany. Jego stopy mogą się jeszcze zmienić.</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: not set</source>
+        <translation>Stop projektu: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy} (not in the loaded materials)</source>
+        <translation>Stop projektu: {alloy} (nie ma go we wczytanych materiałach)</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy}</source>
+        <translation>Stop projektu: {alloy}</translation>
+    </message>
+    <message>
+        <source>none cited</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>no entries</source>
+        <translation>brak wpisów</translation>
+    </message>
+</context>
+<context>
     <name>AnalysisResolutionDialog</name>
     <message>
         <source>Invalid length: enter a positive number, for example 2.5.</source>
@@ -841,6 +912,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>Mat&amp;erial</source>
+        <translation>Mat&amp;eriał</translation>
+    </message>
+    <message>
+        <source>&amp;Alloy...</source>
+        <translation>&amp;Stop...</translation>
+    </message>
+    <message>
+        <source>Choose the alloy of the open project from the alloys of the foundry profile</source>
+        <translation>Wybierz stop otwartego projektu spośród stopów profilu odlewni</translation>
+    </message>
+    <message>
         <source>&amp;User guide</source>
         <translation>&amp;Podręcznik użytkownika</translation>
     </message>
@@ -1301,6 +1384,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
     </message>
     <message>
+        <source>Foundry profile path is not a directory: {directory}</source>
+        <translation>Ścieżka profilu odlewni nie jest katalogiem: {directory}</translation>
+    </message>
+    <message>
         <source>Foundry profile cannot be loaded: {message}</source>
         <translation>Nie można wczytać profilu odlewni: {message}</translation>
     </message>
@@ -1526,6 +1613,14 @@ wall [mm]</source>
     <message>
         <source>Parting plane: {offset} mm along the mold top</source>
         <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
+    </message>
+    <message>
+        <source>Alloy: not set</source>
+        <translation>Stop: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
     </message>
     <message>
         <source>No analyses yet. Use Analyze to run one.</source>
