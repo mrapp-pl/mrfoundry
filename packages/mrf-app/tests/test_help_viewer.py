@@ -88,10 +88,55 @@ def test_back_and_contents_return_to_the_index(viewer: "HelpViewer") -> None:
     assert viewer.current_page() == _REPO_GUIDE / "README.md"
 
 
-def test_a_link_with_a_place_on_another_page_opens_that_page(viewer: "HelpViewer") -> None:
+def test_the_browser_itself_follows_no_link(viewer: "HelpViewer") -> None:
+    """Every click goes through ``open_link``; ``QTextBrowser`` opens nothing on its own."""
+    assert not viewer.browser.openLinks()
+    assert not viewer.browser.openExternalLinks()
+
+
+def _scroll_position(viewer: "HelpViewer") -> int:
+    return viewer.browser.verticalScrollBar().value()
+
+
+def test_a_link_with_a_place_on_another_page_scrolls_there(viewer: "HelpViewer") -> None:
+    viewer.resize(400, 300)  # short enough that the page must scroll
     _click(viewer, "troubleshooting.md#analysis")
     assert viewer.current_page() == _REPO_GUIDE / "troubleshooting.md"
     assert viewer.browser.source().fragment() == "analysis"
+    assert _scroll_position(viewer) > 0
+
+
+def test_a_link_to_a_place_on_the_same_page_scrolls_there(viewer: "HelpViewer") -> None:
+    viewer.resize(400, 300)
+    _click(viewer, "hot-spots-and-feeding-zones.md")
+    assert _scroll_position(viewer) == 0
+    _click(viewer, "#not-yet")
+    assert viewer.current_page() == _REPO_GUIDE / "hot-spots-and-feeding-zones.md"
+    assert _scroll_position(viewer) > 0
+
+
+def test_headings_get_their_github_anchors(qapp: "QApplication") -> None:
+    from PySide6.QtGui import QTextDocument
+
+    from mrfoundry.app.help_viewer import add_heading_anchors, heading_slug
+
+    assert heading_slug("Getting started: your first session") == (
+        "getting-started-your-first-session"
+    )
+    assert heading_slug("Not yet") == "not-yet"
+    document = QTextDocument()
+    document.setMarkdown("# Top\n\ntext\n\n## Not yet\n\nmore\n\n## Not yet\n")
+    add_heading_anchors(document)
+    add_heading_anchors(document)  # a second call changes nothing
+    names: list[str] = []
+    block = document.begin()
+    while block.isValid():
+        fragments = block.begin()
+        while not fragments.atEnd():
+            names += fragments.fragment().charFormat().anchorNames()
+            fragments += 1
+        block = block.next()
+    assert names == ["top", "not-yet", "not-yet-1"]
 
 
 def test_a_link_outside_the_guide_is_not_available_offline(viewer: "HelpViewer") -> None:
@@ -119,7 +164,9 @@ def test_a_network_link_is_never_opened(
     _click(viewer, "https://example.com/page")
     assert opened == []
     assert viewer.current_page() == _REPO_GUIDE / "README.md"
-    assert viewer.link_notice.text().startswith("This link leads to https://example.com/page.")
+    assert viewer.link_notice.text().startswith(
+        "This link leads to https://example.com/page, which is not part of the offline user guide."
+    )
 
 
 def test_a_missing_page_of_the_guide_is_reported(viewer: "HelpViewer") -> None:
@@ -147,3 +194,73 @@ def test_every_link_of_the_guide_is_a_page_or_outside_it(page: str) -> None:
     for link in markdown_links(path.read_text(encoding="utf-8")):
         kind, _resolved = classify_link(current, QUrl(link), _REPO_GUIDE)
         assert kind in (LinkKind.PAGE, LinkKind.OUTSIDE), f"{page}: {link} is {kind}"
+
+
+def test_the_notice_follows_a_language_switch(qapp: "QApplication", viewer: "HelpViewer") -> None:
+    from mrfoundry.app.languages import LanguageSwitcher
+
+    _click(viewer, "../cli.md")
+    english = viewer.link_notice.text()
+    switcher = LanguageSwitcher(qapp)
+    switcher.set_language("pl")
+    qapp.processEvents()  # Qt delivers LanguageChange as an event
+    try:
+        polish = viewer.link_notice.text()
+        assert polish != english
+        assert "../cli.md" in polish
+    finally:
+        switcher.set_language("en")
+        qapp.processEvents()
+    assert viewer.link_notice.text() == english
+
+
+def test_placeholders_are_escaped_outside_code_only() -> None:
+    from mrfoundry.app.help_viewer import escape_angle_brackets
+
+    markdown = (
+        'Says "Log file:\n<path>" and `mrf <command>`, and a span `that\n<wraps>`.\n'
+        "\n"
+        "A lone ` backtick <x>.\n"
+        "\n"
+        "```text\n"
+        "<kept> as it is\n"
+        "```\n"
+        "After <y>.\n"
+    )
+    assert escape_angle_brackets(markdown) == (
+        'Says "Log file:\n\\<path>" and `mrf <command>`, and a span `that\n<wraps>`.\n'
+        "\n"
+        "A lone ` backtick \\<x>.\n"
+        "\n"
+        "```text\n"
+        "<kept> as it is\n"
+        "```\n"
+        "After \\<y>.\n"
+    )
+
+
+@pytest.mark.parametrize("page", sorted(path.name for path in _REPO_GUIDE.glob("*.md")))
+def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) -> None:
+    """A ``<placeholder>`` in the text must not swallow the rest of the page (Qt reads HTML)."""
+    _click(viewer, page)
+    assert viewer.current_page() == _REPO_GUIDE / page
+    document = viewer.browser.document()
+    headings = []
+    block = document.begin()
+    while block.isValid():
+        if block.blockFormat().headingLevel() > 0:
+            headings.append(block.text())
+        block = block.next()
+    source_headings = [
+        line
+        for line in (_REPO_GUIDE / page).read_text(encoding="utf-8").splitlines()
+        if line.startswith("#")
+    ]
+    assert len(headings) == len(source_headings)
+    assert all(text.strip() for text in headings), headings
+    assert "\\<" not in viewer.browser.toPlainText()
+
+
+def test_a_placeholder_in_the_text_is_shown(viewer: "HelpViewer") -> None:
+    _click(viewer, "troubleshooting.md")
+    assert '"Log file: <path>"' in " ".join(viewer.browser.toPlainText().split())

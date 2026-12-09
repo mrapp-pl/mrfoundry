@@ -55,7 +55,7 @@ read is ignored and the window opens at its default size.
 **Help > User guide** (F1) opens the user guide ([docs/user/](user/README.md)) in a window of its
 own, at its contents page. It works offline: the pages are part of the installed app. **Back**,
 **Forward** and **Contents** move between the pages, and a link to another page of the guide
-opens it. A link to a page outside the guide (such as this reference page) is not followed: the
+opens it (at the heading the link names, if any). A link to a page outside the guide (such as this reference page) is not followed: the
 window says the page is not available offline. A link to a network address is never opened; the
 window shows the address instead. The entry stays available while an analysis or another job
 runs.

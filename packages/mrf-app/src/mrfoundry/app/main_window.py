@@ -724,6 +724,9 @@ class MainWindow(QMainWindow):
                     self.tr("The user guide is missing: {path}").format(path=guide_dir),
                 )
                 return
+            if self.help_viewer is not None:  # the guide moved: drop the old window
+                self.help_viewer.close()
+                self.help_viewer.deleteLater()
             self.help_viewer = HelpViewer(guide_dir, self)
             self.help_viewer.show_index()
         self.help_viewer.show()

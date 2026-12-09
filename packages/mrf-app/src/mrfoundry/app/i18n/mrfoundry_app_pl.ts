@@ -620,8 +620,8 @@
 <context>
     <name>HelpViewer</name>
     <message>
-        <source>This link leads to {address}. The guide does not open network addresses; copy the address into a web browser to see it.</source>
-        <translation>Ten odnośnik prowadzi do {address}. Podręcznik nie otwiera adresów sieciowych; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
+        <source>This link leads to {address}, which is not part of the offline user guide. The guide does not open it; copy the address into a web browser to see it.</source>
+        <translation>Ten odnośnik prowadzi do {address}, poza podręcznikiem użytkownika dostępnym offline. Podręcznik go nie otwiera; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
     </message>
     <message>
         <source>This link leads to {address}, a page outside the user guide. It is not available offline.</source>
