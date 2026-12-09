@@ -1,0 +1,123 @@
+"""File > Save as of the main window.
+
+A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
+:mod:`mrfoundry.app.main_window_report` and :mod:`mrfoundry.app.main_window_step`:
+module-level functions that take the window as their first argument, ``MainWindow`` imported
+only for type checking, one-line public members in ``MainWindow`` that call the functions
+here, and translated texts in the ``MainWindow`` context as literal
+``QCoreApplication.translate("MainWindow", "...")`` calls.
+
+Save as has two cases:
+
+- With a project open, the project the window holds (unsaved changes included) is written
+  to a new ``.mrcast`` file, and the window then holds that file. The old file is only read.
+- With a casting model opened without a project (File > Open model), a new project is
+  created from that model, as File > New project from model would create it from the same
+  file and unit. An analysis computed without a project is not stored: the workflow stores
+  an analysis only while it runs on a project (``mrfoundry.workflow.run_distance_analysis``).
+"""
+
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from PySide6.QtCore import QCoreApplication
+
+from mrfoundry.app import background_jobs
+from mrfoundry.project import LoadedProject
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+
+JOB_SAVE_PROJECT_AS: Final = "save_project_as"
+"""File > Save as (a kind of background job, see ``MainWindow.job_finished``)."""
+
+
+def can_save_as(window: "MainWindow") -> bool:
+    """Whether there is something to save as a project: an open project or an opened model."""
+    return window._loaded_project is not None or window._import_result is not None
+
+
+def save_as_dialog(window: "MainWindow") -> bool:
+    """Ask for a new project file and save the project or the opened model to it.
+
+    The dialog starts at the open project's file, or at the model's name with ``.mrcast``.
+    ``.mrcast`` is added to a name without it, and the user is asked before an existing file
+    is replaced (``MainWindow._ask_save_path``). Returns whether the save started: ``False``
+    when there is nothing to save, the dialog is cancelled or another job runs.
+    """
+    window.parting_plane_panel.commit_pending_input()
+    if window.is_busy or not can_save_as(window):
+        return False
+    project, result = window._project_path, window._import_result
+    if project is not None:
+        start = project
+    else:
+        assert result is not None  # can_save_as
+        # As for New project: the model's name with ``.mrcast``.
+        start = window.project_output_path(result.source_path.with_suffix(""))
+    target = window._ask_save_path(
+        QCoreApplication.translate("MainWindow", "Save project as"),
+        start,
+        window.project_file_filters(),
+        lambda chosen, _selected_filter: window.project_output_path(chosen),
+    )
+    return target is not None and window.save_project_as(target)
+
+
+def save_project_as(window: "MainWindow", target: Path) -> bool:
+    """Save the open project, or the model opened without a project, to the file ``target``.
+
+    The suffix ``.mrcast`` is added when missing. An existing ``target`` is replaced: the
+    caller asked first (:func:`save_as_dialog`). With a project open, ``target`` the same file
+    as the open one is a plain Save. Runs as a background job; returns whether it started.
+    """
+    window.parting_plane_panel.commit_pending_input()
+    if window.is_busy:
+        return False
+    target = window.project_output_path(target)
+    source, held = window._project_path, window._loaded_project
+    if source is not None and held is not None:
+        if _same_file(source, target):
+            return window.save_current_project()
+        return window._start_job(
+            JOB_SAVE_PROJECT_AS,
+            partial(background_jobs.save_project_as, source, target, held),
+            on_success=partial(_on_project_saved_as, window, target),
+            on_failure=partial(window._show_project_error, target, saving=True),
+        )
+    result = window._import_result
+    if result is None:
+        return False
+    return window._start_job(
+        JOB_SAVE_PROJECT_AS,
+        partial(background_jobs.save_shown_model_as_project, result, target),
+        on_success=partial(_on_model_saved_as_project, window),
+        on_failure=partial(window._show_project_error, target, saving=True),
+    )
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    """Whether ``first`` and ``second`` name the same file (also when it does not exist)."""
+    try:
+        return first.samefile(second)
+    except OSError:
+        return first.resolve() == second.resolve()
+
+
+def _on_project_saved_as(window: "MainWindow", target: Path, loaded: object) -> None:
+    assert isinstance(loaded, LoadedProject)
+    window._project_path = target
+    window._refresh_project(loaded)
+    window._set_modified(False)  # also sets the window title with the new file name
+    window._job_done_message = _saved_message(target)
+
+
+def _on_model_saved_as_project(window: "MainWindow", opened: object) -> None:
+    assert isinstance(opened, background_jobs.OpenedProject)
+    window._on_project_created(opened)
+    window._job_done_message = _saved_message(opened.path)
+
+
+def _saved_message(path: Path) -> str:
+    return QCoreApplication.translate("MainWindow", "Project saved: {file}").format(file=path.name)

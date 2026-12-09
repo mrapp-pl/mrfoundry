@@ -64,13 +64,14 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks whether to save them, after these questions and just before the import. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
+| **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
 
-New, Open project and Save use the standard keyboard shortcuts of the platform (the code binds
-them to the standard New, Open and Save keys).
+New, Open project, Save and Save as use the standard keyboard shortcuts of the platform (the
+code binds them to the standard New, Open, Save and Save As keys).
 
 The file dialogs filter for "Casting models (*.stl *.STL *.step *.STEP *.stp *.STP)" (also
 separately "STL files" and "STEP files"), "mrFOUNDRY projects (*.mrcast)" and "HTML reports
@@ -326,6 +327,27 @@ is added back. If the file is gone, the window's state is written. The status ba
 "Project saved: <file>". A warning dialog appears if the file cannot be read, holds another
 casting model, or cannot be written.
 
+### Save as
+
+**File > Save as...** asks for a project file ("Save project as", filter "mrFOUNDRY projects
+(*.mrcast)"). The suffix `.mrcast` is added when missing, and an existing file is replaced only
+after a question (see [Replacing files](#replacing-files)). The status bar then says
+"Project saved: <file>".
+
+- **With a project open** the dialog starts at the project's file. The project as the window
+  holds it, unsaved changes of the mold top and the parting plane included, is written to the
+  new file, merged with the analyses of the open file as **File > Save** merges them. The window
+  then holds the new file: its name is in the title bar and **File > Save** writes to it. The old
+  file is read but not changed. Choosing the open file itself is the same as **File > Save**.
+- **With a model opened by File > Open model** the dialog starts at the model's name with
+  `.mrcast`. A new project is created from the model, as **New project from model...** creates
+  it from the same file and unit (a STEP solid is stored too), and is opened. The model file
+  must not have changed since it was opened; otherwise "Cannot save project" appears and
+  nothing is written. An analysis run before the project existed is not stored in it: the shown distance field is
+  cleared, and **Analysis > Analyze** stores the next analysis in the new project.
+
+With the demo solid shown there is nothing to save, so Save as is disabled.
+
 ## Report
 
 **File > Export report...** asks for an HTML or PDF file (filters "HTML reports" and "PDF files";
@@ -389,7 +411,7 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, report and STEP export) ask before they replace an existing file.
+The save dialogs (new project, Save as, report and STEP export) ask before they replace an existing file.
 The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`,
 `.html`, `.pdf` or `.step`) and the resulting file exists, it asks again in a dialog "Replace
 file": "<name> already exists. Do you want to replace it?" (preselected answer: No). A name that
@@ -399,9 +421,9 @@ was not changed gets no second question. Declining writes nothing.
 
 Opening, creating, saving and exporting, importing a model and the analysis run in the
 background, one at a time. While one runs, the progress bar is shown and the actions that would
-conflict (New project, Open project, Open model, Analyze, Find hot spots, Save, Export report,
-Export STEP, Quit, the Orientation menu, the Parting plane panel, the analyses list and the
-"Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
+conflict (New project, Open project, Open model, Analyze, Find hot spots, Save, Save as, Export
+report, Export STEP, Quit, the Orientation menu, the Parting plane panel, the analyses list and
+the "Check convergence (h/2)" and "Feeding routes" buttons of the Feeding zones panel) are
 disabled. A job cannot be interrupted.
 
 If you close the window with its close button during a job, the app does not close; the status

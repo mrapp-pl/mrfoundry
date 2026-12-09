@@ -730,6 +730,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz otwarty projekt</translation>
     </message>
     <message>
+        <source>Save &amp;as...</source>
+        <translation>Zapisz j&amp;ako...</translation>
+    </message>
+    <message>
+        <source>Save the open project to a new file, or create a project from the model opened without a project</source>
+        <translation>Zapisz otwarty projekt do nowego pliku albo utwórz projekt z modelu otwartego bez projektu</translation>
+    </message>
+    <message>
         <source>&amp;Export report...</source>
         <translation>&amp;Eksportuj raport...</translation>
     </message>
@@ -1130,6 +1138,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     <message>
         <source>Open a project to choose the mold top.</source>
         <translation>Otwórz projekt, aby wybrać górę formy.</translation>
+    </message>
+    <message>
+        <source>Save project as</source>
+        <translation>Zapisz projekt jako</translation>
     </message>
 </context>
 <context>
