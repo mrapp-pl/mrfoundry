@@ -57,6 +57,9 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         return window
 
     yield make
+    sys.path.insert(0, str(Path(__file__).parent))
+    from gui_window_cleanup import dispose_window
+
     # A test may leave unsaved changes: closing would then open the modal "Unsaved changes"
     # question and block the run (headless CI included). Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:
@@ -64,8 +67,7 @@ def make_window(qapp: "QApplication", tmp_path: Path) -> Iterator[Callable[[], "
         for window in windows:
             # Translators are installed application-wide: leave the next test in English.
             window.set_language("en")
-            window.close()
-        qapp.processEvents()
+            dispose_window(qapp, window)
 
 
 @pytest.fixture
