@@ -4,6 +4,7 @@ version = "0.0.0"
 description = "Deterministic foundry rules as pure functions on scalars."
 requires-python = ">=3.13"
 dependencies = [
+    "pydantic>=2.10",
     "mrf-core",
 ]
 
