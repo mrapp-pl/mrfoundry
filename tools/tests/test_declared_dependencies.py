@@ -93,6 +93,16 @@ def undeclared_imports(package_dir: Path) -> dict[str, list[str]]:
     return missing
 
 
+def undeclared_message(package_name: str, missing: dict[str, list[str]]) -> str:
+    """Failure message for ``missing`` (from ``undeclared_imports``) that says how to fix it."""
+    return (
+        f"{package_name} imports distributions it does not declare in its pyproject.toml: "
+        f"{missing}. Declare each one, or, if an import name differs from the name of the "
+        "distribution that provides it (e.g. yaml from pyyaml), add it to "
+        "IMPORT_TO_DISTRIBUTION in this test."
+    )
+
+
 def python_packages() -> list[Path]:
     """Workspace packages with a ``pyproject.toml`` and a ``src/`` directory."""
     return sorted(
@@ -103,10 +113,7 @@ def python_packages() -> list[Path]:
 @pytest.mark.parametrize("package_dir", python_packages(), ids=lambda path: path.name)
 def test_package_declares_its_direct_imports(package_dir: Path) -> None:
     missing = undeclared_imports(package_dir)
-    assert missing == {}, (
-        f"{package_dir.name} imports distributions it does not declare in its "
-        f"pyproject.toml: {missing}"
-    )
+    assert missing == {}, undeclared_message(package_dir.name, missing)
 
 
 def test_every_python_package_is_checked() -> None:
@@ -196,3 +203,10 @@ def test_undeclared_import_is_reported(tmp_path: Path) -> None:
         "pydantic": ["mrfoundry/demo/a.py"],
         "mrf-project": ["mrfoundry/demo/a.py"],
     }
+
+
+def test_failure_message_points_to_the_import_name_map() -> None:
+    message = undeclared_message("mrf-demo", {"yaml": ["mrfoundry/demo/a.py"]})
+    assert "mrf-demo" in message
+    assert "'yaml': ['mrfoundry/demo/a.py']" in message
+    assert "IMPORT_TO_DISTRIBUTION" in message
