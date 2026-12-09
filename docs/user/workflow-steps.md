@@ -10,13 +10,13 @@ step the program does not cover says so in the last column.
 | 1 | Import | Reads an STL or STEP model (**File > New project from model...**, **File > Open model...**, a model file dropped on the window, `mrf import`), asks for the unit of an STL file ("STL unit"), checks the surface and shows "Watertight: yes" or "Watertight: no", the size, the surface area and the volume in cm³. Import warnings are listed. | Mass (volume times density): there is no sourced density yet. |
 | 2 | Orientation | **Orientation > Mold top: +Z** (and five other directions) records the mold top in the project; `mrf set-mold --top`. | The program does not propose 2-3 orientations. |
 | 3 | Parting | The **Parting plane** panel ("Flat parting plane", "Mid-height") stores one flat plane in the project; `mrf set-mold --parting-height`. | Undercuts are not checked: the panel says "Undercuts are not checked yet." |
-| 4 | Alloy and mold | Nothing is chosen in the app or the command. | Choosing the alloy and the mold. The project has an alloy field that nothing sets yet; the report shows it as not set. |
+| 4 | Alloy and mold | **Material > Alloy...** (dialog "Alloy of the project") and `mrf set-alloy` store the alloy in the project, chosen from the alloys of the foundry profile; the report shows it. | Choosing the mold material. Nothing uses the alloy yet: the mass needs a density, and there is no sourced density yet. |
 | 5 | Modulus analysis | **Analysis > Analyze** (dialog "Analysis resolution"), `mrf analyze`, `mrf run`: voxel grid, distance field, solidification modulus of the whole casting. **Analysis > Find hot spots** and `mrf hot-spots`: hot spots, feeding zones, necks, convergence check, feeding routes with the Heuvers check for riser zones you choose. | Hot spots and zones are not stored in the project. |
 | 6 | Risers | Only the Heuvers check of feeding routes, for zones you mark as riser zones; a riser is assumed at the hot spot of its zone. | Riser sizing, shrinkage volume, feeding distance, riser neck dimensions, sleeves. Riser sizing rules exist in the code library, but neither the app nor `mrf` uses them. |
 | 7 | Gating system | Nothing in the app or the command. | The whole step. Gating rules (pour time, choke area, ratios, velocities, filters) exist in the code library, but neither the app nor `mrf` uses them. |
 | 8 | Yield | Nothing in the app or the command. | The whole step. |
 | 9 | STEP | **File > Export STEP...** and `mrf export-step` write the solid stored in the project (AP214 or AP242) after a validity check; the file is read back and compared with the solid. | Only a project made from a STEP model has a solid, and only when the import could store it. |
-| 10 | Report | **File > Export report...** and `mrf report` write an HTML report or a draft PDF of the saved project: project data (the alloy shows as not set), model import with mold top and parting plane, the stored analyses with their warnings, assumptions, sources and validity ranges, software versions and hashes. | The PDF is a draft. Hot spots, feeding zones, risers, gating and yield are not in the report. |
+| 10 | Report | **File > Export report...** and `mrf report` write an HTML report or a draft PDF of the saved project: project data (with the alloy, or not set), model import with mold top and parting plane, the stored analyses with their warnings, assumptions, sources and validity ranges, software versions and hashes. | The PDF is a draft. Hot spots, feeding zones, risers, gating and yield are not in the report. |
 
 ## The workflow steps panel
 
@@ -26,11 +26,11 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
 
 - "Done": the project holds the result of the step: a casting model is stored (1), a mold top
   is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one analysis is
-  stored (5), a STEP solid is stored (9). The app sets everything but the alloy, and it stores a
-  STEP solid only in a project made from a STEP model whose solid could be stored.
+  stored (5), a STEP solid is stored (9). The app stores a STEP solid only in a project made
+  from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 5 and 9
   show it until they are done. Step 4 is "Not set" with the reason "No alloy is set in the
-  project." because nothing in the app sets the alloy (row 4 above). Step 9 stays "Not set" for
+  project." until an alloy is chosen (row 4 above). Step 9 stays "Not set" for
   good in a project made from an STL file, or when the STEP solid could not be stored (row 9).
 - "Not available yet": steps 6, 7 and 8, whatever the project holds, with the reasons "The
   program does not size risers yet.", "The program does not design the gating system yet." and
@@ -38,8 +38,8 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
 - "Not tracked": step 10, with the reason "A report is not saved in the project file, so its
   state is unknown." An exported report does not change the panel.
 
-The panel follows the project as the window holds it: a mold top or a parting plane you have
-just chosen shows as "Done" at once, before you save it, and removing the parting plane sets
+The panel follows the project as the window holds it: a mold top, a parting plane or an alloy
+you have just chosen shows as "Done" at once, before you save it, and removing the parting plane sets
 step 3 back to "Not set". An analysis that `mrf analyze` stores in the file while the project
 is open shows after **File > Save**, which merges it into the open project. The panel is hidden
 without a project, also for a model opened with **File > Open model...**.
@@ -64,8 +64,11 @@ right when the code around them moves.
    `mrf set-mold --parting-height` `app/cli.py::_parser` and `app/cli.py::_set_mold`.
 4. **Alloy and mold:** the field
    `packages/mrf-project/src/mrfoundry/project/models.py::Project.alloy_id`; the report row in
-   `packages/mrf-report/src/mrfoundry/report/html.py::_summary_section`. No code in
-   `packages/mrf-app/` sets it.
+   `packages/mrf-report/src/mrfoundry/report/html.py::_summary_section`; menu
+   `app/main_window.py::MainWindow.retranslate_ui`; dialog
+   `app/alloy_dialog.py::AlloyDialog.retranslate_ui`, set in the project by
+   `app/alloy_dialog.py::set_alloy`; the alloys `app/alloy_choice.py::available_alloys`;
+   `mrf set-alloy` `app/cli.py::_set_alloy`. No mold material is stored.
 5. **Modulus analysis:** menu `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/analysis_resolution.py::AnalysisResolutionDialog.retranslate_ui`; modulus stage
    `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py::analyze_casting_model`;
