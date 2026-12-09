@@ -365,6 +365,32 @@ def test_missing_directory_and_bib(tmp_path: Path) -> None:
     assert any("cannot read BibTeX file" in error for error in report.errors)
 
 
+@pytest.mark.parametrize("profile", [PROFILE_A, PROFILE_B])
+def test_a_missing_bib_is_reported_once(tmp_path: Path, profile: Path) -> None:
+    """The profile and its materials/ share the public BibTeX file: one error, not two."""
+    bib = tmp_path / "missing.bib"
+    for report in (
+        check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
+        release_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
+    ):
+        bib_errors = [error for error in report.errors if str(bib) in error]
+        assert len(bib_errors) == 1, report.errors
+        assert "cannot read BibTeX file" in bib_errors[0]
+
+
+@pytest.mark.parametrize("with_materials", [True, False])
+def test_missing_public_materials_are_reported_once(tmp_path: Path, with_materials: bool) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    if not with_materials:
+        shutil.rmtree(profile / "materials")
+    missing = tmp_path / "no_materials"
+    for bib in (PUBLIC_BIB, tmp_path / "missing.bib"):
+        report = check_profile(profile, bib, public_materials_dir=missing)
+        materials_errors = [error for error in report.errors if str(missing) in error]
+        assert materials_errors == [f"{missing}: materials directory does not exist"]
+        assert len(report.errors) == len(set(report.errors)), report.errors
+
+
 # ---------------------------------------------------------------------------
 # Release
 # ---------------------------------------------------------------------------
@@ -502,3 +528,13 @@ def test_main_checks_and_releases(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert excinfo.value.code == 2
     with pytest.raises(SystemExit):
         main([], root=root)
+
+
+def test_main_prints_a_missing_bib_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bib = tmp_path / "missing.bib"
+    argv = ["--path", str(PROFILE_A), "--bib", str(bib)]
+    assert main([*argv, "--public-materials", str(PUBLIC_MATERIALS)], root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if str(bib) in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")

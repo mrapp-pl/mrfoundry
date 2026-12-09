@@ -197,7 +197,10 @@ def _check_materials(
             public_dir=public_materials_dir,
             extra_bibtex_keys=profile_keys,
         )
-        report.errors.extend(materials_report.errors)
+        # The materials checker reads the same public BibTeX file as check_profile, so an
+        # input problem the profile already reported (a missing --bib) is not listed again.
+        reported = set(report.errors)
+        report.errors.extend(error for error in materials_report.errors if error not in reported)
         report.warnings.extend(materials_report.warnings)
         report.file_count += materials_report.file_count
         report.entry_count += materials_report.entry_count
