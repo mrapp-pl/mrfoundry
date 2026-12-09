@@ -123,6 +123,19 @@ requested spacing, how the thinnest wall was estimated (every grid pass with its
 the voxels required across the wall, and the grid warnings. It is there for checking and
 reproducing a result, not for reading line by line.
 
+### Hot spots and feeding zones (analysis N)
+
+Shown only for an analysis that stores feeding zones (schema 4); an analysis without them, for
+example from a project migrated from schema 3, gets no such section. Everything is read from the
+stored record and nothing is recomputed. The section is marked as the **geometric method**: it
+works on the distance field alone, so corner overheating, cores and chills are not modeled. It
+lists the method and its version, the minimum prominence (mm), the zone label file and a table
+with one row per hot spot and zone: position, voxel indices, core centroid, inscribed radius and
+prominence (mm), volume (cm3), modulus (mm), cooling and contact area (cm2), the shape factor k
+and the number of warnings. k is a descriptor **for comparison only**, not a classification.
+Necks between touching zones and all warnings (in the same form as the analysis warnings) follow.
+The partition is our own method; the literature source is `TODO(source)`.
+
 ### Assumptions
 
 A table of the assumptions the project itself records. Each line has four columns: what it
