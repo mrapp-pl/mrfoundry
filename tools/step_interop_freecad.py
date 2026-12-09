@@ -181,7 +181,7 @@ def run(work: Path, freecadcmd: str) -> int:
         _mrf("import", str(source), "-o", str(project), "--force")
         for schema in SCHEMAS:
             target = work / "ours" / f"{name}.{schema}.step"
-            _mrf("export-step", str(project), str(target), "--schema", schema, "--force")
+            _mrf("export-step", str(project), "-o", str(target), "--schema", schema, "--force")
             ours.append(target)
 
     freecad = _run_freecad(freecadcmd, ours, work / "fc", work / "freecad-forward.json")
@@ -215,7 +215,7 @@ def run(work: Path, freecadcmd: str) -> int:
         project = work / "projects" / f"fc-{written.stem}.mrcast"
         _mrf("import", str(written), "-o", str(project), "--force")
         back = work / "back" / written.name
-        _mrf("export-step", str(project), str(back), "--force")
+        _mrf("export-step", str(project), "-o", str(back), "--force")
         add("FreeCAD -> ours", written, _signature(back), expected[name])
 
     (work / "report.json").write_text(
