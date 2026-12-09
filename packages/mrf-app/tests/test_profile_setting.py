@@ -101,13 +101,25 @@ def test_a_stored_directory_that_no_longer_exists(tmp_path: Path) -> None:
     assert not check.is_draft
 
 
-def test_a_stored_path_that_is_a_file_is_a_missing_directory(tmp_path: Path) -> None:
+def test_a_stored_path_that_is_a_file_is_not_a_directory(tmp_path: Path) -> None:
     file = tmp_path / "profile.toml"
     file.write_text("", encoding="utf-8")
     settings = _settings(tmp_path)
-    save_profile_dir(settings, file)
+    stored = save_profile_dir(settings, file)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.NOT_A_DIRECTORY
+    assert check.profile is None
+    assert check.message == f"{stored}: not a directory"
+    assert "does not exist" not in check.message
+
+
+def test_a_stored_path_that_does_not_exist_is_a_missing_directory(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    stored = save_profile_dir(settings, tmp_path / "no_such_profile")
     check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
     assert check.problem is ProfileProblem.MISSING_DIRECTORY
+    assert check.profile is None
+    assert check.message == f"{stored}: profile directory does not exist"
 
 
 def test_a_stored_directory_that_cannot_be_checked_gives_the_reason(
