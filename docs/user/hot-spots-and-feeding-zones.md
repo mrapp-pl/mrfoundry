@@ -279,9 +279,9 @@ took about L to H s on the measurement computer for grids of this size." (4.4 to
 rows from 1 x 10^6 inside voxels at h: block 4.41 s, tilted cylinder 18.39 s, tilted plate
 20.37 s, block at 3 x 10^6 14.82 s); the memory estimate, "The memory estimate for the whole
 check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
-more)." (1105 bytes per inside voxel
-at h, from the tilted cylinder at 1.0 x 10^6: 1064 MiB; the measured peaks of the rows from
-10^6 were 475 to 1442 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
+more)." (977 bytes per inside voxel
+at h, the highest figure from 1.0 x 10^6 inside voxels at h in the re-measurement after #377
+and #378: tilted plate at 1 009 714, 941 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
 extrapolation." (below 625 000 the app does not ask); and "The figures come from one computer only and
