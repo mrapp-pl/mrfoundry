@@ -306,9 +306,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # the wall, the voxels required, the timings and the grid provenance cells as the only change.
 # Re-taken after the Assumptions row "Voxels required across the wall" got a data-si span
 # (#550): a diff of the rendered fixture against main showed that cell as the only change.
-# Re-taken after the body style got ``overflow-wrap:anywhere`` (#608): a diff of the rendered
-# fixture against main showed that style line as the only change.
-_DEFAULT_REPORT_SHA256 = "fd139f291167fe3f7179436228f2d85df5329f45e9ea4a05bc9caa8a8fa6d406"
+# Re-taken after the body style got ``overflow-wrap:anywhere`` and narrow screens a label
+# column of automatic width (#608): a diff of the rendered fixture against main showed those
+# two style lines as the only change.
+_DEFAULT_REPORT_SHA256 = "cab02efe8ee1565ba639c9eddf91cd671744c18e915b8b6ffa46df6f7ca90aaf"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -431,3 +432,13 @@ def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> 
     assert body_rule is not None
     declarations = [d.strip() for d in body_rule.group(1).split(";")]
     assert "overflow-wrap:anywhere" in declarations
+    # With text that may wrap anywhere, a fixed 16rem label column would squeeze the value
+    # column on a phone (83 px value cells at 390 px in Chromium); there it gets an automatic
+    # width instead.
+    narrow_rule = "@media screen and (max-width:40rem){th{width:auto}}"
+    assert narrow_rule in report
+    # Qt's QTextDocument applies a screen media rule without its width test, so the print
+    # variant (the source of the PDF) leaves it out and its layout stays as before.
+    printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "overflow-wrap:anywhere" in printed
+    assert narrow_rule not in printed

@@ -66,6 +66,12 @@ code{font-family:ui-monospace,monospace;font-size:.9em;word-break:break-all}
 pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
+# Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
+# label column would squeeze the value column to a few characters. Left out of the print
+# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
+# which would change the PDF.
+_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+
 _HASH_CHUNK_BYTES = 1024**2
 
 # True while a print rendering (``render_html(for_print=True)``) is being built; read by the
@@ -141,7 +147,7 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}</style></head><body>",
+        f"<style>{_CSS}{'' if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
