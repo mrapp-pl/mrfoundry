@@ -155,7 +155,7 @@
     </message>
     <message>
         <source>The PDF report needs fonts, and this Qt platform has none installed.</source>
-        <translation>Raport PDF wymaga czcionek, a ta platforma Qt nie ma zainstalowanych żadnych.</translation>
+        <translation>Raport PDF wymaga czcionek, a ta platforma Qt nie ma żadnych zainstalowanych czcionek.</translation>
     </message>
     <message>
         <source>The output file must differ from the project file.</source>

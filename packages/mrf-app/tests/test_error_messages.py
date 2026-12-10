@@ -178,7 +178,8 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         ),
         (
             PdfFontsMissingError("English detail"),
-            "Raport PDF wymaga czcionek, a ta platforma Qt nie ma zainstalowanych żadnych.",
+            "Raport PDF wymaga czcionek, "
+            "a ta platforma Qt nie ma żadnych zainstalowanych czcionek.",
         ),
         (
             OpenSurfaceError("English detail"),
