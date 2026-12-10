@@ -241,3 +241,29 @@ def test_save_syncs_the_temp_file_before_replacing(
 
     assert calls == ["fsync", "replace"]
     assert load_project(path).project.name == "Bracket"
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_load_rejects_a_directory_entry_that_holds_data(tmp_path: Path, stored: bool) -> None:
+    entries = {
+        "project.json": _project_json(),
+        "provenance.json": b"{}",
+        "results/": b"hello world",
+    }
+    path = _write_zip(tmp_path / "dir_data.mrcast", entries, stored=stored)
+
+    with pytest.raises(CorruptedProjectError) as excinfo:
+        load_project(path)
+
+    message = str(excinfo.value)
+    assert str(path) in message
+    assert "directory entry 'results/' holds 11 bytes of data" in message
+
+
+def test_load_accepts_an_empty_directory_entry(tmp_path: Path) -> None:
+    entries = {"project.json": _project_json(), "provenance.json": b"{}", "results/": b""}
+    path = _write_zip(tmp_path / "dir_empty.mrcast", entries)
+
+    loaded = load_project(path)
+
+    assert loaded.files == {}
