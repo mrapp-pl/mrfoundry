@@ -155,7 +155,7 @@ def test_select_emits_only_when_asked_and_none_clears(panel: ProjectPanel) -> No
 
 
 def test_info_label_shows_tag_like_names_as_plain_text(panel: ProjectPanel) -> None:
-    from PySide6.QtCore import Qt
+    from PySide6.QtGui import Qt
 
     now = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
     project = Project(
@@ -164,7 +164,9 @@ def test_info_label_shows_tag_like_names_as_plain_text(panel: ProjectPanel) -> N
     panel.set_project(project, Path("part.mrcast"))
     label = panel.info_label
     assert label.textFormat() == Qt.TextFormat.PlainText
-    # With plain text the label shows its text as set: the tags and every line break stay.
+    # The text is one that AutoText would render as HTML, dropping tags and line breaks.
+    assert Qt.mightBeRichText(label.text())
+    # With PlainText the label shows its text as set: the tags and every line break stay.
     assert label.text().splitlines() == [
         "Project: Pump <p> housing",
         "File: part.mrcast",
