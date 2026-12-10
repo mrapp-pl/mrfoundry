@@ -469,10 +469,10 @@ glossary), so each `match:` line also gives the offset and its limit, and the la
 largest of each and `result: converged` or `result: not converged: the hot spots depend on the
 grid`. From 625 000 inside voxels at h, where the window asks before the check, a `note:` on
 stderr gives the estimated size at h/2 (eight times as many voxels), the indicative time and
-memory, and says the figures come from one computer only. The time is the one the window gives:
-"the whole check took about L to H s on the measurement computer for 1 million voxels at h and
-more; fewer voxels took less". The
-convergence check rebuilds the grid at h from the casting model, so the zone numbers in its
+memory, and says the figures come from one computer only. The time part has the meaning of the
+window's text: "the whole check took about L to H s on the measurement computer for 1 million
+voxels at h and more; fewer voxels took less". The convergence check rebuilds the grid at h from
+the casting model, so the zone numbers in its
 `match:` lines refer to that grid, not necessarily to the zone table above. Both
 parts print after the zone table, on stdout; their warnings go to stderr. Nothing is stored.
 For the dumbbell above:
