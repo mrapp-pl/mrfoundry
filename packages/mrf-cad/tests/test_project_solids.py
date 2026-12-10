@@ -279,3 +279,58 @@ def test_stored_solid_is_verified_by_reading_the_file_back(
         shape_to_step_bytes(make_box_with_cylinder())
     with pytest.raises(StepVerificationError, match="volume"):
         add_cad_solid({}, CAD_NAME, make_box_with_cylinder())
+
+
+def _loaded_with_unreadable_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[LoadedProject, list[str]]:
+    """A project whose model must not be read: every read is recorded and fails the test."""
+    from mrfoundry.cad import project_solids
+
+    reads: list[str] = []
+
+    def record_read(content: bytes, **kwargs: object) -> TopoDS_Shape:
+        reads.append(str(kwargs.get("source")))
+        raise AssertionError("the casting model was read")
+
+    monkeypatch.setattr(project_solids, "shape_from_step_bytes", record_read)
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    files = {model.path: b"not read\n", "cad/part.stp": b"taken\n"}
+    return LoadedProject(_project(model), Provenance(), files), reads
+
+
+@pytest.mark.parametrize(
+    ("name", "error", "message"),
+    [
+        ("cad/part.stp", ValueError, r"project file 'cad/part\.stp' already exists"),
+        ("cad/a.stl", ValueError, "must have one of the suffixes"),
+        ("input/a.step", ValueError, "must be a file under 'cad/'"),
+        ("cad/../a.step", UnsafeArchiveError, "archive entry"),
+    ],
+)
+def test_casting_model_export_checks_the_name_before_reading_the_model(
+    monkeypatch: pytest.MonkeyPatch, name: str, error: type[Exception], message: str
+) -> None:
+    loaded, reads = _loaded_with_unreadable_model(monkeypatch)
+    with pytest.raises(error, match=message):
+        casting_model_to_cad(loaded, name=name)
+    assert reads == []
+
+
+def test_casting_model_export_checks_the_default_name_before_reading_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loaded, reads = _loaded_with_unreadable_model(monkeypatch)
+    with pytest.raises(ValueError, match=r"project file 'cad/part\.stp' already exists"):
+        casting_model_to_cad(loaded)
+    assert reads == []
+
+
+def test_casting_model_export_reports_a_taken_name_for_an_open_shell(tmp_path: Path) -> None:
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    path = tmp_path / "casting.mrcast"
+    files = {model.path: shape_to_step_bytes(_open_shell()), "cad/part.stp": b"taken\n"}
+    save_project(_project(model), path, files)
+
+    with pytest.raises(ValueError, match="already exists"):
+        casting_model_to_cad(load_project(path))
