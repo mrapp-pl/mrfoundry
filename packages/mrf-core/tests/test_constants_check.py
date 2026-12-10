@@ -106,6 +106,30 @@ def test_allow_todo_downgrades_to_warning(
     assert "1 warning(s)" in out
 
 
+@pytest.mark.parametrize(
+    "bib_text",
+    [
+        "@comment{\n@book{Fixture2000,\n title={not a real entry},\n}\n}\n",
+        "@book{Real2000,\n title={x}, % see @book{Fixture2000, ...}\n}\n",
+        "@book{Real2000,\n note={superseded by @book{Fixture2000, not read}},\n}\n",
+    ],
+    ids=["comment_block", "inline_percent", "field_value"],
+)
+def test_a_key_that_is_not_a_top_level_entry_fails(tmp_path: Path, bib_text: str) -> None:
+    """Finding 3 of #247: a constant must not cite a key that only looks like an entry."""
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    bib.write_text(bib_text, encoding="utf-8")
+    report = check_constants(constants_dir, bib)
+    assert not report.ok
+    assert any("'Fixture2000' is not in" in error for error in report.errors)
+
+
+def test_an_entry_without_fields_can_be_cited(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    bib.write_text("@misc{Fixture2000}\n", encoding="utf-8")
+    assert check_constants(constants_dir, bib).ok
+
+
 def test_missing_constants_dir_fails(tmp_path: Path) -> None:
     assert main(["--constants-dir", str(tmp_path / "missing")], root=tmp_path) == 1
 
