@@ -19,8 +19,9 @@ class ArchiveTooLargeError(ProjectFileError):
     Attributes:
         size_bytes: The uncompressed size that went over the limit, in bytes:
             the total content size for ``save_project``; the total size declared in
-            the archive headers for a load; or, when a load finds the limit passed
-            while reading, the bytes read until then (a lower bound of the real size).
+            the archive's central directory for a load; or, when a load finds the limit
+            passed while reading, the bytes counted against the limit until then (a
+            lower bound of the real size, at most one read chunk over the limit).
             ``None`` only when raised without it.
         limit_bytes: The limit that was exceeded, in bytes; ``None`` only when raised
             without it.
