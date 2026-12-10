@@ -1,12 +1,14 @@
 """Tests for mrfoundry.core.validity: ranges, warnings and results (rule 11)."""
 
+import json
 import math
 import sys
+from typing import NoReturn
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mrfoundry.core.validity import (
     Result,
@@ -224,6 +226,88 @@ def test_rule_warning_json_round_trip_keeps_a_non_finite_value(value: float) -> 
     assert restored.value is not None
     assert math.isnan(restored.value) if math.isnan(value) else restored.value == value
     assert restored.valid_range == warning.valid_range
+
+
+def _reject_non_finite_constant(literal: str) -> NoReturn:
+    raise ValueError(f"{literal} is not a JSON number")
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        ValidityRange(min=-math.inf, max=math.inf, unit="m"),
+        check_range(math.nan, unit="m", valid_range=UNIT_RANGE, quantity="length_m"),
+        check_range(
+            0.5,
+            unit="1",
+            valid_range=ValidityRange(min=1.0, max=math.inf, unit="1"),
+            quantity="margin",
+        ),
+        Result[tuple[float, ...]](value=(math.nan, math.inf, -math.inf), unit="m"),
+    ],
+    ids=["open-range", "nan-result", "open-range-result", "tuple-result"],
+)
+def test_json_dump_is_strict_json(model: BaseModel) -> None:
+    # RFC 8259 has no NaN or Infinity literals; the project reader rejects them as damage
+    # (mrf-project archive.py), so the dump writes non-finite floats as strings instead.
+    text = model.model_dump_json()
+    json.loads(text, parse_constant=_reject_non_finite_constant)
+    assert "null" not in text
+
+
+def test_tuple_result_json_round_trip_keeps_non_finite_values() -> None:
+    result = Result[tuple[float, ...]](value=(math.nan, math.inf, -math.inf), unit="m")
+    restored = Result[tuple[float, ...]].model_validate_json(result.model_dump_json())
+    nan, inf, minus_inf = restored.value
+    assert math.isnan(nan)
+    assert (inf, minus_inf) == (math.inf, -math.inf)
+
+
+@pytest.mark.parametrize(
+    ("text", "bound"),
+    [
+        ('{"min": "-Infinity", "max": 1.0, "unit": "m"}', -math.inf),
+        ('{"min": 0.0, "max": "Infinity", "unit": "m"}', math.inf),
+    ],
+    ids=["-Infinity", "Infinity"],
+)
+def test_range_reads_an_open_side_written_as_a_json_string(text: str, bound: float) -> None:
+    valid_range = ValidityRange.model_validate_json(text)
+    assert bound in (valid_range.min, valid_range.max)
+
+
+def test_range_reads_an_open_side_written_as_a_json_constant() -> None:
+    # A dump made with ser_json_inf_nan="constants" (or by another writer) still loads.
+    valid_range = ValidityRange.model_validate_json('{"min": -Infinity, "max": 1, "unit": "m"}')
+    assert valid_range.min == -math.inf
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"min": "NaN", "max": 1.0, "unit": "m"}',
+        '{"min": NaN, "max": 1.0, "unit": "m"}',
+    ],
+    ids=["string", "constant"],
+)
+def test_range_rejects_a_nan_bound_in_json(text: str) -> None:
+    with pytest.raises(ValidationError, match="NaN"):
+        ValidityRange.model_validate_json(text)
+
+
+@pytest.mark.parametrize(
+    "bound", ['"inf"', '"infinity"', '"1e999"', '" Infinity"', '["Infinity"]', '{"a": 1}']
+)
+def test_range_accepts_only_the_serializer_spelling_of_infinity_in_json(bound: str) -> None:
+    with pytest.raises(ValidationError, match="must be a number"):
+        ValidityRange.model_validate_json(f'{{"min": 0.0, "max": {bound}, "unit": "m"}}')
+
+
+@pytest.mark.parametrize("bound", ["Infinity", "-Infinity", "NaN"])
+def test_range_rejects_the_serializer_strings_outside_json(bound: str) -> None:
+    # Only model_validate_json reads the strings back; Python input must be a number.
+    with pytest.raises(ValidationError, match="must be a number"):
+        ValidityRange.model_validate({"min": 0.0, "max": bound, "unit": "m"})
 
 
 def test_python_json_mode_dump_is_unchanged() -> None:

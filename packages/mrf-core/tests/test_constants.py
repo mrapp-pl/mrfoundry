@@ -125,6 +125,15 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"valid_range": 'valid_range = { min = 0.0, max = 0.1, unit = "m" }'}, "outside"),
         ({"valid_range": 'valid_range = { min = 1.0, max = 0.0, unit = "m" }'}, "greater"),
         ({"valid_range": 'valid_range = { min = 0.0, unit = "m" }'}, "max"),
+        # Finding 5 of #247: TOML booleans and strings were coerced to range bounds.
+        (
+            {"valid_range": 'valid_range = { min = false, max = true, unit = "m" }'},
+            "must be a number",
+        ),
+        (
+            {"valid_range": 'valid_range = { min = "0.0", max = "1.0", unit = "m" }'},
+            "must be a number",
+        ),
         ({"value": 'value = "0.5"'}, "number"),
         ({"value": "value = true"}, "number"),
         ({"value": "value = nan"}, "finite"),

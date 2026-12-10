@@ -9,13 +9,21 @@ JSON
 ----
 
 :class:`ValidityRange`, :class:`RuleWarning` and :class:`Result` write a non-finite float
-in ``model_dump_json`` as the JSON5 constants ``Infinity``, ``-Infinity`` and ``NaN``
-(pydantic's ``ser_json_inf_nan="constants"``), and ``model_validate_json`` reads them back
-as the same floats. The default would write ``null``, which loses the value of a NaN warning
-and cannot be read back as an open range side (``-inf`` or ``inf``). The constants are not
-strict JSON (RFC 8259), but Python's :mod:`json` and pydantic read them; quoted strings
-(``"strings"``) would not be numbers and so would not pass the bound check of
-:class:`ValidityRange`. ``model_dump(mode="json")`` is not affected: it keeps the floats.
+in ``model_dump_json`` as the JSON strings ``"Infinity"``, ``"-Infinity"`` and ``"NaN"``
+(pydantic's ``ser_json_inf_nan="strings"``), and ``model_validate_json`` reads them back as
+the same floats. The default would write ``null``, which loses the value of a NaN warning
+and cannot be read back as an open range side (``-inf`` or ``inf``). Strings keep the
+output strict JSON (RFC 8259), which has no ``NaN`` or ``Infinity`` literals: the project
+reader in ``mrf-project`` rejects those literals as a damaged file, and so do strict
+parsers such as ``JSON.parse``. A range bound must otherwise be a number, so
+:class:`ValidityRange` accepts the strings ``"Infinity"`` and ``"-Infinity"`` only in
+``model_validate_json`` (a ``"NaN"`` bound is rejected as NaN).
+
+The setting covers the fields of these three models, so a ``Result`` whose value is a
+float or a tuple of floats round-trips. A value that is another pydantic model (e.g.
+``Result[GatingAreas]``), and a model that embeds these types, keep their own config: a
+non-finite float in their own fields is still written as ``null``.
+``model_dump(mode="json")`` is not affected: it keeps the floats.
 """
 
 from __future__ import annotations
@@ -26,7 +34,14 @@ from enum import StrEnum
 from numbers import Real
 from typing import Annotated, Any, Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from mrfoundry.core.units import is_si_unit
 
@@ -51,9 +66,12 @@ braces or parentheses, so ``TODO(source)`` is never a key. It repeats
 
 _SourceKey = Annotated[str, Field(pattern=_SOURCE_KEY_PATTERN)]
 
-_MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid", ser_json_inf_nan="constants")
+_MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid", ser_json_inf_nan="strings")
 """Immutable, no unknown fields, and a JSON round trip that keeps NaN and infinities
 (module docstring, "JSON")."""
+
+_JSON_NON_FINITE_STRINGS: Final = frozenset({"Infinity", "-Infinity", "NaN"})
+"""How ``ser_json_inf_nan="strings"`` writes a non-finite float in ``model_dump_json``."""
 
 
 class WarningCode(StrEnum):
@@ -86,7 +104,10 @@ class ValidityRange(BaseModel):
 
     Use ``-inf`` or ``inf`` for an open side. A bound is a real number (an int, a float or
     a NumPy scalar) and is stored as a float; a bool or a string (e.g. TOML ``true`` or
-    ``"0.5"``) is rejected, as ``Constant.value`` rejects them.
+    ``"0.5"``) is rejected, as ``Constant.value`` rejects them, and so is a
+    ``decimal.Decimal``, which is not a :class:`numbers.Real`. The only exception is
+    ``model_validate_json``, which reads the strings ``"Infinity"`` and ``"-Infinity"``
+    that ``model_dump_json`` writes for an open side.
     """
 
     model_config = _MODEL_CONFIG
@@ -97,9 +118,12 @@ class ValidityRange(BaseModel):
 
     @field_validator("min", "max", mode="before")
     @classmethod
-    def _is_number(cls, bound: object) -> object:
-        # numbers.Real covers int, float and NumPy scalars, but neither str nor bytes;
-        # bool is an int, so it is excluded by name.
+    def _is_number(cls, bound: object, info: ValidationInfo) -> object:
+        # numbers.Real covers int, float and NumPy scalars, but neither str nor bytes
+        # (nor decimal.Decimal); bool is an int, so it is excluded by name. In JSON input
+        # an open side arrives as the string model_dump_json writes (module docstring).
+        if info.mode == "json" and isinstance(bound, str) and bound in _JSON_NON_FINITE_STRINGS:
+            return bound
         if isinstance(bound, bool) or not isinstance(bound, Real):
             raise ValueError(f"a range bound must be a number, not {bound!r}")
         return bound
