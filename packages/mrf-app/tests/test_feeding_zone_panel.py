@@ -216,8 +216,8 @@ def test_a_large_step_asks_first_and_declining_starts_nothing(
     title, text = asked[0]
     assert title == "Find hot spots"
     assert "6,000,000 voxels" in text
-    assert "about 5.7 to 12.5 s on the measurement computer" in text
-    assert "3.3 GiB" in text  # 6e6 voxels x 592 B
+    assert "about 4.6 to 10.4 s on the measurement computer" in text
+    assert "0.5 GiB" in text  # 6e6 voxels x 88.2 B
     assert "measured only on a plain block" in text  # 6e6: only the block was measured
     assert "extrapolation" not in text
     assert "one computer only" in text
