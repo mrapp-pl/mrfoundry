@@ -85,9 +85,9 @@ with two cylindrical risers on its top face (model `casting_with_two_risers`, bu
 the same two `RiserSpec` version 1 records (`riser_specs` in the tool): riser `with_neck` is 0.06 m in diameter and 0.09 m high with a neck 0.04 m in
 diameter and 0.015 m high at (0.05, 0.075, 0.1) m, riser `without_neck` is 0.05 m in diameter and 0.08 m high
 without a neck at (0.15, 0.075, 0.1) m (test dimensions, the same as
-`mrf-cad/tests/test_casting_with_risers.py`, TODO(source): none). Runs before 2026-12-10 built
-these two models from `CylinderRiserGeometry` with `casting_with_risers` and `riser_solids`; the
-solids are the same (`tools/tests/test_step_interop_freecad_riser_spec.py` compares them). Two more solids are the PLACEHOLDER T1 and T4 solids (`t1_placeholder`, `t4_placeholder`, `make_placeholder_solid` in `mrf-cad/placeholder_parts.py`): not real T1/T4 geometry, only the envelope comes from PLAN.md. The input STEP file of
+`mrf-cad/tests/test_casting_with_risers.py`, TODO(source): none). The runs up to and including the
+2026-12-09 run below built these two models from `CylinderRiserGeometry` with `casting_with_risers`
+and `riser_solids`; the solids are the same (`tools/tests/test_step_interop_freecad_riser_spec.py` compares them). Two more solids are the PLACEHOLDER T1 and T4 solids (`t1_placeholder`, `t4_placeholder`, `make_placeholder_solid` in `mrf-cad/placeholder_parts.py`): not real T1/T4 geometry, only the envelope comes from PLAN.md. The input STEP file of
 each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
 measure validity, solids, faces and volume.
 

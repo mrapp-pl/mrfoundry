@@ -39,9 +39,9 @@ def tool() -> ModuleType:
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault(spec.name, module)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return sys.modules[spec.name]
+    return module
 
 
 @pytest.fixture(scope="module")
