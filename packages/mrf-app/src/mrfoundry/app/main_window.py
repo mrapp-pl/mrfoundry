@@ -50,7 +50,6 @@ from PySide6.QtGui import (
     QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
-    QKeySequence,
 )
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -134,6 +133,7 @@ from mrfoundry.app.recent_projects import (
     load_recent_projects,
     remove_recent_project,
 )
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
@@ -182,24 +182,6 @@ JOB_SAVE_PROJECT: Final = "save_project"
 
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
-
-
-def save_as_shortcuts() -> list[QKeySequence]:
-    """Return the keys of File > Save as: the platform's standard Save As keys.
-
-    Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S is used.
-    """
-    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
-    return keys if keys else [QKeySequence("Ctrl+Shift+S")]
-
-
-def quit_shortcuts() -> list[QKeySequence]:
-    """Return the keys of File > Quit: the platform's standard Quit keys.
-
-    Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
-    """
-    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.Quit)
-    return keys if keys else [QKeySequence("Ctrl+Q")]
 
 
 def app_version() -> str:
@@ -349,11 +331,9 @@ class MainWindow(QMainWindow):
         menu_bar = self.menuBar()
         self.file_menu = menu_bar.addMenu("")
         self.new_project_action = QAction(self)
-        self.new_project_action.setShortcut(QKeySequence.StandardKey.New)
         self.new_project_action.triggered.connect(self.new_project_dialog)
         self.file_menu.addAction(self.new_project_action)
         self.open_project_action = QAction(self)
-        self.open_project_action.setShortcut(QKeySequence.StandardKey.Open)
         self.open_project_action.triggered.connect(self.open_project_dialog)
         self.file_menu.addAction(self.open_project_action)
         self.recent_menu = QMenu(self)
@@ -362,13 +342,11 @@ class MainWindow(QMainWindow):
         self.clear_recent_action = QAction(self)
         self.clear_recent_action.triggered.connect(self.clear_recent_projects)
         self.save_project_action = QAction(self)
-        self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
         self.save_project_action.triggered.connect(
             lambda _checked=False: self.save_current_project()
         )
         self.file_menu.addAction(self.save_project_action)
         self.save_project_as_action = QAction(self)
-        self.save_project_as_action.setShortcuts(save_as_shortcuts())
         self.save_project_as_action.triggered.connect(self.save_as_dialog)
         self.file_menu.addAction(self.save_project_as_action)
         self.export_report_action = QAction(self)
@@ -394,7 +372,6 @@ class MainWindow(QMainWindow):
         self.file_menu.addMenu(self.profile_menu)
         self.file_menu.addSeparator()
         self.quit_action = QAction(self)
-        self.quit_action.setShortcuts(quit_shortcuts())
         self.quit_action.triggered.connect(self.close)
         self.file_menu.addAction(self.quit_action)
 
@@ -456,7 +433,6 @@ class MainWindow(QMainWindow):
         self.help_menu = menu_bar.addMenu("")
         # Never disabled by _update_actions: the guide can be read while a job runs.
         self.user_guide_action = QAction(self)
-        self.user_guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
         self.user_guide_action.triggered.connect(self.show_user_guide)
         self.help_menu.addAction(self.user_guide_action)
         self.help_viewer: HelpViewer | None = None
@@ -469,6 +445,7 @@ class MainWindow(QMainWindow):
         self.about_qt_action = QAction(self)
         self.about_qt_action.triggered.connect(self.show_about_qt)
         self.help_menu.addAction(self.about_qt_action)
+        self._set_shortcuts()
 
         self.setAcceptDrops(True)
         main_window_drop.forward_floating_dock_drops(self)
@@ -509,6 +486,12 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
         super().changeEvent(event)
+
+    def _set_shortcuts(self) -> None:
+        """Give the actions of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` their keys."""
+        for name, shortcut in WINDOW_SHORTCUTS.items():
+            action: QAction = getattr(self, name)
+            action.setShortcuts(key_sequences(shortcut))
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
