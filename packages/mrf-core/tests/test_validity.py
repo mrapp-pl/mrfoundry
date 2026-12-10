@@ -166,6 +166,148 @@ def test_result_json_round_trip() -> None:
 
 
 @pytest.mark.parametrize(
+    "valid_range",
+    [
+        ValidityRange(min=1.0, max=math.inf, unit="1"),
+        ValidityRange(min=-math.inf, max=1800.0, unit="K"),
+        ValidityRange(min=-math.inf, max=math.inf, unit="m"),
+    ],
+    ids=["open-max", "open-min", "open-both"],
+)
+def test_open_range_json_round_trip(valid_range: ValidityRange) -> None:
+    # Finding 2 of #247: an open side was written as null and could not be read back.
+    text = valid_range.model_dump_json()
+    assert "null" not in text
+    assert ValidityRange.model_validate_json(text) == valid_range
+
+
+def test_out_of_range_result_with_an_open_range_json_round_trip() -> None:
+    open_range = ValidityRange(min=1.0, max=math.inf, unit="1")
+    result = check_range(0.5, unit="1", valid_range=open_range, quantity="margin")
+    assert result.warnings[0].valid_range == open_range
+    restored = Result[float].model_validate_json(result.model_dump_json())
+    assert restored == result
+
+
+@pytest.mark.parametrize("value", [math.inf, -math.inf], ids=["inf", "-inf"])
+def test_infinite_result_json_round_trip(value: float) -> None:
+    result = check_range(value, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
+    restored = Result[float].model_validate_json(result.model_dump_json())
+    assert restored == result
+    assert restored.value == value
+    assert restored.warnings[0].value == value
+
+
+def test_nan_result_json_round_trip() -> None:
+    # NaN stays NaN; it must not come back as None (warning value) or fail (result value).
+    result = check_range(math.nan, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
+    restored = Result[float].model_validate_json(result.model_dump_json())
+    assert math.isnan(restored.value)
+    (warning,) = restored.warnings
+    assert warning.code is WarningCode.NON_FINITE
+    assert warning.value is not None
+    assert math.isnan(warning.value)
+    assert warning.valid_range == UNIT_RANGE
+    assert warning.message == result.warnings[0].message
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=str)
+def test_rule_warning_json_round_trip_keeps_a_non_finite_value(value: float) -> None:
+    warning = RuleWarning(
+        code=WarningCode.NON_FINITE,
+        message="m",
+        quantity="q",
+        value=value,
+        valid_range=ValidityRange(min=0.0, max=math.inf, unit="m"),
+    )
+    restored = RuleWarning.model_validate_json(warning.model_dump_json())
+    assert restored.value is not None
+    assert math.isnan(restored.value) if math.isnan(value) else restored.value == value
+    assert restored.valid_range == warning.valid_range
+
+
+def test_python_json_mode_dump_is_unchanged() -> None:
+    # Only model_dump_json changes; model_dump(mode="json") keeps the float values.
+    warning = UNIT_RANGE.check(math.inf, quantity="length_m")
+    assert warning is not None
+    dumped = warning.model_dump(mode="json")
+    assert dumped["value"] == math.inf
+    assert dumped["valid_range"] == {"min": 0.0, "max": 1.0, "unit": "m"}
+
+
+@pytest.mark.parametrize(
+    "bound", [True, False, "0.5", "inf", b"0.5"], ids=["true", "false", "str", "str-inf", "bytes"]
+)
+@pytest.mark.parametrize("side", ["min", "max"])
+def test_range_rejects_bool_and_string_bounds(side: str, bound: object) -> None:
+    # Finding 5 of #247: a TOML true or "0.5" was coerced to a float bound.
+    data: dict[str, object] = {"min": 0.0, "max": 1.0, "unit": "m", side: bound}
+    with pytest.raises(ValidationError, match="must be a number"):
+        ValidityRange.model_validate(data)
+
+
+def test_range_rejects_bool_and_string_bounds_in_json() -> None:
+    with pytest.raises(ValidationError, match="must be a number"):
+        ValidityRange.model_validate_json('{"min": "0.0", "max": 1.0, "unit": "m"}')
+    with pytest.raises(ValidationError, match="must be a number"):
+        ValidityRange.model_validate_json('{"min": 0.0, "max": true, "unit": "m"}')
+
+
+def test_range_accepts_int_bounds() -> None:
+    valid_range = ValidityRange.model_validate({"min": 0, "max": 2, "unit": "m"})
+    assert valid_range == ValidityRange(min=0.0, max=2.0, unit="m")
+    assert isinstance(valid_range.min, float)
+    assert isinstance(valid_range.max, float)
+
+
+def test_with_warnings_validates_the_warnings() -> None:
+    # Finding 10 of #247: model_copy(update=...) let anything through.
+    result = Result[float](value=1.0, unit="m")
+    with pytest.raises(ValidationError):
+        result.with_warnings("not a warning")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        result.with_warnings(5)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [5, None, "", "has space", "a,b", "TODO(source)", "{key}"],
+    ids=["int", "none", "empty", "space", "comma", "todo", "braces"],
+)
+def test_with_source_keys_validates_the_keys(key: object) -> None:
+    result = Result[float](value=1.0, unit="m")
+    with pytest.raises(ValidationError):
+        result.with_source_keys(key)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("key", ["TODO(source)", "", "has space"], ids=["todo", "empty", "space"])
+def test_result_rejects_invalid_source_keys(key: str) -> None:
+    with pytest.raises(ValidationError):
+        Result[float](value=1.0, unit="m", source_keys=(key,))
+
+
+def test_result_accepts_profile_source_keys() -> None:
+    # Profile entries are cited as profile:<id>@r<revision>#<entry id> (ADR 0017).
+    key = "profile:foundry_a@r3#pour_time"
+    assert Result[float](value=1.0, unit="m", source_keys=(key,)).source_keys == (key,)
+
+
+def test_source_key_pattern_matches_the_constants_pattern() -> None:
+    # validity.py cannot import constants.py (which imports it), so the pattern is repeated.
+    from mrfoundry.core import validity
+    from mrfoundry.core.constants import BIBTEX_KEY_PATTERN
+
+    assert validity._SOURCE_KEY_PATTERN == BIBTEX_KEY_PATTERN
+
+
+def test_derived_copies_keep_the_generic_type() -> None:
+    result = Result[float](value=1.0, unit="m")
+    warning = RuleWarning(code=WarningCode.OUT_OF_RANGE, message="m", quantity="x")
+    assert type(result.with_warnings(warning)) is Result[float]
+    assert type(result.with_source_keys("A")) is Result[float]
+
+
+@pytest.mark.parametrize(
     ("code", "value"),
     [
         (WarningCode.INGATE_VELOCITY_EXCEEDED, "ingate_velocity_exceeded"),
