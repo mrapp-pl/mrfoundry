@@ -234,6 +234,35 @@ def test_main_prints_an_unreadable_bib_once(
     assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file: ")
 
 
+# Issue #570: an entry on line 2 that is never closed hides Fixture2000 after it.
+UNCLOSED_BIB = "% fixture bibliography\n@book{Unclosed1999,\n  title = {x},\n" + BIB
+UNCLOSED_LINE = (
+    "line 2: BibTeX entry @book{Unclosed1999 is never closed (add its closing '}'), "
+    "so every entry after it is ignored"
+)
+
+
+def test_an_unclosed_entry_is_reported_next_to_the_keys_it_hides(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(GOOD))
+    bib.write_text(UNCLOSED_BIB, encoding="utf-8")
+    report = check_materials(materials, bib)
+    assert report.errors[0] == f"{bib}: {UNCLOSED_LINE}", report.errors
+    assert len(report.errors) == 2, report.errors
+    assert "bibtex_key 'Fixture2000' is not in" in report.errors[1]
+
+
+def test_main_prints_an_unclosed_entry_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, bib = make_repo(tmp_path, named(GOOD, UNKNOWN_KEY))
+    bib.write_text(UNCLOSED_BIB, encoding="utf-8")
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if line.startswith(f"error: {bib}:")]
+    assert lines == [f"error: {bib}: {UNCLOSED_LINE}"], err
+    assert "'Fixture2000' is not in" in err
+
+
 def test_tool_script_on_repository() -> None:
     completed = subprocess.run(
         [sys.executable, str(REPO_ROOT / "tools" / "check_materials.py")],

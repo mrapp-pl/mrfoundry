@@ -10,9 +10,14 @@ import pytest
 
 from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
+    BibtexProblem,
+    bibtex_problem_error,
+    bibtex_problem_message,
     bibtex_read_error,
     bibtex_read_message,
+    load_bibtex,
     load_bibtex_keys,
+    parse_bibtex,
     parse_bibtex_keys,
 )
 from mrfoundry.core.constants import (
@@ -320,6 +325,85 @@ def test_an_unclosed_entry_keeps_its_key_and_hides_the_rest() -> None:
     assert parse_bibtex_keys("@book(Unclosed2001, title = {a)}") == frozenset({"Unclosed2001"})
 
 
+# Issue #570: Unclosed2002 on line 3 hides Swallowed2004.
+UNCLOSED_BIB = """% fictitious bibliography
+@book{Closed2001, title = {x}}
+@book{Unclosed2002,
+  title = {the closing brace is missing},
+  note = {a {nested} brace pair},
+
+@book{Swallowed2004, title = {y}}
+"""
+
+
+def test_parse_bibtex_reports_an_unclosed_entry_with_its_line_and_key() -> None:
+    parsed = parse_bibtex(UNCLOSED_BIB)
+    assert parsed.keys == frozenset({"Closed2001", "Unclosed2002"})
+    assert parsed.keys == parse_bibtex_keys(UNCLOSED_BIB)
+    assert parsed.problems == (
+        BibtexProblem(line=3, entry_type="book", key="Unclosed2002", closing="}"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (
+            "\n\n@comment{never closed @book{Hidden2001,}",
+            BibtexProblem(line=3, entry_type="comment", key=None, closing="}"),
+        ),
+        ("@book{Truncated2001", BibtexProblem(line=1, entry_type="book", key=None, closing="}")),
+        ("@Book{", BibtexProblem(line=1, entry_type="Book", key=None, closing="}")),
+        (
+            "@misc{A,}\r\n@book(Unclosed2001, title = {a)}",
+            BibtexProblem(line=2, entry_type="book", key="Unclosed2001", closing=")"),
+        ),
+        (
+            '@string{a = "x"}\n@string(b = "y"',
+            BibtexProblem(line=2, entry_type="string", key=None, closing=")"),
+        ),
+    ],
+    ids=["comment", "truncated_key", "no_key", "parenthesis", "string"],
+)
+def test_parse_bibtex_reports_every_kind_of_unclosed_entry(
+    text: str, problem: BibtexProblem
+) -> None:
+    assert parse_bibtex(text).problems == (problem,)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "% header only\n",
+        "@book{Real2001, title = {x}} % @book{Commented2002,\n",
+        "@comment{closed} stray } and ) text\n@book(Real2001, note = {)})\n",
+        *NOT_TOP_LEVEL_BIBS.values(),
+    ],
+)
+def test_a_well_formed_bib_has_no_problems(text: str) -> None:
+    assert parse_bibtex(text).problems == ()
+
+
+def test_an_unclosed_entry_gives_one_checker_error_line(tmp_path: Path) -> None:
+    path = write(tmp_path, "refs.bib", UNCLOSED_BIB)
+    parsed = load_bibtex(path)
+    assert parsed == parse_bibtex(UNCLOSED_BIB)
+    assert load_bibtex_keys(path) == parsed.keys
+    (problem,) = parsed.problems
+    message = bibtex_problem_error(path, problem)
+    assert message == (
+        f"{path}: line 3: BibTeX entry @book{{Unclosed2002 is never closed (add its closing "
+        "'}'), so every entry after it is ignored"
+    )
+    assert message == f"{path}: {bibtex_problem_message(problem)}"
+    comment = BibtexProblem(line=7, entry_type="comment", key=None, closing=")")
+    assert bibtex_problem_message(comment) == (
+        "line 7: BibTeX @comment is never closed (add its closing ')'), "
+        "so every entry after it is ignored"
+    )
+
+
 def test_load_bibtex_keys(tmp_path: Path) -> None:
     path = write(tmp_path, "refs.bib", "% header only\n")
     assert load_bibtex_keys(path) == frozenset()
@@ -353,3 +437,4 @@ def test_an_unreadable_bib_gives_one_checker_error_line(tmp_path: Path, kind: st
 def test_repository_refs_bib_parses() -> None:
     refs = Path(__file__).resolve().parents[3] / "docs" / "theory" / "refs.bib"
     assert isinstance(load_bibtex_keys(refs), frozenset)
+    assert load_bibtex(refs).problems == ()

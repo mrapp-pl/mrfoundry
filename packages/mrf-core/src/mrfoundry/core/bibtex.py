@@ -1,18 +1,26 @@
 """Minimal BibTeX reading: the set of entry keys in a ``.bib`` file.
 
 Only the keys are needed to check that every constant cites an existing reference, so this
-is not a full BibTeX parser.
+is not a full BibTeX parser. It also reports an entry that is never closed
+(:class:`BibtexProblem`), since such an entry hides every key after it.
 """
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 __all__ = [
     "BIBTEX_READ_ERRORS",
+    "BibtexParse",
+    "BibtexProblem",
+    "bibtex_problem_error",
+    "bibtex_problem_message",
     "bibtex_read_error",
     "bibtex_read_message",
+    "load_bibtex",
     "load_bibtex_keys",
+    "parse_bibtex",
     "parse_bibtex_keys",
 ]
 
@@ -22,10 +30,35 @@ _TOP_LEVEL_TOKEN_RE: Final = re.compile(r"[@%]")
 _BODY_TOKEN_RE: Final = re.compile(r'[{}()"]')
 _NON_ENTRY_TYPES: Final = frozenset({"comment", "string", "preamble"})
 _CLOSING_DELIMITER: Final = {"{": "}", "(": ")"}
+_OPENING_DELIMITER: Final = {closing: opening for opening, closing in _CLOSING_DELIMITER.items()}
 
 BIBTEX_READ_ERRORS: Final = (OSError, UnicodeDecodeError)
 """What :func:`load_bibtex_keys` raises for a file it cannot read: missing, not a regular
 file (a directory, for example), or not valid UTF-8."""
+
+
+@dataclass(frozen=True)
+class BibtexProblem:
+    """An entry that is never closed: it runs to the end of the text and hides what follows."""
+
+    line: int
+    """1-based line of the ``@`` that starts the entry."""
+    entry_type: str
+    """The entry type as written, e.g. ``book`` or ``comment``."""
+    key: str | None
+    """The entry key, or ``None`` when there is none (``@comment``, ``@book{`` at the end)."""
+    closing: str
+    """The delimiter that would close the entry: ``}`` or ``)``."""
+
+
+@dataclass(frozen=True)
+class BibtexParse:
+    """What :func:`parse_bibtex` finds in BibTeX text."""
+
+    keys: frozenset[str]
+    """The keys of the top-level entries (:func:`parse_bibtex_keys`)."""
+    problems: tuple[BibtexProblem, ...] = ()
+    """Entries that are never closed, in text order (at most one: it runs to the end)."""
 
 
 def parse_bibtex_keys(text: str) -> frozenset[str]:
@@ -48,9 +81,21 @@ def parse_bibtex_keys(text: str) -> frozenset[str]:
       ``comment``: an entry commented out by wrapping it in ``@comment{...}`` is not a key.
     - An entry that is never closed runs to the end of the text: its own key still counts,
       and nothing after it does. A constant citing one of the hidden entries then fails its
-      check instead of passing. Malformed text never raises.
+      check instead of passing. Malformed text never raises; :func:`parse_bibtex` also
+      reports the unclosed entry.
+    """
+    return parse_bibtex(text).keys
+
+
+def parse_bibtex(text: str) -> BibtexParse:
+    """Return the keys of BibTeX ``text`` (:func:`parse_bibtex_keys`) and its problems.
+
+    The only problem reported is an entry (or ``@comment``, ``@string``, ``@preamble``) that is
+    never closed, with the line it starts on, so a checker can name the real cause next to the
+    keys it hides.
     """
     keys: set[str] = set()
+    problems: list[BibtexProblem] = []
     position = 0
     while (token := _TOP_LEVEL_TOKEN_RE.search(text, position)) is not None:
         if token.group() == "%":
@@ -65,21 +110,28 @@ def parse_bibtex_keys(text: str) -> frozenset[str]:
             continue
         entry_type = start.group("type").lower()
         closing = _CLOSING_DELIMITER[start.group("open")]
+        entry_key: str | None = None
         if entry_type not in _NON_ENTRY_TYPES:
             key = _KEY_RE.match(text, start.end())
             if key is not None and key.group("after") in (",", closing):
-                keys.add(key.group("key"))
-        position = _entry_end(text, start.end(), closing, quotes=entry_type != "comment")
-    return frozenset(keys)
+                entry_key = key.group("key")
+                keys.add(entry_key)
+        end = _entry_end(text, start.end(), closing, quotes=entry_type != "comment")
+        if end is None:
+            line = text.count("\n", 0, start.start()) + 1
+            problems.append(BibtexProblem(line, start.group("type"), entry_key, closing))
+            break
+        position = end
+    return BibtexParse(frozenset(keys), tuple(problems))
 
 
-def _entry_end(text: str, body_start: int, closing: str, *, quotes: bool) -> int:
+def _entry_end(text: str, body_start: int, closing: str, *, quotes: bool) -> int | None:
     """Index just past the delimiter that closes the entry body starting at ``body_start``.
 
     ``closing`` is ``}`` or ``)``. It closes the body only outside braces; a ``)`` also not
     inside a quoted string when ``quotes`` is true (field values; an ``@comment`` body is
-    free text). A ``}`` without a matching ``{`` in a parenthesis entry is ignored. An
-    unclosed body ends at the end of ``text``.
+    free text). A ``}`` without a matching ``{`` in a parenthesis entry is ignored. ``None``
+    means the body is never closed: it runs to the end of ``text``.
     """
     depth = 0
     in_quotes = False
@@ -97,7 +149,7 @@ def _entry_end(text: str, body_start: int, closing: str, *, quotes: bool) -> int
                 in_quotes = not in_quotes
             elif char == closing and not in_quotes:
                 return token.end()
-    return len(text)
+    return None
 
 
 def load_bibtex_keys(path: Path) -> frozenset[str]:
@@ -107,7 +159,17 @@ def load_bibtex_keys(path: Path) -> frozenset[str]:
         OSError: if the file cannot be read (missing, a directory, ...).
         UnicodeDecodeError: if the file is not valid UTF-8.
     """
-    return parse_bibtex_keys(path.read_text(encoding="utf-8"))
+    return load_bibtex(path).keys
+
+
+def load_bibtex(path: Path) -> BibtexParse:
+    """Read a ``.bib`` file (UTF-8) and return its keys and problems (:func:`parse_bibtex`).
+
+    Raises:
+        OSError: if the file cannot be read (missing, a directory, ...).
+        UnicodeDecodeError: if the file is not valid UTF-8.
+    """
+    return parse_bibtex(path.read_text(encoding="utf-8"))
 
 
 def bibtex_read_error(path: Path, error: OSError | UnicodeDecodeError) -> str:
@@ -132,3 +194,26 @@ def bibtex_read_message(error: OSError | UnicodeDecodeError) -> str:
     else:
         reason = str(error)
     return f"cannot read BibTeX file: {reason}"
+
+
+def bibtex_problem_error(path: Path, problem: BibtexProblem) -> str:
+    """The one error line a checker reports for a problem :func:`load_bibtex` found in ``path``.
+
+    Like :func:`bibtex_read_error`, the constants, materials and profile checkers all report
+    this line, and the profile loader reports it too
+    (:func:`mrfoundry.core.profile.read_profile_refs`).
+    """
+    return f"{path}: {bibtex_problem_message(problem)}"
+
+
+def bibtex_problem_message(problem: BibtexProblem) -> str:
+    """:func:`bibtex_problem_error` without the leading path: ``line N: BibTeX entry ...``."""
+    if problem.key is None:
+        what = f"BibTeX @{problem.entry_type}"
+    else:
+        opening = _OPENING_DELIMITER[problem.closing]
+        what = f"BibTeX entry @{problem.entry_type}{opening}{problem.key}"
+    return (
+        f"line {problem.line}: {what} is never closed (add its closing {problem.closing!r}), "
+        "so every entry after it is ignored"
+    )

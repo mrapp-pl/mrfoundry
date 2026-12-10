@@ -18,7 +18,13 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_problem_error,
+    bibtex_read_error,
+    load_bibtex,
+    load_bibtex_keys,
+)
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, Confidence, Constant
 from mrfoundry.core.materials import AlloyFamily, MaterialKind, Origin
 from mrfoundry.core.profile import (
@@ -379,6 +385,31 @@ def test_a_refs_bib_that_cannot_be_opened_fails_to_load(
             entry_point(profile)
         assert raised.value.path == refs
         assert str(raised.value) == bibtex_read_error(refs, denied)
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_an_unclosed_entry_in_refs_bib_is_reported_like_the_checkers(
+    tmp_path: Path, draft: bool
+) -> None:
+    """Issue #570: an entry that is never closed would hide every key after it.
+
+    It is raised like an unreadable refs.bib, by every reader of refs.bib, with the line the
+    checkers report (``bibtex_problem_error``).
+    """
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=draft)
+    refs = profile / "refs.bib"
+    edit(
+        refs,
+        "@manual{Fixture2026a,",
+        "@manual{Unclosed2026,\n  title = {x},\n\n@manual{Fixture2026a,",
+    )
+    (problem,) = load_bibtex(refs).problems
+    assert problem.key == "Unclosed2026"
+    for entry_point in (load, profile_content_hash, read_profile_refs):
+        with pytest.raises(ProfileLoadError) as raised:
+            entry_point(profile)
+        assert raised.value.path == refs
+        assert str(raised.value) == bibtex_problem_error(refs, problem)
 
 
 @pytest.mark.parametrize("kind", ["directory", DANGLING_SYMLINK])
