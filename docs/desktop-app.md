@@ -18,7 +18,12 @@ app's English interface.
   command-line tool, is installed in the same folder; it is not added to `PATH`. Details:
   [installer/README.md](../installer/README.md).
 - **From a checkout of the repository:** `uv run mrf-app` (or `uv run python -m mrfoundry.app`),
-  optionally followed by the path of a `.mrcast` file to open.
+  optionally followed by the path of a file to open.
+
+A file given on the command line is opened as a drop of that file on the window opens it (see
+[Drag and drop](#drag-and-drop)): a `.mrcast` project is opened, and a casting model in STL or
+STEP format starts **New project from model...** with that file. Only the first such path is
+used; other arguments go to Qt.
 
 At start the window shows a demo solid (a box with a cylinder on top) and the status bar says
 "Ready. Showing a demo solid." You can press Analyze on the demo solid to try the analysis; its
