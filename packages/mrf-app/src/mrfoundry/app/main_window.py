@@ -134,6 +134,7 @@ from mrfoundry.app.recent_projects import (
     remove_recent_project,
 )
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
+from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
@@ -436,6 +437,11 @@ class MainWindow(QMainWindow):
         self.user_guide_action.triggered.connect(self.show_user_guide)
         self.help_menu.addAction(self.user_guide_action)
         self.help_viewer: HelpViewer | None = None
+        # Not in WINDOW_SHORTCUTS: Qt has no standard key for it, and no key is invented.
+        self.keyboard_shortcuts_action = QAction(self)
+        self.keyboard_shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
+        self.help_menu.addAction(self.keyboard_shortcuts_action)
+        self.shortcuts_dialog: ShortcutsDialog | None = None
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
@@ -577,6 +583,10 @@ class MainWindow(QMainWindow):
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
         self.user_guide_action.setStatusTip(self.tr("Read the user guide (works offline)"))
+        self.keyboard_shortcuts_action.setText(self.tr("&Keyboard shortcuts"))
+        self.keyboard_shortcuts_action.setStatusTip(
+            self.tr("List the keyboard shortcuts of the window")
+        )
         self.about_action.setText(self.tr("&About"))
         self.licenses_action.setText(self.tr("&Third-party licenses"))
         self.about_qt_action.setText(self.tr("About &Qt"))
@@ -584,6 +594,8 @@ class MainWindow(QMainWindow):
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
+        if self.shortcuts_dialog is not None:  # it shows the menu texts set above
+            self.shortcuts_dialog.retranslate_ui()
         if self._shown is not None:
             # The legend title is drawn in the 3D scene; redraw it in the new language.
             self._show_slice()
@@ -735,6 +747,15 @@ class MainWindow(QMainWindow):
         self.help_viewer.show()
         self.help_viewer.raise_()
         self.help_viewer.activateWindow()
+
+    def show_keyboard_shortcuts(self) -> None:
+        """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
+        if self.shortcuts_dialog is None:
+            actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
+            self.shortcuts_dialog = ShortcutsDialog(actions, self)
+        self.shortcuts_dialog.show()
+        self.shortcuts_dialog.raise_()
+        self.shortcuts_dialog.activateWindow()
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
