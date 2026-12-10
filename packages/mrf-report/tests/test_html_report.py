@@ -306,7 +306,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # the wall, the voxels required, the timings and the grid provenance cells as the only change.
 # Re-taken after the Assumptions row "Voxels required across the wall" got a data-si span
 # (#550): a diff of the rendered fixture against main showed that cell as the only change.
-_DEFAULT_REPORT_SHA256 = "b726ab37a897b5c9d7615d1a28e533325aa64b989c887d569f599689505875f7"
+# Re-taken after the body style got ``overflow-wrap:anywhere`` (#608): a diff of the rendered
+# fixture against main showed that style line as the only change.
+_DEFAULT_REPORT_SHA256 = "fd139f291167fe3f7179436228f2d85df5329f45e9ea4a05bc9caa8a8fa6d406"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -416,3 +418,16 @@ def test_versions_table_of_a_project_without_a_build_identity(tmp_path: Path) ->
     report = _versions_report(tmp_path, {"numpy": "2"})
     assert "<th>Build commit</th><td>not recorded</td>" in report
     assert "<th>App version (mrf-app)</th><td>not recorded</td>" in report
+
+
+def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> None:
+    # A long name without a break opportunity (project, analysis, timing stage, step parameter)
+    # must wrap inside its heading or cell instead of widening the page (#608). Measured in
+    # Chromium with a 300-character project name: the page scrolled sideways by about 6000 px
+    # without the rule and fit 1000 px and 390 px viewports with it. Qt's PDF ignores it.
+    path, _ = _save(tmp_path, [_record()], name="X" * 300)
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    body_rule = re.search(r"\bbody\{([^}]*)\}", report)
+    assert body_rule is not None
+    declarations = [d.strip() for d in body_rule.group(1).split(";")]
+    assert "overflow-wrap:anywhere" in declarations
