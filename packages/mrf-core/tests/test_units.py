@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Callable
+from fractions import Fraction
 
 import pytest
 from hypothesis import given
@@ -78,6 +79,110 @@ def test_below_absolute_zero_is_rejected() -> None:
         units.degc_to_k(-300.0)
     with pytest.raises(ValueError, match="absolute zero"):
         units.k_to_degc(-1.0)
+
+
+@pytest.mark.parametrize(
+    ("function", "unit"),
+    [(units.degc_to_k, "degC"), (units.k_to_degc, "K")],
+)
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_non_finite_temperature_is_rejected(
+    function: Callable[[float], float], unit: str, value: float
+) -> None:
+    # NaN compares false with everything, so the absolute-zero guard alone lets it through.
+    with pytest.raises(ValueError, match=rf"^temperature {value} {unit} is not finite$"):
+        function(value)
+
+
+# Each linear conversion with its exact factor (by definition of the units) as a fraction.
+# All of these factors are integers or reciprocals of integers, which a float holds exactly.
+EXACT_INTEGER_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
+    (units.mm_to_m, Fraction(1, 10**3)),
+    (units.m_to_mm, Fraction(10**3)),
+    (units.cm_to_m, Fraction(1, 10**2)),
+    (units.m_to_cm, Fraction(10**2)),
+    (units.mm2_to_m2, Fraction(1, 10**6)),
+    (units.m2_to_mm2, Fraction(10**6)),
+    (units.cm2_to_m2, Fraction(1, 10**4)),
+    (units.m2_to_cm2, Fraction(10**4)),
+    (units.mm3_to_m3, Fraction(1, 10**9)),
+    (units.m3_to_mm3, Fraction(10**9)),
+    (units.cm3_to_m3, Fraction(1, 10**6)),
+    (units.m3_to_cm3, Fraction(10**6)),
+    (units.g_per_cm3_to_kg_per_m3, Fraction(10**3)),
+    (units.kg_per_m3_to_g_per_cm3, Fraction(1, 10**3)),
+    (units.min_to_s, Fraction(60)),
+    (units.s_to_min, Fraction(1, 60)),
+    (units.h_to_s, Fraction(3600)),
+    (units.s_to_h, Fraction(1, 3600)),
+]
+# 1 in = 0.0254 m = 254/10000 m exactly; 0.0254 itself is not exact as a float.
+INCH_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
+    (units.in_to_m, Fraction(254, 10**4)),
+    (units.m_to_in, Fraction(10**4, 254)),
+]
+
+# Round values such as 7, 350 or 1e9 (exact as floats) and 0.3 or 0.025 (not exact).
+ROUND_WHOLE_VALUES = [float(f"{digits}e{power}") for digits in range(1, 100) for power in range(10)]
+ROUND_DECIMAL_VALUES = [
+    float(f"{digits}e-{power}") for digits in range(1, 100) for power in range(1, 7)
+]
+
+
+def _nearest_float(value: float, factor: Fraction) -> float:
+    """The float nearest to the exact product of ``value`` and ``factor``."""
+    return float(Fraction(value) * factor)
+
+
+@pytest.mark.parametrize(("function", "factor"), EXACT_INTEGER_FACTORS + INCH_FACTORS)
+def test_round_whole_values_convert_to_the_nearest_float(
+    function: Callable[[float], float], factor: Fraction
+) -> None:
+    wrong = [
+        (value, function(value))
+        for value in ROUND_WHOLE_VALUES
+        if function(value) != _nearest_float(value, factor)
+    ]
+    assert wrong == []
+
+
+@pytest.mark.parametrize(("function", "factor"), EXACT_INTEGER_FACTORS)
+def test_exact_factors_give_the_nearest_float_for_any_input(
+    function: Callable[[float], float], factor: Fraction
+) -> None:
+    # One multiplication or division by an exact factor rounds once, so the result is the
+    # nearest float even when the input (0.3, 0.025) is itself not exact.
+    wrong = [
+        (value, function(value))
+        for value in ROUND_DECIMAL_VALUES
+        if function(value) != _nearest_float(value, factor)
+    ]
+    assert wrong == []
+
+
+@pytest.mark.parametrize(
+    ("function", "value", "expected"),
+    [
+        # Findings 9 of #247 and #565: the result must be exact, not 1 ULP off.
+        (units.cm3_to_m3, 1e6, 1.0),
+        (units.cm3_to_m3, 1.0, 1e-6),
+        (units.mm3_to_m3, 1e9, 1.0),
+        (units.mm3_to_m3, 3.0, 3e-9),
+        (units.cm2_to_m2, 1e4, 1.0),
+        (units.cm2_to_m2, 3.0, 3e-4),
+        (units.mm2_to_m2, 1e6, 1.0),
+        (units.mm2_to_m2, 5.0, 5e-6),
+        (units.mm_to_m, 9.0, 0.009),
+        (units.cm_to_m, 35.0, 0.35),
+        (units.in_to_m, 3.0, 0.0762),
+        (units.m_to_in, 0.3048, 12.0),
+        (units.m_to_in, 0.0762, 3.0),
+    ],
+)
+def test_round_values_convert_exactly(
+    function: Callable[[float], float], value: float, expected: float
+) -> None:
+    assert function(value) == expected
 
 
 @pytest.mark.parametrize(

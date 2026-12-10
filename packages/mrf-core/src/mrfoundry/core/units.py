@@ -10,8 +10,18 @@ Every argument and return value name carries its unit suffix, for example
 ``mm_to_m(length_mm) -> length_m``. The conversion factors are exact by definition of the
 units (for example 1 mm = 10^-3 m and 0 degC = 273.15 K), so they are not physical constants
 and do not belong in ``data/constants/``.
+
+Floating point: the length, area, volume, density and time factors are applied as integers,
+which a float holds exactly (10^3 is exact as a float, 10^-3 is not). A conversion to a
+larger unit divides by the integer, so it rounds once and gives the float nearest to the exact
+value: ``cm3_to_m3(1e6) == 1.0`` and ``mm_to_m(9.0) == 0.009``. The inch conversions multiply
+and divide by the integers of 1 in = 254/10000 m; they round twice, which still gives the
+nearest float for round whole numbers such as ``in_to_m(3.0) == 0.0762``. The offset 273.15 K is
+not exact as a float, so ``degc_to_k`` and ``k_to_degc`` can be one rounding step away from
+the nearest float (``degc_to_k(-18.0)`` is ``255.14999999999998``).
 """
 
+import math
 import re
 from collections.abc import Mapping
 from decimal import Decimal
@@ -61,8 +71,11 @@ _M_PER_MM: Final = 1e-3
 _MM_PER_M: Final = 1e3
 _M_PER_CM: Final = 1e-2
 _CM_PER_M: Final = 1e2
-# The international inch is defined as exactly 25.4 mm.
+# The international inch is defined as exactly 25.4 mm. 0.0254 m is not exact as a float, so
+# the conversion functions use 1 in = 254 and 1 m = 10000 tenths of a millimeter.
 _M_PER_IN: Final = 0.0254
+_TENTHS_OF_MM_PER_IN: Final = 254.0
+_TENTHS_OF_MM_PER_M: Final = 1e4
 _KG_PER_M3_PER_G_PER_CM3: Final = 1e3
 _S_PER_MIN: Final = 60.0
 _S_PER_H: Final = 3600.0
@@ -77,7 +90,7 @@ CELSIUS_ZERO_K: Final = 273.15
 
 def mm_to_m(length_mm: float) -> float:
     """Convert a length from millimeters to meters."""
-    return length_mm * _M_PER_MM
+    return length_mm / _MM_PER_M
 
 
 def m_to_mm(length_m: float) -> float:
@@ -87,7 +100,7 @@ def m_to_mm(length_m: float) -> float:
 
 def cm_to_m(length_cm: float) -> float:
     """Convert a length from centimeters to meters."""
-    return length_cm * _M_PER_CM
+    return length_cm / _CM_PER_M
 
 
 def m_to_cm(length_m: float) -> float:
@@ -97,17 +110,17 @@ def m_to_cm(length_m: float) -> float:
 
 def in_to_m(length_in: float) -> float:
     """Convert a length from inches to meters."""
-    return length_in * _M_PER_IN
+    return length_in * _TENTHS_OF_MM_PER_IN / _TENTHS_OF_MM_PER_M
 
 
 def m_to_in(length_m: float) -> float:
     """Convert a length from meters to inches."""
-    return length_m / _M_PER_IN
+    return length_m * _TENTHS_OF_MM_PER_M / _TENTHS_OF_MM_PER_IN
 
 
 def mm2_to_m2(area_mm2: float) -> float:
     """Convert an area from square millimeters to square meters."""
-    return area_mm2 * _M_PER_MM**2
+    return area_mm2 / _MM_PER_M**2
 
 
 def m2_to_mm2(area_m2: float) -> float:
@@ -117,7 +130,7 @@ def m2_to_mm2(area_m2: float) -> float:
 
 def cm2_to_m2(area_cm2: float) -> float:
     """Convert an area from square centimeters to square meters."""
-    return area_cm2 * _M_PER_CM**2
+    return area_cm2 / _CM_PER_M**2
 
 
 def m2_to_cm2(area_m2: float) -> float:
@@ -127,7 +140,7 @@ def m2_to_cm2(area_m2: float) -> float:
 
 def mm3_to_m3(volume_mm3: float) -> float:
     """Convert a volume from cubic millimeters to cubic meters."""
-    return volume_mm3 * _M_PER_MM**3
+    return volume_mm3 / _MM_PER_M**3
 
 
 def m3_to_mm3(volume_m3: float) -> float:
@@ -137,7 +150,7 @@ def m3_to_mm3(volume_m3: float) -> float:
 
 def cm3_to_m3(volume_cm3: float) -> float:
     """Convert a volume from cubic centimeters to cubic meters."""
-    return volume_cm3 * _M_PER_CM**3
+    return volume_cm3 / _CM_PER_M**3
 
 
 def m3_to_cm3(volume_m3: float) -> float:
@@ -169,8 +182,11 @@ def degc_to_k(temperature_degc: float) -> float:
     """Convert an absolute temperature from degrees Celsius to kelvins.
 
     Raises:
-        ValueError: if the result is below absolute zero.
+        ValueError: if ``temperature_degc`` is NaN or infinite, or the result is below
+            absolute zero.
     """
+    if not math.isfinite(temperature_degc):
+        raise ValueError(f"temperature {temperature_degc} degC is not finite")
     temperature_k = temperature_degc + CELSIUS_ZERO_K
     if temperature_k < 0.0:
         raise ValueError(f"temperature {temperature_degc} degC is below absolute zero")
@@ -181,8 +197,10 @@ def k_to_degc(temperature_k: float) -> float:
     """Convert an absolute temperature from kelvins to degrees Celsius.
 
     Raises:
-        ValueError: if ``temperature_k`` is negative.
+        ValueError: if ``temperature_k`` is NaN, infinite or negative.
     """
+    if not math.isfinite(temperature_k):
+        raise ValueError(f"temperature {temperature_k} K is not finite")
     if temperature_k < 0.0:
         raise ValueError(f"temperature {temperature_k} K is below absolute zero")
     return temperature_k - CELSIUS_ZERO_K
