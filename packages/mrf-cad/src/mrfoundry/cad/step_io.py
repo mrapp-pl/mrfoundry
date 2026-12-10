@@ -416,7 +416,8 @@ def write_step(
 
     Args:
         shape: the shape to export, in meters.
-        path: the output file; its parent directory must exist.
+        path: the output file; its parent directory must exist (otherwise
+            :class:`FileNotFoundError` or :class:`NotADirectoryError`, see Raises).
         schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
             ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
             Standard version of AP242 (OCCT user guide, "Setting the translation
@@ -505,7 +506,9 @@ def _check_target_path(file_path: Path) -> None:
     """Reject a STEP target that cannot be written, before any temporary file is created.
 
     Without this check the error would name the hidden temporary file in the target
-    directory instead of ``file_path``.
+    directory instead of ``file_path``. The check is not atomic: if the file system changes
+    between it and the write, the later OS error may still name the temporary file, which
+    is removed all the same.
 
     Raises:
         IsADirectoryError: ``file_path`` is an existing directory.
