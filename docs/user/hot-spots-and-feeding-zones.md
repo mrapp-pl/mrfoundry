@@ -187,14 +187,15 @@ models)."). Then one more sentence depends on the size: from 5 023 517 up to 10 
 inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
 need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
 these figures are an extrapolation." It ends "The figures come from one computer only and are a rough
-guide. Continue?". The time range is 5.66 to 12.50 s and the memory is 592 bytes per inside
-voxel, both from
-[measurements/hot-spots.md](../measurements/hot-spots.md#for-a-gui-warning-threshold); the
+guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
+voxel, both from the second measurement on the Windows machine
+([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
 figures were measured on three shapes between 1 009 714 and 5 023 517 inside voxels; above
 that only a plain block was measured, up to 10 091 250 (the tilted shapes did not fit the
 2.0 GB cap there). Below 5 x 10^6 inside voxels the
 app does not ask. The memory figure is the highest measured per voxel and overestimates large
-models: the measurement itself added 828 MiB at 5.0 x 10^6 voxels.
+models: the measurement itself added 334 MiB at 5.0 x 10^6 voxels (tilted cylinder), where the
+estimate gives about 424 MiB.
 
 **The panel.** When the step finishes, the **Feeding zones** panel (Polish: "Strefy zasilania")
 opens at the bottom of the window. It shows:
@@ -305,15 +306,16 @@ fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie po
 Measured on generated models (an axis-aligned block, a tilted plate and a tilted cylinder),
 natively on Windows (AMD Ryzen 5 4600H, 16 GB RAM), on a machine shared with other test runs, so
 the times are indicative. Memory is the highest working set polled during the step, so it is
-a lower bound. Full table, conditions and command lines:
-[measurements/hot-spots.md](../measurements/hot-spots.md).
+a lower bound. Figures of the second measurement (2026-12-08, after #377 and #378); full table,
+conditions and command lines: [measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli).
 
-- Block, 1.0e7 inside voxels: 5.66 s, 700 MiB added by the step (73 bytes per inside voxel).
-- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 12.50 s, 752 MiB added
-  (157 bytes per voxel). Tilted cylinder, 5.0e6: 9.65 s, 828 MiB (172 bytes per voxel).
+- Block, 1.0e7 inside voxels: 4.62 s, 351 MiB added by the step (37 bytes per inside voxel).
+- Tilted plate, 5.0e6 inside voxels (2 015 regional maxima): 10.37 s, 335 MiB added
+  (70 bytes per voxel). Tilted cylinder, 5.0e6: 8.19 s, 334 MiB (70 bytes per voxel).
 - The time grows faster than the voxel count when the field has many spurious maxima.
-- Larger sizes were not measured: the grid generation before the step already passed the
-  2 GB cap of the measurement at 1.0e7 inside voxels for the tilted shapes and at 3e7 for the block.
+- Larger sizes were not measured (in the first measurement, 2026-12-07): the grid generation before
+  the step already passed the 2 GB cap of the measurement at 1.0e7 inside voxels for the tilted
+  shapes and at 3e7 for the block.
 
 The decision record (ADR 0011) estimated about 30 bytes per inside voxel plus 8 per grid cell
 (up to 70 per voxel), and 3 to 5 s and 0.8 GB at 1.56e7 inside voxels. The measurement agrees

@@ -45,7 +45,10 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
 
     Every analysis of ``on_disk`` is kept. An analysis of ``held`` that ``on_disk`` lacks is
     added with its results file (renamed when ``on_disk`` already uses the name for other
-    content) and with the provenance steps that only ``held`` has. Analyses and steps stay
+    content) and with the provenance steps that only ``held`` has. An analysis of ``held``
+    that ``on_disk`` already stores under another results file name with the same bytes
+    (because an earlier merge renamed it) is not added again, so merging the same ``held``
+    twice gives the same project as merging it once. Analyses and steps stay
     ordered by time, oldest first. All other project fields, including the casting model
     reference with any settings the user changed, come from ``held``; files only ``held``
     has are added, and files of ``on_disk`` are kept.
@@ -65,6 +68,10 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
         name = record.results_file
         if name is not None:
             content = held.files[name]
+            stored_name = _stored_results_file(record, content, on_disk)
+            if stored_name is not None:
+                renamed[name] = stored_name
+                continue
             if name in files and files[name] != content:
                 renamed[name] = next_results_file(files)
                 record = record.model_copy(update={"results_file": renamed[name]})
@@ -76,9 +83,10 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
     analyses = sorted([*disk_analyses, *added], key=lambda record: record.created_at)
     steps = list(on_disk.provenance.steps)
     for step in held.provenance.steps:
+        outputs = [renamed.get(output, output) for output in step.outputs]
+        step = step.model_copy(update={"outputs": outputs})
         if step not in steps:
-            outputs = [renamed.get(output, output) for output in step.outputs]
-            steps.append(step.model_copy(update={"outputs": outputs}))
+            steps.append(step)
     steps.sort(key=_step_time)
     project = held.project.model_copy(
         update={
@@ -89,6 +97,25 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
     versions = {**held.provenance.tool_versions, **on_disk.provenance.tool_versions}
     provenance = on_disk.provenance.model_copy(update={"steps": steps, "tool_versions": versions})
     return LoadedProject(project=project, provenance=provenance, files=files)
+
+
+def _stored_results_file(
+    record: AnalysisRecord, content: bytes, on_disk: LoadedProject
+) -> str | None:
+    """Return the results file under which ``on_disk`` already stores ``record``, if any.
+
+    The stored analysis must equal ``record`` except for the results file name, and its
+    results file must hold the same bytes as ``content``.
+    """
+    for stored in on_disk.project.analyses:
+        stored_name = stored.results_file
+        if (
+            stored_name is not None
+            and stored.model_copy(update={"results_file": record.results_file}) == record
+            and on_disk.files.get(stored_name) == content
+        ):
+            return stored_name
+    return None
 
 
 def _step_time(step: ProvenanceStep) -> datetime:

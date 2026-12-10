@@ -128,7 +128,7 @@ PATHS = ("fixed", "auto")
 def estimated_bytes_per_voxel() -> int:
     """Approximate peak bytes per voxel of the current voxelization + EDT pipeline.
 
-    Derived from the array data types of ``mrfoundry.mesh.voxelize.voxelize``,
+    Derived from the array data types of ``mrfoundry.mesh.voxelization.voxelize``,
     ``mrfoundry.analysis.edt_field.distance_field_m`` and the thinnest-wall estimate of
     ``mrfoundry.mesh.generate_voxel_grid`` (see "Memory" in ``mrfoundry.mesh.generate``):
 

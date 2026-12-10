@@ -8,7 +8,7 @@
 2. **Layout.** The extent is the bounding box of the surface mesh plus at least one empty
    voxel layer on every side, with an integer number of cells per axis; the origin is
    snapped so that the requested :class:`~mrfoundry.mesh.alignment.Alignment` holds.
-3. **Fill.** Voxel-center sampling (:func:`~mrfoundry.mesh.voxelize.voxelize`); bodies that
+3. **Fill.** Voxel-center sampling (:func:`~mrfoundry.mesh.voxelization.voxelize`); bodies that
    overlap give their union, voids stay empty.
 4. **Checks.** Warnings (rule 11) when the thinnest wall gets fewer voxels than required,
    when the thinnest-wall estimate did not settle, when the cell limit forces a coarser
@@ -136,7 +136,7 @@ Memory. The working memory of a pass that grows with the grid is bounded by
 :data:`PEAK_BYTES_PER_CELL` bytes per cell, derived from the array types of its steps
 (``c`` is the share of the cells that are local maxima of the distance field, at most 1):
 
-* fill (:mod:`mrfoundry.mesh.voxelize`): the int64 crossing counts on ``nz + 1`` layers,
+* fill (:mod:`mrfoundry.mesh.voxelization`): the int64 crossing counts on ``nz + 1`` layers,
   at most 4/3 of 8 bytes per cell since ``nz >= 3`` (a cell and a padding layer on each
   side), and the 8-byte bins of one chunk of crossings, which span at most the same
   ``nx * ny * (nz + 1)`` cells: at most 2 * 8 * 4/3 = 21.3;
@@ -206,7 +206,7 @@ from mrfoundry.mesh.resolution import (
     wall_resolution_check,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
-from mrfoundry.mesh.voxelize import MaterialFill, fill_material, require_watertight
+from mrfoundry.mesh.voxelization import MaterialFill, fill_material, require_watertight
 
 __all__ = [
     "CONFIRMED_REFINEMENT_RATIO",
