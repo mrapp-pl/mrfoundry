@@ -3,8 +3,10 @@
 The docs quote dialog titles, labels, buttons and status-bar messages in straight
 double quotes. Every such quote must be a ``<source>`` string of the Polish
 translation file (read-only here: the ``.ts`` lists every ``tr()`` source text of
-the app), or match a ``{placeholder}`` template of one. If a quote does not, the
-docs are wrong (or the text changed in the code): fix the docs, not the ``.ts``.
+the app), or match a ``{placeholder}`` template of one. A Polish quote (the docs
+give the Polish UI text next to the English one) must be a ``<translation>`` of
+the same file in the same way. If a quote does not match, the docs are wrong (or
+the text changed in the code): fix the docs, not the ``.ts``.
 
 How quotes are recognized: each paragraph of the Markdown file (blank-line
 separated, code fences and inline code skipped) is joined into one line, and every
@@ -12,7 +14,8 @@ separated, code fences and inline code skipped) is joined into one line, and eve
 
 - whitespace runs collapse to one space (the docs wrap lines), and a literal
   ``\\n`` in a quote reads as a space too (the line break is not checked);
-- ``&`` keyboard mnemonics are removed from the ``<source>`` (``&amp;`` in XML);
+- ``&`` keyboard mnemonics are removed from the ``<source>`` and the
+  ``<translation>`` (``&amp;`` in XML);
 - a ``{name}`` placeholder in a source and a ``<name>`` placeholder in a quote
   match any text;
 - a quote may also be a fragment of a source, cut at its structure: the label
@@ -43,6 +46,7 @@ MIN_PARAGRAPH_WORDS = 4  # a line of a source counts on its own only if it is a 
 DOCS = (
     "docs/desktop-app.md",
     "docs/user/getting-started.md",
+    "docs/user/hot-spots-and-feeding-zones.md",
     "docs/user/troubleshooting.md",
     "docs/user/workflow-steps.md",
 )
@@ -73,6 +77,18 @@ ALLOWED: dict[str, str] = {
         "compact form of the question: title 'Find hot spots' and its text, which ends "
         "with the source 'The figures come from one computer only ... Continue?'"
     ),
+    "the mesh is not the one the distance field was computed from": (
+        "error message of mrf-workflow (hot_spots.py), shown as the reason, not a tr() string"
+    ),
+    "Give a finer voxel spacing": (
+        "closing sentence shared by several warnings (for example 'A hot spot has an "
+        "inscribed diameter of only {count} voxels ... Give a finer voxel spacing.'); the "
+        "matcher does not cut a source at a sentence end"
+    ),
+    "2 → 1": (
+        "example of the route column: zone numbers joined by _ROUTE_ARROW of "
+        "feeding_zone_panel.py, not a tr() string"
+    ),
 }
 
 # Quotes that should be app strings but do not match the app: the docs are wrong and
@@ -90,9 +106,10 @@ def _strip_end(text: str) -> str:
 
 
 def _sources() -> list[str]:
+    """The English ``<source>`` texts and the Polish ``<translation>`` texts of the .ts."""
     root = ET.parse(TS_FILE).getroot()
     out: list[str] = []
-    for src in root.iter("source"):
+    for src in (*root.iter("source"), *root.iter("translation")):
         text = (src.text or "").replace("&", "")
         out.append(_strip_end(_norm_ws(text)))
         lines = [_norm_ws(line) for line in text.splitlines()]
@@ -190,7 +207,7 @@ def test_quoted_ui_texts_exist_in_the_app(doc: str) -> None:
     exempt = ALLOWED.keys() | DOC_FIXES_PENDING.keys()
     missing = [q for q in quotes if _norm_quote(q) not in exempt and not _matches(q, sources)]
     assert not missing, (
-        f"{doc} quotes texts that are no <source> of {TS_FILE.name}: {missing}. "
+        f"{doc} quotes texts that are no <source> or <translation> of {TS_FILE.name}: {missing}. "
         "Fix the docs (copy the text from the code); add to ALLOWED only a quote "
         "that is deliberately not an app string, with a reason."
     )
@@ -229,3 +246,12 @@ def test_matcher_rejects_an_invented_quote() -> None:
     assert not _matches("Foo, version 3", sources)
     assert not _matches("The project <name> could not be read:\\n<reason>", sources)
     assert not _matches("Invented dialog. It does not exist.", sources)
+
+
+def test_matcher_checks_polish_quotes_against_the_translations() -> None:
+    sources = _sources()
+    assert _matches("Szukanie gorących węzłów...", sources)
+    assert _matches("Drogi zasilania", sources)  # "&Drogi zasilania" with the mnemonic
+    assert _matches("Gorący węzeł x; y; z (mm)", sources)
+    assert not _matches("Szukanie zimnych węzłów...", sources)
+    assert not _matches("Strefy zasilania i nadlewy", sources)
