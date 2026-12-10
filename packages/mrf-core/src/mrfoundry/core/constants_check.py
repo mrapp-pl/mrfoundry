@@ -2,11 +2,11 @@
 
 The check fails (exit code 1) when:
 
-- the constants directory or the BibTeX file is missing,
+- the constants directory or the BibTeX file is missing, or the directory cannot be listed,
 - an entry of the BibTeX file is never closed (it hides every entry after it),
 - an entry of the constants directory is neither ``README.md`` nor a regular ``*.toml`` file
   with a lower-case extension (a subdirectory, ``A.TOML``, ``steel.toml.bak``, a hidden file
-  such as ``.gitkeep``, ...), so it would be skipped silently by the loader,
+  such as ``.gitkeep``, ...), so the loader would skip it silently or fail on it,
 - a file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or an
   entry fails the schema in :mod:`mrfoundry.core.constants`
   (missing source, page, validity range or description, a non-SI unit, a value outside its
@@ -58,7 +58,7 @@ class CheckReport:
 
 
 def _entry_problem(constants_dir: Path, path: Path) -> str | None:
-    """Why ``path``, an entry of ``constants_dir`` other than README.md, is not a constants file.
+    """Why ``path``, an entry of ``constants_dir`` other than a regular README.md, is not loadable.
 
     ``None`` means a regular file whose name ends in ``.toml`` (lower case), which
     :func:`mrfoundry.core.constants.load_constants` loads on every system. The extension is
@@ -70,6 +70,10 @@ def _entry_problem(constants_dir: Path, path: Path) -> str | None:
             f"a directory: constants files must be directly in {constants_dir}; "
             "subdirectories are not loaded"
         )
+    if path.name == README_NAME:
+        # Only a README.md that is not a regular file gets here (a dangling symbolic link, a
+        # named pipe, ...); "not a constants file" would read oddly for it.
+        return "not a regular file"
     if not path.name.endswith(CONSTANTS_SUFFIX):
         return (
             f"not a constants file: only {README_NAME} and *{CONSTANTS_SUFFIX} files "
@@ -106,8 +110,13 @@ def check_constants(
         bibtex_keys = bibtex.keys
         report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in bibtex.problems)
 
+    try:
+        entries = sorted(constants_dir.iterdir())
+    except OSError as error:
+        report.errors.append(f"{constants_dir}: cannot list directory: {error}")
+        return report
     origins: dict[str, Path] = {}
-    for path in sorted(constants_dir.iterdir()):
+    for path in entries:
         if path.name == README_NAME and path.is_file():
             continue
         problem = _entry_problem(constants_dir, path)

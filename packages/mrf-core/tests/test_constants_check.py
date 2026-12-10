@@ -7,6 +7,7 @@ made up for the tests.
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -369,3 +370,34 @@ def test_main_lists_every_stray_entry(tmp_path: Path, capsys: pytest.CaptureFixt
     assert f"error: {stray_error(constants_dir, 'A.TOML')}" in err
     assert f"error: {constants_dir / 'steel'}: a directory" in err
     assert "FAILED: 1 constant(s) in 1 file(s), 2 error(s)" in err
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symbolic links on Windows")
+def test_a_readme_that_is_not_a_regular_file_is_reported_as_such(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    (constants_dir / "README.md").symlink_to(tmp_path / "missing.md")
+    report = check_constants(constants_dir, bib)
+    assert report.errors == [f"{constants_dir / 'README.md'}: not a regular file"]
+    assert report.file_count == 1
+
+
+def test_a_constants_directory_that_cannot_be_listed_is_one_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+
+    def refuse(self: Path) -> Iterator[Path]:
+        raise PermissionError(13, "Permission denied", str(self))
+
+    # chmod does not stop root (the CI and container user), so the listing is refused here.
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    report = check_constants(constants_dir, bib)
+    assert report.errors == [
+        f"{constants_dir}: cannot list directory: [Errno 13] Permission denied: "
+        f"{str(constants_dir)!r}"
+    ]
+    assert report.file_count == 0
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    assert f"error: {constants_dir}: cannot list directory" in err
+    assert "Traceback" not in err
