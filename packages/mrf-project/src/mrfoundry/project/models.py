@@ -27,6 +27,7 @@ from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -54,11 +55,21 @@ class _FiniteFrozenModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-def _file_under(value: str, directory: str, what: str) -> str:
+def _safe_member_name(value: str) -> str:
+    """Return ``value`` if it is a safe archive entry name; raise ``ValueError`` otherwise."""
     try:
         validate_member_name(value)
     except UnsafeArchiveError as exc:
         raise ValueError(str(exc)) from exc
+    return value
+
+
+_ArchivePath = Annotated[str, AfterValidator(_safe_member_name)]
+"""Archive entry name checked with :func:`~mrfoundry.project.paths.validate_member_name`."""
+
+
+def _file_under(value: str, directory: str, what: str) -> str:
+    _safe_member_name(value)
     if value.endswith("/") or not value.startswith(directory):
         msg = f"{what} path must be a file under '{directory}', got {value!r}"
         raise ValueError(msg)
@@ -211,6 +222,14 @@ class AnalysisWarning(_FiniteFrozenModel):
     valid_max: float | None = Field(default=None, description="Upper end of the valid range.")
     unit: str | None = Field(default=None, description="SI unit of the value and the range.")
 
+    @model_validator(mode="after")
+    def _range_ordered(self) -> "AnalysisWarning":
+        low, high = self.valid_min, self.valid_max
+        if low is not None and high is not None and low > high:
+            msg = f"valid_min {low} is greater than valid_max {high}"
+            raise ValueError(msg)
+        return self
+
 
 class ModulusRecord(_FiniteFrozenModel):
     """Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).
@@ -271,7 +290,9 @@ class AnalysisRecord(_FiniteFrozenModel):
     )
     max_distance_m: float = Field(ge=0.0, description="Largest value of the distance field.")
     thinnest_wall_m: float | None = Field(
-        default=None, description="Thinnest-wall thickness used for the resolution check."
+        default=None,
+        gt=0.0,
+        description="Thinnest-wall thickness used for the resolution check.",
     )
     thinnest_wall_source: Literal["given", "estimated"] | None = Field(
         default=None, description="Whether the thinnest wall was given or estimated."
@@ -286,7 +307,7 @@ class AnalysisRecord(_FiniteFrozenModel):
         ),
     )
     voxels_across_thinnest_wall: float | None = Field(
-        default=None, description="Thinnest wall over the largest voxel edge."
+        default=None, gt=0.0, description="Thinnest wall over the largest voxel edge."
     )
     min_voxels_across_wall: float = Field(
         gt=0.0, description="Voxels required across the thinnest wall."
@@ -351,7 +372,14 @@ class ProvenanceStep(_FiniteFrozenModel):
     parameters: dict[str, JsonScalar] = Field(
         default_factory=dict, description="Scalar parameters the step was called with."
     )
-    outputs: list[str] = Field(default_factory=list, description="Archive paths the step produced.")
+    outputs: list[_ArchivePath] = Field(
+        default_factory=list,
+        description=(
+            "Archive paths the step produced. Each must pass the archive entry name "
+            "check: not empty, relative, with no empty, '.' or '..' component, and no "
+            "backslash, colon, control character or Windows reserved device name."
+        ),
+    )
 
 
 class Provenance(_FiniteFrozenModel):

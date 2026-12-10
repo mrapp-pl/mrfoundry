@@ -1,0 +1,105 @@
+"""Help > Keyboard shortcuts: a window that lists the keyboard shortcuts of the main window.
+
+The list is :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`, in table order: one row per
+action, with the action's menu text without its ``&`` mnemonic and its keys on this platform
+(:func:`~mrfoundry.app.shortcuts.key_sequences`) in the platform's native text. An action
+with no key on this platform says so instead of showing an empty cell.
+
+The dialog is not modal, so it can stay open next to the window. The menu texts are read
+from the window's actions, so they follow the window's language; the window calls
+:meth:`ShortcutsDialog.retranslate_ui` after its own texts change.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Final
+
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QDialogButtonBox,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
+
+__all__ = ["ShortcutsDialog"]
+
+_COLUMN_COUNT: Final = 2
+_LIST_MIN_WIDTH_PX: Final = 360
+_LIST_MIN_HEIGHT_PX: Final = 180
+
+
+class ShortcutsDialog(QDialog):
+    """Non-modal dialog that lists the actions of ``actions`` with their keys.
+
+    ``actions`` maps each name of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` to the
+    window's action of that name. Every user-visible string is set in :meth:`retranslate_ui`.
+    """
+
+    def __init__(self, actions: Mapping[str, QAction], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("shortcutsDialog")
+        missing = [name for name in WINDOW_SHORTCUTS if name not in actions]
+        if missing:
+            raise ValueError(f"no action for the shortcuts of {missing}")
+        self._actions = [actions[name] for name in WINDOW_SHORTCUTS]
+        self._keys = [key_sequences(shortcut) for shortcut in WINDOW_SHORTCUTS.values()]
+
+        layout = QVBoxLayout(self)
+        self.shortcut_list = QTreeWidget(self)
+        self.shortcut_list.setColumnCount(_COLUMN_COUNT)
+        self.shortcut_list.setRootIsDecorated(False)
+        self.shortcut_list.setUniformRowHeights(True)
+        self.shortcut_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.shortcut_list.setMinimumSize(_LIST_MIN_WIDTH_PX, _LIST_MIN_HEIGHT_PX)
+        for _action in self._actions:
+            self.shortcut_list.addTopLevelItem(QTreeWidgetItem())
+        layout.addWidget(self.shortcut_list, 1)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.retranslate_ui()
+
+    def row_count(self) -> int:
+        """Return the number of rows of the list."""
+        return self.shortcut_list.topLevelItemCount()
+
+    def row_texts(self, index: int) -> list[str]:
+        """Return the texts of row ``index``: the action and its keys."""
+        item = self.shortcut_list.topLevelItem(index)
+        if item is None:
+            raise IndexError(f"no row {index}")
+        return [item.text(column) for column in range(_COLUMN_COUNT)]
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Keyboard shortcuts"))
+        self.shortcut_list.setHeaderLabels([self.tr("Action"), self.tr("Keys")])
+        for index, (action, keys) in enumerate(zip(self._actions, self._keys, strict=True)):
+            item = self.shortcut_list.topLevelItem(index)
+            if item is None:
+                continue
+            item.setText(0, without_mnemonic(action.text()))
+            item.setText(1, self.keys_text(keys))
+        for column in range(_COLUMN_COUNT):
+            self.shortcut_list.resizeColumnToContents(column)
+
+    def keys_text(self, keys: list[QKeySequence]) -> str:
+        """Return ``keys`` in the platform's native text, or say that there is no key."""
+        if not keys:
+            return self.tr("No key on this system")
+        return QKeySequence.listToString(keys, QKeySequence.SequenceFormat.NativeText)
