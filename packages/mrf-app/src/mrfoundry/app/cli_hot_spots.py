@@ -230,7 +230,7 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
         low_s, high_s = cost.time_range_s
         parts.append(
             f"the whole check took about {low_s:.1f} to {high_s:.1f} s on the measurement "
-            f"computer for grids of this size"
+            f"computer for 1 million voxels at h and more; fewer voxels took less"
         )
     parts.append(
         f"memory estimate about {cost.memory_estimate_bytes / _BYTES_PER_GIB:.1f} GiB "
