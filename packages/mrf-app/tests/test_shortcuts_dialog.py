@@ -109,6 +109,9 @@ def test_the_help_menu_opens_the_shortcut_list(window: MainWindow) -> None:
     user_guide = help_actions.index(window.user_guide_action)
     assert help_actions[user_guide + 1] is window.keyboard_shortcuts_action
     assert window.keyboard_shortcuts_action.text() == "&Keyboard shortcuts"
+    assert window.keyboard_shortcuts_action.statusTip() == (
+        "List the keyboard shortcuts of the window"
+    )
     # No key is invented for it: it is not in the table and has none.
     assert "keyboard_shortcuts_action" not in WINDOW_SHORTCUTS
     assert window.keyboard_shortcuts_action.shortcuts() == []
@@ -170,6 +173,9 @@ def test_the_list_follows_a_language_switch(window: MainWindow, qapp: QApplicati
     window.set_language("pl")
     qapp.processEvents()  # the LanguageChange event that Qt posts too
     assert window.keyboard_shortcuts_action.text() == "&Skróty klawiszowe"
+    assert window.keyboard_shortcuts_action.statusTip() == (
+        "Pokaż listę skrótów klawiszowych okna"
+    )
     assert dialog.windowTitle() == "Skróty klawiszowe"
     assert dialog.shortcut_list.headerItem().text(0) == "Polecenie"
     assert dialog.shortcut_list.headerItem().text(1) == "Klawisze"
