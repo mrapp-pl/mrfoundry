@@ -309,8 +309,8 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
         f"valid range [{format_significant(warning['valid_min'])}, +inf]{unit}"
     ) in page.items
 
-    # --- Hashes: the project file and every stored file
-    hashes = page.section("Hashes")
+    # --- Integrity: the project file and every stored file
+    hashes = page.section("Integrity")
     assert hashes["Project file (.mrcast) SHA-256"].text == built["project_sha"]
     # Listed: every stored file but the two metadata files.
     stored_files = sorted(name for name in files if name.startswith(("input/", "cad/", "results/")))
