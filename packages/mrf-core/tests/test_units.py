@@ -281,7 +281,7 @@ def test_non_si_units_rejected(unit: str) -> None:
         ("K", "k"),
         ("Pa", "pa"),
         ("rad", "rad"),
-        ("C", "c"),
+        ("T", "t"),
         ("kg/m3", "kg_per_m3"),
         ("kg/m2", "kg_per_m2"),
         ("kg/s", "kg_per_s"),
@@ -316,8 +316,14 @@ def test_si_unit_id_suffix(unit: str, suffix: str) -> None:
         ("s*kg^-0.5", "negative exponent"),
         ("m^1.5", "only ^0.5"),
         ("m^-1.5", "negative exponent"),
-        ("S", "'S' (siemens)"),
-        ("S/m", "'S' (siemens)"),
+        ("S", "'S' (siemens) would read as 's' (second)"),
+        ("S/m", "'S' (siemens) would read as 's' (second)"),
+        # Finding 4 of #247: a Celsius or Fahrenheit temperature written as "C" or "F" is an
+        # SI unit string (coulomb, farad), so these symbols get no suffix word at all.
+        ("C", "'C' (coulomb) would read as 'c' (degree Celsius)"),
+        ("F", "'F' (farad) would read as 'f' (degree Fahrenheit)"),
+        ("H", "'H' (henry) would read as 'h' (hour, as in s_to_h)"),
+        ("C/s", "'C' (coulomb)"),
         ("mm", "not an SI unit"),
         ("degC", "not an SI unit"),
         ("", "not an SI unit"),
@@ -330,9 +336,10 @@ def test_si_unit_id_suffix_rejects_what_it_cannot_map(unit: str, reason: str) ->
     assert reason in str(info.value)
 
 
-def test_every_si_symbol_but_siemens_has_a_distinct_id_suffix() -> None:
-    """Siemens is left out: its lowercase ``s`` is already the second."""
-    assert set(units.SI_SYMBOL_ID_SUFFIXES) == units.SI_UNIT_SYMBOLS - {"S"}
+def test_every_unambiguous_si_symbol_has_a_distinct_id_suffix() -> None:
+    """Siemens, coulomb, farad and henry are left out: their lowercase ``s``, ``c``, ``f``
+    and ``h`` already read as the second, degree Celsius, degree Fahrenheit and hour."""
+    assert set(units.SI_SYMBOL_ID_SUFFIXES) == units.SI_UNIT_SYMBOLS - {"S", "C", "F", "H"}
     suffixes = list(units.SI_SYMBOL_ID_SUFFIXES.values())
     assert len(set(suffixes)) == len(suffixes)
     for symbol, suffix in units.SI_SYMBOL_ID_SUFFIXES.items():
