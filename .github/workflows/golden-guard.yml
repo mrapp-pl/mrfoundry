@@ -12,7 +12,7 @@ permissions:
 concurrency:
   # github.ref is refs/pull/<n>/merge, so each PR has its own group and a new push cancels
   # only the older run of the same PR, never a run of another PR.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: golden-guard-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
