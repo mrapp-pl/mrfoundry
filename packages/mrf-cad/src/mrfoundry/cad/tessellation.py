@@ -52,7 +52,8 @@ def tessellate(
             triangles on a curved face.
 
     Raises:
-        ValueError: A deflection is not positive and finite, or the shape is empty.
+        ValueError: A deflection is a ``bool`` or not positive and finite, or the shape is
+            empty.
         TessellationError: OCCT fails (an OCCT exception is wrapped), or a face gets no
             triangulation.
     """
@@ -60,6 +61,9 @@ def tessellate(
         ("linear_deflection_m", linear_deflection_m),
         ("angular_deflection_rad", angular_deflection_rad),
     ):
+        # ``bool`` is an ``int`` subclass, so ``True`` would pass as ``1``.
+        if isinstance(value, bool):
+            raise ValueError(f"{name} must be a number, not a bool, got {value!r}")
         if not (math.isfinite(value) and value > 0.0):
             raise ValueError(f"{name} must be positive and finite, got {value!r}")
     if shape.IsNull():
