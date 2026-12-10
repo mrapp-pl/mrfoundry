@@ -1,0 +1,79 @@
+"""``write_step`` with a shape that has no geometry, or no solid (#577)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from OCP.BRep import BRep_Builder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+
+from mrfoundry.cad import StepVerificationError, read_step, write_step
+from mrfoundry.cad.solids import shape_signature
+
+EDGE_M = 0.1  # edge of the test box; any positive length works
+
+
+def _compound(*shapes: TopoDS_Shape) -> TopoDS_Compound:
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    for shape in shapes:
+        builder.Add(compound, shape)
+    return compound
+
+
+def _first(shape: TopoDS_Shape, kind: object) -> TopoDS_Shape:
+    explorer = TopExp_Explorer(shape, kind)
+    assert explorer.More()
+    return explorer.Current()
+
+
+def _box() -> TopoDS_Shape:
+    return BRepPrimAPI_MakeBox(EDGE_M, EDGE_M, EDGE_M).Shape()
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["empty", "nested-empty"])
+@pytest.mark.parametrize("verify", [False, True], ids=["no-verify", "verify"])
+def test_write_step_rejects_a_compound_without_geometry(
+    tmp_path: Path, nested: bool, verify: bool
+) -> None:
+    # Before #577 this raised OCCT's Standard_ConstructionError ("Bnd_Box is void") with
+    # verify=True and wrote a STEP file without geometry with verify=False.
+    shape = _compound(_compound()) if nested else _compound()
+    target = tmp_path / "empty.step"
+    with pytest.raises(ValueError, match="no geometry"):
+        write_step(shape, target, verify=verify)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_step_rejecting_an_empty_compound_keeps_the_existing_target(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "part.step"
+    target.write_bytes(b"previous contents")
+    with pytest.raises(ValueError, match="no geometry"):
+        write_step(_compound(), target, verify=True)
+    assert target.read_bytes() == b"previous contents"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_write_step_of_a_face_compound_fails_verification_cleanly(tmp_path: Path) -> None:
+    # A compound of faces has geometry, so it takes the read-back path, not the empty-shape
+    # check: the read-back reports the mismatch (no raw OCCT error) and nothing is written.
+    face = _first(_box(), TopAbs_FACE)
+    with pytest.raises(StepVerificationError, match="shell count"):
+        write_step(_compound(face), tmp_path / "face.step", verify=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_step_still_writes_a_shell_compound(tmp_path: Path) -> None:
+    # The empty-shape check must not reject a shape with geometry but no solid.
+    shell = _first(_box(), TopAbs_SHELL)
+    target = tmp_path / "shell.step"
+    write_step(_compound(shell), target, verify=True)
+    signature = shape_signature(read_step(target))
+    assert (signature.solids, signature.shells, signature.faces) == (0, 1, 6)

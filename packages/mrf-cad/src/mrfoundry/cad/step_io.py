@@ -41,6 +41,8 @@ from OCP.StepGeom import (
 from OCP.StepRepr import StepRepr_RepresentationContext
 from OCP.StepShape import StepShape_ShapeRepresentation
 from OCP.TCollection import TCollection_HAsciiString
+from OCP.TopAbs import TopAbs_VERTEX
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
@@ -429,7 +431,8 @@ def write_step(
     after the call; access to them is serialized with a module-level lock.
 
     Raises:
-        ValueError: unsupported schema, malformed time stamp or empty shape.
+        ValueError: unsupported schema, malformed time stamp, or a shape that is null or
+            has no geometry at all (for example an empty compound). Nothing is written.
         InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
@@ -441,6 +444,11 @@ def write_step(
         raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
     if shape.IsNull():
         raise ValueError("cannot write an empty shape")
+    if not _has_geometry(shape):
+        raise ValueError(
+            "cannot write a shape with no geometry: it contains no solid, shell, face, edge "
+            "or vertex (for example an empty compound)"
+        )
     if not is_valid(shape):
         raise InvalidShapeError(
             "refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); "
@@ -459,6 +467,17 @@ def write_step(
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def _has_geometry(shape: TopoDS_Shape) -> bool:
+    """Whether ``shape`` contains at least one vertex, i.e. any geometry at all.
+
+    Every solid, shell, face and edge has vertices, so a shape without one is an empty
+    compound (possibly nested). OCCT writes such a shape as a STEP file without geometry,
+    and its bounding box is void (``Standard_ConstructionError: Bnd_Box is void`` in the
+    read-back check of ``verify=True``).
+    """
+    return bool(TopExp_Explorer(shape, TopAbs_VERTEX).More())
 
 
 def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
