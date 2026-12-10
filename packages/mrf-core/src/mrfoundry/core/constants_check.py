@@ -12,6 +12,11 @@ The check fails (exit code 1) when:
   (missing source, page, validity range or description, a non-SI unit, a value outside its
   own validity range, ...),
 - a constant id is defined twice,
+- a constant id does not end with the suffix of its unit (rule 1: ``_kg_per_m3`` for
+  ``kg/m3``, see :func:`mrfoundry.core.units.si_unit_id_suffix`; a dimensionless constant needs
+  none; the word before the suffix must not be a unit word, ``per`` or ``sqrt``), or its unit
+  has no suffix (``S``, ``C``, ``F``, ``H``, a negative or a fractional exponent other than
+  ``^0.5``),
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
 - a constant still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given (then
   it is reported as a warning).
@@ -20,6 +25,7 @@ Exit code 0 means every constant passed. Exit code 2 means wrong command-line ar
 """
 
 import argparse
+import re
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -32,7 +38,13 @@ from mrfoundry.core.bibtex import (
     bibtex_read_error,
     load_bibtex,
 )
-from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants_file
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    Constant,
+    ConstantsLoadError,
+    load_constants_file,
+)
+from mrfoundry.core.units import SI_SYMBOL_ID_SUFFIXES, si_unit_id_suffix
 
 __all__ = ["CheckReport", "check_constants", "main"]
 
@@ -40,6 +52,39 @@ CONSTANTS_DIR_RELATIVE = Path("data") / "constants"
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 README_NAME = "README.md"
 CONSTANTS_SUFFIX = ".toml"
+
+
+_UNIT_SUFFIX_WORD_RE = re.compile(
+    "per|sqrt|(?:"
+    + "|".join(sorted(map(re.escape, SI_SYMBOL_ID_SUFFIXES.values()), key=len, reverse=True))
+    + r")\d*"
+)
+"""A word of an id that can be part of a unit suffix: ``per``, ``sqrt`` or a symbol word with an
+optional exponent (``m``, ``m2``, ``kg``, ``pa``)."""
+
+
+def _id_suffix_error(constant: Constant) -> str | None:
+    """Return why ``constant.id`` does not carry the suffix of its unit, or ``None``.
+
+    The whole unit suffix must match, not only its last words: the word before the suffix must
+    not be a unit suffix word itself, so ``density_kg_per_m3`` with unit ``"m3"`` fails.
+    """
+    try:
+        suffix = si_unit_id_suffix(constant.unit)
+    except ValueError as error:
+        return str(error)
+    if not suffix:
+        return None
+    message = (
+        f"id must end with '_{suffix}' for unit {constant.unit!r} "
+        "(rule 1 in AGENTS.md, see data/constants/README.md)"
+    )
+    if not constant.id.endswith(f"_{suffix}"):
+        return message
+    word = constant.id.removesuffix(f"_{suffix}").rpartition("_")[2]
+    if _UNIT_SUFFIX_WORD_RE.fullmatch(word):
+        return f"{message}; the word before it, {word!r}, makes it part of a longer unit suffix"
+    return None
 
 
 @dataclass
@@ -136,6 +181,9 @@ def check_constants(
                 report.errors.append(f"{where}: id is already defined in {origins[constant.id]}")
             else:
                 origins[constant.id] = path
+            suffix_error = _id_suffix_error(constant)
+            if suffix_error is not None:
+                report.errors.append(f"{where}: {suffix_error}")
             if constant.needs_source:
                 message = f"{where}: source is {TODO_SOURCE}"
                 (report.warnings if allow_todo else report.errors).append(message)

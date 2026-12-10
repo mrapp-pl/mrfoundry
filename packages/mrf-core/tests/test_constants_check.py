@@ -208,6 +208,116 @@ def test_main_prints_an_unclosed_entry_once(
     assert "'Fixture2000' is not in" in err
 
 
+def with_id_and_unit(constant_id: str, unit: str) -> str:
+    """Return GOOD with another id and unit (in ``unit`` and in ``valid_range``)."""
+    return GOOD.replace("fixture_length_m", constant_id).replace('unit = "m"', f'unit = "{unit}"')
+
+
+@pytest.mark.parametrize(
+    ("constant_id", "unit"),
+    [
+        ("fixture_ratio", "1"),
+        ("fixture_density_kg_per_m3", "kg/m3"),
+        ("fixture_conductivity_w_per_m_k", "W/(m*K)"),
+        ("fixture_heat_capacity_j_per_kg_k", "J/(kg*K)"),
+        ("fixture_acceleration_m_per_s2", "m/s2"),
+        ("fixture_viscosity_pa_s", "Pa*s"),
+        ("fixture_expansion_per_k", "1/K"),
+        ("fixture_coefficient_s_per_sqrt_kg", "s/kg^0.5"),
+    ],
+)
+def test_an_id_with_the_suffix_of_its_unit_passes(
+    tmp_path: Path, constant_id: str, unit: str
+) -> None:
+    """Issue #638 (finding 4 of #247). A dimensionless constant (unit "1") needs no suffix."""
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": with_id_and_unit(constant_id, unit)})
+    report = check_constants(constants_dir, bib)
+    assert report.errors == []
+
+
+@pytest.mark.parametrize(
+    ("constant_id", "unit", "suffix"),
+    [
+        ("fixture_pour_time_s", "m", "_m"),
+        ("fixture_length", "m", "_m"),
+        ("fixture_density_kg_m3", "kg/m3", "_kg_per_m3"),
+        ("fixture_area_m", "m2", "_m2"),
+        ("fixture_temperature_degc", "K", "_k"),
+        ("m", "m", "_m"),
+    ],
+)
+def test_an_id_without_the_suffix_of_its_unit_fails(
+    tmp_path: Path, constant_id: str, unit: str, suffix: str
+) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": with_id_and_unit(constant_id, unit)})
+    report = check_constants(constants_dir, bib)
+    assert report.errors == [
+        f"{constants_dir / 'a.toml'}: {constant_id}: id must end with {suffix!r} for unit "
+        f"{unit!r} (rule 1 in AGENTS.md, see data/constants/README.md)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("constant_id", "unit", "suffix", "word"),
+    [
+        ("fixture_density_kg_per_m3", "m3", "_m3", "per"),
+        ("fixture_expansion_per_k", "K", "_k", "per"),
+        ("fixture_wavenumber_per_m", "m", "_m", "per"),
+        ("fixture_velocity_m_per_s", "s", "_s", "per"),
+        ("fixture_conductivity_w_per_m_k", "K", "_k", "m"),
+        ("fixture_heat_transfer_w_per_m2_k", "K", "_k", "m2"),
+        ("fixture_viscosity_pa_s", "s", "_s", "pa"),
+        ("fixture_coefficient_s_per_sqrt_kg", "kg", "_kg", "sqrt"),
+        ("fixture_coefficient_s_per_sqrt_kg", "kg^0.5", "_sqrt_kg", "per"),
+    ],
+)
+def test_an_id_with_a_longer_unit_suffix_fails(
+    tmp_path: Path, constant_id: str, unit: str, suffix: str, word: str
+) -> None:
+    """The whole unit suffix of the id must match, not only its last word: a density named
+    ``..._kg_per_m3`` with unit "m3" is a mismatch even though the id ends with ``_m3``."""
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": with_id_and_unit(constant_id, unit)})
+    report = check_constants(constants_dir, bib)
+    assert report.errors == [
+        f"{constants_dir / 'a.toml'}: {constant_id}: id must end with {suffix!r} for unit "
+        f"{unit!r} (rule 1 in AGENTS.md, see data/constants/README.md); the word before it, "
+        f"{word!r}, makes it part of a longer unit suffix"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("constant_id", "unit"),
+    [
+        ("fixture_conductivity_s_per_m", "S/m"),
+        ("fixture_wavenumber_per_m", "m^-1"),
+        ("fixture_coefficient_m1_5", "m^1.5"),
+        # "C" is the coulomb and "F" the farad, both SI units, so a Celsius or Fahrenheit
+        # temperature written with unit "C" or "F" passes is_si_unit. Neither symbol has a
+        # suffix word, so the checker reports it whatever the id is ("_degc", "_c", "_f").
+        ("fixture_liquidus_temperature_degc", "C"),
+        ("fixture_liquidus_temperature_c", "C"),
+        ("fixture_pouring_temperature_f", "F"),
+        ("fixture_hold_time_h", "H"),
+    ],
+)
+def test_a_unit_without_a_suffix_mapping_fails(tmp_path: Path, constant_id: str, unit: str) -> None:
+    """A unit the mapping cannot handle is an error naming the id and the unit."""
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": with_id_and_unit(constant_id, unit)})
+    report = check_constants(constants_dir, bib)
+    assert len(report.errors) == 1, report.errors
+    assert report.errors[0].startswith(
+        f"{constants_dir / 'a.toml'}: {constant_id}: unit {unit!r} has no identifier suffix"
+    )
+
+
+def test_main_prints_a_wrong_suffix(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    make_repo(tmp_path, {"a.toml": with_id_and_unit("fixture_pour_time_s", "m")})
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    assert "error: " in err
+    assert "fixture_pour_time_s: id must end with '_m'" in err
+
+
 def test_bad_arguments_exit_2(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as info:
         main(["--no-such-option"], root=tmp_path)
