@@ -1,10 +1,13 @@
 """Tests of the voxel grid generator: automatic spacing, resolution checks and limits."""
 
 import math
+import warnings
 
 import edt
 import numpy as np
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 from scipy.spatial import Delaunay
 
 from mrfoundry.core.validity import WarningCode
@@ -12,11 +15,18 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
     Alignment,
+    CellLimitError,
     PlanePlacement,
     ReferencePlane,
+    VoxelGrid,
     estimate_thinnest_wall,
     generate_voxel_grid,
     voxels_across_wall,
+)
+from mrfoundry.mesh.alignment import (
+    COORDINATE_BAND_ULPS,
+    FLOAT32_EPS,
+    MAX_COORDINATE_BAND_VOXELS,
 )
 from mrfoundry.mesh.generate import (
     ESTIMATE_STABILITY_VOXELS,
@@ -25,11 +35,14 @@ from mrfoundry.mesh.generate import (
 )
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
+    GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
+    VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
     WALL_ESTIMATE_UNCERTAINTY_VOXELS,
     WallEstimate,
+    wall_count_band_voxels,
 )
 
 PLATE_THICKNESS_M = 0.02
@@ -45,8 +58,9 @@ FACE_ALIGNED_WALL_SOLIDS = {"plate", "l_junction"}
 """Wall solids whose wall faces lie on voxel faces of the default (bounding-box) alignment
 whenever the voxel edge divides the wall thickness."""
 
-# The measured accuracy stated in the module docstring of mrfoundry.mesh.generate.
-AUTO_WALL_VOXELS_ACROSS = (5.0, 6.7)
+# The measured accuracy stated in the module docstring of mrfoundry.mesh.generate. The
+# largest count measured on these solids is 6.57 voxels (the plate rotated by 0.6 rad).
+AUTO_WALL_VOXELS_ACROSS = (5.0, 6.6)
 AUTO_WALL_ERROR_VOXELS = 0.75
 AUTO_CURVED_ERROR_VOXELS = 0.6
 # Relative precision of an estimate that should be exact: the edt package computes the
@@ -177,6 +191,90 @@ def test_given_wall_thickness_sets_the_spacing() -> None:
     assert not generated.warnings
 
 
+def _moved_plate(
+    thickness_mm: int,
+    length_mm: int,
+    width_mm: int,
+    offset_m: tuple[float, float, float],
+    float32: bool,
+) -> SurfaceMesh:
+    """A T0 plate moved by ``offset_m``, its vertices rounded to float32 like an STL file."""
+    plate = t0.plate(thickness_mm * 1e-3, length_mm * 1e-3, width_mm * 1e-3).mesh
+    vertices = plate.vertices_m + np.asarray(offset_m)
+    if float32:
+        vertices = vertices.astype(np.float32).astype(np.float64)
+    return SurfaceMesh.from_arrays(vertices, plate.faces, merge_vertices=False)
+
+
+@settings(max_examples=40, deadline=None, derandomize=True)
+@given(
+    thickness_mm=st.integers(5, 40),
+    length_mm=st.integers(20, 120),
+    width_mm=st.integers(20, 120),
+    min_voxels=st.integers(4, 8),
+    offset_m=st.tuples(*[st.floats(-0.5, 0.5)] * 3),
+    float32=st.booleans(),
+)
+# Found by the sweeps of issue #239 finding 3 (counts 3.999999999999997 and 7.99999947).
+@example(25, 81, 48, 4, (0.14568308, -0.06156749, 0.47530252), False)
+@example(38, 26, 28, 8, (0.276, -0.275, -0.2), True)
+def test_given_wall_with_automatic_spacing_never_warns_about_its_own_grid(
+    thickness_mm: int,
+    length_mm: int,
+    width_mm: int,
+    min_voxels: int,
+    offset_m: tuple[float, float, float],
+    float32: bool,
+) -> None:
+    # The generator picks spacing t / N for a given wall; the bounding-box alignment then
+    # recomputes the spacing as extent / cells, which may round it up by an ulp (or by the
+    # coordinate band on float32 coordinates). That rounding must not be reported as too
+    # few voxels across the very wall the grid was built for.
+    mesh = _moved_plate(thickness_mm, length_mm, width_mm, offset_m, float32)
+    generated = generate_voxel_grid(
+        mesh, thinnest_wall_m=thickness_mm * 1e-3, min_voxels_across_wall=min_voxels
+    )
+    assert not [w for w in generated.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    assert generated.voxels_across_thinnest_wall == pytest.approx(min_voxels, rel=1e-5)
+    # Nor as a wall thicker than the model (issue #327) when the plate is its thinnest side.
+    extent_quantities = {VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY, GIVEN_WALL_ABOVE_EXTENT_QUANTITY}
+    extent_warnings = [w for w in generated.warnings if w.quantity in extent_quantities]
+    if thickness_mm <= min(length_mm, width_mm):
+        assert not extent_warnings
+    else:
+        assert extent_warnings
+
+
+def test_voxels_across_wall_allows_rounding_only() -> None:
+    # 0.024 / 0.006000000000000001 = 3.9999999999999996: a grid of exactly 4 voxels.
+    assert not voxels_across_wall(0.024, 0.006000000000000001).has_warnings
+    # A voxel longer by 2e-6 (float32 coordinates) passes only with the coordinate band.
+    longer = 0.006 * (1.0 + 2e-6)
+    assert voxels_across_wall(0.024, longer).has_warnings
+    assert not voxels_across_wall(0.024, longer, band_voxels=1e-4).has_warnings
+    # A real shortfall is reported even with the widest band the layout uses.
+    short = voxels_across_wall(0.024, 0.024 / 3.98, band_voxels=MAX_COORDINATE_BAND_VOXELS)
+    assert short.has_warnings
+    with pytest.raises(ValueError, match="band_voxels"):
+        voxels_across_wall(0.024, 0.006, band_voxels=-1e-6)
+
+
+def test_wall_count_band_is_the_layout_band_of_the_grid_box() -> None:
+    mask = np.zeros((3, 3, 3), dtype=bool)
+    near = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(0.001, 0.002, 0.001))
+    # Largest absolute coordinate 0.006 m (the far corner on y), smallest edge 1 mm.
+    expected = COORDINATE_BAND_ULPS * FLOAT32_EPS * 0.006 / 0.001
+    assert wall_count_band_voxels(near) == pytest.approx(expected, rel=1e-12)
+    far = VoxelGrid(mask=mask, origin_m=(1.0e4, 0.0, 0.0), spacing_m=(0.001, 0.001, 0.001))
+    assert wall_count_band_voxels(far) == MAX_COORDINATE_BAND_VOXELS
+
+
+def test_small_t0_cylinder_can_be_voxelized() -> None:
+    # Issue #239 finding 5: the default 256-sided cylinder of radius 0.5 mm had no caps.
+    generated = generate_voxel_grid(t0.cylinder(5e-4, 2e-3).mesh, 1e-4)
+    assert generated.grid.mask.any()
+
+
 def test_explicit_spacing_is_checked_against_the_wall() -> None:
     plate = t0.plate(PLATE_THICKNESS_M, 0.2, 0.15)
     fine = generate_voxel_grid(plate.mesh, PLATE_THICKNESS_M / 6)
@@ -189,8 +287,40 @@ def test_explicit_spacing_is_checked_against_the_wall() -> None:
 
 
 def test_explicit_spacing_over_the_cell_limit_is_an_error() -> None:
-    with pytest.raises(ValueError, match="max_cells"):
+    with pytest.raises(CellLimitError, match="max_cells"):
         generate_voxel_grid(t0.cube(0.1).mesh, 0.001, max_cells=10_000)
+    assert issubclass(CellLimitError, ValueError)
+
+
+def test_absurdly_fine_spacing_is_a_cell_limit_error() -> None:
+    # Issue #239 finding 6: 1e-310 m gave "cannot convert float NaN to integer".
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(CellLimitError, match="max_cells"):
+            generate_voxel_grid(t0.cube(0.05).mesh, 1e-310)
+
+
+def test_absurdly_thin_given_wall_is_coarsened_to_the_cell_limit() -> None:
+    # Issue #239 finding 6: these raised OverflowError in the cell-limit fit. They now get
+    # the same grid and warnings as any given wall too thin for the cell limit.
+    plate = t0.plate(0.01, 0.1, 0.1).mesh
+    thin = generate_voxel_grid(plate, thinnest_wall_m=1e-6, max_cells=200_000)
+    quantities = [w.quantity for w in thin.warnings]
+    assert quantities == ["spacing_m", VOXELS_ACROSS_WALL_QUANTITY]
+    for wall_m, min_voxels in ((1e-300, MIN_VOXELS_ACROSS_WALL), (0.01, 1e300)):
+        generated = generate_voxel_grid(
+            plate, thinnest_wall_m=wall_m, min_voxels_across_wall=min_voxels, max_cells=200_000
+        )
+        assert generated.grid.shape == thin.grid.shape
+        assert [w.quantity for w in generated.warnings] == quantities
+
+
+def test_given_wall_without_a_usable_spacing_is_rejected() -> None:
+    plate = t0.plate(0.01, 0.1, 0.1).mesh
+    with pytest.raises(ValueError, match="not a usable voxel spacing"):
+        generate_voxel_grid(plate, thinnest_wall_m=1e-300, min_voxels_across_wall=1e300)
+    with pytest.raises(ValueError, match="not a usable voxel spacing"):
+        generate_voxel_grid(plate, thinnest_wall_m=1e300, min_voxels_across_wall=1e-300)
 
 
 def test_too_coarse_spacing_without_inside_voxels_warns() -> None:
@@ -212,6 +342,55 @@ def test_invalid_generator_parameters() -> None:
         generate_voxel_grid(mesh, 0.01, padding_voxels=0)
     with pytest.raises(ValueError, match="max_cells"):
         generate_voxel_grid(mesh, max_cells=26)
+
+
+FlatWallSlab = tuple[int, float, float]
+"""A flat wall as ``(axis, low_m, high_m)``: the solid between two planes normal to ``axis``."""
+
+
+def _flat_wall_slabs(solid: t0.T0Solid) -> tuple[FlatWallSlab, ...]:
+    """The flat walls of a T0 plate or junction, from the geometry in ``t0``."""
+    t = solid.parameters["thickness_m"]
+    x, y, z = 0, 1, 2
+    slabs = {
+        "plate": ((z, -t / 2.0, t / 2.0),),
+        "l_junction": ((y, 0.0, t), (x, 0.0, t)),
+        "t_junction": ((y, 0.0, t), (x, -t / 2.0, t / 2.0)),
+        "x_junction": ((y, -t / 2.0, t / 2.0), (x, -t / 2.0, t / 2.0)),
+    }
+    return slabs[solid.name]
+
+
+# A voxel center closer to a wall face than this share of a voxel edge could fall on either
+# side of it, so the voxel count across the wall would not be determined.
+FACE_CLEARANCE_VOXELS = 1e-6
+
+
+def _sampled_flat_wall_m(grid: VoxelGrid, slabs: tuple[FlatWallSlab, ...]) -> float:
+    """The thinnest-wall estimate the method gives for flat walls parallel to grid planes.
+
+    Derivation (the module docstring of ``mrfoundry.mesh.resolution``): with ``n`` voxel
+    centers inside a wall and voxel edge ``h_a`` across it, the nearest outside centers lie
+    one voxel beyond the outermost inside centers, so the distance field at the ``k``-th
+    inside center (``k = 1 .. n``) is ``h_a min(k, n + 1 - k)``. Its top is ``n / 2 h_a`` on
+    two centers (``n`` even) or ``(n + 1) / 2 h_a`` on one center with neighbors at
+    ``(n - 1) / 2 h_a`` (``n`` odd); either way ``D + D_1 = n h_a``. The thinnest wall is the
+    smallest ``n h_a`` over the walls, provided the ridge test accepts the ridge of each wall
+    away from its junctions and ends: an assumption, not a consequence of the method, which
+    holds for these T0 solids, whose walls are long compared with the ridge-test window (a
+    failure here can mean a rejected ridge as well as a biased value). ``n`` is the wall
+    thickness over ``h_a`` rounded up or down, so ``|t_hat - t| < h_a``; but the value itself
+    is exact, so a bias of half a voxel (``n h_a +- h_a / 2``) is caught.
+    """
+    walls_m = []
+    for axis, low_m, high_m in slabs:
+        h_a = grid.spacing_m[axis]
+        centers = grid.centers_m(axis)
+        clearance = np.min(np.abs(np.concatenate([centers - low_m, centers - high_m])))
+        assert clearance > FACE_CLEARANCE_VOXELS * h_a
+        n = int(np.count_nonzero((centers > low_m) & (centers < high_m)))
+        walls_m.append(n * h_a)
+    return min(walls_m)
 
 
 @pytest.mark.parametrize(
@@ -240,7 +419,12 @@ def test_thinnest_wall_estimate_is_within_its_stated_uncertainty(
         # Exact: a bias of half a voxel (the earlier 2 D_max - h / 2) fails here.
         assert estimate.thickness_m == pytest.approx(thickness_m, rel=EXACT_RTOL)
     elif wall == "flat":
-        # A flat wall parallel to a grid plane: t_hat - h < t < t_hat + h.
+        # Flat walls parallel to grid planes whose faces fall between voxel centers: the
+        # estimate is exactly n h_a (see _sampled_flat_wall_m), so a bias of half a voxel
+        # fails here too, not only on face-aligned walls.
+        sampled_m = _sampled_flat_wall_m(grid, _flat_wall_slabs(solid))
+        assert estimate.thickness_m == pytest.approx(sampled_m, rel=EXACT_RTOL)
+        # n is t / h_a rounded up or down, which gives the stated band t_hat - h < t < t_hat + h.
         assert estimate.lower_bound_m < thickness_m < estimate.upper_bound_m
     else:
         # A curved ridge is missed by voxel centers by up to sqrt(3) / 2 h.
@@ -277,9 +461,9 @@ PLACEMENTS = 8
 def test_thinnest_wall_estimate_averages_out_over_the_grid_placement(
     voxels_across: float,
 ) -> None:
-    # A plate whose faces lie anywhere between voxel faces: the voxel count across it is
-    # t / h rounded up or down, so each estimate is within one voxel and their mean, over
-    # evenly spread placements, is the thickness.
+    # A plate whose faces lie anywhere between voxel faces: the voxel count n across it is
+    # t / h rounded up or down, and each estimate is exactly n h (see _sampled_flat_wall_m),
+    # so it is within one voxel and the mean over evenly spread placements is the thickness.
     h = PLATE_THICKNESS_M / voxels_across
     plate = t0.plate(PLATE_THICKNESS_M, 0.2, 0.15)
     errors = []
@@ -291,6 +475,8 @@ def test_thinnest_wall_estimate_averages_out_over_the_grid_placement(
         grid = generate_voxel_grid(plate.mesh, h, alignment=alignment).grid
         estimate = estimate_thinnest_wall(grid)
         assert estimate is not None
+        sampled_m = _sampled_flat_wall_m(grid, _flat_wall_slabs(plate))
+        assert estimate.thickness_m == pytest.approx(sampled_m, rel=EXACT_RTOL)
         assert estimate.lower_bound_m < PLATE_THICKNESS_M < estimate.upper_bound_m
         errors.append((estimate.thickness_m - PLATE_THICKNESS_M) / h)
     assert abs(float(np.mean(errors))) <= 1.0 / PLACEMENTS
@@ -382,8 +568,13 @@ def test_a_hidden_ridge_is_reported_on_a_coarse_grid() -> None:
     assert estimate.thickness_m > BOSS_THICKNESS_M + 2.0 * grid.max_spacing_m
 
 
-def test_a_tall_boss_is_found_by_the_refinement() -> None:
-    generated = generate_voxel_grid(_block_with_square_boss(0.06))
+# A boss as tall as it is wide and a taller one: the module docstring of
+# mrfoundry.mesh.generate states that both are found, without a warning.
+@pytest.mark.parametrize("boss_height_m", [BOSS_THICKNESS_M, 0.06])
+def test_a_boss_at_least_as_tall_as_wide_is_found_by_the_refinement(
+    boss_height_m: float,
+) -> None:
+    generated = generate_voxel_grid(_block_with_square_boss(boss_height_m))
     assert generated.estimate_stable is True
     assert not generated.warnings
     assert generated.thinnest_wall_m is not None
@@ -513,6 +704,7 @@ def test_a_tall_cylinder_on_a_box_is_not_taken_from_a_coarser_grid() -> None:
     # The numbers stated in the module docstring of mrfoundry.mesh.generate.
     assert h == pytest.approx(0.0029, abs=0.00005)
     assert generated.thinnest_wall_m == pytest.approx(0.0383, abs=0.00005)
+    assert error_m / h == pytest.approx(-0.6, abs=0.05)
     passes = generated.estimate_passes
     coarser_try = passes[-1]
     assert not coarser_try.selected
@@ -520,6 +712,16 @@ def test_a_tall_cylinder_on_a_box_is_not_taken_from_a_coarser_grid() -> None:
     assert coarser_try.thinnest_wall_m is not None
     # The rejected coarser estimate, more than one voxel of the finer grid away.
     assert abs(coarser_try.thinnest_wall_m - generated.thinnest_wall_m) > h
+    # The coarser try the docstring describes: 32.2 mm on 6.9 mm voxels, 1.14 voxels below
+    # the 40 mm diameter, but less than one of its own voxels from the finer estimate, so
+    # the earlier tolerance in voxels of the coarser grid accepted it.
+    coarse_h = coarser_try.spacing_m
+    assert coarse_h == pytest.approx(0.0069, abs=0.00005)
+    assert coarser_try.thinnest_wall_m == pytest.approx(0.0322, abs=0.00005)
+    coarse_error_voxels = (coarser_try.thinnest_wall_m - BOSS_THICKNESS_M) / coarse_h
+    assert coarse_error_voxels == pytest.approx(-1.14, abs=0.005)
+    coarse_change_voxels = abs(coarser_try.thinnest_wall_m - generated.thinnest_wall_m) / coarse_h
+    assert coarse_change_voxels <= ESTIMATE_STABILITY_VOXELS
 
 
 @pytest.mark.parametrize("height_m", [0.04, 0.05, 0.06, 0.08])
@@ -562,8 +764,10 @@ L_JUNCTION_XY30 = _rotated(t0.l_junction(0.02, 0.1, 0.08).mesh, math.radians(30.
 """The L junction rotated by 30 degrees about the diagonal of x and y (review on #55):
 2.6 voxels too small on a grid of 3.5 voxels across its wall."""
 
-# The largest errors of an estimate with a stated uncertainty, from the resolution module
-# docstring: 1.2 voxels on the walls, 1.6 on the unrotated sphere.
+# The largest error of an estimate with a stated uncertainty on the solids and grids of
+# this sweep is 1.61 voxels, on the sphere (1.23 on the cylinder, 1.07 on the walls). The
+# resolution module docstring states 1.2 voxels on the walls, 1.3 on the cylinder and 1.7 on
+# the sphere over its larger sweep; this subset stays below those.
 SWEEP_WORST_ERROR_VOXELS = 1.65
 
 

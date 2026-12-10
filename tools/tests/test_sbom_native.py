@@ -167,17 +167,27 @@ def test_qt_version_withheld_when_pyside_differs(sbom: ModuleType) -> None:
     assert all("version" not in c for c in qt_entries)
 
 
+def _write_inventory(path: Path, entries: list[dict[str, Any]]) -> None:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for e in entries:
+        groups.setdefault(str(e["owner"]), []).append({k: v for k, v in e.items() if k != "owner"})
+    path.write_text(
+        json.dumps({"groups": [{"owner": o, "files": f} for o, f in groups.items()]}),
+        encoding="utf-8",
+    )
+
+
+def _carrier_entries(sbom: ModuleType) -> list[dict[str, Any]]:
+    owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
+    return [_entry(p, owner) for p in _carrier_rel(sbom).values()]
+
+
 def test_cli_writes_the_file_and_warns(
     sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     inventory = tmp_path / "native-binaries.json"
-    groups: dict[str, list[dict[str, Any]]] = {}
-    for e in _inventory(sbom):
-        groups.setdefault(str(e["owner"]), []).append({k: v for k, v in e.items() if k != "owner"})
-    inventory.write_text(
-        json.dumps({"groups": [{"owner": o, "files": f} for o, f in groups.items()]}),
-        encoding="utf-8",
-    )
+    # With the carriers present only warnings remain (absent DLLs).
+    _write_inventory(inventory, _inventory(sbom) + _carrier_entries(sbom))
     out = tmp_path / "sbom.cdx.json"
     assert sbom.main([str(inventory), str(out)]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["specVersion"] == sbom.SPEC_VERSION
@@ -213,3 +223,114 @@ def test_vtk_dll_outside_vtk_libs_or_with_other_suffix_does_not_match(sbom: Modu
     xr = next(c for c in bom["components"] if c["name"] == "OpenXR Loader (in vtk.libs)")
     assert "components" not in xr
     assert any("OpenXR" in m for m in missing)
+
+
+def _carrier_rel(sbom: ModuleType) -> dict[str, str]:
+    """Component name -> bundle path of its ``compiled_into`` carrier (hash filled in)."""
+    return {
+        c.name: f"_internal/{c.compiled_into.replace('<hash>', '0' * 32)}"
+        for c in sbom.notices_ocp.COMPONENTS
+        if c.compiled_into and not c.dlls
+    }
+
+
+def _props(sbom: ModuleType, bom: dict[str, Any], name: str) -> list[tuple[str, str]]:
+    lib = next(c for c in bom["components"] if c["bom-ref"] == f"native:ocp:{name}")
+    return [(p["name"], p["value"]) for p in lib["properties"]]
+
+
+def test_compiled_into_carriers_present_are_found(sbom: ModuleType) -> None:
+    owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
+    carriers = _carrier_rel(sbom)
+    assert len(carriers) >= 2  # pybind11 (.pyd) and RapidJSON (hashed DLL)
+    bom, missing = sbom.build_bom([_entry(p, owner) for p in carriers.values()])
+    for name, path in carriers.items():
+        assert not any(m.startswith(f"{name}:") for m in missing)
+        assert (sbom.PROP + "compiled-into-file", path) in _props(sbom, bom, name)
+    refs = [c["bom-ref"] for c in _walk(bom["components"])]
+    assert len(refs) == len(set(refs))
+
+
+def test_compiled_into_carrier_removed_is_missing(sbom: ModuleType) -> None:
+    owner = f"{sbom.notices_ocp.WHEEL} {sbom.notices_ocp.WHEEL_VERSION}"
+    carriers = _carrier_rel(sbom)
+    for name, removed in carriers.items():
+        rest = [_entry(p, owner) for p in carriers.values() if p != removed]
+        bom, missing = sbom.build_bom(rest)
+        assert any(m.startswith(f"{name}:") and "compiled into" in m for m in missing)
+        assert not any(k.endswith("compiled-into-file") for k, _ in _props(sbom, bom, name))
+
+
+def test_carrier_hash_placeholder_needs_a_32_hex_hash(sbom: ModuleType) -> None:
+    rel = f"{sbom.notices_ocp.LIBS_DIRNAME}/TKDEGLTF-<hash>.dll"
+    good = _entry(f"_internal/{rel.replace('<hash>', 'a' * 32)}", "x")
+    bad = _entry(f"_internal/{rel.replace('<hash>', 'zz')}", "x")
+    assert sbom._find_carrier([good, bad], rel) == [good]
+
+
+def test_cli_fails_when_a_carrier_is_missing_but_still_writes_the_file(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(inventory, _inventory(sbom))  # no carrier in the inventory
+    out = tmp_path / "sbom.cdx.json"
+    assert sbom.main([str(inventory), str(out)]) == 1
+    assert out.is_file()
+    err = capsys.readouterr().err
+    assert "error: compiled-into file not in the inventory" in err
+    for name in _carrier_rel(sbom):
+        assert f"error: compiled-into file not in the inventory: {name}:" in err
+
+
+def test_qt_translations_in_the_inventory_are_found(sbom: ModuleType) -> None:
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    assert qm
+    bom, missing = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm)
+    assert not [m for m in missing if "translations" in m]
+    unit = next(c for c in bom["components"] if c["name"].startswith("Qt 6 - Qt translations"))
+    assert len(unit["components"]) == len(qm)
+    # Absent from the inventory: still one warning per catalog.
+    _, absent = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom))
+    assert len([m for m in absent if "translations" in m]) == len(qm)
+
+
+def test_cli_missing_dll_stays_a_warning(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(inventory, _carrier_entries(sbom))  # carriers only: every DLL is absent
+    assert sbom.main([str(inventory), str(tmp_path / "sbom.cdx.json")]) == 0
+    err = capsys.readouterr().err
+    assert "warning: not in the inventory" in err
+    assert "error:" not in err
+
+
+def test_is_missing_carrier_only_matches_carrier_entries(sbom: ModuleType) -> None:
+    assert sbom.is_missing_carrier(f"X: OCP.pyd{sbom.CARRIER_SUFFIX}")
+    assert not sbom.is_missing_carrier("Qt 6 - Qt translations: qt_en.qm")
+    assert not sbom.is_missing_carrier("X: TKDEGLTF-<hash>.dll")
+
+
+def test_cli_summary_counts_nested_files_not_only_dlls(
+    sbom: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The summary label counts every file nested in a library, Qt .qm catalogs included.
+    qt = sbom.notices_qt
+    owner = f"PySide6_Essentials {qt.PYSIDE6_VERSION}"
+    qm = [
+        _entry(f"_internal/PySide6/translations/{n}.qm", owner) for n in qt.QT_TRANSLATION_CATALOGS
+    ]
+    inventory = tmp_path / "native-binaries.json"
+    _write_inventory(
+        inventory, _inventory(sbom) + _qt_inventory(sbom) + qm + _carrier_entries(sbom)
+    )
+    assert sbom.main([str(inventory), str(tmp_path / "sbom.cdx.json")]) == 0
+    out = capsys.readouterr().out
+    bom, _ = sbom.build_bom(_inventory(sbom) + _qt_inventory(sbom) + qm + _carrier_entries(sbom))
+    nested = sum(len(c.get("components", [])) for c in bom["components"] if c["type"] == "library")
+    assert f"({nested} files nested)" in out
+    assert "DLL files nested" not in out

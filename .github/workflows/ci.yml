@@ -44,11 +44,18 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.13"
           enable-cache: true
           cache-dependency-glob: uv.lock
 
       - name: Install the workspace
         run: uv sync --all-packages --locked
+
+      # The .qm files are not committed. The mrf-app build hook (hatch_build.py) compiles
+      # them during `uv sync`; compile them explicitly too, so the tests never depend on
+      # whether uv reused a cached build.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run python -m mrfoundry.app.translation_build
 
       - name: ruff check
         run: uv run ruff check
@@ -65,11 +72,38 @@ jobs:
       - name: Constants check
         run: uv run python tools/check_constants.py
 
+      - name: Materials check
+        run: uv run python tools/check_materials.py
+
+      # ADR 0017 section 3 and AGENTS.md rule 7: a profile.toml may only live under the
+      # fictitious fixtures in tests/fixtures/profiles/<id>/; real profiles never enter this repo.
+      - name: Profile location guard (profile.toml only in tests/fixtures/profiles/)
+        run: uv run python tools/check_profile_locations.py
+
+      # Every directory under tests/fixtures/profiles/ is checked, so a new fixture cannot go
+      # unchecked. bash (also on Windows) runs with -e, so the loop stops at the first failing
+      # profile; each passing profile prints one "check_profile: OK" summary line.
+      - name: Profile check (every fixture in tests/fixtures/profiles/)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          profiles=(tests/fixtures/profiles/*/)
+          if [ "${#profiles[@]}" -eq 0 ]; then
+            echo "error: no profile directories found in tests/fixtures/profiles/" >&2
+            exit 1
+          fi
+          for profile in "${profiles[@]}"; do
+            uv run python tools/check_profile.py --path "${profile%/}"
+          done
+
+      - name: Geometry fixtures manifest (licence + SHA-256 per file)
+        run: uv run python tools/check_fixtures_manifest.py
+
       - name: Import contracts (import-linter)
         run: uv run lint-imports
 
-      # The committed .qm files must be exactly what pyside6-lrelease builds from the .ts
-      # sources (the installer bundles the committed files). One OS is enough.
-      - name: Translations check (.qm matches .ts)
+      # The .ts sources must be complete: every tr() text of the code present and translated,
+      # none unfinished or vanished. One OS is enough.
+      - name: Translations check (.ts complete)
         if: runner.os == 'Linux'
         run: uv run python tools/check_translations.py

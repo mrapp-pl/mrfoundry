@@ -239,6 +239,11 @@ def test_a_region_without_casting_surface_has_no_modulus() -> None:
     assert inner.cooling_area_m2 == 0.0
     assert inner.contact_area_m2 > 0.0
     assert [w.quantity for w in inner.warnings] == [MODULUS_SURFACE_QUANTITY]
+    # Review #241 finding 11: the value 0 lies outside the range the warning gives.
+    (warning,) = inner.warnings
+    assert warning.value == 0.0
+    assert warning.valid_range is not None
+    assert warning.value < warning.valid_range.min
 
     shell = region_modulus(grid, labels, 1, solid.mesh.triangles_m)
     assert shell.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
@@ -350,6 +355,75 @@ def test_provenance_is_json() -> None:
     record = json.loads(json.dumps(result.to_provenance()))
     assert record["modulus_m"] == pytest.approx(SIZE_M / 6)
     assert record["volume_deviation"] == pytest.approx(0.0, abs=1e-12)
+    assert record["warnings"] == []
+
+
+def test_provenance_records_the_warnings() -> None:
+    # Review #241 finding 9: the provenance dropped the rule-11 warnings.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    reference = solid.volume_m3 * (1.0 + 2.0 * MODULUS_VOLUME_DEVIATION_RTOL)
+    result = casting_modulus(grid, solid.mesh.triangles_m, reference_volume_m3=reference)
+    (warning,) = result.warnings
+    record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+    assert record["warnings"] == [
+        {
+            "code": warning.code.value,
+            "quantity": MODULUS_VOLUME_DEVIATION_QUANTITY,
+            "value": warning.value,
+            "message": warning.message,
+        }
+    ]
+
+
+MISPLACED_MESHES = {
+    "millimeters": lambda triangles: triangles * 1000.0,
+    "shifted_five_grid_lengths": lambda triangles: triangles + 5.0 * SIZE_M,
+}
+"""Surface meshes that do not match the grid of the 100 mm cube: another unit, a shift."""
+
+
+@pytest.mark.parametrize("name", sorted(MISPLACED_MESHES))
+def test_a_mesh_outside_the_grid_is_unattributed_and_warns(name: str) -> None:
+    # Review #241 finding 7: sample points far outside the grid were clipped into the
+    # border voxels, so a mesh in millimeters gave a cooling area of 60000 m2 and a mesh
+    # shifted by 0.5 m the full modulus, both without a warning.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    result = casting_modulus(grid, MISPLACED_MESHES[name](solid.mesh.triangles_m))
+    assert result.modulus_m is None
+    assert result.cooling_area_m2 == 0.0
+    assert result.unattributed_area_m2 == result.surface_area_m2 > 0.0
+    assert {w.quantity for w in result.warnings} == {
+        MODULUS_SURFACE_QUANTITY,
+        MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    }
+
+
+@pytest.mark.parametrize("fraction", [0.5, 0.999])
+def test_surface_within_one_cell_beyond_the_grid_is_attributed(fraction: float) -> None:
+    # A face up to one voxel edge beyond the grid border still belongs to the border
+    # voxels: the 100 mm cube shifted along x by a fraction of a voxel.
+    solid = t0.cube(SIZE_M)
+    h = SIZE_M / 10
+    grid = generate_voxel_grid(solid.mesh, h).grid
+    shifted = solid.mesh.triangles_m + np.array([fraction * h, 0.0, 0.0])
+    result = casting_modulus(grid, shifted)
+    assert result.unattributed_area_m2 == 0.0
+    assert result.cooling_area_m2 == pytest.approx(solid.area_m2, rel=AREA_RTOL)
+    assert not result.warnings
+
+
+@pytest.mark.parametrize("region", [1.5, 1.0, True, "1"])
+def test_a_region_that_is_not_an_integer_is_rejected(region: object) -> None:
+    # Review #241 finding 10: region 1.5 was accepted and reported as an empty region.
+    solid = t0.cube(SIZE_M)
+    grid = generate_voxel_grid(solid.mesh, SIZE_M / 10).grid
+    with pytest.raises(ValueError, match="integers"):
+        region_modulus(grid, grid.mask, region, solid.mesh.triangles_m)  # type: ignore[arg-type]
+    result = region_modulus(grid, grid.mask, np.int32(1), solid.mesh.triangles_m)  # type: ignore[arg-type]
+    assert type(result.region) is int
+    assert result.region == 1
 
 
 @pytest.mark.parametrize(

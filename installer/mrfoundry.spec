@@ -46,12 +46,59 @@ CLI_VERSION_FILE = _ver_tool.write_version_file(
 )
 
 # Compiled UI translations, at the path mrfoundry.app.languages looks for them. Qt's own
-# translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook.
-datas = [(str(qm), "mrfoundry/app/i18n") for qm in sorted(I18N_DIR.glob("*.qm"))]
+# translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook. The .qm files are
+# not committed: they are built from the .ts sources (uv sync runs the mrf-app build hook, and
+# the CI builds run `python -m mrfoundry.app.translation_build` first). Stop when one is
+# missing or older than its source rather than ship a bundle without that language.
+_I18N_SOURCES = sorted(I18N_DIR.glob("*.ts"))
+_I18N_MISSING = [
+    ts.name
+    for ts in _I18N_SOURCES
+    if not ts.with_suffix(".qm").exists()
+    or ts.with_suffix(".qm").stat().st_mtime < ts.stat().st_mtime
+]
+if not _I18N_SOURCES or _I18N_MISSING:
+    raise SystemExit(
+        f"missing or stale compiled translations for {_I18N_MISSING or 'no .ts files'} in "
+        f"{I18N_DIR}; run: uv run --no-sync python -m mrfoundry.app.translation_build"
+    )
+datas = [(str(ts.with_suffix(".qm")), "mrfoundry/app/i18n") for ts in _I18N_SOURCES]
 # Window icon images, at the path mrfoundry.app.app_icon looks for them.
 datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.glob("*.png"))]
+# The bibliography the app checks user-supplied source keys against, at the path
+# mrfoundry.app.source_keys.refs_bib_path looks for it.
+datas += [(str(REPO_ROOT / "docs/theory/refs.bib"), "docs/theory")]
+# The offline user guide of Help > User guide, at the path mrfoundry.app.help_viewer looks for
+# it. Only docs/user/: the viewer shows links outside it as not available offline.
+_USER_GUIDE_PAGES = sorted((REPO_ROOT / "docs/user").glob("*.md"))
+if not _USER_GUIDE_PAGES:
+    raise SystemExit("no user guide pages in docs/user")
+datas += [(str(page), "docs/user") for page in _USER_GUIDE_PAGES]
+if (REPO_ROOT / "docs/user/images").is_dir():
+    datas += [(str(REPO_ROOT / "docs/user/images"), "docs/user/images")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
+# Build stamp: the commit this bundle is built from and whether tracked files differed from it.
+# The bundle has no .git, so the provenance of a project reads the commit from this file, which
+# goes next to mrfoundry.project.build_identity (BUILD_STAMP_PATH). An unknown commit is
+# stamped as null and recorded as "unknown".
+from mrfoundry.project.build_identity import BUILD_STAMP_FILE_NAME, write_build_stamp
+
+_stamp = write_build_stamp(BUILD_DIR / BUILD_STAMP_FILE_NAME, REPO_ROOT)
+print(f"build stamp: commit {_stamp.label} (from {_stamp.source})")
+datas += [(str(BUILD_DIR / BUILD_STAMP_FILE_NAME), "mrfoundry/project")]
+# The provenance of a project records the versions of these distributions with
+# importlib.metadata.version, which leaves out one that has no *.dist-info folder and says
+# nothing. Run 47970751142 had the folders of mrf-app, mrf-mesh and mrf-report only. The names
+# are listed in tools/check_bundle_tool_versions.py, which also checks the bundle for them.
+_tracked_spec = importlib.util.spec_from_file_location(
+    "check_bundle_tool_versions", REPO_ROOT / "tools" / "check_bundle_tool_versions.py"
+)
+_tracked_tool = importlib.util.module_from_spec(_tracked_spec)
+sys.modules[_tracked_spec.name] = _tracked_tool
+_tracked_spec.loader.exec_module(_tracked_tool)
+for _distribution in _tracked_tool.TRACKED_DISTRIBUTIONS:
+    datas += copy_metadata(_distribution)
 
 # Not used by the app; some are optional imports of pyvista or of other libraries. Leaving
 # out mypy also matters for correctness: pyvista imports its mypy plugin when mypy is found.
@@ -70,6 +117,16 @@ excludes = [
     "hypothesis",
     "mypy",
     "mypyc",
+    # setuptools is in the build environment only because PyInstaller requires it (installer
+    # group); the runtime closure of the app does not have it, and CI runs the tests without
+    # it. It still went into the bundle (_internal/setuptools, plus 131 setuptools and 2
+    # _distutils_hack entries in the PYZ of mrfoundry.exe and of mrf.exe, run 47739817206):
+    # on Python 3.12+ PyInstaller resolves an `import distutils` to setuptools._distutils
+    # (PyInstaller/hooks/pre_safe_import_module/hook-distutils.py).
+    "setuptools",
+    "distutils",
+    "pkg_resources",
+    "_distutils_hack",
     # VTK-m (Viskores) accelerated filters: about 90 MB, not used by the app.
     "vtkmodules.vtkAcceleratorsVTKmCore",
     "vtkmodules.vtkAcceleratorsVTKmDataModel",
@@ -216,6 +273,23 @@ def without_unused_qt_translations(toc):
     return [e for e in toc if not unused(e[0])]
 
 
+# uv's own cache files in the dist-info folders of the workspace packages (uv_cache.json,
+# file times of the sources) differ between two builds of the same commit, and so do the RECORD
+# files that list them. importlib.metadata does not read them. See tools/bundle_metadata.py and
+# docs/measurements/reproducible-build.md.
+_meta_spec = importlib.util.spec_from_file_location(
+    "bundle_metadata", REPO_ROOT / "tools" / "bundle_metadata.py"
+)
+_meta_tool = importlib.util.module_from_spec(_meta_spec)
+sys.modules[_meta_spec.name] = _meta_tool
+_meta_spec.loader.exec_module(_meta_tool)
+
+
+def without_uv_cache(toc):
+    """``toc`` without uv_cache.json; RECORD files lose the row of it (copies in build/)."""
+    return _meta_tool.without_uv_cache(toc, BUILD_DIR / "dist_info_records")
+
+
 # Universal C Runtime files that the bundle must not carry (issue #30, backlog C7).
 # PyInstaller copies ucrtbase.dll and the api-ms-win-*.dll forwarders from the build
 # machine's Windows (44 files in the checked CI bundle). The installer requires Windows 10
@@ -258,6 +332,7 @@ a.binaries = without_unused_qt_translations(a.binaries)
 a.datas = without_unused_qt_translations(a.datas)
 a.binaries = without_ucrt(a.binaries)
 a.datas = without_ucrt(a.datas)
+a.datas = without_uv_cache(a.datas)
 pyz = PYZ(a.pure)
 
 exe = EXE(
@@ -302,6 +377,7 @@ cli_a.binaries = without_unused_qt_translations(cli_a.binaries)
 cli_a.datas = without_unused_qt_translations(cli_a.datas)
 cli_a.binaries = without_ucrt(cli_a.binaries)
 cli_a.datas = without_ucrt(cli_a.datas)
+cli_a.datas = without_uv_cache(cli_a.datas)
 cli_pyz = PYZ(cli_a.pure)
 
 cli_exe = EXE(
@@ -344,3 +420,8 @@ _notices, _problems = _licenses_tool.collect_notices()
 if _problems:
     raise SystemExit("third-party licenses: " + "; ".join(_problems))
 _licenses_tool.write_output(_notices, Path(DISTPATH) / "mrfoundry" / "licenses")
+
+# The finished bundle must hold no uv_cache.json (it could still arrive as a binary or by a hook).
+_left = _meta_tool.find_uv_cache(Path(DISTPATH) / "mrfoundry")
+if _left:
+    raise SystemExit("uv_cache.json in the bundle: " + ", ".join(_left))

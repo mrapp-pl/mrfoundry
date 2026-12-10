@@ -8,7 +8,10 @@ For a first walk through the app see [getting-started.md](getting-started.md).
 Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
 [Where the log file is](#where-the-log-file-is), [Opening a model](#opening-a-model),
 [Opening and saving a project](#opening-and-saving-a-project), [Analysis](#analysis),
-[Report](#report), [STEP and the command line](#step-and-the-command-line).
+[Report](#report), [Hot spots (`mrf hot-spots`)](#hot-spots-mrf-hot-spots),
+[Hot spots in the desktop app](#hot-spots-in-the-desktop-app),
+[STEP and the command line](#step-and-the-command-line). How large a model can be, and how much
+memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.md).
 
 ## Start-up and the 3D view
 
@@ -47,8 +50,9 @@ Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
 
 The app writes `mrfoundry.log` (plus rotated copies `mrfoundry.log.1` to `.3`) to
 `%LOCALAPPDATA%\mrapp\mrFOUNDRY Cast Design\`. **Help > About** shows the full path as "Log file:
-<path>" when the app could create the file. The uninstaller does not remove it; see
-[What uninstall leaves behind](../../installer/README.md#what-uninstall-leaves-behind). An
+<path>" when the app could create the file. The uninstaller removes this folder (and the app's
+settings in the registry) for the user who runs it, but never your projects (`.mrcast` files); see
+[What uninstall removes and what stays](../../installer/README.md#what-uninstall-removes-and-what-stays). An
 unexpected error in the app is written there with its traceback
 (`mrf-app/src/mrfoundry/app/logging_setup.py`: `configure_file_logging`, `install_excepthooks`).
 Attach this file when you report a problem. For the `mrf` command, `mrf --verbose <command>`
@@ -56,16 +60,24 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 
 ## Opening a model
 
-A dialog "Cannot open model" says "The file <name> could not be opened as a casting model:
-<reason>". The command line prints the same reasons after `error:`. The reason is one of:
+The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
+then a short general sentence, for example "The file is damaged or is not a valid casting model."
+It does not show the English reason from the table below. That reason is under **Show Details...**
+in the dialog (as `ModelImportError: <reason>`) and in the log file. This holds for every reason
+in the table, including the messages about truncated STL files. The command line prints the reason
+itself after `error:`. The reason is one of:
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
 | `no reader for '.xyz' files; supported: ...` | The suffix is not a supported format. Use STL or STEP (`.stl`, `.step`, `.stp`). | `mrf-geometry/src/mrfoundry/geometry/model_readers.py` (`ReaderRegistry.reader_for`) |
 | `cannot parse STL file <path>: ...` | The STL file is damaged. Export it again from CAD. | `model_readers.py` (`StlReader.read`) |
-| `<path> contains no triangles` | The STL file is empty. | `model_readers.py` |
+| `<path> contains no triangles` | The STL file has a header but no triangles. | `model_readers.py` |
+| `<path> is too short to be an STL file: ...` or `<path> is not an STL file: ...` | The file is empty, shorter than a binary STL header, or text that is not an ASCII STL. Check that you picked the right file, or export it again from CAD. | `model_readers.py` (`_binary_stl_records`) |
+| `<path> is truncated or its triangle count is wrong: ...` or `<path> has a wrong triangle count or extra data: ...` | A binary STL file was cut off (for example by an interrupted copy or download), or the writer stored a wrong triangle count. The message gives the count from the file header and the bytes found. Export the file again from CAD. Padding after the last triangle is ignored when it is shorter than one triangle or holds only zero bytes. | `model_readers.py` (`_binary_stl_records`) |
+| `<path> is truncated or malformed: it has N 'solid' lines but M 'endsolid' lines; ...` or `<path> is malformed: it has N 'facet' lines but M triangles were read` | An ASCII STL file was cut off, so a body (for example the riser in a file with several solids) would be missing, or a facet is damaged. Export the file again from CAD. | `model_readers.py` (`_count_ascii_stl_facets`, `StlReader.read`) |
 | `cannot parse STEP file: <path>` or `STEP file produced an empty shape: <path>` | OCCT cannot read the file, or it holds no geometry. | `mrf-cad/src/mrfoundry/cad/step_io.py` |
-| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | An entity in the file is damaged, for example a coordinate written as `NaN`. The message gives the line. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_syntax_errors`) |
+| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 
 ### The model is 1000 times too large or too small
@@ -91,6 +103,12 @@ A dialog "Cannot open model" says "The file <name> could not be opened as a cast
   with "voxelization needs a watertight surface mesh; repair the model in CAD first"
   (`mrf-mesh/src/mrfoundry/mesh/voxelize.py`, `require_watertight`).
 
+Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
+riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
+one among them gives the "closed but its normals point inwards" warning below. Two cases are
+still reported only as not watertight: an inverted body that shares edges with another body, and
+two overlapping bodies that share an edge. See [Warnings](../desktop-app.md#warnings).
+
 ### Other import warnings
 
 The import still succeeds. These are warnings, not errors (`surface_mesh.py`,
@@ -99,13 +117,25 @@ column):
 
 - "Neighboring triangles have opposite orientation; the volume is unreliable." Fix the triangle
   orientation in CAD.
-- "The surface is closed but its normals point inwards." Flip the normals in CAD.
+- "The surface, or one of the separate bodies of the model, is closed but its normals point
+  inwards, so the volume of the surface is wrong. Fix the orientation in CAD." Flip the normals
+  in CAD.
 - "Separate bodies of the model overlap; ..." The analysis uses their union, but the volume of
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
-- "The file declares no length unit or inconsistent units; an assumption was made." (STEP)
-  Millimeters were assumed. Check "Size" in the Casting model panel.
+- "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
+  panel shows this one text for three cases. The tooltip of the warnings and the command line
+  (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
+  - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
+    panel.
+  - `<file> declares a length unit for some parts only; ...`: the numbers of the parts without a
+    unit were read as meters, so those parts may be 1000 times too large if the author meant
+    millimeters. Check their size in CAD.
+  - `<file> declares different length units in different parts; ...`: each part was converted
+    with its own unit.
+
+  One file can give both of the last two cases; the panel then shows the text twice.
 
 ## Opening and saving a project
 
@@ -182,6 +212,11 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v1,
+current v2); run the analysis again": the analysis was computed with an earlier version of the
+modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+method. The stored result is not changed until you do.
+
 ## Analysis
 
 "Analysis failed" says "The distance field could not be computed:\n<reason>".
@@ -212,6 +247,20 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution".
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
+- "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside
+  the solid nearby ..." (gap check) A gap narrower than a voxel is closed, so the distance field
+  next to it is too large and an estimated thinnest wall reads "not determined". Only a finer voxel
+  spacing helps; giving the thinnest wall does not.
+- "N % of the surface lies on sections with fewer voxels across them than required ..."
+  (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
+  Give a finer spacing or the thinnest wall.
+- "Only N voxels across the smallest dimension of the model (at least M are needed); the
+  distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel
+  spacing." Enter a thinnest wall that is not thicker than the model, or a finer spacing, in
+  "Analysis resolution".
+- "The given thinnest wall of W mm is thicker than the model (E mm at its smallest dimension), so
+  it cannot be its thinnest wall. Give the thinnest wall of the model itself." The thinnest wall
+  entered in "Analysis resolution" is larger than the smallest dimension of the model.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
 - "The solidification modulus may be too large: ..." Give a finer spacing.
@@ -258,25 +307,104 @@ reason means the results file in the project is damaged (see above).
 The report shows the project as saved in its file. If it lacks something you just did (the mold
 top, the parting plane), save first.
 
+## Hot spots (`mrf hot-spots`)
+
+`mrf hot-spots` finds the hot spots and feeding zones of a stored analysis. The options, an
+example and the exit codes are in [cli.md](../cli.md#mrf-hot-spots); what the numbers mean is in
+[hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md). The desktop app runs the step
+too (**Analysis > Find hot spots**, see
+[In the desktop app](hot-spots-and-feeding-zones.md#in-the-desktop-app)); this section is about
+the command. Errors are one line on stderr starting with `error:` and exit
+code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoundry/app/cli.py`:
+`EXIT_ERROR`, `EXIT_USAGE`; `cli_hot_spots.py`).
+
+### No distance field (after `--no-field`)
+
+- **You see:** `error: no analysis of the project stored a distance field (it was run with
+  --no-field); run 'mrf analyze' without --no-field`. With `--analysis N` for such an analysis:
+  `error: analysis N stored no distance field (it was run with --no-field)`.
+- **Cause:** `mrf analyze --no-field` stores only the provenance, and the hot spot step needs the
+  field. Without `--analysis`, the command uses the last analysis that stored a field and skips
+  the ones without.
+- **What to do:** run `mrf analyze <project>` without `--no-field` (it adds a new analysis; the
+  old one stays). If the field is too large to store, see
+  [the entry above](#the-analysis-finished-but-its-result-is-too-large-to-store): use a coarser
+  `--spacing-mm`, because a project without the field cannot be used here.
+- **Code:** `cli_hot_spots.py` (`_select_analysis`).
+
+### No analysis, or no such analysis number
+
+- **You see:** `error: the project has no analysis; run 'mrf analyze' first`, or
+  `error: the project has N analyses, no analysis M`.
+- **Cause:** nothing was analyzed yet, or `--analysis` is beyond the list. The number is 1-based,
+  as `mrf info` lists the analyses (`analysis 1:`, ...).
+- **What to do:** run `mrf analyze`, or check the numbers with `mrf info <project>`.
+- **Code:** `cli_hot_spots.py` (`_select_analysis`).
+
+### A wrong option value, or a missing file
+
+- **You see:** exit code 2 and the usage text, for example `mrf hot-spots: error: argument
+  --min-prominence-mm: must be 0 or more and finite, got '-1'`; `argument --analysis: must be 1
+  or more, got '0'`; `argument --analysis: not a whole number: 'x'`; `argument
+  --min-prominence-mm: not a number: 'x'`. For a wrong path: `error: project file not found:
+  <path>` (exit code 1).
+- **What to do:** correct the option or the path. The project errors of
+  [Opening and saving a project](#opening-and-saving-a-project) also apply: the command opens the
+  file with the same code, and it reads the casting model of the project again, so the reasons
+  of [Opening a model](#opening-a-model) can appear too.
+
+### It takes long, or runs out of memory
+
+- **Cause:** the time grows with the number of inside voxels, and faster than that when the field
+  has many small spurious maxima (a tilted plate, for example). On the measured models the step
+  alone took 0.87 s at 1.0 x 10^6 inside voxels up to 12.50 s at 5.0 x 10^6 (tilted plate), on a
+  loaded development PC. Memory is about 73 to 592 bytes per inside voxel. Sources and more rows:
+  [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
+  prints no progress, and `total time:` in its output covers the step only.
+- **What to do:** wait; or analyze again with a coarser `--spacing-mm` (fewer voxels) and run
+  `mrf hot-spots` on that new analysis. A coarse spacing makes the hot spots less accurate; the
+  analysis warns when fewer voxels cross the thinnest wall than it needs. If the computer runs
+  out of memory, the command ends with `error:` and exit code 1, because the command catches
+  `MemoryError` (`cli.py`, `main`); the text after `error:` is Python's and is not quoted here.
+- **Not measured:** models above 1.0 x 10^7 inside voxels (plain block) or 5.0 x 10^6 (tilted
+  shapes), and the time of the whole command including loading the project.
+- **Not changed by the command:** it stores nothing, so the project file is the same after an
+  error.
+
 ## STEP and the command line
 
 Errors of `mrf` are one line starting with `error:` and exit code 1; a wrong command line gives
 code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
-The STEP export is not in the desktop app on `main`; use `mrf export-step`
-([cli.md](../cli.md#mrf-export-step)).
+The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
+([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command; the app shows the same text.
 
 | `mrf` text | Cause and what to do | Code |
 | --- | --- | --- |
 | `error: project file already exists: <path> (use --force)` | `mrf import` does not overwrite. Choose another name, or add `--force` (it replaces the whole project, `cad/` included). | `cli.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py` |
 | `error: project file not found: <path>` | Wrong path. | `cli.py`, `step_export.py`, `report_export.py` |
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
-| `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
-| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by the desktop app, which does not store a solid yet. Run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
+| `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: ... the STEP model is not a closed solid` (during `mrf import`) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py`, `mrf-cad/src/mrfoundry/cad/project_solids.py` |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
-| `error: the STEP file written cannot be read back: ...` or a message that centre of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
+| `error: the STEP file written cannot be read back: ...` or a message that center of mass or inertia differ | The read-back check failed. No file is created, and an existing file is left unchanged. | `step_io.py` (`StepVerificationError`) |
 | `error: STEP file already exists: <path> (use --force)` or `the STEP file must differ from the project file: <path>` | Choose another output name, or add `--force`. | `step_export.py` |
+
+## Hot spots in the desktop app
+
+- **Analysis > Find hot spots is disabled.** The item needs an analysis that is shown in the
+  window (run **Analyze**, or choose a stored one in the project panel) with the casting model loaded, and no other job running.
+- **"Hot spots failed".** The dialog shows "The hot spots could not be found:" and the reason.
+  Check the model and its unit; the warnings are explained in
+  [hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#warnings).
+- **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 inside voxels. Answer
+  No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
+  rough guide from one computer; see
+  [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).
+- **The panel is gone or empty.** The result is "Not stored in the project yet": it is removed
+  when you analyze again, choose another analysis, open another project or close the project. Run **Find hot spots** again.

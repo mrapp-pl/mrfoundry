@@ -1,0 +1,185 @@
+"""Indicative cost of the hot spot step, estimated before the step starts.
+
+A pure function of the number of inside voxels of the shown analysis
+(``ShownAnalysis.inside_count``, known from the grid before the step runs). No Qt, no
+user-visible text: the window decides how to word a warning (rule 1: units are SI here,
+bytes and seconds; conversion to GiB is for the text only).
+
+Every number comes from the measurement table in ``docs/measurements/hot-spots.md``
+(section "Result") and from its section "For a GUI warning threshold". They are
+**indicative**, as that page says: measured on one loaded machine, plain and tilted test
+shapes, not real castings. The memory figures are peaks polled every 5 ms, so they are
+lower bounds of the true peak; nothing here is a prediction or a limit.
+
+* :data:`DEFAULT_TIME_WARNING_VOXELS` = 5e6: the size from which the page suggests
+  warning ("a warning at 5e6 inside voxels would not be early on this machine").
+* :data:`TIME_RANGE_AT_WARNING_S` = (5.66, 12.50) s: the measured step times of the three
+  table rows at or above 5e6 inside voxels (block 1.0e7: 5.66 s; tilted cylinder 5.0e6:
+  9.65 s; tilted plate 5.0e6: 12.50 s). The page gives no time model between sizes ("the
+  time grows faster than the voxel count when the field has many maxima"), so below the
+  threshold no time is given.
+* :data:`DEFAULT_MEMORY_BYTES_PER_VOXEL` = 592: the highest measured value (tilted
+  cylinder, 1.0e6 inside voxels, 570 MiB). The B/voxel figure differs between shapes by
+  about 4x at 1.0e6 and about 2.3x at 3.0e6 and falls with size, so one figure is not a
+  prediction: it is the largest seen, and it over-estimates large models (828 MiB were
+  measured at 5.0e6, where this gives about 2.8 GiB). The earlier 240 B/voxel holds only
+  for 3e6 to 5e6 inside voxels (it would give 231 MiB at 1.0e6, where 570 MiB were
+  measured), so it is not the default.
+* :data:`MEASURED_VOXELS_RANGE` = (1 009 714, 5 023 517): the inside voxel counts covered
+  by every shape of the table: from the smallest count of the table to the smallest of the
+  three shapes' largest counts (tilted plate 5 023 517; tilted cylinder 5 037 498; block
+  10 091 250). ``outside_measured_range`` is True outside it, where the numbers are an
+  extrapolation. Above it only the block was measured, up to
+  :data:`BLOCK_ONLY_MAX_VOXELS` = 10 091 250 (the tilted shapes did not fit the 2.0 GB cap at
+  1e7, "Not run" in the page), so there the time range is not an upper bound for tilted
+  shapes (the plate went from 5.75 s at 3.0e6 to 12.50 s at 5.0e6):
+  ``only_block_measured`` is True between the two.
+
+The thresholds are parameters of the call; the constants are only defaults.
+
+The convergence check (``hot_spot_convergence``: grids and distance fields at h and h/2,
+the hot spots on both, the comparison) has its own figures, from the table "Result:
+``--step convergence``" of the section "Convergence step h vs h/2 and feeding routes (G2)"
+of the same page (see :func:`convergence_check_cost`). There the inside voxel count is the
+one at h, and the time and the memory are those of the whole check. The memory per
+voxel (:data:`CONVERGENCE_MEMORY_BYTES_PER_VOXEL`) comes from the newer cloud table
+"``--step convergence``" of the section "Re-measured after #377 and #378 (2026-12-08)" of
+the same page.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+__all__ = [
+    "BLOCK_ONLY_MAX_VOXELS",
+    "CONVERGENCE_BLOCK_ONLY_MAX_VOXELS",
+    "CONVERGENCE_MEASURED_VOXELS_RANGE",
+    "CONVERGENCE_MEMORY_BYTES_PER_VOXEL",
+    "CONVERGENCE_TIME_RANGE_S",
+    "CONVERGENCE_WARNING_VOXELS",
+    "DEFAULT_MEMORY_BYTES_PER_VOXEL",
+    "DEFAULT_TIME_WARNING_VOXELS",
+    "MEASURED_VOXELS_RANGE",
+    "TIME_RANGE_AT_WARNING_S",
+    "HotSpotCost",
+    "convergence_check_cost",
+    "hot_spot_step_cost",
+]
+
+# docs/measurements/hot-spots.md, "For a GUI warning threshold": warning at 5e6.
+DEFAULT_TIME_WARNING_VOXELS: int = 5_000_000
+# Highest B/voxel of the "Result" table (tilted_cylinder, 1 010 137 inside voxels).
+DEFAULT_MEMORY_BYTES_PER_VOXEL: int = 592
+# "Result" table, rows with 5e6 inside voxels or more: block 1e7 (5.66 s), tilted_cylinder
+# 5e6 (9.65 s), tilted_plate 5e6 (12.50 s). (min, max) of the medians.
+TIME_RANGE_AT_WARNING_S: tuple[float, float] = (5.66, 12.50)
+# "Result" table: smallest inside voxel count (tilted_plate 1 009 714) to the smallest of the
+# three shapes' largest counts (tilted_plate 5 023 517), i.e. the range every shape covers.
+MEASURED_VOXELS_RANGE: tuple[int, int] = (1_009_714, 5_023_517)
+# "Result" table: largest inside voxel count (block 10 091 250); above MEASURED_VOXELS_RANGE
+# only the block was measured.
+BLOCK_ONLY_MAX_VOXELS: int = 10_091_250
+
+# Convergence table of "Convergence step h vs h/2 ..." (inside voxels at h, 3 runs each).
+# The question was asked from 5e6 inside voxels at h/2 on, i.e. from 5e6 / 8 at h (the hot
+# spot threshold divided by the cube of the refinement factor 2).
+CONVERGENCE_WARNING_VOXELS: int = 625_000
+# Medians of the whole check at 1.0e6 inside voxels at h and above: block 1 021 650 4.41 s,
+# tilted_cylinder 1 010 137 18.39 s, tilted_plate 1 009 714 20.37 s, block 3 000 000 14.82 s.
+CONVERGENCE_TIME_RANGE_S: tuple[float, float] = (4.41, 20.37)
+# Highest "B/voxel at h" from 1.0e6 inside voxels at h in the current measurement:
+# docs/measurements/hot-spots.md, section "Re-measured after #377 and #378 (2026-12-08)",
+# "Cloud session (current figures)", table "`--step convergence`", row tilted_plate
+# 1 009 714 (941 MiB median peak, 977 B/voxel; the page's summary: "at most 977 B per inside
+# voxel at h"). Raw data: docs/measurements/data/after-377-378-2026-12-08/cloud_hs_conv.json
+# (median peak_delta_bytes / inside_voxels = 977.18). The other rows from 1.0e6: tilted_cylinder
+# 1 010 137: 967; block 1 021 650: 599; block 3 000 000: 512 (cloud_hs_conv_b3e6.json). The
+# rows at 1e5 and 3e5 read 474 to 926, all below 977.
+CONVERGENCE_MEMORY_BYTES_PER_VOXEL: int = 977
+# Inside voxels at h covered by all three shapes: from the largest of their smallest rows
+# (block 105 105; tilted_plate 102 383; tilted_cylinder 101 913) to the smallest of their
+# largest rows (tilted_plate 1 009 714; tilted_cylinder 1 010 137; block 3 000 000).
+CONVERGENCE_MEASURED_VOXELS_RANGE: tuple[int, int] = (105_105, 1_009_714)
+# Largest inside voxel count at h of the table (block 3 000 000); above the range above only
+# the block was measured.
+CONVERGENCE_BLOCK_ONLY_MAX_VOXELS: int = 3_000_000
+
+
+@dataclass(frozen=True)
+class HotSpotCost:
+    """Indicative cost of the step for one inside voxel count (SI units)."""
+
+    inside_voxels: int
+    # (min, max) of the measured step times in seconds at or above the warning threshold;
+    # None below it, where the measurement page gives no time.
+    time_range_s: tuple[float, float] | None
+    # Inside voxels times the highest measured B/voxel (an order of magnitude, see the
+    # module docstring), not a prediction and not a limit.
+    memory_estimate_bytes: int
+    # True when the inside voxel count reaches the time warning threshold.
+    warn: bool
+    # True when the inside voxel count is outside the range every shape was measured in.
+    outside_measured_range: bool
+    # True between the end of MEASURED_VOXELS_RANGE and BLOCK_ONLY_MAX_VOXELS: only the
+    # axis-aligned block was measured there; tilted shapes did not fit the 2.0 GB cap.
+    only_block_measured: bool
+
+
+def hot_spot_step_cost(
+    inside_voxels: int,
+    *,
+    time_warning_voxels: int = DEFAULT_TIME_WARNING_VOXELS,
+    memory_bytes_per_voxel: int = DEFAULT_MEMORY_BYTES_PER_VOXEL,
+) -> HotSpotCost:
+    """Estimate the hot spot step cost from the inside voxel count.
+
+    ``inside_voxels`` must be a non-negative integer; ``time_warning_voxels`` and
+    ``memory_bytes_per_voxel`` must be positive. Otherwise ``ValueError``.
+    """
+    if inside_voxels < 0:
+        raise ValueError(f"inside_voxels must be >= 0, got {inside_voxels!r}")
+    if time_warning_voxels <= 0:
+        raise ValueError(f"time_warning_voxels must be > 0, got {time_warning_voxels!r}")
+    if memory_bytes_per_voxel <= 0:
+        raise ValueError(f"memory_bytes_per_voxel must be > 0, got {memory_bytes_per_voxel!r}")
+    warn = inside_voxels >= time_warning_voxels
+    low, high = MEASURED_VOXELS_RANGE
+    return HotSpotCost(
+        inside_voxels=inside_voxels,
+        time_range_s=TIME_RANGE_AT_WARNING_S if warn else None,
+        memory_estimate_bytes=inside_voxels * memory_bytes_per_voxel,
+        warn=warn,
+        outside_measured_range=not low <= inside_voxels <= high,
+        only_block_measured=high < inside_voxels <= BLOCK_ONLY_MAX_VOXELS,
+    )
+
+
+def convergence_check_cost(
+    inside_voxels_at_h: int,
+    *,
+    warning_voxels: int = CONVERGENCE_WARNING_VOXELS,
+    memory_bytes_per_voxel: int = CONVERGENCE_MEMORY_BYTES_PER_VOXEL,
+) -> HotSpotCost:
+    """Estimate the cost of the whole convergence check from the inside voxel count at h.
+
+    Same logic as :func:`hot_spot_step_cost` with the figures measured for the check
+    itself (module docstring). ``HotSpotCost.inside_voxels`` is the count at h. The time
+    range is given from ``warning_voxels`` on; the ranges are those of the convergence table.
+    """
+    if inside_voxels_at_h < 0:
+        raise ValueError(f"inside_voxels_at_h must be >= 0, got {inside_voxels_at_h!r}")
+    if warning_voxels <= 0:
+        raise ValueError(f"warning_voxels must be > 0, got {warning_voxels!r}")
+    if memory_bytes_per_voxel <= 0:
+        raise ValueError(f"memory_bytes_per_voxel must be > 0, got {memory_bytes_per_voxel!r}")
+    warn = inside_voxels_at_h >= warning_voxels
+    low, high = CONVERGENCE_MEASURED_VOXELS_RANGE
+    return HotSpotCost(
+        inside_voxels=inside_voxels_at_h,
+        time_range_s=CONVERGENCE_TIME_RANGE_S if warn else None,
+        memory_estimate_bytes=inside_voxels_at_h * memory_bytes_per_voxel,
+        warn=warn,
+        outside_measured_range=not low <= inside_voxels_at_h <= high,
+        only_block_measured=high < inside_voxels_at_h <= CONVERGENCE_BLOCK_ONLY_MAX_VOXELS,
+    )

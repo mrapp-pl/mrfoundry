@@ -7,7 +7,12 @@ from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh, t0
-from mrfoundry.geometry.shells import ShellRole, find_shells, overlapping_shells
+from mrfoundry.geometry.shells import (
+    ShellRole,
+    find_shells,
+    on_material_boundary,
+    overlapping_shells,
+)
 
 Part = tuple[np.ndarray, np.ndarray]
 
@@ -223,6 +228,47 @@ def test_inverted_shell_outside_every_body_is_a_body() -> None:
     weights = structure.face_weights
     assert weights is not None
     np.testing.assert_array_equal(np.unique(weights[structure.face_shell == 1]), [-1])
+    # Issue #242, finding 2: the import warns. Here the whole surface encloses no volume
+    # (0.001 - 0.001 m3); the next test has an inverted body and a positive total.
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
+
+
+def test_smaller_inverted_body_next_to_a_body_is_reported() -> None:
+    # Issue #242, finding 2: the signed volume of the surface is 0.001 - 0.000512 m3 > 0,
+    # so the check of the whole surface alone saw nothing.
+    mesh = _mesh(_box_100mm(), _box([0.2, 0.0, 0.0], [0.28, 0.08, 0.08], inward=True))
+    assert mesh.volume_m3 == pytest.approx(0.000488, rel=1e-9)
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "1 of the 2 bodies (closed shells) of the surface has normals" in warning.message
+    assert "(0.000488 m3)" in warning.message
+    assert "enclose 0.001512 m3" in warning.message
+
+
+def test_several_inverted_bodies_are_counted() -> None:
+    mesh = _mesh(
+        _box_100mm(),
+        _box([0.2, 0.0, 0.0], [0.25, 0.05, 0.05], inward=True),
+        _box([0.3, 0.0, 0.0], [0.35, 0.05, 0.05], inward=True),
+    )
+    (warning,) = check_surface_mesh(mesh, source_unit="m")
+    assert warning.code is ImportWarningCode.INVERTED
+    assert "2 of the 3 bodies (closed shells) of the surface have normals" in warning.message
+
+
+def test_void_is_not_an_inverted_body() -> None:
+    # A hollow box: the inner shell faces inwards but is a void, not an inverted body.
+    mesh = _mesh(_box_100mm(), _box([0.02, 0.02, 0.02], [0.08, 0.08, 0.08], inward=True))
+    assert [shell.role for shell in find_shells(mesh).shells] == [ShellRole.BODY, ShellRole.VOID]
+    assert _codes(mesh) == set()
+
+
+def test_double_sided_triangle_next_to_a_body_is_reported() -> None:
+    # A closed shell of two opposite triangles encloses no volume; next to a real body the
+    # whole surface still has a positive volume.
+    corners = np.array([[0.2, 0.0, 0.0], [0.3, 0.0, 0.0], [0.2, 0.1, 0.0]])
+    mesh = _mesh(_box_100mm(), (corners, np.array([[0, 1, 2], [0, 2, 1]])))
+    assert _codes(mesh) == {ImportWarningCode.INVERTED}
 
 
 def test_inconsistent_orientation_gives_no_weights() -> None:
@@ -243,3 +289,32 @@ def test_shells_follow_the_order_of_the_triangles() -> None:
     structure = find_shells(mesh)
     np.testing.assert_array_equal(structure.face_shell, np.repeat([0, 1], 12))
     np.testing.assert_array_equal(structure.shells[1].face_indices, np.arange(12, 24))
+
+
+def test_points_inside_another_body_are_not_on_the_material_boundary() -> None:
+    # Two 100 mm boxes overlapping by 50 mm in x: the -x face of the second box lies inside
+    # the first box between y, z = 0 and 0.1 (all of it), and the +x face of the first box
+    # inside the second; the other faces bound the union.
+    mesh = _mesh(_box_100mm(), _box_100mm(dx_m=0.05))
+    structure = find_shells(mesh)
+    triangles = mesh.triangles_m
+    centroids = triangles.mean(axis=1)
+    index = np.arange(len(triangles))
+    boundary = on_material_boundary(mesh, structure, centroids, index)
+    first = structure.face_shell == 0
+    internal = (first & np.isclose(centroids[:, 0], 0.1)) | (
+        ~first & np.isclose(centroids[:, 0], 0.05)
+    )
+    assert internal.sum() == 4
+    np.testing.assert_array_equal(boundary, ~internal)
+
+
+def test_every_point_is_on_the_boundary_of_a_single_body_or_a_void() -> None:
+    sphere = t0.sphere(0.05).mesh
+    points = sphere.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    assert on_material_boundary(sphere, find_shells(sphere), points, index).all()
+    hollow = _mesh(_box_100mm(), _box([0.03] * 3, [0.07] * 3, inward=True))
+    points = hollow.triangles_m.mean(axis=1)
+    index = np.arange(len(points))
+    assert on_material_boundary(hollow, find_shells(hollow), points, index).all()

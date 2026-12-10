@@ -96,10 +96,11 @@ numbers of that analysis.
 | Input length unit | The unit of the input and its scale to meters. |
 | Grid | The voxel grid size, for example `21 x 15 x 9 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
-| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not found` when none was determined. |
+| Thinnest wall | The value in mm, with `± uncertainty` when one is stored, then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
+| Modulus note | Shown only when the stored modulus was computed with an older modulus method version than the current one: "computed with an older modulus method (v1, current v2); run the analysis again". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
@@ -116,11 +117,14 @@ The example block gives a modulus of 10.9091 mm with V = 384 cm3 and A = 352 cm2
 voxel-volume deviation line and the shape-factor comparison (see [cli.md](cli.md)).
 
 **Grid provenance.** A collapsed "Grid provenance (stored, SI)" section; click it to open the
-stored description of the grid as JSON, in SI units (meters): the generator name and version,
-the shape, spacing and origin, the number of inside cells, the SHA-256 of the voxel mask, the
-requested spacing, how the thinnest wall was estimated (every grid pass with its fill check),
-the voxels required across the wall, and the grid warnings. It is there for checking and
-reproducing a result, not for reading line by line.
+stored description of the grid as a table with one row per stored value, named by its key
+path (for example `generation.estimate_passes[0].fill_check.mesh_volume_m3`), in SI units: the
+generator name and version, the shape, spacing and origin, the number of inside cells, the
+SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
+grid pass with its fill check), the voxels required across the wall, and the grid warnings.
+Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
+its key, or none for a count or a ratio; a number under a key without a known unit is shown
+without one. It is there for checking and reproducing a result, not for reading line by line.
 
 ### Assumptions
 
@@ -135,7 +139,8 @@ older project does not have reads `not recorded`.
   whether it was chosen (`--unit`, or in the app) or is the millimeter default of `mrf import`.
   A STEP file declares its own unit;
   if the import recorded the warning `unit_unknown`, the file declared no length unit (millimeters
-  were assumed) or inconsistent units, and the line says so. If the user requested another unit
+  were assumed, or the unit requested at import was used) or inconsistent units, and the line
+  says so. If the user requested another unit
   and `unit_ignored` was recorded, the line says it was ignored. Without a stored import step, or
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
@@ -236,9 +241,39 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
 
+## PDF (draft)
+
+`mrf report block.mrcast -o block.pdf` (or `--format pdf`) renders the same report content to an
+A4 PDF. This is a **draft**: Qt's `QTextDocument` lays it out (no new dependency), and it
+understands only a small subset of HTML and CSS. The numbers and sections are the same as in the
+HTML report; the look is plainer. Known limitations:
+
+- The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
+  not from the HTML file: the intro note says so, the exact stored SI value of every converted
+  number is printed inline after it (for example "10.9091 mm (0.0109091 m)"), the grid
+  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
+  a label column width that `QTextDocument` honors, so labels do not touch their values.
+- `max-width`, `word-break` and the report font are ignored; the default system font is used.
+  Very long hashes and file names wrap at fixed points, not at a chosen one.
+- The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;
+  the inline SI values above replace them. The default HTML output is not affected.
+- Colored boxes (the red warning block) and borders only partly follow the CSS of the HTML
+  report. The warning block was checked on a project with an analysis warning
+  (`test_report_pdf.py`): the PDF text contains the "Warnings (N)" heading, the code, the
+  message and the stored values with their valid range. Visually, the heading is red and the
+  block has the 3 px red frame of the HTML, drawn around the block. The light red background
+  of the HTML is not drawn: Qt paints a background of a table or cell that is cut by a page
+  break down to the foot of the page, over the margin and the page number, so the PDF has the
+  frame only (a test renders the block across a page break and checks this).
+- Needs a Qt platform with fonts: on Windows and macOS the normal one, on headless Linux the
+  `offscreen` platform with fontconfig fonts. With no fonts, `mrf report` fails instead of
+  writing a PDF that shows boxes.
+
 ## Not yet
 
-- **PDF** output: not yet, a later milestone. The report is HTML only.
+- **A finished PDF**: `mrf report -o report.pdf` writes a draft, see [PDF (draft)](#pdf-draft).
+  The desktop app (File > Export report...) writes the same draft: HTML or PDF, chosen by the file
+  type filter of the save dialog (or by the suffix you type).
 - **Real source keys and validity ranges**: the sources table exists but `SOURCE_KEYS` is empty, so every
   literature source is still `TODO(source)` (the thinnest-wall rows are our own method and say so); keys come with the entries of `refs.bib`.
 - **The constants hash stored in the project** when results are computed: not yet. Today the

@@ -55,19 +55,19 @@ The 3D view needs OpenGL 3.2. At start the app checks for it (`mrfoundry.app.ope
 English is the source language: every user-visible string in the code is English and goes through `self.tr()`. The Polish UI comes from Qt translation files in `src/mrfoundry/app/i18n/`:
 
 - `mrfoundry_app_pl.ts`: editable XML source; use the Polish terms from [docs/GLOSSARY.md](../../docs/GLOSSARY.md),
-- `mrfoundry_app_pl.qm`: compiled file that Qt loads; committed, so the app runs from a checkout without a build step.
+- `mrfoundry_app_pl.qm`: compiled file that Qt loads. It is not committed (git-ignored): `pyside6-lrelease` builds it from the `.ts` file. The build hook of this package ([`hatch_build.py`](hatch_build.py), a [hatchling custom build hook](https://hatch.pypa.io/latest/plugins/build-hook/custom/)) compiles it on every wheel build, including the editable install that `uv sync` makes; the `cache-keys` in `pyproject.toml` make uv rebuild (and so recompile) when a `.ts` file changes. CI and the Windows build also run `uv run python -m mrfoundry.app.translation_build` before the tests and before PyInstaller. When the app or a test needs the file and it is missing or older than the `.ts` file, `mrfoundry.app.languages.ensure_translation_binary` compiles it on the fly; when that is not possible the app stays in English and logs a warning.
 
 The user switches the language in the Language menu; the UI is retranslated at once and the choice is stored with `QSettings`.
 
-After adding or changing a `tr()` string, update both files from the repository root (lupdate reads every module of the package, so strings in new modules are picked up too):
+After adding or changing a `tr()` string, update the `.ts` file from the repository root (lupdate reads every module of the package, so strings in new modules are picked up too):
 
 ```sh
 uv run pyside6-lupdate packages/mrf-app/src/mrfoundry/app/*.py \
     -source-language en -target-language pl -no-obsolete -locations none \
     -ts packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts
 # translate the new entries (edit the .ts file, or: uv run pyside6-linguist <the .ts file>)
-uv run pyside6-lrelease packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.ts \
-    -qm packages/mrf-app/src/mrfoundry/app/i18n/mrfoundry_app_pl.qm
+# optional: compile the .qm file now (the app and the tests also do it when needed)
+uv run python -m mrfoundry.app.translation_build
 ```
 
-`tests/test_translations.py` fails when the `.ts` file is out of date with the code, has unfinished entries, or does not match the `.qm` file.
+Commit only the `.ts` file. `tests/test_translations.py` and `tools/check_translations.py` fail when the `.ts` file is out of date with the code (a `tr()` text missing, or a text no longer in the code) or has unfinished or empty entries. On a merge conflict in the `.ts` file keep the messages of both sides, then run both checks.

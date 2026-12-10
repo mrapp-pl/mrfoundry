@@ -6,8 +6,8 @@ measurement. The first run changes nothing in the build; the second run sets `PY
 
 Workflow: [`.github/workflows/build-reproducibility.yml`](../../.github/workflows/build-reproducibility.yml).
 Two independent jobs (`build a`, `build b`) run the same steps as `build-windows.yml` up to the
-bundle (`uv sync --all-packages --locked --group installer`, then
-`pyinstaller installer/mrfoundry.spec --noconfirm`), without a uv cache. A third job compares the
+bundle (`uv sync --all-packages --locked --no-dev --group installer` since PR #229, before that
+without `--no-dev`; then `pyinstaller installer/mrfoundry.spec --noconfirm`), without a uv cache. A third job compares the
 two `dist/mrfoundry/` folders with [`tools/compare_bundles.py`](../../tools/compare_bundles.py)
 and writes `bundle-comparison.json` and `bundle-comparison.md` (artifact `bundle-comparison`).
 `build-windows.yml` is not called twice through `workflow_call`, because both calls would upload
@@ -165,8 +165,96 @@ identical once the SHA-256 on the `uv_cache.json` line is masked (checked for `m
 other two `RECORD` files were not diffed). TODO(source): why only `mrf_app`, `mrf_mesh` and
 `mrf_report` have the file in the bundle.
 
+## Pinned interpreter run
+
+The workflow pins the interpreter as `build-windows.yml` does: `PYTHON_BUILD_VERSION` and
+`UV_PYTHON` are `3.13.17` and `UV_PYTHON_DOWNLOADS` is `never` (before this change it was
+`automatic`). Run: [47981453312](https://github.com/mrapp-pl/mrfoundry/actions/runs/47981453312)
+(event `workflow_dispatch` with `seeded=true`, branch `ci/l1-repro-pinned-python`, commit
+`cb9d99c`, 2026-12-08). All three jobs succeeded. Both build jobs recorded runner image
+`win25-vs2026` 20261129.326.1, Python 3.13.17 (`tags/v3.13.17:64e080d`, MSC v.1944 64 bit),
+`python executable` `D:\a\mrfoundry\mrfoundry\.venv\Scripts\python.exe`, PyInstaller 6.22.3, uv
+0.13.13, `PYTHONHASHSEED: 0` and `SOURCE_DATE_EPOCH: 1796700404`.
+
+Comparison: bundles **1760 identical, 0 different**, none missing or extra. Setups **1 of 1
+identical**. This run was not compared with an earlier one for the same commit; the bundle count
+differs from the earlier runs because `main` and the branch differ.
+
+### Installed file times (silent install of the setup)
+
+Each build job installs its own setup with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` into a
+temporary folder (`Start-Process -Wait`, exit code 0 in both jobs; 1762 files installed in both)
+and prints the times of the first twelve files. `LastWriteTimeUtc` values, build A and build B:
+
+| File under the install folder | A | B |
+| --- | --- | --- |
+| `mrf.exe` | 2026-12-08T03:53:10.4113960Z | 2026-12-08T03:51:31.8822584Z |
+| `mrfoundry.exe` | 2026-12-08T03:53:10.6717581Z | 2026-12-08T03:51:32.0392259Z |
+| `unins000.exe` | 2026-12-08T03:53:09.9360972Z | 2026-12-08T03:51:31.5707934Z |
+| `unins000.dat` | 2026-12-08T03:53:26.4814454Z | 2026-12-08T03:51:42.9814577Z |
+| `licenses\THIRD-PARTY-NOTICES.txt` | 2026-12-08T03:53:10.7184636Z | 2026-12-08T03:51:32.0548245Z |
+
+The first twelve files in both runs are the same files in the same order. Sizes are equal in A and
+B (for example `mrfoundry.exe` 19834210 bytes, `mrf.exe` 19562030 bytes). The installer log is
+528660 bytes in both. The times were not compared with the `notimestamp` flag or with
+`SOURCE_DATE_EPOCH`; the TODO(source) on the installed result stays open.
+
+An earlier attempt at this step (run 47978877721) printed nothing because `$LASTEXITCODE` was empty
+after the call operator and the step exited silently; run 47980179276 showed the same. The step now
+uses `Start-Process`. Those two runs are not measurements.
+
 ## Not measured
 
-Other runner images or dates, other Python patch versions, the Inno Setup installer, a second run
+Other runner images or dates, other Python patch versions, a second run
 of either variant, and the effect of `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH` separately (they
 were set together).
+
+## Seeded run with `uv_cache.json` left out
+
+Change: `installer/mrfoundry.spec` drops every `*.dist-info/uv_cache.json` from the collected data
+files and rewrites each `RECORD` without the row of that file (copies under `build/`, the
+installed files are not touched); after `COLLECT` the spec fails the build if a `uv_cache.json` is
+left in `dist/mrfoundry/` (`tools/bundle_metadata.py`, unit tests in
+`tools/tests/test_bundle_metadata.py`). Not needed at runtime: the file holds uv's own
+`timestamp` and `directories.src` for the source directory (see above), Python's
+`importlib.metadata` does not read it, and nothing in this repo references it (`grep uv_cache`
+over `tools/` and `packages/` before the change: no hit). The uv source was not inspected. A local
+`uv sync` creates the file for all 11 workspace packages, so which of them reach the bundle is
+decided by PyInstaller's metadata collection, not by uv; TODO(source): why only three did.
+
+Run: [47847856189](https://github.com/mrapp-pl/mrfoundry/actions/runs/47847856189)
+(event `workflow_dispatch` with `seeded=true`, branch `fix/bundle-no-uv-cache-json`, commit
+`6b25e3b`, 2026-12-07). All three jobs succeeded.
+
+Comparison: 1787 files in both bundles, **1787 identical, 0 different**, none missing or extra.
+The bundles are byte-identical. The file count differs from the earlier runs (1883) because
+`main` changed in between; the cause was not investigated. One run only: it shows that this
+build was reproducible, not how often it is.
+
+## Inno Setup installer
+
+Change: each build job of `build-reproducibility.yml` also builds the setup `.exe` from its own
+bundle (same `ISCC /Q /DAppVersion=...` call as `build-windows.yml`, without the signing
+options; Inno Setup pinned with `INNOSETUP_VERSION` 6.7.1, same install step), and the compare job
+compares the two setups with `tools/compare_bundles.py` (artifact `setup-comparison`). Both
+runs below are `workflow_dispatch` with `seeded=true`, branch `ci/installer-reproducibility`.
+
+Run 1: [47887035343](https://github.com/mrapp-pl/mrfoundry/actions/runs/47887035343), installer
+script unchanged. The bundles were identical (1759 of 1759 files). The setups **differ**:
+158,913,213 bytes (A) against 158,913,524 bytes (B), so no byte-wise comparison was possible
+(SHA-256 `a1407856...` and `6b2f38e3...`). Cause: not isolated; the sizes differ by 311 bytes.
+The Inno Setup documentation for the `[Files]` section flag `notimestamp` says it "prevents the
+file from being stored with a timestamp" and is meant "to help make builds reproducible"
+([[Files] section](https://jrsoftware.org/ishelp/topic_filessection.htm); added in 6.6.1 per the
+[release notes](https://jrsoftware.org/files/is6-whatsnew.htm)), which is consistent with stored
+file timestamps, but run 1 does not prove it.
+
+Run 2: [47888746700](https://github.com/mrapp-pl/mrfoundry/actions/runs/47888746700), commit
+`f692fa3`, with `notimestamp` added to the `Flags` of the one `[Files]` entry in
+`installer/mrfoundry.iss`. Result: **the two setups are identical** (1 of 1 files identical).
+The only difference between the runs is this flag (and the later commit), so the flag removes the
+difference. Effect of the flag, from the same documentation page: files are stored without a
+timestamp. The documentation does not say which timestamp the installed files get; the installed
+result was not inspected here (TODO(source)). The `SOURCE_DATE_EPOCH` variable is not documented for Inno Setup on the pages
+read (TODO(source): whether ISCC reads it). One pair of runs only; the unseeded variant was not
+run for the installer.

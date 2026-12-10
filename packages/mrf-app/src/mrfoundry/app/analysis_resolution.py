@@ -16,12 +16,15 @@ positive, finite number (:func:`mrfoundry.app.cli.positive_length`). It converts
 millimeters to meters for the workflow call; it computes no spacing itself.
 
 The dialog starts with the last choice of the project, read from the provenance step that
-``run_distance_analysis`` stores with each analysis (:func:`last_resolution`).
+``run_distance_analysis`` stores with each analysis (:func:`last_resolution`). A stored value
+whose text the dialog's own parser would reject is not prefilled: that option starts
+unchecked.
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 from dataclasses import dataclass
 from typing import Final
 
@@ -42,6 +45,8 @@ from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import Provenance
 from mrfoundry.workflow import ANALYSIS_STEP_NAME
+
+_log = logging.getLogger(__name__)
 
 __all__ = [
     "AUTOMATIC",
@@ -159,19 +164,33 @@ class AnalysisResolutionDialog(QDialog):
         layout.addWidget(self.spacing_edit)
         layout.addWidget(self.error_label)
         layout.addWidget(self.buttons)
-        if initial.thinnest_wall_mm is not None:
-            self.wall_check.setChecked(True)
-            self.wall_edit.setText(self._prefill(initial.thinnest_wall_mm, decimal_point))
-        if initial.spacing_mm is not None:
-            self.spacing_check.setChecked(True)
-            self.spacing_edit.setText(self._prefill(initial.spacing_mm, decimal_point))
+        for value_mm, check, edit in (
+            (initial.thinnest_wall_mm, self.wall_check, self.wall_edit),
+            (initial.spacing_mm, self.spacing_check, self.spacing_edit),
+        ):
+            text = None if value_mm is None else self._prefill(value_mm, decimal_point)
+            if text is not None:
+                check.setChecked(True)
+                edit.setText(text)
         self._sync_inputs()
         self.retranslate_ui()
 
     @staticmethod
-    def _prefill(value_mm: float, decimal_point: str) -> str:
-        """Return ``value_mm`` as text with the UI decimal separator and no exponent."""
-        return localize_number(format_significant(value_mm, 12), decimal_point)
+    def _prefill(value_mm: float, decimal_point: str) -> str | None:
+        """Return ``value_mm`` as text with the UI decimal separator, or ``None``.
+
+        ``None`` when the text of :func:`~mrfoundry.core.units.format_significant` is one
+        that :func:`parse_length_mm` rejects, such as the exponent notation it keeps for a
+        very small or very large magnitude (``1e-16``, ``1e+16``): the option then stays
+        unchecked, i.e. automatic, instead of starting with text the dialog cannot accept.
+        """
+        text = format_significant(value_mm, 12)
+        try:
+            parse_length_mm(text)
+        except ValueError:
+            _log.info("last analysis resolution of %r mm not prefilled", value_mm)
+            return None
+        return localize_number(text, decimal_point)
 
     @property
     def resolution(self) -> AnalysisResolution:
@@ -191,7 +210,9 @@ class AnalysisResolutionDialog(QDialog):
                 if self.spacing_check.isChecked()
                 else None
             )
-        except ValueError:
+        except ValueError as error:
+            # The reason is the CLI's English text: it goes to the log, not to the dialog.
+            _log.info("invalid analysis resolution input: %s", error)
             self.error_label.setText(
                 self.tr("Invalid length: enter a positive number, for example 2.5.")
             )

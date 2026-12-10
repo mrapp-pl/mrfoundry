@@ -235,6 +235,11 @@ def test_zone_moduli_warn_about_the_voxel_volume(from_field: bool) -> None:
     (warning,) = result.warnings
     assert warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
     assert warning.value == pytest.approx(expected, rel=1e-9)
+    # One check, made by zone_moduli and carried by every zone modulus (review #241
+    # finding 4): the step does not add a second warning for the same cause.
+    assert "zone moduli are unreliable" in warning.message
+    (modulus,) = result.moduli
+    assert [w.quantity for w in modulus.warnings] == [MODULUS_VOLUME_DEVIATION_QUANTITY]
     assert (warning.valid_min, warning.valid_max) == (
         -MODULUS_VOLUME_DEVIATION_RTOL,
         MODULUS_VOLUME_DEVIATION_RTOL,

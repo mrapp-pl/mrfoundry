@@ -11,7 +11,7 @@ import re
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from PySide6.QtCore import QLibraryInfo
@@ -51,7 +51,13 @@ def _stub_checks(monkeypatch: pytest.MonkeyPatch, *, fail_in: str | None = None)
 
         return check
 
-    for name in ("_check_app", "_check_analysis", "_check_step"):
+    for name in (
+        "_check_app",
+        "_check_analysis",
+        "_check_hot_spots",
+        "_check_step",
+        "_check_report",
+    ):
         monkeypatch.setattr(smoke_test, name, make(name))
     return ran
 
@@ -69,7 +75,13 @@ def test_success_exits_zero_and_writes_the_log_file(
     ran = _stub_checks(monkeypatch)
     log_path = tmp_path / "nested" / "smoke.log"
     assert run_smoke_test(["mrf-app"], log_path) == 0
-    assert ran == ["_check_app", "_check_analysis", "_check_step"]
+    assert ran == [
+        "_check_app",
+        "_check_analysis",
+        "_check_hot_spots",
+        "_check_step",
+        "_check_report",
+    ]
     text = log_path.read_text(encoding="utf-8")
     assert "frozen bundle: False" in text
     assert text.rstrip().endswith("PASSED")
@@ -126,6 +138,78 @@ def test_demo_solid_analysis_check_logs_a_populated_grid() -> None:
     assert "e+" not in text
 
 
+def test_hot_spot_check_logs_the_zones_and_routes() -> None:
+    stream = io.StringIO()
+    log = _Log(stream)
+    smoke_test._check_hot_spots(smoke_test._check_analysis(log), log)
+    match = re.search(
+        r"hot spots: (\d+) zone\(s\), .*feeding routes: \d+ route\(s\)", stream.getvalue()
+    )
+    assert match is not None
+    assert int(match.group(1)) >= 1
+    assert "e+" not in stream.getvalue()
+    assert re.search(
+        r"hot spot convergence: 1 hot spot\(s\) at h, 1 hot spot\(s\) at h/2, \d+ match\(es\)",
+        stream.getvalue(),
+    )
+
+
+def test_a_convergence_study_without_hot_spots_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The counts are hot spots, not the grid's first axis (the label array's length)."""
+    import mrfoundry.analysis.hot_spot_convergence as convergence
+
+    real = convergence.hot_spot_convergence
+
+    def without_hot_spots(*args: Any, **kwargs: Any) -> Any:
+        study = real(*args, **kwargs)
+        monkeypatch.setattr(type(study.comparison), "fine_count", property(lambda _s: 0))
+        return study
+
+    log = _Log(io.StringIO())
+    demo = smoke_test._check_analysis(log)
+    monkeypatch.setattr(convergence, "hot_spot_convergence", without_hot_spots)
+    with pytest.raises(RuntimeError, match="no hot spot"):
+        smoke_test._check_hot_spots(demo, log)
+
+
+def test_a_failing_convergence_step_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An error of the convergence study, such as ``scipy.optimize`` missing from the bundle."""
+    import mrfoundry.analysis.hot_spot_convergence as convergence
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("No module named 'scipy.optimize'")
+
+    _Watchdog(monkeypatch)
+    monkeypatch.setattr(smoke_test, "_check_app", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_step", lambda *_a: None)
+    monkeypatch.setattr(convergence, "hot_spot_convergence", broken)
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert "FAILED: ImportError" in log_path.read_text(encoding="utf-8")
+
+
+def test_a_failing_hot_spot_step_fails_the_smoke_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An error of the real step, such as a SciPy module missing from the bundle."""
+    import mrfoundry.workflow
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("No module named 'scipy.optimize'")
+
+    _Watchdog(monkeypatch)
+    monkeypatch.setattr(smoke_test, "_check_app", lambda *_a: None)
+    monkeypatch.setattr(smoke_test, "_check_step", lambda *_a: None)
+    monkeypatch.setattr(mrfoundry.workflow, "analyze_hot_spots", broken)
+    log_path = tmp_path / "smoke.log"
+    assert run_smoke_test(["mrf-app"], log_path) == 1
+    assert "FAILED: ImportError" in log_path.read_text(encoding="utf-8")
+
+
 def test_step_round_trip_check_logs_the_import() -> None:
     stream = io.StringIO()
     smoke_test._check_step(_Log(stream))
@@ -168,3 +252,138 @@ def test_qt_catalog_check_fails_when_the_qt_catalog_is_missing(
 def test_qt_catalog_check_fails_in_the_source_language(qapp: "QApplication") -> None:
     with pytest.raises(RuntimeError, match="did not load"):
         smoke_test._check_qt_catalog(_Log(io.StringIO()))
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("pdf_fonts")
+def test_report_check_logs_the_html_and_pdf_sizes() -> None:
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    assert re.search(
+        r"report: HTML \d+ bytes, PDF \d+ bytes \(starts with %PDF-\), \d+\.\d{3} s",
+        stream.getvalue(),
+    )
+
+
+def _run_report_check_without_fonts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+) -> tuple[int, str]:
+    from PySide6.QtGui import QFontDatabase, QGuiApplication
+
+    _Watchdog(monkeypatch)
+    for name in ("_check_app", "_check_analysis", "_check_hot_spots", "_check_step"):
+        monkeypatch.setattr(smoke_test, name, lambda *_a: None)
+    monkeypatch.setattr(QFontDatabase, "families", staticmethod(lambda *_a: []))
+    monkeypatch.setattr(QGuiApplication, "platformName", staticmethod(lambda: platform_name))
+    log_path = tmp_path / "smoke.log"
+    code = run_smoke_test(["mrf-app"], log_path)
+    return code, log_path.read_text(encoding="utf-8")
+
+
+def test_report_check_fails_the_run_without_fonts_on_a_native_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``PdfFontsMissingError`` is not swallowed: exit code 1 and the error in the log."""
+    code, log = _run_report_check_without_fonts(monkeypatch, tmp_path, "windows")
+    assert code == 1
+    assert "FAILED: PdfFontsMissingError" in log
+
+
+@pytest.mark.parametrize("platform_name", ["offscreen", "minimal"])
+def test_report_check_skips_the_pdf_without_fonts_on_a_windowless_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform_name: str
+) -> None:
+    code, log = _run_report_check_without_fonts(monkeypatch, tmp_path, platform_name)
+    assert code == 0
+    assert re.search(
+        rf"report: HTML \d+ bytes, PDF skipped \(no fonts on the {platform_name} platform\)\n",
+        log,
+    )
+    assert "FAILED" not in log
+
+
+def test_report_check_rejects_a_file_that_is_not_a_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mrfoundry.app.report_pdf as report_pdf
+
+    monkeypatch.setattr(report_pdf, "html_to_pdf_bytes", lambda *_a, **_k: b"not a pdf")
+    with pytest.raises(RuntimeError, match="does not start with"):
+        smoke_test._check_report(_Log(io.StringIO()))
+
+
+def _tools_distributions() -> tuple[str, ...]:
+    import importlib.util
+
+    tool = Path(__file__).resolve().parents[3] / "tools" / "check_bundle_tool_versions.py"
+    spec = importlib.util.spec_from_file_location("l14_check_bundle_tool_versions", tool)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    names: tuple[str, ...] = module.TRACKED_DISTRIBUTIONS
+    return names
+
+
+def test_report_check_logs_the_recorded_tool_versions() -> None:
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    line = next(x for x in stream.getvalue().splitlines() if "] versions: " in x)
+    recorded = dict(item.split("=", 1) for item in line.split("versions: ", 1)[1].split(", "))
+    assert set(recorded) == set(_tools_distributions())
+    assert all(recorded.values())
+
+
+def test_expected_distributions_equal_the_tracked_list_of_the_bundle_check() -> None:
+    """The bundle has no tools/ folder, so the smoke test reads the names from the code."""
+    assert set(smoke_test._expected_distributions("stl")) == set(_tools_distributions())
+
+
+def test_step_only_names_count_only_for_a_step_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(smoke_test, "_STEP_ONLY_DISTRIBUTIONS", ("mrf-cad",))
+    assert "mrf-cad" in smoke_test._expected_distributions("step")
+    assert "mrf-cad" not in smoke_test._expected_distributions("stl")
+
+
+def test_report_check_fails_when_a_tool_version_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mrfoundry.workflow.model_import as model_import
+
+    real = model_import.tool_versions
+    monkeypatch.setattr(
+        model_import,
+        "tool_versions",
+        lambda names: {k: v for k, v in real(names).items() if k != "trimesh"},
+    )
+    with pytest.raises(RuntimeError, match=r"tool_versions lacks .*trimesh"):
+        smoke_test._check_report(_Log(io.StringIO()))
+
+
+def test_report_check_logs_the_recorded_build_identity() -> None:
+    from mrfoundry.project.build_identity import build_versions
+
+    stream = io.StringIO()
+    smoke_test._check_report(_Log(stream))
+    line = next(x for x in stream.getvalue().splitlines() if "] build: " in x)
+    expected = build_versions()
+    assert line.endswith(
+        f"build: commit {expected['build commit']}, app version {expected['app version']}"
+    )
+
+
+def test_report_check_fails_when_the_build_identity_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mrfoundry.workflow.model_import as model_import
+
+    real = model_import.tool_versions
+    monkeypatch.setattr(
+        model_import,
+        "tool_versions",
+        lambda names: {k: v for k, v in real(names).items() if k != "build commit"},
+    )
+    # The distance analysis records the tools again, so it must lose the key too.
+    import mrfoundry.workflow.distance_analysis as distance_analysis
+
+    monkeypatch.setattr(distance_analysis, "tool_versions", model_import.tool_versions)
+    with pytest.raises(RuntimeError, match=r"tool_versions lacks build commit"):
+        smoke_test._check_report(_Log(io.StringIO()))

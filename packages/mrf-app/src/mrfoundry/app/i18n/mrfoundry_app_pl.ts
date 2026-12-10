@@ -2,6 +2,77 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pl" sourcelanguage="en">
 <context>
+    <name>AlloyDialog</name>
+    <message>
+        <source>Alloy of the project</source>
+        <translation>Stop projektu</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Family</source>
+        <translation>Rodzina</translation>
+    </message>
+    <message>
+        <source>Confidence</source>
+        <translation>Wiarygodność</translation>
+    </message>
+    <message>
+        <source>Layers</source>
+        <translation>Warstwy</translation>
+    </message>
+    <message>
+        <source>Origins</source>
+        <translation>Pochodzenie</translation>
+    </message>
+    <message>
+        <source>Sources</source>
+        <translation>Źródła</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: this installation has no public materials, so no foundry profile can be loaded.</source>
+        <translation>Nie ma stopu do wyboru: ta instalacja nie ma publicznych materiałów, więc nie można wczytać profilu odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: no foundry profile is loaded. Choose one with File &gt; Foundry profile.</source>
+        <translation>Nie ma stopu do wyboru: nie wczytano profilu odlewni. Wybierz go w menu Plik &gt; Profil odlewni.</translation>
+    </message>
+    <message>
+        <source>There is no alloy to choose: the loaded materials hold no alloy.</source>
+        <translation>Nie ma stopu do wyboru: wczytane materiały nie zawierają żadnego stopu.</translation>
+    </message>
+    <message>
+        <source>This foundry profile is a draft: it has not been released. Its alloys may still change.</source>
+        <translation>Ten profil odlewni jest wersją roboczą: nie został wydany. Jego stopy mogą się jeszcze zmienić.</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: not set</source>
+        <translation>Stop projektu: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy} (not in the loaded materials)</source>
+        <translation>Stop projektu: {alloy} (nie ma go we wczytanych materiałach)</translation>
+    </message>
+    <message>
+        <source>Alloy of the project: {alloy}</source>
+        <translation>Stop projektu: {alloy}</translation>
+    </message>
+    <message>
+        <source>none cited</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>no entries</source>
+        <translation>brak wpisów</translation>
+    </message>
+</context>
+<context>
     <name>AnalysisResolutionDialog</name>
     <message>
         <source>Invalid length: enter a positive number, for example 2.5.</source>
@@ -13,7 +84,7 @@
     </message>
     <message>
         <source>With neither value given, the voxel spacing is chosen automatically from the estimated thinnest wall. With both, the spacing is the explicit one and the given thinnest wall is used for the resolution check.</source>
-        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, rozmiar woksela jest podanym, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
+        <translation>Gdy nie podano żadnej wartości, rozmiar woksela jest dobierany automatycznie z szacowanej najcieńszej ścianki. Gdy podano obie, używany jest podany rozmiar woksela, a podana grubość najcieńszej ścianki służy do sprawdzenia rozdzielczości.</translation>
     </message>
     <message>
         <source>Given &amp;thinnest wall thickness (mm):</source>
@@ -25,14 +96,396 @@
     </message>
 </context>
 <context>
+    <name>ErrorTexts</name>
+    <message>
+        <source>Not enough memory. Try a coarser resolution or close other programs.</source>
+        <translation>Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>The project was created by a newer version of mrFOUNDRY. Update mrFOUNDRY to open it.</source>
+        <translation>Projekt został utworzony w nowszej wersji mrFOUNDRY. Zaktualizuj mrFOUNDRY, aby go otworzyć.</translation>
+    </message>
+    <message>
+        <source>The project was created by an unsupported version of mrFOUNDRY.</source>
+        <translation>Projekt został utworzony w nieobsługiwanej wersji mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file contains unsafe paths and was not opened.</source>
+        <translation>Plik projektu zawiera niebezpieczne ścieżki i nie został otwarty.</translation>
+    </message>
+    <message>
+        <source>The project would be too large when unpacked.</source>
+        <translation>Projekt byłby zbyt duży po rozpakowaniu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid mrFOUNDRY project.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The project file could not be read or written.</source>
+        <translation>Nie udało się odczytać ani zapisać pliku projektu.</translation>
+    </message>
+    <message>
+        <source>This file format is not supported.</source>
+        <translation>Ten format pliku nie jest obsługiwany.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or is not a valid casting model.</source>
+        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+    </message>
+    <message>
+        <source>The file on disk now holds another casting model, so it was not overwritten.</source>
+        <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
+    </message>
+    <message>
+        <source>The project file was replaced by another program. Reopen it, then export again.</source>
+        <translation>Plik projektu został podmieniony przez inny program. Otwórz go ponownie, a potem wyeksportuj jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first.</source>
+        <translation>Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. Najpierw napraw go w programie CAD.</translation>
+    </message>
+    <message>
+        <source>The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing.</source>
+        <translation>Siatka wokselowa przekroczyłaby limit liczby komórek przy tej rozdzielczości. Podaj większy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly.</source>
+        <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny dobór rozmiaru woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać jawnie rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the project file.</source>
+        <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
+    </message>
+    <message>
+        <source>The file is damaged or incomplete.</source>
+        <translation>Plik jest uszkodzony lub niekompletny.</translation>
+    </message>
+    <message>
+        <source>The file already exists.</source>
+        <translation>Plik już istnieje.</translation>
+    </message>
+    <message>
+        <source>The file was not found.</source>
+        <translation>Nie znaleziono pliku.</translation>
+    </message>
+    <message>
+        <source>Access to the file was denied.</source>
+        <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>A file operation failed (disk, permissions, or the file is in use).</source>
+        <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
+    </message>
+    <message>
+        <source>The stored data is incomplete.</source>
+        <translation>Zapisane dane są niekompletne.</translation>
+    </message>
+    <message>
+        <source>The data is not valid for this operation.</source>
+        <translation>Dane są nieprawidłowe dla tej operacji.</translation>
+    </message>
+    <message>
+        <source>An internal error occurred.</source>
+        <translation>Wystąpił błąd wewnętrzny.</translation>
+    </message>
+    <message>
+        <source>An unexpected error occurred.</source>
+        <translation>Wystąpił nieoczekiwany błąd.</translation>
+    </message>
+    <message>
+        <source>The model is not a closed solid (an open shell or a surface).</source>
+        <translation>Model nie jest zamkniętą bryłą (jest otwartą powłoką lub powierzchnią).</translation>
+    </message>
+    <message>
+        <source>The solid fails the geometry validity check.</source>
+        <translation>Bryła nie przechodzi kontroli poprawności geometrii.</translation>
+    </message>
+    <message>
+        <source>The exported STEP file failed the read-back check, so it was discarded and an existing file was kept.</source>
+        <translation>Wyeksportowany plik STEP nie przeszedł kontroli ponownego odczytu, więc został odrzucony, a istniejący plik pozostał bez zmian.</translation>
+    </message>
+    <message>
+        <source>The STEP solid could not be read or written.</source>
+        <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
+    </message>
+</context>
+<context>
+    <name>FeedingZonePanel</name>
+    <message>
+        <source>Feeding zones</source>
+        <translation>Strefy zasilania</translation>
+    </message>
+    <message>
+        <source>Show mar&amp;kers in the 3D view</source>
+        <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
+    </message>
+    <message>
+        <source>A sphere at each hot spot with the radius of the largest inscribed sphere there; the color tells the zones apart and means nothing else</source>
+        <translation>Kula w każdym gorącym węźle o promieniu największej kuli wpisanej w tym miejscu; kolor tylko odróżnia strefy i nic innego nie znaczy</translation>
+    </message>
+    <message>
+        <source>Check &amp;convergence (h/2)</source>
+        <translation>Sprawdź z&amp;bieżność (h/2)</translation>
+    </message>
+    <message>
+        <source>Find the hot spots again on a grid with half the voxel spacing and compare them with these (ADR 0011)</source>
+        <translation>Znajdź gorące węzły ponownie na siatce o połowę mniejszym rozmiarze woksela i porównaj je z tymi (ADR 0011)</translation>
+    </message>
+    <message>
+        <source>Feeding &amp;routes</source>
+        <translation>&amp;Drogi zasilania</translation>
+    </message>
+    <message>
+        <source>Feeding routes and the Heuvers check for the selected riser zones</source>
+        <translation>Drogi zasilania i sprawdzenie kryterium Heuversa dla zaznaczonych stref z nadlewem</translation>
+    </message>
+    <message>
+        <source>Geometric method: hot spots are the local maxima of the distance field, found from the shape of the casting alone. Overheating at corners is not modeled, and neither are cores and chills.</source>
+        <translation>Metoda geometryczna: gorące węzły to lokalne maksima pola odległości, wyznaczone tylko z kształtu odlewu. Przegrzanie w narożach nie jest modelowane, podobnie jak rdzenie i ochładzalniki.</translation>
+    </message>
+    <message>
+        <source>Not stored in the project yet: these results are lost when the analysis changes or the project is closed.</source>
+        <translation>Jeszcze nie zapisywane w projekcie: wyniki znikną po zmianie analizy lub zamknięciu projektu.</translation>
+    </message>
+    <message>
+        <source>No hot spots yet. Use Analysis &gt; Find hot spots.</source>
+        <translation>Brak gorących węzłów. Użyj Analiza &gt; Znajdź gorące węzły.</translation>
+    </message>
+    <message>
+        <source>Feeding zones: {count}. Minimum prominence of a hot spot: {threshold} mm. Computed in {seconds} s.</source>
+        <translation>Strefy zasilania: {count}. Próg gorącego węzła (minimalna wysokość maksimum): {threshold} mm. Obliczono w {seconds} s.</translation>
+    </message>
+    <message>
+        <source>Necks: no two zones touch.</source>
+        <translation>Przewężenia: żadne dwie strefy się nie stykają.</translation>
+    </message>
+    <message>
+        <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
+        <translation>Przewężenia między stykającymi się strefami (promień przewężenia to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+    </message>
+    <message>
+        <source>No warnings.</source>
+        <translation>Brak ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
+        <translation>Drogi zasilania: zaznacz w tabeli stref strefy, na których stoi nadlew (Ctrl+klik, aby zaznaczyć więcej niż jedną); nie ma wartości domyślnej.</translation>
+    </message>
+    <message>
+        <source>Grid convergence of the hot spots (ADR 0011): the hot spots are found again on a grid with half the voxel spacing and matched with those at h.</source>
+        <translation>Zbieżność gorących węzłów względem siatki (ADR 0011): gorące węzły są wyznaczane ponownie na siatce o połowę mniejszym rozmiarze woksela i dopasowywane do tych przy h.</translation>
+    </message>
+    <message>
+        <source>Voxel spacing h: {coarse} mm, h/2: {fine} mm. Hot spots at h: {coarse_count}, at h/2: {fine_count}. Matched pairs: {matched}. Largest shift of a matched hot spot: {shift} mm. Largest offset from the position region at h/2: {offset} mm, limit: {limit} mm.</source>
+        <translation>Rozmiar woksela h: {coarse} mm, h/2: {fine} mm. Gorące węzły przy h: {coarse_count}, przy h/2: {fine_count}. Dopasowane pary: {matched}. Największe przesunięcie dopasowanego gorącego węzła: {shift} mm. Największe odsunięcie od obszaru położenia przy h/2: {offset} mm, granica: {limit} mm.</translation>
+    </message>
+    <message>
+        <source>Result: every hot spot has a counterpart on the other grid and its position converged: the offset is within its limit. The shift can be larger than the limit where the geometry does not fix one position, for example on the mid-plane of a plate.</source>
+        <translation>Wynik: każdy gorący węzeł ma odpowiednik na drugiej siatce, a jego położenie jest zbieżne: odsunięcie mieści się w granicy. Przesunięcie może być większe niż granica tam, gdzie geometria nie wyznacza jednego położenia, na przykład w płaszczyźnie środkowej płyty.</translation>
+    </message>
+    <message>
+        <source>Result: the hot spots depend on the grid.</source>
+        <translation>Wynik: gorące węzły zależą od siatki.</translation>
+    </message>
+    <message>
+        <source>Feeding routes for the riser zones {zones} (widest path on the zone graph, Heuvers check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck is than the thickest hot spot it has to feed: a value, not a pass/fail check.</source>
+        <translation>Drogi zasilania dla stref z nadlewem {zones} (najszersza droga w grafie stref, sprawdzenie kryterium Heuversa). Przyjęto, że nadlew stoi w gorącym węźle swojej strefy. Niedobór to o ile przewężenie jest cieńsze niż najgrubszy gorący węzeł, który ma zasilać: to wartość, a nie ocena spełnia/nie spełnia.</translation>
+    </message>
+    <message>
+        <source>Every zone carries a riser, so there is no route to check.</source>
+        <translation>Na każdej strefie stoi nadlew, więc nie ma drogi do sprawdzenia.</translation>
+    </message>
+    <message>
+        <source>Zones without a riser: {count}. Unfed zones: {unfed}.</source>
+        <translation>Strefy bez nadlewu: {count}. Strefy niezasilane: {unfed}.</translation>
+    </message>
+    <message>
+        <source>Find hot spots</source>
+        <translation>Znajdź gorące węzły</translation>
+    </message>
+    <message>
+        <source>The solid has {count} voxels.</source>
+        <translation>Bryła ma {count} wokseli.</translation>
+    </message>
+    <message>
+        <source>Finding hot spots took about {low} to {high} s on the measurement computer for grids of this size.</source>
+        <translation>Szukanie gorących węzłów na siatce tej wielkości trwało na komputerze pomiarowym około {low} do {high} s.</translation>
+    </message>
+    <message>
+        <source>Check convergence (h/2)</source>
+        <translation>Sprawdź zbieżność (h/2)</translation>
+    </message>
+    <message>
+        <source>At h/2 the solid has about {count} voxels: {coarse} at h times {factor}, the cube of the refinement factor of the check.</source>
+        <translation>Przy h/2 bryła ma około {count} wokseli: {coarse} przy h razy {factor}, czyli sześcian współczynnika zagęszczenia siatki w tym sprawdzeniu.</translation>
+    </message>
+    <message>
+        <source>The whole check took about {low} to {high} s on the measurement computer for 1 million voxels at h and more; fewer voxels took less.</source>
+        <translation>Całe sprawdzenie trwało na komputerze pomiarowym około {low} do {high} s dla 1 miliona wokseli przy h i więcej; dla mniejszej liczby wokseli krócej.</translation>
+    </message>
+    <message>
+        <source>The memory estimate is about {memory} GiB (the highest measured use per voxel, so it overestimates large models).</source>
+        <translation>Szacunek pamięci to około {memory} GiB (najwyższe zmierzone zużycie na woksel, więc dla dużych modeli jest zawyżony).</translation>
+    </message>
+    <message>
+        <source>The memory estimate for the whole check is about {memory} GiB (the highest measured use per voxel at h, for 1 million voxels and more).</source>
+        <translation>Szacunek pamięci dla całego sprawdzenia to około {memory} GiB (najwyższe zmierzone zużycie na woksel przy h, dla 1 miliona wokseli i więcej).</translation>
+    </message>
+    <message>
+        <source>Sizes like this were measured only on a plain block; shapes with many maxima need more time and memory.</source>
+        <translation>Rozmiary takie jak ten zmierzono tylko na zwykłym bloku; kształty z wieloma maksimami potrzebują więcej czasu i pamięci.</translation>
+    </message>
+    <message>
+        <source>The solid is outside the measured sizes, so these figures are an extrapolation.</source>
+        <translation>Bryła wykracza poza zmierzone rozmiary, więc te wartości są ekstrapolacją.</translation>
+    </message>
+    <message>
+        <source>The figures come from one computer only and are a rough guide. Continue?</source>
+        <translation>Wartości pochodzą z jednego komputera i są tylko orientacyjne. Kontynuować?</translation>
+    </message>
+    <message>
+        <source>Zone</source>
+        <translation>Strefa</translation>
+    </message>
+    <message>
+        <source>Hot spot x; y; z (mm)</source>
+        <translation>Gorący węzeł x; y; z (mm)</translation>
+    </message>
+    <message>
+        <source>Position of the hot spot, the point of the largest inscribed sphere</source>
+        <translation>Położenie gorącego węzła, czyli punktu największej kuli wpisanej</translation>
+    </message>
+    <message>
+        <source>r (mm)</source>
+        <translation>r (mm)</translation>
+    </message>
+    <message>
+        <source>Radius of the largest inscribed sphere at the hot spot</source>
+        <translation>Promień największej kuli wpisanej w gorącym węźle</translation>
+    </message>
+    <message>
+        <source>Prominence (mm)</source>
+        <translation>Wysokość maksimum (mm)</translation>
+    </message>
+    <message>
+        <source>How far the distance field falls from the hot spot before it reaches a higher one; empty for the highest hot spot of a connected body</source>
+        <translation>O ile pole odległości spada od gorącego węzła, zanim dojdzie do wyższego; puste dla najwyższego gorącego węzła spójnej bryły</translation>
+    </message>
+    <message>
+        <source>V (cm³)</source>
+        <translation>V (cm³)</translation>
+    </message>
+    <message>
+        <source>Voxel volume of the zone</source>
+        <translation>Objętość wokseli strefy</translation>
+    </message>
+    <message>
+        <source>M (mm)</source>
+        <translation>M (mm)</translation>
+    </message>
+    <message>
+        <source>Modulus of the zone, volume divided by cooling surface</source>
+        <translation>Moduł strefy: objętość podzielona przez powierzchnię oddawania ciepła</translation>
+    </message>
+    <message>
+        <source>Cooling surface (cm²)</source>
+        <translation>Powierzchnia oddawania ciepła (cm²)</translation>
+    </message>
+    <message>
+        <source>Casting surface attributed to the zone</source>
+        <translation>Powierzchnia odlewu przypisana do strefy</translation>
+    </message>
+    <message>
+        <source>Contact area (cm²)</source>
+        <translation>Przekrój styku (cm²)</translation>
+    </message>
+    <message>
+        <source>Area of the sections shared with neighboring zones; not cooling surface</source>
+        <translation>Pole przekrojów wspólnych z sąsiednimi strefami; to nie jest powierzchnia oddawania ciepła</translation>
+    </message>
+    <message>
+        <source>k = r/M</source>
+        <translation>k = r/M</translation>
+    </message>
+    <message>
+        <source>For comparison only; it does not classify the zone</source>
+        <translation>Tylko do porównań; nie klasyfikuje strefy</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>Number of warnings of the zone, listed below</source>
+        <translation>Liczba ostrzeżeń strefy, wypisanych poniżej</translation>
+    </message>
+    <message>
+        <source>Zone A</source>
+        <translation>Strefa A</translation>
+    </message>
+    <message>
+        <source>Zone B</source>
+        <translation>Strefa B</translation>
+    </message>
+    <message>
+        <source>Neck radius (mm)</source>
+        <translation>Promień przewężenia (mm)</translation>
+    </message>
+    <message>
+        <source>Zone without a riser</source>
+        <translation>Strefa bez nadlewu</translation>
+    </message>
+    <message>
+        <source>Riser zone</source>
+        <translation>Strefa z nadlewem</translation>
+    </message>
+    <message>
+        <source>The riser zone the route ends at; empty for an unfed zone</source>
+        <translation>Strefa z nadlewem, w której kończy się droga; puste dla strefy niezasilanej</translation>
+    </message>
+    <message>
+        <source>Route</source>
+        <translation>Droga</translation>
+    </message>
+    <message>
+        <source>The zones from this zone to the riser zone</source>
+        <translation>Strefy od tej strefy do strefy z nadlewem</translation>
+    </message>
+    <message>
+        <source>Narrowest neck (mm)</source>
+        <translation>Najwęższe przewężenie (mm)</translation>
+    </message>
+    <message>
+        <source>Radius of the narrowest neck on the route</source>
+        <translation>Promień najwęższego przewężenia na drodze</translation>
+    </message>
+    <message>
+        <source>Largest deficit (mm)</source>
+        <translation>Największy niedobór (mm)</translation>
+    </message>
+    <message>
+        <source>How much thinner the worst neck of the route is than the thickest hot spot it has to feed; the padding it would need</source>
+        <translation>O ile najgorsze przewężenie na drodze jest cieńsze niż najgrubszy gorący węzeł, który ma zasilać; tyle naddatku technologicznego by potrzebowało</translation>
+    </message>
+    <message>
+        <source>Inversion (mm)</source>
+        <translation>Odwrócenie (mm)</translation>
+    </message>
+    <message>
+        <source>How much thicker a zone farther from the riser is than a zone nearer to it; empty when the hot spots grow toward the riser</source>
+        <translation>O ile strefa dalsza od nadlewu jest grubsza niż strefa bliższa; puste, gdy gorące węzły rosną w kierunku nadlewu</translation>
+    </message>
+</context>
+<context>
     <name>FieldPanel</name>
     <message>
         <source>Distance field</source>
         <translation>Pole odległości</translation>
-    </message>
-    <message>
-        <source>Slice &amp;axis:</source>
-        <translation>&amp;Oś przekroju:</translation>
     </message>
     <message>
         <source>Move the slice through the voxel grid</source>
@@ -71,6 +524,10 @@
         <translation>Wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
     <message>
+        <source>&amp;Slice axis:</source>
+        <translation>Oś p&amp;rzekroju:</translation>
+    </message>
+    <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
     </message>
@@ -93,6 +550,10 @@
     <message>
         <source>Solidification modulus: not computed (stored before it was added)</source>
         <translation>Moduł krzepnięcia: nie obliczono (analiza zapisana przed jego dodaniem)</translation>
+    </message>
+    <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)</source>
@@ -127,12 +588,20 @@
         <translation>Tylko {count} wokseli na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
     </message>
     <message>
+        <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
+        <translation>Tylko {count} wokseli w najmniejszym wymiarze modelu (potrzeba co najmniej {minimum}); pole odległości jest niepewne. Podaj najcieńszą ściankę nie grubszą niż model albo mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The given thinnest wall of {wall} mm is thicker than the model ({extent} mm at its smallest dimension), so it cannot be its thinnest wall. Give the thinnest wall of the model itself.</source>
+        <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
+    </message>
+    <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
         <translation>Limit liczby komórek wymusza większy rozmiar woksela: {spacing} mm.</translation>
     </message>
     <message>
         <source>No voxel center lies inside the solid; the spacing is too coarse.</source>
-        <translation>Żaden środek woksela nie leży wewnątrz bryły; siatka jest zbyt rzadka.</translation>
+        <translation>Żaden środek woksela nie leży wewnątrz bryły; rozmiar woksela jest zbyt duży.</translation>
     </message>
     <message>
         <source>The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined. Give the thinnest wall thickness or the voxel spacing explicitly.</source>
@@ -145,6 +614,14 @@
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel inside the solid nearby, so walls thinner than a voxel are missing. Give a finer voxel spacing or the thinnest wall thickness.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela wewnątrz bryły, więc brakuje ścianek cieńszych niż woksel. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the distance field next to them is too large. Give a finer voxel spacing.</source>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a pole odległości obok nich jest za duże. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable. Give a finer voxel spacing or the thinnest wall thickness.</source>
+        <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne. Podaj mniejszy rozmiar woksela albo grubość najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -179,6 +656,14 @@
         <translation>Strefa zasilania zawiera lokalne maksimum o wysokości {prominence} mm, niższe od progu gorącego węzła; może to być osobny gorący węzeł, którego siatka nie rozróżnia. Powtórz analizę z mniejszym rozmiarem woksela.</translation>
     </message>
     <message>
+        <source>A feeding zone whose hot spot has an inscribed radius of {radius} mm is in a part of the casting without a riser, so it is not fed. Add a riser to it.</source>
+        <translation>Strefa zasilania, której gorący węzeł ma promień kuli wpisanej {radius} mm, leży w części odlewu bez nadlewu, więc nie jest zasilana. Dodaj do niej nadlew.</translation>
+    </message>
+    <message>
+        <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
+        <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
         <source>The number of hot spots changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer voxel spacing.</source>
         <translation>Liczba gorących węzłów zmienia się po zmniejszeniu rozmiaru woksela o połowę; gorące węzły zależą od siatki. Użyj mniejszego rozmiaru woksela.</translation>
     </message>
@@ -194,6 +679,45 @@
         <source>The model lies far from the origin compared with the voxel spacing: the rounding band of its coordinates is {band} (more than {limit}), in units of the voxel spacing. Rounding the coordinates to float32, as an STL file stores them, may move a face to the other side of a voxel center, so the same model stored with other precision may give a different voxel mask. Move the model nearer the origin.</source>
         <translation>Model leży daleko od początku układu współrzędnych w porównaniu z rozmiarem woksela: pasmo zaokrąglenia jego współrzędnych wynosi {band} (więcej niż {limit}), w jednostkach rozmiaru woksela. Zaokrąglenie współrzędnych do float32, tak jak zapisuje je plik STL, może przesunąć ścianę na drugą stronę środka woksela, więc ten sam model zapisany z inną precyzją może dać inną maskę wokseli. Przesuń model bliżej początku układu współrzędnych.</translation>
     </message>
+    <message>
+        <source>The loss coefficient of a pour is {value}, outside ({low}, {high}], so its data are inconsistent; the pour is left out of the calibration.</source>
+        <translation>Współczynnik wydatku jednego zalania wynosi {value}, poza przedziałem ({low}, {high}], więc jego dane są niespójne; to zalanie pominięto w kalibracji.</translation>
+    </message>
+    <message>
+        <source>The reference gate level lies outside the casting: the casting height above it is {value} mm, outside 0 to {height} mm (the casting height), so it was clamped to that range. Check the gate level.</source>
+        <translation>Poziom odniesienia wlewów doprowadzających leży poza odlewem: wysokość odlewu nad nim wynosi {value} mm, poza zakresem od 0 do {height} mm (wysokość odlewu), więc ograniczono ją do tego zakresu. Sprawdź ten poziom.</translation>
+    </message>
+</context>
+<context>
+    <name>HelpViewer</name>
+    <message>
+        <source>This link leads to {address}, which is not part of the offline user guide. The guide does not open it; copy the address into a web browser to see it.</source>
+        <translation>Ten odnośnik prowadzi do {address}, poza podręcznikiem użytkownika dostępnym offline. Podręcznik go nie otwiera; skopiuj adres do przeglądarki internetowej, aby go zobaczyć.</translation>
+    </message>
+    <message>
+        <source>This link leads to {address}, a page outside the user guide. It is not available offline.</source>
+        <translation>Ten odnośnik prowadzi do {address}, strony spoza podręcznika użytkownika. Nie jest ona dostępna offline.</translation>
+    </message>
+    <message>
+        <source>This page of the user guide is missing: {address}</source>
+        <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Back</source>
+        <translation>Wstecz</translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <translation>Dalej</translation>
+    </message>
+    <message>
+        <source>Contents</source>
+        <translation>Spis treści</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -204,6 +728,14 @@
     <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
+    </message>
+    <message>
+        <source>&amp;Reset view</source>
+        <translation>&amp;Resetuj widok</translation>
+    </message>
+    <message>
+        <source>Show the whole model in the 3D view</source>
+        <translation>Pokaż cały model w widoku 3D</translation>
     </message>
     <message>
         <source>A&amp;nalysis</source>
@@ -284,7 +816,7 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The file {name} could not be opened as a casting model:
 {reason}</source>
-        <translation>Nie można otworzyć pliku {name} jako modelu odlewu:
+        <translation>Nie udało się otworzyć pliku {name} jako modelu odlewu:
 {reason}</translation>
     </message>
     <message>
@@ -308,6 +840,18 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Otwórz projekt (.mrcast)</translation>
     </message>
     <message>
+        <source>Open &amp;recent</source>
+        <translation>Otwórz &amp;ostatnie</translation>
+    </message>
+    <message>
+        <source>&amp;Clear list</source>
+        <translation>&amp;Wyczyść listę</translation>
+    </message>
+    <message>
+        <source>Remove all projects from this list</source>
+        <translation>Usuń wszystkie projekty z tej listy</translation>
+    </message>
+    <message>
         <source>&amp;Save</source>
         <translation>Zapi&amp;sz</translation>
     </message>
@@ -316,12 +860,28 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz otwarty projekt</translation>
     </message>
     <message>
+        <source>Save &amp;as...</source>
+        <translation>Zapisz j&amp;ako...</translation>
+    </message>
+    <message>
+        <source>Save the open project to a new file, or create a project from the model opened without a project</source>
+        <translation>Zapisz otwarty projekt do nowego pliku albo utwórz projekt z modelu otwartego bez projektu</translation>
+    </message>
+    <message>
         <source>&amp;Export report...</source>
         <translation>&amp;Eksportuj raport...</translation>
     </message>
     <message>
-        <source>Write an HTML report of the open project as saved in its file</source>
-        <translation>Zapisz raport HTML otwartego projektu w stanie zapisanym w pliku</translation>
+        <source>Write an HTML or PDF report of the open project as saved in its file</source>
+        <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku</translation>
+    </message>
+    <message>
+        <source>Export S&amp;TEP...</source>
+        <translation>Eksportuj S&amp;TEP...</translation>
+    </message>
+    <message>
+        <source>Write the solid stored in the open project to a STEP file (available when the project holds a solid)</source>
+        <translation>Zapisz bryłę przechowywaną w otwartym projekcie do pliku STEP (dostępne, gdy projekt zawiera bryłę)</translation>
     </message>
     <message>
         <source>Open &amp;model...</source>
@@ -330,6 +890,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Open a casting model in STL or STEP format without a project; analysis results are not saved</source>
         <translation>Otwórz model odlewu w formacie STL lub STEP bez projektu; wyniki analizy nie są zapisywane</translation>
+    </message>
+    <message>
+        <source>Find &amp;hot spots</source>
+        <translation>Znajdź &amp;gorące węzły</translation>
+    </message>
+    <message>
+        <source>Find the hot spots and feeding zones of the shown distance field; the result is not saved in the project</source>
+        <translation>Znajdź gorące węzły i strefy zasilania pokazanego pola odległości; wyniku nie zapisuje się w projekcie</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>
@@ -344,6 +912,34 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Góra formy jest w kierunku {direction} modelu</translation>
     </message>
     <message>
+        <source>Mat&amp;erial</source>
+        <translation>Mat&amp;eriał</translation>
+    </message>
+    <message>
+        <source>&amp;Alloy...</source>
+        <translation>&amp;Stop...</translation>
+    </message>
+    <message>
+        <source>Choose the alloy of the open project from the alloys of the foundry profile</source>
+        <translation>Wybierz stop otwartego projektu spośród stopów profilu odlewni</translation>
+    </message>
+    <message>
+        <source>&amp;User guide</source>
+        <translation>&amp;Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>Read the user guide (works offline)</source>
+        <translation>Czytaj podręcznik użytkownika (działa offline)</translation>
+    </message>
+    <message>
+        <source>&amp;Third-party licenses</source>
+        <translation>Licencje &amp;innych firm</translation>
+    </message>
+    <message>
+        <source>About &amp;Qt</source>
+        <translation>O &amp;Qt</translation>
+    </message>
+    <message>
         <source>Analyzing: reading the casting model of the project...</source>
         <translation>Analiza: wczytywanie modelu odlewu z projektu...</translation>
     </message>
@@ -354,6 +950,22 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Analyzing: saving the results in the project...</source>
         <translation>Analiza: zapisywanie wyników w projekcie...</translation>
+    </message>
+    <message>
+        <source>Finding hot spots...</source>
+        <translation>Szukanie gorących węzłów...</translation>
+    </message>
+    <message>
+        <source>Computing the moduli of the feeding zones...</source>
+        <translation>Obliczanie modułów stref zasilania...</translation>
+    </message>
+    <message>
+        <source>Checking convergence: finding the hot spots at h and h/2...</source>
+        <translation>Sprawdzanie zbieżności: szukanie gorących węzłów przy h i h/2...</translation>
+    </message>
+    <message>
+        <source>Finding the feeding routes...</source>
+        <translation>Szukanie dróg zasilania...</translation>
     </message>
     <message>
         <source>Analyzing...</source>
@@ -378,6 +990,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Exporting the report...</source>
         <translation>Eksportowanie raportu...</translation>
+    </message>
+    <message>
+        <source>Exporting the STEP file...</source>
+        <translation>Eksportowanie pliku STEP...</translation>
     </message>
     <message>
         <source>Working...</source>
@@ -416,6 +1032,26 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Plik dziennika: {path}</translation>
     </message>
     <message>
+        <source>User guide</source>
+        <translation>Podręcznik użytkownika</translation>
+    </message>
+    <message>
+        <source>The user guide is missing: {path}</source>
+        <translation>Brak podręcznika użytkownika: {path}</translation>
+    </message>
+    <message>
+        <source>Third-party licenses</source>
+        <translation>Licencje innych firm</translation>
+    </message>
+    <message>
+        <source>The third-party license notices are installed with the {app} setup (the licenses folder next to the program). They are not available in this run.</source>
+        <translation>Noty licencyjne innych firm są instalowane razem z programem {app} (folder licenses obok programu). W tym uruchomieniu nie są dostępne.</translation>
+    </message>
+    <message>
+        <source>The file could not be opened: {path}</source>
+        <translation>Nie udało się otworzyć pliku: {path}</translation>
+    </message>
+    <message>
         <source>mrFOUNDRY projects (*.mrcast)</source>
         <translation>Projekty mrFOUNDRY (*.mrcast)</translation>
     </message>
@@ -430,6 +1066,38 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Open project</source>
         <translation>Otwórz projekt</translation>
+    </message>
+    <message>
+        <source>Project not found</source>
+        <translation>Nie znaleziono projektu</translation>
+    </message>
+    <message>
+        <source>The project {name} no longer exists at {path}. It was removed from the list of recent projects.</source>
+        <translation>Projekt {name} już nie istnieje w {path}. Usunięto go z listy ostatnich projektów.</translation>
+    </message>
+    <message>
+        <source>Please wait until the current operation has finished, then drop the file.</source>
+        <translation>Poczekaj, aż bieżąca operacja się zakończy, a potem upuść plik.</translation>
+    </message>
+    <message>
+        <source>Drop one file at a time.</source>
+        <translation>Upuść jeden plik naraz.</translation>
+    </message>
+    <message>
+        <source>Only files on this computer can be opened.</source>
+        <translation>Można otworzyć tylko pliki z tego komputera.</translation>
+    </message>
+    <message>
+        <source>Only files can be dropped here.</source>
+        <translation>Tutaj można upuścić tylko pliki.</translation>
+    </message>
+    <message>
+        <source>{name} is not a file.</source>
+        <translation>{name} nie jest plikiem.</translation>
+    </message>
+    <message>
+        <source>{name} is neither a project (.mrcast) nor a casting model in STL or STEP format.</source>
+        <translation>{name} nie jest ani projektem (.mrcast), ani modelem odlewu w formacie STL lub STEP.</translation>
     </message>
     <message>
         <source>STEP files (*.step *.STEP *.stp *.STP)</source>
@@ -460,6 +1128,16 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Jednostka długości współrzędnych w pliku {name}:</translation>
     </message>
     <message>
+        <source>Solid not stored</source>
+        <translation>Bryła nie została zapisana</translation>
+    </message>
+    <message>
+        <source>The project {name} was created, but the solid of the STEP model could not be stored in it, so the project cannot be exported to a STEP file:
+{reason}</source>
+        <translation>Projekt {name} został utworzony, ale nie udało się zapisać w nim bryły modelu STEP, więc projektu nie można wyeksportować do pliku STEP:
+{reason}</translation>
+    </message>
+    <message>
         <source>Project saved: {file}</source>
         <translation>Zapisano projekt: {file}</translation>
     </message>
@@ -480,8 +1158,58 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Raporty HTML (*.html)</translation>
     </message>
     <message>
+        <source>PDF files (*.pdf)</source>
+        <translation>Pliki PDF (*.pdf)</translation>
+    </message>
+    <message>
         <source>Export report</source>
         <translation>Eksport raportu</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes that the report would not show. Save them before exporting?</source>
+        <translation>Projekt {name} ma niezapisane zmiany, których raport nie pokaże. Czy zapisać je przed eksportem?</translation>
+    </message>
+    <message>
+        <source>Save and export</source>
+        <translation>Zapisz i wyeksportuj</translation>
+    </message>
+    <message>
+        <source>Export saved version</source>
+        <translation>Wyeksportuj wersję zapisaną</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP AP214 (*.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
+        <source>STEP AP242 (*.step *.STEP *.stp *.STP)</source>
+        <translation>Pliki STEP AP242 (*.step *.STEP *.stp *.STP)</translation>
+    </message>
+    <message>
+        <source>Export STEP</source>
+        <translation>Eksport pliku STEP</translation>
+    </message>
+    <message>
+        <source>STEP file written: {file}</source>
+        <translation>Zapisano plik STEP: {file}</translation>
+    </message>
+    <message>
+        <source>Cannot export STEP</source>
+        <translation>Nie można wyeksportować pliku STEP</translation>
+    </message>
+    <message>
+        <source>The STEP file {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać pliku STEP {name}:
+{reason}</translation>
     </message>
     <message>
         <source>Cannot export report</source>
@@ -490,7 +1218,37 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>The report {name} could not be written:
 {reason}</source>
-        <translation>Nie można zapisać raportu {name}:
+        <translation>Nie udało się zapisać raportu {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Hot spots failed</source>
+        <translation>Szukanie gorących węzłów nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The hot spots could not be found:
+{reason}</source>
+        <translation>Nie udało się znaleźć gorących węzłów:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Convergence check failed</source>
+        <translation>Sprawdzenie zbieżności nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The convergence of the hot spots could not be checked:
+{reason}</source>
+        <translation>Nie udało się sprawdzić zbieżności gorących węzłów:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Feeding routes failed</source>
+        <translation>Szukanie dróg zasilania nie powiodło się</translation>
+    </message>
+    <message>
+        <source>The feeding routes could not be found:
+{reason}</source>
+        <translation>Nie udało się znaleźć dróg zasilania:
 {reason}</translation>
     </message>
     <message>
@@ -540,6 +1298,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
 {reason}</translation>
     </message>
     <message>
+        <source>Analysis not run</source>
+        <translation>Analiza nie została uruchomiona</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+    </message>
+    <message>
         <source>Analysis failed</source>
         <translation>Analiza nie powiodła się</translation>
     </message>
@@ -563,6 +1329,84 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <source>Open a project to choose the mold top.</source>
         <translation>Otwórz projekt, aby wybrać górę formy.</translation>
     </message>
+    <message>
+        <source>Save project as</source>
+        <translation>Zapisz projekt jako</translation>
+    </message>
+    <message>
+        <source>Analyses not merged</source>
+        <translation>Analizy nie zostały scalone</translation>
+    </message>
+    <message>
+        <source>The project was saved as {new}, but the open file {old} could not be read, so analyses another program may have added to it are not in {new}:
+{reason}</source>
+        <translation>Projekt zapisano jako {new}, ale nie udało się odczytać otwartego pliku {old}, więc analiz, które mógł do niego dodać inny program, nie ma w {new}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Foundry pro&amp;file</source>
+        <translation>Profil o&amp;dlewni</translation>
+    </message>
+    <message>
+        <source>&amp;Choose directory...</source>
+        <translation>&amp;Wybierz katalog...</translation>
+    </message>
+    <message>
+        <source>Choose the directory of the foundry profile to work with</source>
+        <translation>Wybierz katalog profilu odlewni, z którym chcesz pracować</translation>
+    </message>
+    <message>
+        <source>&amp;Forget directory</source>
+        <translation>&amp;Zapomnij katalog</translation>
+    </message>
+    <message>
+        <source>Stop using the chosen foundry profile directory</source>
+        <translation>Przestań używać wybranego katalogu profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose foundry profile directory</source>
+        <translation>Wybierz katalog profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Foundry profile not loaded: this installation has no public materials</source>
+        <translation>Profil odlewni nie został wczytany: ta instalacja nie zawiera publicznych materiałów</translation>
+    </message>
+    <message>
+        <source>DRAFT foundry profile: {name} (r{revision}), not released</source>
+        <translation>WERSJA ROBOCZA profilu odlewni: {name} (r{revision}), niewydana</translation>
+    </message>
+    <message>
+        <source>Foundry profile: {name} (r{revision})</source>
+        <translation>Profil odlewni: {name} (r{revision})</translation>
+    </message>
+    <message>
+        <source>Foundry profile directory not found: {directory}</source>
+        <translation>Nie znaleziono katalogu profilu odlewni: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile path is not a directory: {directory}</source>
+        <translation>Ścieżka profilu odlewni nie jest katalogiem: {directory}</translation>
+    </message>
+    <message>
+        <source>Foundry profile cannot be loaded: {message}</source>
+        <translation>Nie można wczytać profilu odlewni: {message}</translation>
+    </message>
+    <message>
+        <source>No foundry profile</source>
+        <translation>Brak profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Choose a foundry profile directory with File &gt; Foundry profile</source>
+        <translation>Wybierz katalog profilu odlewni w menu Plik &gt; Profil odlewni</translation>
+    </message>
+    <message>
+        <source>Directory: {directory}</source>
+        <translation>Katalog: {directory}</translation>
+    </message>
+    <message>
+        <source>This profile is a draft: it has not been released.</source>
+        <translation>Ten profil jest wersją roboczą: nie został wydany.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -572,7 +1416,7 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>No casting model imported. Use File &gt; Open model.</source>
-        <translation>Nie zaimportowano modelu odlewu. Użyj Plik &gt; Otwórz model.</translation>
+        <translation>Nie zaimportowano modelu odlewu. Użyj polecenia Plik &gt; Otwórz model.</translation>
     </message>
     <message>
         <source>File: {name}</source>
@@ -632,19 +1476,19 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>The surface is not watertight, so it does not enclose a volume; repair the model in CAD before the analysis.</source>
-        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w CAD przed analizą.</translation>
+        <translation>Siatka powierzchniowa nie jest szczelna, więc nie zamyka objętości; napraw model w programie CAD przed analizą.</translation>
     </message>
     <message>
         <source>Neighboring triangles have opposite orientation; the volume is unreliable.</source>
-        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niewiarygodna.</translation>
+        <translation>Sąsiednie trójkąty mają przeciwną orientację; objętość jest niepewna.</translation>
     </message>
     <message>
-        <source>The surface is closed but its normals point inwards.</source>
-        <translation>Siatka powierzchniowa jest zamknięta, ale jej normalne są skierowane do wewnątrz.</translation>
+        <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
+        <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>Separate bodies of the model overlap; the analysis uses their union, but the volume of the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <translation>Oddzielne bryły modelu nachodzą na siebie; analiza używa ich sumy, ale objętość siatki powierzchniowej liczy część wspólną więcej niż raz. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>The file declares its own length unit; the chosen unit was ignored.</source>
@@ -670,7 +1514,7 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Płaska płaszczyzna podziału prostopadła do kierunku góry formy</translation>
     </message>
     <message>
-        <source>&amp;Height along the mold top:</source>
+        <source>Height along the mold &amp;top:</source>
         <translation>&amp;Wysokość w kierunku góry formy:</translation>
     </message>
     <message>
@@ -683,11 +1527,11 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
     </message>
     <message>
         <source>&amp;Mid-height</source>
-        <translation>W &amp;połowie wysokości</translation>
+        <translation>W połowie wy&amp;sokości</translation>
     </message>
     <message>
         <source>Move the plane halfway between the lowest and highest point of the model</source>
-        <translation>Przesuń płaszczyznę w połowę odległości między najniższym a najwyższym punktem modelu</translation>
+        <translation>Ustaw płaszczyznę w połowie odległości między najniższym a najwyższym punktem modelu</translation>
     </message>
     <message>
         <source>Choose the mold top first (Orientation menu).</source>
@@ -771,8 +1615,16 @@ wall [mm]</source>
         <translation>Płaszczyzna podziału: {offset} mm w kierunku góry formy</translation>
     </message>
     <message>
+        <source>Alloy: not set</source>
+        <translation>Stop: nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Alloy: {alloy}</source>
+        <translation>Stop: {alloy}</translation>
+    </message>
+    <message>
         <source>No analyses yet. Use Analyze to run one.</source>
-        <translation>Brak analiz. Użyj polecenia Analizuj, aby ją wykonać.</translation>
+        <translation>Brak analiz. Użyj polecenia Analizuj, aby wykonać analizę.</translation>
     </message>
     <message>
         <source>not determined</source>
@@ -787,12 +1639,115 @@ wall [mm]</source>
         <translation>nieokreślony</translation>
     </message>
     <message>
+        <source>Computed with an older modulus method (v{stored}, current v{current}); run the analysis again.</source>
+        <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}); uruchom analizę ponownie.</translation>
+    </message>
+    <message>
         <source>Not computed: this analysis was stored before the modulus was added</source>
         <translation>Nie obliczono: analiza została zapisana przed dodaniem modułu</translation>
     </message>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>WorkflowStepsPanel</name>
+    <message>
+        <source>Workflow steps</source>
+        <translation>Kroki pracy</translation>
+    </message>
+    <message>
+        <source>The state of each step as stored in the project file (read only).</source>
+        <translation>Stan każdego kroku zapisany w pliku projektu (tylko do odczytu).</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Krok</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Stan</translation>
+    </message>
+    <message>
+        <source>Reason</source>
+        <translation>Powód</translation>
+    </message>
+    <message>
+        <source>Import</source>
+        <translation>Import</translation>
+    </message>
+    <message>
+        <source>Orientation</source>
+        <translation>Orientacja</translation>
+    </message>
+    <message>
+        <source>Parting</source>
+        <translation>Podział formy</translation>
+    </message>
+    <message>
+        <source>Alloy and mold</source>
+        <translation>Stop i forma</translation>
+    </message>
+    <message>
+        <source>Modulus analysis</source>
+        <translation>Analiza modułu krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Yield</source>
+        <translation>Uzysk</translation>
+    </message>
+    <message>
+        <source>STEP</source>
+        <translation>STEP</translation>
+    </message>
+    <message>
+        <source>Report</source>
+        <translation>Raport</translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation>Zrobione</translation>
+    </message>
+    <message>
+        <source>Not set</source>
+        <translation>Nie ustawiono</translation>
+    </message>
+    <message>
+        <source>Not available yet</source>
+        <translation>Jeszcze niedostępne</translation>
+    </message>
+    <message>
+        <source>Not tracked</source>
+        <translation>Nieśledzone</translation>
+    </message>
+    <message>
+        <source>No alloy is set in the project.</source>
+        <translation>W projekcie nie ustawiono stopu.</translation>
+    </message>
+    <message>
+        <source>The program does not size risers yet.</source>
+        <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
+    </message>
+    <message>
+        <source>The program does not design the gating system yet.</source>
+        <translation>Program nie projektuje jeszcze układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The yield needs the risers and the gating system.</source>
+        <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>A report is not saved in the project file, so its state is unknown.</source>
+        <translation>Raport nie jest zapisywany w pliku projektu, więc jego stan jest nieznany.</translation>
     </message>
 </context>
 </TS>

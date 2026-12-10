@@ -52,6 +52,17 @@ differ between float64 and float32 input. A model whose coordinates exceed about
 voxels (band capped at ``MAX_COORDINATE_BAND_VOXELS``) is not covered;
 :func:`mrfoundry.mesh.generate_voxel_grid` warns about it.
 
+**Memory.** The crossings are counted in an int64 array of ``nx * ny * (nz + 1)`` cells,
+which then holds their cumulative sum and parity in place. The candidate (triangle, column)
+pairs, one per column of the bounding box of a triangle, are processed in chunks of at most
+``_PAIR_CHUNK`` pairs; the columns of a large triangle (a face of a plate spans the whole
+grid) are split over several chunks, and the crossings of a chunk are binned over the range
+of cells it touches. The candidates are ordered by the first column of their bounding box,
+so a chunk of many small triangles also touches a compact range whatever the face order of
+the mesh. So the memory that grows with the grid is ``8 (nz + 1) / nz`` bytes per cell for
+the crossings plus at most as much for the bins of a chunk, which can span the whole
+crossing array (see :mod:`mrfoundry.mesh.generate`, "Memory").
+
 The grid layout (origin, spacing, cell counts, alignment) comes from
 :func:`mrfoundry.mesh.alignment.layout_voxel_grid`; most callers use
 :func:`mrfoundry.mesh.generate_voxel_grid`, which also chooses and checks the spacing.
@@ -68,6 +79,7 @@ from numpy.typing import NDArray
 from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import GridLayout, coordinate_band_voxels, max_abs_coordinate_m
+from mrfoundry.mesh.errors import OpenSurfaceError
 from mrfoundry.mesh.voxel_grid import GENERATOR_NAME, VoxelGrid
 
 __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "voxelize_triangles"]
@@ -78,18 +90,19 @@ __all__ = ["MaterialFill", "fill_material", "require_watertight", "voxelize", "v
 # plane. Irrational ratios keep the shifted samples off mesh edges, vertices and faces
 # that lie on grid planes; every factor is at least 1, so the shift exceeds the band.
 _SAMPLE_SHIFT_FACTORS = (math.sqrt(2.0), math.sqrt(3.0), math.sqrt(5.0) - 1.0)
-# Upper bound on (triangle, column) candidate pairs processed at once.
-_PAIR_CHUNK = 4_000_000
+# Upper bound on (triangle, column) candidate pairs processed at once. It bounds the working
+# memory of the fill that does not grow with the grid (see the module docstring).
+_PAIR_CHUNK = 262_144
 
 
 def require_watertight(surface_mesh: SurfaceMesh) -> None:
-    """Raise ``ValueError`` unless the surface mesh encloses a volume.
+    """Raise :class:`~mrfoundry.mesh.errors.OpenSurfaceError` unless the mesh encloses a volume.
 
     The import checks of ``mrfoundry.geometry.check_surface_mesh`` report an open surface as
     a warning; voxelization cannot proceed without a closed one.
     """
     if not surface_mesh.is_watertight:
-        raise ValueError(
+        raise OpenSurfaceError(
             "voxelization needs a watertight surface mesh; repair the model in CAD first"
         )
 
@@ -165,10 +178,21 @@ def fill_material(
     band = coordinate_band_voxels(max_abs_coordinate_m(triangles), spacing)
     shift = np.array(_SAMPLE_SHIFT_FACTORS) * band * spacing
     crossings = _z_crossing_counts(triangles, first_center, spacing, (nx, ny, nz), shift, weights)
-    counts = np.cumsum(crossings, axis=2)[:, :, :nz]
-    mask = counts > 0 if weights is not None else (counts & 1).astype(bool)
+    # In place: the cumulative sum and the parity reuse the crossing counts (memory, see
+    # the module docstring). One x slab at a time, since an accumulation into its own
+    # input works on a temporary copy of it.
+    for slab in crossings:
+        np.cumsum(slab, axis=1, out=slab)
+    counts = crossings[:, :, :nz]
+    if weights is not None:
+        mask = counts > 0
+        stacked = int(counts.sum())
+    else:
+        np.bitwise_and(counts, 1, out=counts)
+        mask = counts != 0
+        stacked = int(np.count_nonzero(mask))
+    del crossings, counts
     grid = VoxelGrid.from_layout(layout, mask, generator=GENERATOR_NAME)
-    stacked = int(counts.sum()) if weights is not None else int(np.count_nonzero(mask))
     return MaterialFill(grid=grid, stacked_volume_m3=stacked * float(np.prod(spacing)))
 
 
@@ -187,6 +211,10 @@ def _z_crossing_counts(
     the weight of its triangle where the triangle faces -z (the ray passes against its
     normal) and subtracts it where the triangle faces +z; the cumulative sum is then the
     material count. ``shift`` is the shift of the sampled centers in meters.
+
+    The (triangle, column) candidate pairs are processed in chunks of at most
+    :data:`_PAIR_CHUNK` pairs; the columns of one large triangle (a face of a flat part
+    spans most of the grid) are split over as many chunks as they need.
     """
     nx, ny, nz = shape
     # Shifting the triangles by -shift is the same as shifting the sampled centers (the
@@ -206,60 +234,105 @@ def _z_crossing_counts(
     counts[area2 == 0.0] = 0  # triangles seen edge-on by the rays
     # A triangle counterclockwise in the (x, y) projection faces +z: the ray leaves there.
     signed = None if face_weights is None else -np.sign(area2) * face_weights
+    corners = _Corners(x, y, z, i0, j0, nj, area2, signed)
 
-    result = np.zeros(nx * ny * (nz + 1), dtype=np.int64)
+    result = np.zeros((nx, ny, nz + 1), dtype=np.int64)
+    flat_result = result.reshape(-1)
     candidates = np.flatnonzero(counts)
-    cumulative = np.cumsum(counts[candidates])
-    start = 0
-    while start < len(candidates):
-        offset = cumulative[start - 1] if start > 0 else 0
-        stop = int(np.searchsorted(cumulative, offset + _PAIR_CHUNK, side="right"))
-        stop = max(stop, start + 1)
-        tri = candidates[start:stop]
-        result += _crossings_chunk(tri, x, y, z, i0, j0, ni, counts, area2, (nx, ny, nz), signed)
-        start = stop
-    return result.reshape(nx, ny, nz + 1)
+    # Order the candidates by the first column of their bounding box, so the triangles of
+    # a chunk are neighbors and the chunk touches a compact range of the crossing array
+    # whatever the face order of the mesh. The counts are integers (and the weighted sums
+    # are rounded per chunk), so the order does not change the result.
+    candidates = candidates[np.argsort(i0[candidates] * ny + j0[candidates], kind="stable")]
+    pair_counts = counts[candidates]
+    # Index of the first pair of every candidate triangle in the sequence of all pairs.
+    first_pair = np.cumsum(pair_counts) - pair_counts
+    total = int(pair_counts.sum())
+    for low in range(0, total, _PAIR_CHUNK):
+        high = min(low + _PAIR_CHUNK, total)
+        # The candidates whose pairs meet [low, high): the last one starting at or before
+        # low up to the last one starting before high.
+        a = int(np.searchsorted(first_pair, low, side="right")) - 1
+        b = int(np.searchsorted(first_pair, high, side="left"))
+        first = first_pair[a:b]
+        begin = np.maximum(first, low) - first
+        end = np.minimum(first + pair_counts[a:b], high) - first
+        _add_crossings(flat_result, candidates[a:b], begin, end, corners, (nx, ny, nz))
+    return result
 
 
-def _crossings_chunk(
+@dataclass(frozen=True)
+class _Corners:
+    """Triangle corners in voxel units and the per-triangle data of the crossing test."""
+
+    x: NDArray[np.float64]
+    y: NDArray[np.float64]
+    z: NDArray[np.float64]
+    i0: NDArray[np.int64]
+    j0: NDArray[np.int64]
+    nj: NDArray[np.int64]
+    area2: NDArray[np.float64]
+    signed: NDArray[np.float64] | None
+
+
+def _add_crossings(
+    result: NDArray[np.int64],
     tri: NDArray[np.int64],
-    x: NDArray[np.float64],
-    y: NDArray[np.float64],
-    z: NDArray[np.float64],
-    i0: NDArray[np.int64],
-    j0: NDArray[np.int64],
-    ni: NDArray[np.int64],
-    counts: NDArray[np.int64],
-    area2: NDArray[np.float64],
+    begin: NDArray[np.int64],
+    end: NDArray[np.int64],
+    corners: _Corners,
     shape: tuple[int, int, int],
-    signed: NDArray[np.float64] | None,
-) -> NDArray[np.int64]:
-    nx, ny, nz = shape
-    reps = counts[tri]
-    t = np.repeat(tri, reps)
-    local = np.arange(int(reps.sum())) - np.repeat(np.cumsum(reps) - reps, reps)
-    ci = i0[t] + local % ni[t]
-    cj = j0[t] + local // ni[t]
-    px = ci.astype(np.float64)
-    py = cj.astype(np.float64)
+) -> None:
+    """Add the crossings of pairs ``begin[k] <= p < end[k]`` of triangle ``tri[k]``.
 
+    Pair ``p`` of a triangle is the column ``(i0 + p // nj, j0 + p % nj)`` of its bounding
+    box, so consecutive pairs are neighboring cells of ``result``, the flat
+    ``(nx, ny, nz + 1)`` crossing array, and the pairs of a chunk of one large triangle
+    touch a compact range of it.
+    """
+    _, ny, nz = shape
+    reps = end - begin
+    t = np.repeat(tri, reps)
+    local = np.arange(int(reps.sum()), dtype=np.int64)
+    local += np.repeat(begin - (np.cumsum(reps) - reps), reps)
+    del reps
+    row, col = np.divmod(local, corners.nj[t])
+    del local
+    px = (corners.i0[t] + row).astype(np.float64)
+    del row
+    py = (corners.j0[t] + col).astype(np.float64)
+    del col
+
+    x, y = corners.x, corners.y
     xa, xb, xc = x[t, 0], x[t, 1], x[t, 2]
     ya, yb, yc = y[t, 0], y[t, 1], y[t, 2]
     # Edge functions: twice the signed areas of the sub-triangles opposite each vertex.
     wa = (xc - xb) * (py - yb) - (yc - yb) * (px - xb)
     wb = (xa - xc) * (py - yc) - (ya - yc) * (px - xc)
     wc = (xb - xa) * (py - ya) - (yb - ya) * (px - xa)
+    del xa, xb, xc, ya, yb, yc
     inside = ((wa > 0) & (wb > 0) & (wc > 0)) | ((wa < 0) & (wb < 0) & (wc < 0))
+    if not inside.any():
+        return
 
-    t, ci, cj = t[inside], ci[inside], cj[inside]
-    area = area2[t]
-    z_hit = (wa[inside] * z[t, 0] + wb[inside] * z[t, 1] + wc[inside] * z[t, 2]) / area
+    t = t[inside]
+    z = corners.z
+    z_hit = (wa[inside] * z[t, 0] + wb[inside] * z[t, 1] + wc[inside] * z[t, 2]) / corners.area2[t]
+    del wa, wb, wc
     # Index of the first (shifted) voxel center strictly above the crossing. With the z
     # shift, a crossing at (or within the band of) a center height is below that center.
     k0 = np.clip(np.floor(z_hit).astype(np.int64) + 1, 0, nz)
-    flat = (ci * ny + cj) * (nz + 1) + k0
-    size = nx * ny * (nz + 1)
-    if signed is None:
-        return np.bincount(flat, minlength=size).astype(np.int64)
+    del z_hit
+    flat = (px[inside].astype(np.int64) * ny + py[inside].astype(np.int64)) * (nz + 1) + k0
+    del px, py, k0
+    # Bin over the range of cells this chunk touches only, not the whole grid.
+    low = int(flat.min())
+    high = int(flat.max()) + 1
+    flat -= low
+    target = result[low:high]
+    if corners.signed is None:
+        target += np.bincount(flat, minlength=high - low)
+        return
     # The weights are small integers: the float sums are exact.
-    return np.rint(np.bincount(flat, weights=signed[t], minlength=size)).astype(np.int64)
+    binned = np.bincount(flat, weights=corners.signed[t], minlength=high - low)
+    np.add(target, np.rint(binned, out=binned), out=target, casting="unsafe")

@@ -1,0 +1,24 @@
+# FICTITIOUS gating ratio presets.
+[[presets]]
+id = "steel_unpressurized_filtered"
+ratio = [1.0, 1.11, 1.22]
+system_type = "unpressurized"
+applies_to = { alloy_family = "cast_steel", filter = "required" }
+description = "FICTITIOUS preset of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[presets]]
+id = "a_steel_pressurized"
+ratio = [1.33, 1.22, 1.0]
+system_type = "pressurized"
+applies_to = { alloy_family = "cast_steel", mold = "sand" }
+description = "FICTITIOUS pressurized preset of foundry A."
+confidence = "low"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."

@@ -13,15 +13,18 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import io
 import json
 import lzma
+import math
 import os
+import struct
 import zipfile
 import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from pydantic import ValidationError
 
@@ -29,7 +32,7 @@ from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
-    UnsupportedSchemaVersionError,
+    NewerSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
@@ -40,6 +43,7 @@ from mrfoundry.project.paths import (
     PROVENANCE_JSON,
     validate_data_file_name,
     validate_member_name,
+    validate_member_names_distinct_case,
 )
 
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 2 * 1024**3
@@ -98,7 +102,8 @@ def save_project(
             path is outside ``input/``, ``cad/`` and ``results/``, or the casting
             model file or a results file of a stored analysis is missing from
             ``files``.
-        UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on).
+        UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
+            two file paths differ only in letter case.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
     """
@@ -110,6 +115,7 @@ def save_project(
         raise ValueError(msg)
     for name in files:
         validate_data_file_name(name)
+    validate_member_names_distinct_case(files)
     if project.casting_model is not None and project.casting_model.path not in files:
         msg = f"casting model file {project.casting_model.path!r} is missing from files"
         raise ValueError(msg)
@@ -133,13 +139,17 @@ def save_project(
     target = Path(path)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "wb") as handle, zipfile.ZipFile(handle, "w") as archive:
-            for name, content in entries.items():
-                info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
-                info.create_system = _ZIP_CREATE_SYSTEM_UNIX
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = 0o644 << 16
-                archive.writestr(info, content)
+        with os.fdopen(fd, "wb") as handle:
+            with zipfile.ZipFile(handle, "w") as archive:
+                for name, content in entries.items():
+                    info = zipfile.ZipInfo(name, date_time=_FIXED_ZIP_DATE_TIME)
+                    info.create_system = _ZIP_CREATE_SYSTEM_UNIX
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = 0o644 << 16
+                    archive.writestr(info, content)
+            # The bytes must be on disk before the rename makes them the project file.
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp_name, target)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
@@ -160,12 +170,38 @@ def load_project(
             damaged, a required entry is missing, or the JSON is invalid.
         UnsafeArchiveError: An entry name could escape the project (zip slip).
         ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
-        UnsupportedSchemaVersionError: The schema version is newer than this
-            version of mrFOUNDRY supports or has no migration path.
+        UnsupportedSchemaVersionError: The schema version has no migration path, or
+            (as its subclass ``NewerSchemaVersionError``) is newer than this version of
+            mrFOUNDRY supports.
     """
     source = Path(path)
+    return _load(source, source, migrations, max_uncompressed_bytes)
+
+
+def load_project_bytes(
+    content: bytes,
+    *,
+    name: str | os.PathLike[str],
+    migrations: MigrationRegistry = DEFAULT_MIGRATIONS,
+    max_uncompressed_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> LoadedProject:
+    """Read a ``.mrcast`` archive that is already in memory (see :func:`load_project`).
+
+    ``name`` stands for the file in error messages. Lets a caller hash and load the same
+    bytes of a file that another program may replace at any time.
+    """
+    return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _load(
+    archive_file: Path | io.BytesIO,
+    source: Path,
+    migrations: MigrationRegistry,
+    max_uncompressed_bytes: int,
+) -> LoadedProject:
     try:
-        with zipfile.ZipFile(source) as archive:
+        with zipfile.ZipFile(archive_file) as archive:
+            _check_entry_count(archive, source)
             entries = _read_entries(archive, source, max_uncompressed_bytes)
     except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
         # The stdlib raises NotImplementedError for a ZIP version it does not know and
@@ -200,6 +236,43 @@ def load_project(
     return LoadedProject(project=project, provenance=provenance, files=files)
 
 
+_EOCD_SIGNATURE = b"PK\x05\x06"
+_EOCD_SIZE = 22
+_EOCD_MAX_COMMENT_BYTES = 0xFFFF
+_EOCD_TOTAL_ENTRIES_OFFSET = 10
+_ZIP64_ENTRY_COUNT_MARKER = 0xFFFF
+
+
+def _check_entry_count(archive: zipfile.ZipFile, source: Path) -> None:
+    """Raise if the stdlib read fewer central directory entries than the archive declares.
+
+    A damaged length field in one entry (e.g. the file comment length) makes the stdlib
+    stop reading the directory early and drop the later entries without an error. The
+    end-of-central-directory record stores the real entry count, so a mismatch exposes it.
+    """
+    stream = archive.fp
+    if stream is None:
+        return
+    stream.seek(0, io.SEEK_END)
+    size = stream.tell()
+    tail_size = min(size, _EOCD_SIZE + _EOCD_MAX_COMMENT_BYTES)
+    stream.seek(size - tail_size)
+    tail = stream.read(tail_size)
+    position = tail.rfind(_EOCD_SIGNATURE)
+    if position < 0 or position + _EOCD_SIZE > len(tail):
+        return  # the stdlib already accepted the record; nothing to compare with
+    (declared,) = struct.unpack_from("<H", tail, position + _EOCD_TOTAL_ENTRIES_OFFSET)
+    if declared == _ZIP64_ENTRY_COUNT_MARKER:
+        return  # ZIP64: the real count is in another record (mrFOUNDRY never writes it)
+    found = len(archive.infolist())
+    if declared != found:
+        msg = (
+            f"{source} is damaged: the end record declares {declared} archive entries, "
+            f"but only {found} could be read from the central directory"
+        )
+        raise CorruptedProjectError(msg)
+
+
 def _missing_results_files(project: Project, files: Mapping[str, bytes]) -> list[str]:
     return [
         analysis.results_file
@@ -228,6 +301,7 @@ def _read_entries(
             msg = f"{source}: encrypted archive entry {info.filename!r} is not supported"
             raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
+    validate_member_names_distinct_case(info.filename for info in infos)
     if declared_bytes > max_uncompressed_bytes:
         msg = (
             f"{source} expands to {declared_bytes} bytes, "
@@ -284,7 +358,15 @@ def _read_entry(
     """Read one entry without trusting its declared size; return content and budget left."""
     chunks: list[bytes] = []
     try:
-        with archive.open(info) as stream:
+        try:
+            stream = archive.open(info)
+        except ValueError as exc:
+            # BytesIO raises ValueError (a file raises OSError) when a damaged header offset
+            # makes the stdlib seek to a negative position. Only the open call is covered,
+            # so an unrelated ValueError further down is not turned into this error.
+            msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
+            raise CorruptedProjectError(msg) from exc
+        with stream:
             while chunk := stream.read(_READ_CHUNK_BYTES):
                 budget -= len(chunk)
                 if budget < 0:
@@ -306,7 +388,14 @@ def _read_entry(
         # (EINVAL); bz2 and LZMA entries raise OSError and LZMAError on bad data.
         msg = f"{source} is damaged: cannot read archive entry {info.filename!r} ({exc})"
         raise CorruptedProjectError(msg) from exc
-    return b"".join(chunks), budget
+    content = b"".join(chunks)
+    if len(content) != info.file_size:
+        msg = (
+            f"{source} is damaged: archive entry {info.filename!r} has {len(content)} bytes, "
+            f"but its header declares {info.file_size}"
+        )
+        raise CorruptedProjectError(msg)
+    return content, budget
 
 
 def _is_known_entry(name: str) -> bool:
@@ -321,17 +410,38 @@ def _parse_json_object(entries: Mapping[str, bytes], name: str, source: Path) ->
         msg = f"{source} is not a valid .mrcast project file: {name} is missing"
         raise CorruptedProjectError(msg)
     try:
-        data = json.loads(content.decode("utf-8"))
+        data = json.loads(
+            content.decode("utf-8"),
+            parse_constant=_reject_non_finite_constant,
+            parse_float=_parse_finite_float,
+        )
     except UnicodeDecodeError as exc:
         msg = f"{source} is damaged: {name} is not valid UTF-8 ({exc})"
         raise CorruptedProjectError(msg) from exc
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
+        # JSONDecodeError is a ValueError, and so is an integer with too many digits.
+        # RecursionError: deeply nested arrays or objects.
         msg = f"{source} is damaged: {name} is not valid JSON ({exc})"
         raise CorruptedProjectError(msg) from exc
     if not isinstance(data, dict):
         msg = f"{source} is damaged: {name} must contain a JSON object"
         raise CorruptedProjectError(msg)
     return data
+
+
+def _reject_non_finite_constant(literal: str) -> NoReturn:
+    # json.loads accepts NaN, Infinity and -Infinity, which RFC 8259 does not allow.
+    msg = f"{literal} is not a JSON number"
+    raise ValueError(msg)
+
+
+def _parse_finite_float(literal: str) -> float:
+    # A valid JSON number too large for a float (e.g. 1e999) would become infinity.
+    value = float(literal)
+    if not math.isfinite(value):
+        msg = f"number {literal} is out of the floating-point range"
+        raise ValueError(msg)
+    return value
 
 
 def _schema_version(project_raw: Mapping[str, Any], source: Path) -> int:
@@ -351,7 +461,7 @@ def _schema_version(project_raw: Mapping[str, Any], source: Path) -> int:
             f"mrFOUNDRY supports up to version {CURRENT_SCHEMA_VERSION}; "
             f"update mrFOUNDRY to open it"
         )
-        raise UnsupportedSchemaVersionError(msg)
+        raise NewerSchemaVersionError(msg)
     return version
 
 

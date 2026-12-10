@@ -9,7 +9,7 @@ it into four pure rules on scalars (rule 5 in AGENTS.md), all in SI units:
 2. :func:`required_riser_modulus_m`: the smallest riser modulus for a fed zone (hot spot or
    feeding zone) of modulus ``M_C``, with a caller-supplied safety margin.
 3. :func:`size_cylindrical_riser`: the diameter and height of the cylinder with a given
-   height-to-diameter ratio whose modulus equals the required modulus.
+   height-to-diameter ratio whose modulus reaches the required modulus.
 4. :func:`riser_feed_volume_check`: whether the riser holds enough liquid metal for the
    shrinkage of the fed zone and of the riser itself.
 
@@ -22,10 +22,12 @@ carries those keys. A parameter given with no key is used, but the result carrie
 how the M1 plan treats alloys other than cast steel: "experimental, with an explicit k and
 a low confidence label".
 
-Inputs are checked to be finite and in range, and so are the computed values: inputs at
-the edges of the floating-point range (around ``1e-300`` or ``1e300``) that make a result
-overflow to infinity or underflow to zero raise :class:`ValueError` instead of returning
-it silently.
+Inputs are checked to be finite, normal floats and in range, and so are the computed
+values: a subnormal input, or inputs at the edges of the floating-point range (around
+``1e-300`` or ``1e300``) that make a result (or a partial product inside one formula)
+overflow to infinity, underflow to zero or become subnormal, raise :class:`ValueError`
+instead of returning it silently. A "positive finite number" in the Raises sections below
+is also a normal float: a subnormal one is rejected.
 """
 
 import math
@@ -33,7 +35,13 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
+from mrfoundry.core.validity import (
+    Result,
+    RuleWarning,
+    ValidityRange,
+    WarningCode,
+    is_normal_positive,
+)
 from mrfoundry.rules.sources import (
     SourceKeys,
     check_finite,
@@ -50,6 +58,7 @@ __all__ = [
     "MODULUS_MARGIN_QUANTITY",
     "MODULUS_MARGIN_RANGE",
     "SHRINKAGE_QUANTITY",
+    "TIME_MARGIN_QUANTITY",
     "CylindricalRiser",
     "FeedVolumeCheck",
     "MarginBasis",
@@ -63,11 +72,16 @@ MarginBasis = Literal["modulus", "time"]
 """What the modulus margin multiplies: the modulus itself or the solidification time."""
 
 MODULUS_MARGIN_QUANTITY: Final = "riser_modulus_margin"
-"""Quantity of the warnings about the modulus margin (below 1, or without a source)."""
+"""Quantity of the warnings about a margin on the modulus (below 1, or without a source)."""
+
+TIME_MARGIN_QUANTITY: Final = "riser_time_margin"
+"""Quantity of the warnings about a margin on the solidification time (below 1, or without
+a source), so that a stored warning says which basis the margin was on."""
 
 MODULUS_MARGIN_RANGE: Final = ValidityRange(min=1.0, max=math.inf, unit="1")
-"""Margins that make sense: below 1 the riser solidifies before the zone it should feed.
-This follows from the definition of the margin, not from a literature value."""
+"""Margins that make sense, on either basis: below 1 the riser solidifies before the zone
+it should feed. This follows from the definition of the margin, not from a literature
+value."""
 
 CHVORINOV_EXPONENT_QUANTITY: Final = "chvorinov_exponent"
 """Quantity of the ``missing_source`` warning about the exponent of Chvorinov's rule."""
@@ -95,39 +109,116 @@ the balance of :func:`riser_feed_volume_check`, not a literature value."""
 # ---------------------------------------------------------------------------
 
 
+def _not_subnormal(number: float, *, name: str) -> float:
+    # number is finite and positive here.
+    if not is_normal_positive(number):
+        raise ValueError(
+            f"{name} = {number} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
+    return number
+
+
 def _positive(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number <= 0.0:
         raise ValueError(f"{name} = {value} must be positive")
-    return number
+    return _not_subnormal(number, name=name)
 
 
 def _non_negative(value: float, *, name: str) -> float:
     number = check_finite(value, name=name)
     if number < 0.0:
         raise ValueError(f"{name} = {value} must not be negative")
-    return number
+    if number == 0.0:
+        return number
+    return _not_subnormal(number, name=name)
 
 
 def _computed(value: float, *, name: str, may_be_zero: bool = False) -> float:
     # With positive finite inputs every computed length, volume and modulus is positive
     # and finite in exact arithmetic (zero only where may_be_zero says so). Only inputs at
-    # the edges of the float range overflow to inf or underflow to zero; never return that.
-    if math.isfinite(value) and (value > 0.0 or (may_be_zero and value == 0.0)):
+    # the edges of the float range overflow to inf, underflow to zero, or give a subnormal
+    # float (a nonzero value below the smallest normal float, which has lost precision);
+    # never return that.
+    if is_normal_positive(value) or (may_be_zero and value == 0.0):
         return value
     raise ValueError(
-        f"{name} = {value} is outside the floating-point range: the inputs are too large or "
-        "too small to compute it"
+        f"{name} = {value} is outside the normal floating-point range: the inputs are too "
+        "large or too small to compute it"
     )
 
 
 def _cooling_end_faces(*, top_cools: bool, bottom_cools: bool) -> int:
-    return int(bool(top_cools)) + int(bool(bottom_cools))
+    # The flags pick between D/4, D/5 and D/6, so a truthy string such as "False" must
+    # not count as a cooling face.
+    for name, flag in (("top_cools", top_cools), ("bottom_cools", bottom_cools)):
+        if not isinstance(flag, bool):
+            # The full type name: numpy.bool is named plain "bool".
+            kind = f"{type(flag).__module__}.{type(flag).__qualname__}"
+            raise TypeError(f"{name} must be a bool, got {kind} {flag!r}")
+    return int(top_cools) + int(bottom_cools)
 
 
 def _cylinder_modulus(diameter_m: float, height_m: float, end_faces: int) -> float:
     # M = D H / (4 H + n D), see cylinder_modulus_m.
     return diameter_m * height_m / (4.0 * height_m + end_faces * diameter_m)
+
+
+def _checked_cylinder_modulus(diameter_m: float, height_m: float, end_faces: int) -> float:
+    # The partial product D H can underflow to a subnormal float while D H / (4 H + n D)
+    # is normal again, with the lost precision hidden; check it before the modulus. The
+    # denominator is at least 4 H, a normal float.
+    _computed(diameter_m * height_m, name="D H in modulus_m")
+    return _computed(_cylinder_modulus(diameter_m, height_m, end_faces), name="modulus_m")
+
+
+def _cylinder_volume(diameter_m: float, height_m: float) -> float:
+    # V = pi D^2 H / 4, from left to right. The partial product pi D^2 can underflow to a
+    # subnormal float while V is normal again (a tall, thin riser); check it.
+    base = _computed(math.pi * diameter_m * diameter_m, name="pi D^2 in volume_m3")
+    return _computed(base * height_m / 4.0, name="volume_m3")
+
+
+_MAX_NUDGES: Final = 64
+"""Bound on each pass of last-digit steps in :func:`_reach_modulus`. The closed form misses
+the required modulus by a few rounding errors at most, so a handful of steps suffice in
+the normal float range; the bound only stops the loop where the modulus underflows."""
+
+
+def _reach_modulus(
+    diameter_m: float, height_m: float, *, ratio: float, end_faces: int, required_m: float
+) -> tuple[float, float]:
+    # The closed form gives D and H whose float modulus can be a last digit below or above
+    # the required one. Raise them by one float step at a time, each time the one that
+    # keeps H / D closer to the ratio, until the modulus computed from them reaches it.
+    # Then lower both by one float step while the modulus still reaches it, so that D and
+    # H each one step smaller fall short.
+    diameter, height = diameter_m, height_m
+    nudges = 0
+    while _cylinder_modulus(diameter, height, end_faces) < required_m:
+        if nudges == _MAX_NUDGES:
+            raise ValueError(
+                f"modulus_m = {_cylinder_modulus(diameter, height, end_faces)} is outside the "
+                "normal floating-point range: the inputs are too large or too small to "
+                "compute it"
+            )
+        if height / diameter < ratio:
+            height = math.nextafter(height, math.inf)
+        else:
+            diameter = math.nextafter(diameter, math.inf)
+        nudges += 1
+    for _ in range(_MAX_NUDGES):
+        lower_diameter = math.nextafter(diameter, 0.0)
+        lower_height = math.nextafter(height, 0.0)
+        # A zero dimension has no modulus (0 / 0 for D = H = 0). Defensive only: D and H
+        # start as normal floats, and _MAX_NUDGES steps down cannot reach zero from there.
+        if lower_diameter == 0.0 or lower_height == 0.0:
+            break
+        if _cylinder_modulus(lower_diameter, lower_height, end_faces) < required_m:
+            break
+        diameter, height = lower_diameter, lower_height
+    return diameter, height
 
 
 # ---------------------------------------------------------------------------
@@ -165,12 +256,14 @@ def cylinder_modulus_m(
 
     Raises:
         ValueError: if a dimension is not a positive finite number, or the dimensions are
-            so large or small that the modulus overflows or underflows.
+            so large or small that the modulus or the partial product ``D H`` overflows or
+            underflows.
+        TypeError: if ``top_cools`` or ``bottom_cools`` is not a bool.
     """
     diameter = _positive(diameter_m, name="diameter_m")
     height = _positive(height_m, name="height_m")
     end_faces = _cooling_end_faces(top_cools=top_cools, bottom_cools=bottom_cools)
-    modulus = _computed(_cylinder_modulus(diameter, height, end_faces), name="modulus_m")
+    modulus = _checked_cylinder_modulus(diameter, height, end_faces)
     return Result[float](value=modulus, unit="m")
 
 
@@ -217,12 +310,12 @@ def required_riser_modulus_m(
 
     Returns:
         ``M_R`` in ``"m"``, with the source keys of the margin (and of the exponent on the
-        ``"time"`` basis) and these warnings:
+        ``"time"`` basis) and these warnings, on :data:`MODULUS_MARGIN_QUANTITY` for the
+        ``"modulus"`` basis and on :data:`TIME_MARGIN_QUANTITY` for the ``"time"`` basis:
 
-        * ``out_of_range`` on :data:`MODULUS_MARGIN_QUANTITY` when ``margin < 1``: such a
-          riser solidifies before the zone and cannot feed it;
-        * ``missing_source`` on :data:`MODULUS_MARGIN_QUANTITY` when ``source_keys`` is
-          empty;
+        * ``out_of_range`` when ``margin < 1``: such a riser solidifies before the zone and
+          cannot feed it; the message names the basis;
+        * ``missing_source`` when ``source_keys`` is empty;
         * ``missing_source`` on :data:`CHVORINOV_EXPONENT_QUANTITY` on the ``"time"``
           basis when ``chvorinov_exponent_source_keys`` is empty.
 
@@ -239,24 +332,28 @@ def required_riser_modulus_m(
     exponent_keys = check_source_keys(
         chvorinov_exponent_source_keys, parameter="chvorinov_exponent"
     )
+    if basis == "modulus":
+        margin_quantity, margin_on = MODULUS_MARGIN_QUANTITY, "the modulus"
+    elif basis == "time":
+        margin_quantity, margin_on = TIME_MARGIN_QUANTITY, "the solidification time"
+    else:
+        raise ValueError(f"basis must be 'modulus' or 'time', got {basis!r}")
 
     warnings: list[RuleWarning] = []
-    margin_warning = MODULUS_MARGIN_RANGE.check(margin_value, quantity=MODULUS_MARGIN_QUANTITY)
+    margin_warning = MODULUS_MARGIN_RANGE.check(margin_value, quantity=margin_quantity)
     if margin_warning is not None:
         warnings.append(
             margin_warning.model_copy(
                 update={
                     "message": (
-                        f"{margin_warning.message}: a riser with a margin below 1 "
-                        "solidifies before the zone it should feed"
+                        f"{margin_warning.message}: with a margin below 1 on {margin_on} "
+                        "the riser solidifies before the zone it should feed"
                     )
                 }
             )
         )
     if not keys:
-        warnings.append(
-            missing_source_warning(quantity=MODULUS_MARGIN_QUANTITY, value=margin_value)
-        )
+        warnings.append(missing_source_warning(quantity=margin_quantity, value=margin_value))
 
     if basis == "modulus":
         if chvorinov_exponent is not None or exponent_keys:
@@ -275,13 +372,14 @@ def required_riser_modulus_m(
             modulus_factor = margin_value ** (1.0 / exponent)
         except OverflowError:
             modulus_factor = math.inf
+        # A margin below 1 with a large 1 / n can make the factor subnormal, and a large
+        # M_C would hide the lost precision in a normal result.
+        modulus_factor = _computed(modulus_factor, name="margin^(1/n) in required_modulus_m")
         if not exponent_keys:
             warnings.append(
                 missing_source_warning(quantity=CHVORINOV_EXPONENT_QUANTITY, value=exponent)
             )
         keys = tuple(dict.fromkeys((*keys, *exponent_keys)))
-    else:
-        raise ValueError(f"basis must be 'modulus' or 'time', got {basis!r}")
 
     return Result[float](
         value=_computed(modulus_factor * zone_modulus, name="required_modulus_m"),
@@ -322,7 +420,7 @@ def size_cylindrical_riser(
     top_cools: bool,
     bottom_cools: bool,
 ) -> Result[CylindricalRiser]:
-    """Return the cylinder of a given ``H/D`` whose modulus equals ``required_modulus_m``.
+    """Return the cylinder of a given ``H/D`` whose modulus reaches ``required_modulus_m``.
 
     With ``H = r D`` (``r`` the height-to-diameter ratio) the modulus of
     :func:`cylinder_modulus_m` becomes linear in ``D``::
@@ -331,7 +429,12 @@ def size_cylindrical_riser(
 
     so the riser of modulus ``M`` has ``D = M (4 r + n) / r`` and ``H = r D = M (4 r + n)``.
     ``M`` grows strictly with ``D`` for a fixed ratio, so this is the smallest cylinder of
-    that ratio whose modulus reaches ``M``. Pass the result of
+    that ratio whose modulus reaches ``M``. Rounding can leave the float modulus of these
+    ``D`` and ``H`` a last digit below or above ``M``, so they are moved by single float
+    steps, keeping ``H / D`` as close to ``r`` as the floats allow, to the smallest pair
+    whose modulus computed from them (as :func:`cylinder_modulus_m` computes it) is at
+    least ``M``: the returned ``modulus_m >= required_modulus_m`` holds exactly, and ``D``
+    and ``H`` each one float step smaller fall short of ``M``. Pass the result of
     :func:`required_riser_modulus_m` as ``required_modulus_m`` and merge its warnings and
     source keys; this function adds only those of the ratio.
 
@@ -355,8 +458,10 @@ def size_cylindrical_riser(
 
     Raises:
         ValueError: if ``required_modulus_m`` or ``height_to_diameter`` is not a positive
-            finite number, a source key is invalid, or a dimension overflows or underflows.
-        TypeError: if the source keys are a string.
+            finite number, a source key is invalid, or a dimension, the volume or a
+            partial product (``D H``, ``pi D^2``) overflows or underflows.
+        TypeError: if the source keys are a string, or ``top_cools`` or ``bottom_cools``
+            is not a bool.
     """
     modulus = _positive(required_modulus_m, name="required_modulus_m")
     ratio = _positive(height_to_diameter, name="height_to_diameter")
@@ -365,11 +470,17 @@ def size_cylindrical_riser(
 
     height = _computed(modulus * (4.0 * ratio + end_faces), name="height_m")
     diameter = _computed(height / ratio, name="diameter_m")
+    # The float steps below compare moduli computed from D H; check it first.
+    _computed(diameter * height, name="D H in modulus_m")
+    diameter, height = _reach_modulus(
+        diameter, height, ratio=ratio, end_faces=end_faces, required_m=modulus
+    )
+    # A step past the largest float gives inf; the modulus and volume checks below catch it.
     riser = CylindricalRiser(
-        diameter_m=diameter,
-        height_m=height,
-        volume_m3=_computed(math.pi * diameter * diameter * height / 4.0, name="volume_m3"),
-        modulus_m=_computed(_cylinder_modulus(diameter, height, end_faces), name="modulus_m"),
+        diameter_m=_computed(diameter, name="diameter_m"),
+        height_m=_computed(height, name="height_m"),
+        volume_m3=_cylinder_volume(diameter, height),
+        modulus_m=_checked_cylinder_modulus(diameter, height, end_faces),
     )
     warnings: tuple[RuleWarning, ...] = ()
     if not keys:
@@ -489,8 +600,15 @@ def riser_feed_volume_check(
     minimum: float | None = None
     sufficient = False
     if efficiency > beta:
+        # beta V_C can underflow to a subnormal float that a small eta - beta brings back
+        # into the normal range; check it first.
+        shrinking = _computed(
+            beta * fed_volume,
+            name="beta V_C in minimum_riser_volume_m3",
+            may_be_zero=no_shrinkage,
+        )
         minimum = _computed(
-            beta * fed_volume / (efficiency - beta),
+            shrinking / (efficiency - beta),
             name="minimum_riser_volume_m3",
             may_be_zero=no_shrinkage,
         )

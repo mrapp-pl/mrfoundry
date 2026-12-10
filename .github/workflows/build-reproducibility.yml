@@ -2,8 +2,10 @@ name: Build reproducibility
 
 # Measurement, not a gate: two independent jobs build the PyInstaller onedir bundle the same way
 # build-windows.yml does (same steps up to the bundle), and a third job lists the files that
-# differ between the two bundles (tools/compare_bundles.py). The job succeeds when the bundles
-# differ; the result is in the job summary and the report artifact. See
+# differ between the two bundles (tools/compare_bundles.py). Each build job also builds the setup
+# .exe from its own bundle (Inno Setup, pinned as in build-windows.yml, unsigned) and the compare
+# job compares the two setups the same way. The job succeeds when the bundles or setups
+# differ; the result is in the job summary and the report artifacts. See
 # docs/measurements/reproducible-build.md.
 #
 # build-windows.yml is not called twice with workflow_call: both runs would upload an artifact
@@ -25,6 +27,7 @@ on:
       - ".github/workflows/build-reproducibility.yml"
       - "tools/compare_bundles.py"
       - "tools/tests/test_compare_bundles.py"
+      - "installer/mrfoundry.iss"
 
 permissions:
   contents: read
@@ -46,8 +49,17 @@ jobs:
       run:
         shell: pwsh
     env:
-      UV_PYTHON_DOWNLOADS: automatic
+      # Interpreter pin, the same three variables as build-windows.yml (its env block, the
+      # "Interpreter of the bundle" comment). Downloads are off so that uv uses the python.org
+      # build of the runner image, the build the third-party notices describe. If the image
+      # lacks this version the build fails at "Install the workspace and PyInstaller".
+      PYTHON_BUILD_VERSION: "3.13.17"
+      UV_PYTHON: "3.13.17"
+      UV_PYTHON_DOWNLOADS: never
       SEEDED: ${{ inputs.seeded }}
+      # Same pin as build-windows.yml.
+      INNOSETUP_VERSION: "6.7.1"
+      INNOSETUP_SHA256: "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,15 +79,84 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.13"
           enable-cache: false
 
+      # Same as build-windows.yml: runtime dependencies and the installer group only (no dev
+      # group, see the comment there), and no uv command after this one syncs again.
       - name: Install the workspace and PyInstaller
-        run: uv sync --all-packages --locked --group installer
+        run: uv sync --all-packages --locked --no-dev --group installer
+
+      # Same as build-windows.yml: the .qm files are compiled, not committed.
+      - name: Compile the translations (.ts -> .qm)
+        run: uv run --no-sync python -m mrfoundry.app.translation_build
 
       - name: Build the onedir bundle (PyInstaller)
         run: |
-          uv run --group installer pyinstaller installer/mrfoundry.spec --noconfirm
+          uv run --no-sync pyinstaller installer/mrfoundry.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Same install as build-windows.yml (Chocolatey package pinned, version read back).
+      - name: Install Inno Setup
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          # The setup is checked against the SHA-256 that jrsoftware publishes for this version
+          # (file-hash in https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig). The
+          # file server no longer serves the old .exe, so the same file is taken from the
+          # Chocolatey package (a zip) and run directly: no `choco install`, which would trust
+          # whatever the package contains.
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $nupkg = Join-Path $dir "innosetup.zip"
+          $setup = Join-Path $dir "innosetup-$env:INNOSETUP_VERSION.exe"
+          Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNOSETUP_VERSION" -OutFile $nupkg
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry("tools/innosetup-$env:INNOSETUP_VERSION.exe")
+            if ($null -eq $entry) { throw "tools/innosetup-$env:INNOSETUP_VERSION.exe not found in the package" }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $setup, $true)
+          } finally { $zip.Dispose() }
+          $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Inno Setup $env:INNOSETUP_VERSION installer SHA-256: $actual"
+          if ($actual -ne $env:INNOSETUP_SHA256) {
+            throw "SHA-256 mismatch for the Inno Setup installer: expected $env:INNOSETUP_SHA256, got $actual"
+          }
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The Inno Setup installer exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      # Same ISCC call as build-windows.yml without the signing options (no secrets here).
+      - name: Build the setup .exe (Inno Setup)
+        run: |
+          $version = uv run --no-sync python -c "from importlib.metadata import version; print(version('mrf-app'))"
+          & $env:ISCC /Q "/DAppVersion=$version" installer\mrfoundry.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist\installer | ForEach-Object { Write-Host "$($_.Name) $($_.Length) bytes" }
+
+      # Measurement for the notimestamp TODO in docs/measurements/reproducible-build.md: install
+      # the setup silently into a temporary folder and print the times of some installed files.
+      # The [Run] entry of the setup is skipifsilent, so the app is not started.
+      - name: Install the setup silently and list file times
+        run: |
+          $setup = Get-ChildItem dist\installer -Filter '*.exe' | Select-Object -First 1
+          if (-not $setup) { throw "no setup .exe in dist\installer" }
+          $target = "$env:RUNNER_TEMP\installed-${{ matrix.variant }}"
+          $log = "$env:RUNNER_TEMP\install-${{ matrix.variant }}.log"
+          # Start-Process -Wait: $LASTEXITCODE stayed empty with the call operator on the runner.
+          $proc = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$target", "/LOG=$log" -Wait -PassThru
+          Write-Host "setup exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "setup exited with $($proc.ExitCode)" }
+          Write-Host "install folder exists: $(Test-Path $target)"
+          $files = @(Get-ChildItem $target -Recurse -File -ErrorAction SilentlyContinue)
+          Write-Host "files installed: $($files.Count)"
+          $files | Select-Object -First 12 | ForEach-Object {
+            Write-Host ("{0} | LastWriteTimeUtc {1:o} | {2} bytes" -f $_.FullName.Substring($target.Length), $_.LastWriteTimeUtc, $_.Length)
+          }
+          $exe = Get-Item (Join-Path $target 'mrfoundry.exe')
+          Write-Host ("mrfoundry.exe | LastWriteTimeUtc {0:o} | {1} bytes" -f $exe.LastWriteTimeUtc, $exe.Length)
+          Write-Host "installer log: $log ($((Get-Item $log -ErrorAction SilentlyContinue).Length) bytes)"
 
       - name: Record the build environment
         run: |
@@ -88,6 +169,7 @@ jobs:
             "python executable: $(uv run --no-sync python -c "import sys; print(sys.executable)")",
             "pyinstaller: $(uv run --no-sync pyinstaller --version)",
             "uv: $(uv --version)",
+            "inno setup: $env:INNOSETUP_VERSION (installer sha256 $env:INNOSETUP_SHA256)",
             "PYTHONHASHSEED: $(if ($env:PYTHONHASHSEED) { $env:PYTHONHASHSEED } else { '(not set)' })",
             "SOURCE_DATE_EPOCH: $(if ($env:SOURCE_DATE_EPOCH) { $env:SOURCE_DATE_EPOCH } else { '(not set)' })",
             "commit: $env:GITHUB_SHA"
@@ -104,6 +186,15 @@ jobs:
         with:
           name: repro-bundle-${{ matrix.variant }}
           path: dist/mrfoundry/
+          retention-days: 7
+          compression-level: 1
+          if-no-files-found: error
+
+      - name: Upload the setup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repro-setup-${{ matrix.variant }}
+          path: dist/installer/
           retention-days: 7
           compression-level: 1
           if-no-files-found: error
@@ -131,12 +222,13 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.13.13"
           enable-cache: false
 
-      - name: Download both bundles
+      - name: Download both bundles and both setups
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: repro-bundle-*
+          pattern: repro-*
           path: ${{ runner.temp }}/bundles
 
       - name: Compare
@@ -153,4 +245,22 @@ jobs:
         with:
           name: bundle-comparison
           path: ${{ runner.temp }}/report/
+          retention-days: 30
+
+      # Each setup folder holds one file, so the same tool compares the two setup .exe files
+      # byte by byte (differing bytes and first offset when the sizes are equal).
+      - name: Compare the setups
+        run: |
+          uv run --no-project python tools/compare_bundles.py `
+            "$env:RUNNER_TEMP\bundles\repro-setup-a" "$env:RUNNER_TEMP\bundles\repro-setup-b" `
+            "$env:RUNNER_TEMP\report-setup"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "### Setup .exe comparison`n" >> $env:GITHUB_STEP_SUMMARY
+          Get-Content "$env:RUNNER_TEMP\report-setup\bundle-comparison.md" -TotalCount 60 | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the setup report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-comparison
+          path: ${{ runner.temp }}/report-setup/
           retention-days: 30

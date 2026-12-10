@@ -41,6 +41,29 @@ Time (seconds) and peak memory of the whole child process (MiB):
 - `field` is `load_distance_field` after loading (what the app does to show a stored field): float32 array, float64 copy and the boolean mask.
 - `mrf report` does not touch the field values: its time follows the load time. `mrf info` is dominated by importing the stored STL again (1.2 to 1.6 s, about 280 MiB, independent of the field).
 
+### Re-measured after #377 and #378 (2026-12-08, Windows)
+
+The same sizes were re-run on 2026-12-08. The raw files were committed together with the Windows hot spot runs of
+[hot-spots.md](hot-spots.md#windows-same-code-under-load-separate-not-mixed-with-the-cloud-tables) (commit 3f189d5;
+those runs were on `origin/main` at e829606, on a Windows machine shared with other agents), and the pull request that
+added them names the same machine and commit for these. The files themselves record no machine or commit. Treat the
+times as indicative. Raw outputs:
+[`bench_pio_measure_b377.json`](data/after-377-378-2026-12-08/bench_pio_measure_b377.json) (128) and
+[`bench_pio_measure_b377b.json`](data/after-377-378-2026-12-08/bench_pio_measure_b377b.json) (192 and 256). The exact
+command line and the `--repeat` count were not recorded with these files; `analyze` ran once per size; for the other
+phases the tool stores the median time and the highest peak of their runs (`seconds` and `peak_bytes` in the JSON). Peaks
+are of the whole child process.
+The tables above stay as measured on 2026-12-07; this section only reports the new numbers.
+
+| edge voxels | voxels | `.npz` bytes | `.mrcast` bytes | analyze s / MiB | save s / MiB | load s / MiB | field s / MiB | `mrf report` s / MiB | `mrf info` s / MiB |
+|---:|---:|---:|---:|---|---|---|---|---|---|
+| 128 | 2 197 000 | 1 041 381 | 958 562 | 2.29 / 325 | 0.056 / 97 | 0.010 / 96 | 0.041 / 126 | 0.133 / 97 | 1.93 / 282 |
+| 192 | 7 301 384 | 4 656 303 | 3 976 790 | 4.24 / 413 | 0.217 / 107 | 0.033 / 103 | 0.135 / 197 | 0.173 / 104 | 1.94 / 286 |
+| 256 | 17 173 512 | 12 677 371 | 10 709 907 | 7.64 / 581 | 0.533 / 127 | 0.081 / 118 | 0.442 / 336 | 0.357 / 119 | 2.58 / 293 |
+
+- The `mrf analyze` peak of the whole process fell from 471, 771 and 1282 MiB to 325, 413 and 581 MiB.
+- The `.npz` sizes are 0.99, 4.44 and 12.09 MiB, against 1.0, 4.4 and 12.1 MiB on 2026-12-07.
+
 ## Measured: incompressible content (worst case for size)
 
 `mrf` never writes an incompressible field, but this is the worst case for the limit and for the time. A random-bytes blob stands in for a `results/*.npz` of that size, written with `save_project` and read with `load_project` (`--blob-mib`; the small project of the child was loaded first, so the peaks include about 420 MiB of baseline).
@@ -72,16 +95,16 @@ PLAN.md:81 quotes 4.8 x 10^8 voxels for 1000 x 800 x 600 mm at 1 mm. With the gr
 
 ## What the user sees if the limit is reached (limit not changed)
 
-Reproduced by `uv run python tools/bench_project_io.py --limit-demo`, which lowers the default limit of `save_project` to 64 KiB in one child process only and runs `mrf analyze` on a small project:
+Reproduced by `uv run python tools/bench_project_io.py --limit-demo`, which lowers the default limit of `save_project` to 64 KiB in one child process only and runs `mrf analyze` on a small project. Output re-run on 2026-12-07 on `main` after #227 (the first version of this section, written before #227, showed a bare `error: project content is 262449 bytes uncompressed, over the limit of 65536 bytes`):
 
 ```
-error: project content is 262449 bytes uncompressed, over the limit of 65536 bytes
+error: the analysis finished, but its result is too large to store in the project file: the project content would be 0.3 MB, over the limit of 0.1 MB (the project file is unchanged); use a coarser voxel spacing (--spacing-mm), or --no-field to store no distance field
 ```
 
-Exit code 1; the project file is unchanged (the check runs before any file is written, project had 0 analyses afterwards). Observations:
+Exit code 1; the project file is unchanged (the check runs before any file is written, the project had 0 analyses afterwards). Observations:
 
-- **CLI:** `mrf analyze` / `mrf run` compute the whole field first (the expensive part) and only then fail in `save_project`; the analysis result is lost. The message gives sizes in bytes (not GiB) and does not say what to do.
-- **GUI (from reading the code, not run):** the analysis job calls the same workflow function, the failure reaches `_on_analysis_failed` in `main_window.py`, and the dialog is titled "Analysis failed" with the text "The distance field could not be computed:" followed by the same message. That wording is misleading, because the field was computed; it only could not be stored. A project that is already over the limit on disk (written with a different limit) fails on opening with "Cannot open project" and the `expands to N bytes, over the limit` message.
+- **CLI:** `mrf analyze` / `mrf run` compute the whole field first (the expensive part) and only then fail when storing; the analysis result is lost. Since #227 the message says that the analysis finished, gives sizes in MB (10^6 bytes) and names the remedy (`AnalysisTooLargeToStoreError` in `distance_analysis.py`).
+- **GUI (from reading the code on `main`, not run):** the failure reaches `_on_analysis_failed` in `main_window.py` (around line 1462), which for `AnalysisTooLargeToStoreError` shows the warning dialog "Analysis could not be stored" with the text "The analysis finished, but its result is too large to store in the project file: the project would hold {size} MB, over the limit of {limit} MB. The project file is unchanged and the result is lost." and the advice to use a coarser analysis resolution. Other failures still show "Analysis failed". A project that is already over the limit on disk (written with a different limit) fails on opening with "Cannot open project" and the `expands to N bytes, over the limit` message.
 - Question Q8 (raise the limit, move fields to `results.h5`, or keep only the last field) is a format decision and is not decided here. This measurement says: at the 1 mm target the raw field is 1.8 GiB, close to the limit; the memory needed to compute and display it is the larger obstacle.
 
 ## Reproduce

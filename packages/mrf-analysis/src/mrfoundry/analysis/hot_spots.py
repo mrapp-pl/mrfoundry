@@ -78,23 +78,107 @@ it, and a warning points to it when its prominence is larger than half the thres
 Core and position
 -----------------
 
-The field around a hot spot can be flat (the mid-plane of a plate, the axis of a
-cylinder), so its single highest voxel says little. The **core** of a hot spot is the set
-of voxels of its zone, connected to the peak within the zone, whose distance is within
-``min_prominence_m`` of the peak: the voxels that cannot be told from the peak on this
-grid. When the zone holds an unresolved maximum (see "Warnings") whose saddle lies in that
-range, the core keeps only the voxels above the saddle, so it does not reach across the
-neck to that maximum and the position stays at the higher one, not in the neck. The
-reported position is the core voxel nearest to the core centroid; the peak voxel and the
-core centroid are reported too.
+The **core** of a hot spot is the set of voxels of its zone, connected to the peak within
+the zone, whose distance is within ``min_prominence_m`` of the peak: the voxels that cannot
+be told from the peak on this grid. When the zone holds an unresolved maximum (see
+"Warnings") whose saddle lies in that range, the core keeps only the voxels above the
+saddle, so it does not reach across the neck to that maximum. Its voxel count and centroid
+are reported.
+
+The core is not a good place to look for the position. Next to a junction of plates the
+true distance over the mid-planes of the plates is lower than at the junction by much less
+than the threshold (by ``0.086 t`` for an L junction and ``0.125 t`` for a T junction of
+plates of thickness ``t``, against one voxel diagonal, ``0.22 t`` to ``0.43 t`` at 8 to 4
+voxels across the plate), so the core holds the mid-planes of all the plates, as far as
+they reach. Its centroid then lies down one of the plates or outside the solid, and the
+core voxel nearest to it, the position of method version 2, was 15 to 21 mm from the
+junction on the T0 L and T junctions at every spacing from 2 to 5 mm, and 94 mm for an L
+with 400 mm legs (review of ``main`` at 8481fe6, issue #241).
+
+The reported **position** is therefore taken at the peak, not from the whole core:
+
+1. The candidates are the core voxels with the peak value. On a flat maximum that the grid
+   samples evenly (the mid-plane of a plate or the axis of a cylinder parallel to the grid
+   axes, the corner line of an L junction along the extrusion) they are the whole flat
+   part. On a coarse grid they can also be separate places with the same value, for
+   example the corner of an L junction and points on the mid-planes of its legs.
+2. Among them, those with the largest sum of the field over their 26 neighbors (outside
+   the solid counts as 0) are kept: of two voxels with the same value, the one with more
+   of the thick section around it lies deeper in the solid. At an L junction this is the
+   corner and not the mid-plane of a leg, where the field falls off on both sides. The
+   field of :func:`.edt_field.distance_field_m` carries single-precision values, so their
+   sum in double precision is exact and equal neighborhoods tie exactly, in any order (a
+   plate's mid-plane stays whole, a symmetric junction stays symmetric); a field of
+   double-precision values can break such a tie by a rounding error.
+3. The position is the kept voxel nearest to their centroid (ties to the lower voxel
+   index).
+
+No tolerance enters: the position depends only on the order of the field values. Measured
+on the T0 solids of ``tests/test_hot_spots.py``:
+
+* L and T junction, at the default grid and at every requested spacing from 1.5 to 5 mm in
+  steps of 0.05 mm: the position lies within 3.6 mm (L) and 4.3 mm (T, at a requested
+  4.9 mm) of the axis of the largest inscribed spheres, at most 0.52 voxel diagonals,
+  against 15 to 21 mm for version 2. At 4 mm, an L with 400 mm legs: 2.9 mm, a T with a
+  300 mm web: 2.5 mm (version 2: 94 mm for both). The slow test
+  ``test_position_on_junctions_over_a_sweep_of_spacings`` repeats this; the fast tests
+  check the default grid and 2.5 mm.
+* Cube, sphere, cylinder, plate and X junction, at the default grid and at 5, 2.5 and 2 mm:
+  the position lies as far from the center as in version 2. In 8 of these 20 cases it is
+  another voxel at that distance (for example the sphere at 5 mm: version 2 reported the
+  voxel centered at (+2.5, +2.5, +2.5) mm from the center, this version the one at
+  (-2.5, -2.5, -2.5) mm), because the voxels at equal distance are now ordered differently.
+
+**Limitation: a flat maximum tilted against the grid.** Where the grid does not sample a
+flat maximum evenly (the mid-plane of a plate, the axis of a cylinder, the junction line of
+plates, tilted against the grid axes; a tilt of 1 or 2 degrees is enough), only a few
+voxels hold the peak value, where the sampling happens to come closest to the flat maximum,
+and the position is one of them: it lies on the flat maximum, but anywhere along it.
+Measured on the T0 cylinder, plate, L, T and X junction rotated about the center of their
+bounding box by the extrinsic x, y, z angles (1, 2, 0), (5, 3, 0), (33, -12, 7) and
+(10, 20, 30) degrees, at the default grid and at 2.5 mm (``test_position_on_tilted_solids``,
+slow; one case, the plate rotated by (1, 2, 0) degrees at 2.5 mm, holds an unresolved
+maximum and warns, and is left out):
+
+* The position lies within 4.7 mm of the axis of the cylinder (at its default grid, 15.8 mm
+  voxels) and within 2.0 mm of the mid-plane of the plate and of the junction lines.
+* It lies up to 53 mm from the middle of the axis of the cylinder, 55 mm from the center of
+  the plate and 38, 34 and 31 mm from the middle of the junction line of the L, T and X
+  junction. The rule of version 2 (the core voxel nearest to the core centroid) gives 14,
+  3, 22, 18 and 3 mm on the same cores.
+* The convergence check h vs h/2 at 4 mm (:mod:`.hot_spot_convergence`;
+  ``test_convergence_on_tilted_solids``, slow): the position moves by up to 67 mm (the
+  cylinder), against 30 mm (the L) with the rule of version 2. The coarse position still
+  lies in the fine core, so the check does not warn.
+* The core centroid lies at the middle of the cylinder, the plate and the X junction
+  (within 0.1 mm), but 14.5 to 27.6 mm from the junction line of the L and T junction.
+
+So none of the three reported points (position, peak voxel, core centroid) is the middle
+of the hot spot on all of these solids. No warning is given for this case: it would fire on
+almost every casting with a wall that is not parallel to the grid axes. ADR 0011 (open
+question 2) asks which point, or which distance to the core, counts for the M1
+acceptance.
 
 Warnings (rule 11)
 ------------------
 
-A hot spot whose inscribed diameter ``2 d_peak`` is less than
+A hot spot whose inscribed diameter is less than
 :data:`mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels of the largest edge (beyond
 the rounding error of the field) is not resolved by the grid: its position and its
-existence depend on the grid.
+existence depend on the grid. The diameter is not ``2 d_peak``: the field is the distance
+to the nearest *outside voxel center*, which lies up to a voxel edge beyond the surface, so
+``d_peak`` is too large. Across a flat wall parallel to a grid plane with ``n`` voxel centers
+inside, the field is a tent sampled at the voxel centers and ``d_peak`` is ``n h / 2`` for
+even ``n`` but ``(n + 1) h / 2`` for odd ``n``: a wall of 3 voxels has ``2 d_peak = 4 h``.
+The diameter is therefore counted as ``d_peak + d_1``, where ``d_1`` is the value of the
+neighbor across the ridge (on the axis on which the field falls fastest from the voxel, the
+higher of the two face neighbors), the same estimate as the thinnest wall of
+:mod:`mrfoundry.mesh.resolution`; it is ``n h`` for both parities, so the two checks agree
+on the same wall. It is taken at every core voxel with the peak value and the smallest
+counts: on a plateau (the mid-plane of a plate) the axis across is ambiguous at the rim of
+the plateau, where the field falls as fast along the plate as across it. Since the field
+changes by at most one voxel edge between face neighbors, the estimate lies between
+``2 d_peak - h`` and ``2 d_peak``.
 
 A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
 of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
@@ -120,6 +204,8 @@ Feeding-zone moduli
 :func:`zone_moduli` gives the modulus ``V/A`` of every zone with
 :func:`mrfoundry.analysis.modulus.region_modulus` (ADR 0005, option 1): the cooling area of
 a zone is the casting surface attributed to it, without the necks to neighboring zones.
+Given the volume enclosed by the surface mesh, it also checks the voxel volume of all zones
+together against it and puts the warning of a large deviation on every zone modulus.
 
 All quantities are SI. Nothing here is a physical constant.
 """
@@ -129,7 +215,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -137,7 +223,12 @@ from numpy.typing import ArrayLike, NDArray
 from scipy import ndimage
 
 from mrfoundry.analysis.edt_field import DistanceField
-from mrfoundry.analysis.modulus import RegionModulus, attribute_surface, region_modulus
+from mrfoundry.analysis.modulus import (
+    RegionModulus,
+    attribute_surface,
+    region_modulus,
+    volume_deviation_warning,
+)
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL, voxels_across_wall_range
 
@@ -158,7 +249,7 @@ __all__ = [
 HOT_SPOT_METHOD: Final = "mrfoundry.analysis.hot_spots.steepest_ascent_persistence"
 """Name of the hot spot and feeding zone method recorded in the provenance."""
 
-HOT_SPOT_METHOD_VERSION: Final = "2"
+HOT_SPOT_METHOD_VERSION: Final = "3"
 """Version of the method. Bump it whenever the same field would give different hot spots
 or zones."""
 
@@ -204,17 +295,25 @@ class HotSpot:
     Attributes:
         zone: Label of the feeding zone in :attr:`HotSpotAnalysis.zones` (1, 2, ... in the
             order of decreasing ``inscribed_radius_m``).
-        index: Voxel index of the reported position: the core voxel nearest to the core
-            centroid.
+        index: Voxel index of the reported position: among the core voxels with the peak
+            value, those with the largest field sum over their neighbors, the one nearest
+            to their centroid (module docstring, "Core and position").
         position_m: Center of that voxel, in meters.
         inscribed_radius_m: Distance field at the peak: the radius of the largest sphere
-            inscribed at the hot spot.
+            inscribed at the hot spot. It is the distance to the nearest outside voxel
+            center, so it is biased high: by 0 to ``h / 2`` across a wall whose faces lie on
+            voxel faces (``h / 2`` for an odd number of voxels across, a third too large on
+            a wall of 3 voxels), by up to almost a voxel edge where a face lies just beyond
+            the outer voxel centers (module docstring, "Threshold"). The voxels-across
+            warning corrects for it (module docstring, "Warnings"); this value is not
+            corrected.
         peak_index: Voxel index of the highest voxel of the zone.
         prominence_m: ``d_peak - d_saddle`` toward a higher hot spot; ``None`` for the
             highest hot spot of a connected body.
         core_voxel_count: Number of voxels in the core (module docstring).
         core_centroid_m: Centroid of the core voxel centers, in meters (it can lie outside
-            the core when the core is curved).
+            the core when the core is curved, and far from the hot spot when the core
+            follows the mid-planes of plates that meet at a junction).
         zone_voxel_count: Number of voxels in the feeding zone.
         zone_volume_m3: Voxel volume of the feeding zone.
         warnings: Warnings (rule 11).
@@ -245,6 +344,7 @@ class HotSpot:
             "core_centroid_m": list(self.core_centroid_m),
             "zone_voxel_count": self.zone_voxel_count,
             "zone_volume_m3": self.zone_volume_m3,
+            "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
 
 
@@ -256,7 +356,10 @@ class ZoneConnection:
         zone_a: The zone with the smaller label.
         zone_b: The zone with the larger label.
         neck_radius_m: Highest pass between the zones: the largest ``min(d_u, d_v)`` over
-            neighboring voxels ``u`` in one zone and ``v`` in the other.
+            neighboring voxels ``u`` in one zone and ``v`` in the other. A value of the
+            distance field, so biased high like :attr:`HotSpot.inscribed_radius_m`: by 0 to
+            ``h / 2`` where the faces of the neck lie on voxel faces, by up to almost a voxel
+            edge otherwise; not corrected.
     """
 
     zone_a: int
@@ -305,7 +408,17 @@ class HotSpotAnalysis:
             "regional_maxima": self.regional_maxima,
             "hot_spots": [spot.to_provenance() for spot in self.hot_spots],
             "connections": [connection.to_provenance() for connection in self.connections],
+            "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
+
+
+def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
+    return {
+        "code": warning.code.value,
+        "quantity": warning.quantity,
+        "value": warning.value,
+        "message": warning.message,
+    }
 
 
 class _UnionFind:
@@ -474,6 +587,52 @@ def _spread(
         frontier = np.concatenate(reached)
 
 
+def _zone_centroids(
+    centers: NDArray[np.float64], zone: NDArray[np.integer[Any]], zone_count: int
+) -> NDArray[np.float64]:
+    """Centroid of the voxel centers of every zone, shape ``(zone_count, 3)``; every zone
+    must hold at least one voxel."""
+    count = np.bincount(zone, minlength=zone_count)
+    sums = np.stack(
+        [np.bincount(zone, weights=centers[:, axis], minlength=zone_count) for axis in range(3)],
+        axis=1,
+    )
+    centroid: NDArray[np.float64] = sums / count[:, None]
+    return centroid
+
+
+def _diameters_across_ridge_m(
+    field: DistanceField, index: NDArray[np.int64]
+) -> NDArray[np.float64]:
+    """``d + d_1`` at the voxels ``index`` (shape ``(k, 3)``; module docstring, "Warnings").
+
+    ``d_1`` is the value of the neighbor across the ridge: on the grid axis on which the
+    field falls fastest from the voxel (the drop to the lower of the two face neighbors per
+    voxel edge; the first axis on a tie), the higher of the two face neighbors. A neighbor
+    beyond the grid or outside the solid counts as 0.
+    """
+    grid = field.grid
+    shape = np.asarray(grid.shape)
+    mask = np.asarray(grid.mask, dtype=bool)
+    peak = field.values_m[index[:, 0], index[:, 1], index[:, 2]]
+    steepest = np.full(len(index), -np.inf)
+    across = np.zeros(len(index))
+    for axis in range(3):
+        pair: list[NDArray[np.float64]] = []
+        for step in (-1, 1):
+            neighbor = index.copy()
+            neighbor[:, axis] += step
+            valid = (neighbor[:, axis] >= 0) & (neighbor[:, axis] < shape[axis])
+            i, j, k = np.clip(neighbor, 0, shape - 1).T
+            pair.append(np.where(valid & mask[i, j, k], field.values_m[i, j, k], 0.0))
+        slope = (peak - np.minimum(pair[0], pair[1])) / grid.spacing_m[axis]
+        steeper = slope > steepest
+        steepest = np.where(steeper, slope, steepest)
+        across = np.where(steeper, np.maximum(pair[0], pair[1]), across)
+    result: NDArray[np.float64] = peak + across
+    return result
+
+
 def find_hot_spots(
     field: DistanceField, *, min_prominence_m: float | None = None
 ) -> HotSpotAnalysis:
@@ -489,8 +648,9 @@ def find_hot_spots(
 
     Raises:
         TypeError: If ``field`` is not a :class:`~.edt_field.DistanceField`.
-        ValueError: If ``min_prominence_m`` is negative or not finite, or the grid has no
-            voxel inside the solid.
+        ValueError: If ``min_prominence_m`` is negative or not finite, the grid has no
+            voxel inside the solid, or a field value inside the solid is negative or not
+            finite.
     """
     if not isinstance(field, DistanceField):
         raise TypeError(f"find_hot_spots takes a DistanceField, got {type(field).__name__}")
@@ -517,6 +677,8 @@ def find_hot_spots(
     lookup[inside] = np.arange(n, dtype=index_dtype)
     strides = (padded_shape[1] * padded_shape[2], padded_shape[2], 1)
     values = np.asarray(field.values_m[grid.mask], dtype=np.float64)
+    if not (np.all(np.isfinite(values)) and np.all(values >= 0.0)):
+        raise ValueError("the distance field must be finite and >= 0 inside the solid")
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
 
     def neighbors(
@@ -679,6 +841,23 @@ def find_hot_spots(
     core_ids = candidates[~open_[candidates]]
     del open_, candidates
 
+    # Position candidates (module docstring, "Core and position"): the core voxels with the
+    # peak value, and among them those with the largest sum of the field over their 26
+    # neighbors (outside the solid 0).
+    summit_ids = core_ids[values[core_ids] == zone_peak[zone[core_ids]]]
+    summit_zone = zone[summit_ids]
+    around = np.zeros(summit_ids.size, dtype=np.float64)
+    for offset in _OFFSETS:
+        other = neighbors(summit_ids, offset)
+        around += np.where(other >= 0, values[other], 0.0)  # other = -1 is masked out
+    del other
+    most_around = np.full(zone_count, -np.inf)
+    np.maximum.at(most_around, summit_zone, around)
+    kept = around == most_around[summit_zone]
+    summit_ids = summit_ids[kept]
+    summit_zone = summit_zone[kept]
+    del around, most_around, kept
+
     origin = np.asarray(grid.origin_m, dtype=np.float64)
 
     def index_of(ids: NDArray[np.integer[Any]]) -> NDArray[np.int64]:
@@ -690,23 +869,28 @@ def find_hot_spots(
     centers = origin + (core_index + 0.5) * spacing
     core_zone = zone[core_ids]
     core_count = np.bincount(core_zone, minlength=zone_count)
-    centroid = (
-        np.stack(
-            [
-                np.bincount(core_zone, weights=centers[:, axis], minlength=zone_count)
-                for axis in range(3)
-            ],
-            axis=1,
-        )
-        / core_count[:, None]
-    )
-    distance = np.linalg.norm(centers - centroid[core_zone], axis=1)
-    order = np.lexsort((core_ids, distance, core_zone))
-    first = order[np.flatnonzero(np.r_[True, core_zone[order][1:] != core_zone[order][:-1]])]
-    position_index = core_index[first]
-    position = centers[first]
+    centroid = _zone_centroids(centers, core_zone, zone_count)
+
+    # Position: the kept candidate nearest to the centroid of the kept candidates.
+    summit_index = index_of(summit_ids)
+    summit_centers = origin + (summit_index + 0.5) * spacing
+    summit_centroid = _zone_centroids(summit_centers, summit_zone, zone_count)
+    distance = np.linalg.norm(summit_centers - summit_centroid[summit_zone], axis=1)
+    order = np.lexsort((summit_ids, distance, summit_zone))
+    first = order[np.flatnonzero(np.r_[True, summit_zone[order][1:] != summit_zone[order][:-1]])]
+    position_index = summit_index[first]
+    position = summit_centers[first]
+    del summit_ids, summit_zone, summit_index, summit_centers
     peak_index = index_of(peak_voxel)
     absorbed_index = index_of(roots[[b for b, _ in absorbed]])
+
+    # Inscribed diameter of every hot spot for the voxels-across warning: the smallest
+    # d + d_1 over the top of its core (the voxels at the peak value; module docstring,
+    # "Warnings"). On the top of a plateau (the mid-plane of a plate) the axis across the
+    # ridge is ambiguous only at its rim, where d_1 is too large.
+    top = values[core_ids] == zone_peak[core_zone]
+    diameter = np.full(zone_count, np.inf)
+    np.minimum.at(diameter, core_zone[top], _diameters_across_ridge_m(field, core_index[top]))
 
     zone_count_voxels = np.bincount(zone, minlength=zone_count)
     voxel_volume = grid.voxel_volume_m3
@@ -717,7 +901,7 @@ def find_hot_spots(
         hot_basin = int(hot_basins[z])
         radius = float(zone_peak[z])
         warnings: list[RuleWarning] = []
-        across = 2.0 * radius / largest_edge
+        across = float(diameter[z]) / largest_edge
         # A diameter of exactly MIN_VOXELS_ACROSS_WALL voxels is resolved, also when the
         # single-precision field puts it a rounding error below.
         if across * (1.0 + field.rounding_rtol(radius)) < MIN_VOXELS_ACROSS_WALL:
@@ -795,23 +979,65 @@ def find_hot_spots(
     )
 
 
-def zone_moduli(analysis: HotSpotAnalysis, triangles_m: ArrayLike) -> tuple[RegionModulus, ...]:
+def zone_moduli(
+    analysis: HotSpotAnalysis,
+    triangles_m: ArrayLike,
+    *,
+    reference_volume_m3: float | None = None,
+) -> tuple[RegionModulus, ...]:
     """Modulus ``V/A`` of every feeding zone (ADR 0005, option 1).
 
     The casting surface is attributed to the zones once and shared between them; the necks
     between zones are not cooling surface.
 
+    A zone has no reference volume of its own, but the zones together fill the casting: when
+    the voxel volume of all zones together deviates from ``reference_volume_m3`` by more
+    than :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`, every zone
+    modulus carries the warning
+    :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_QUANTITY` (rule 11), the same
+    check, with the same value, as that of
+    :func:`~mrfoundry.analysis.modulus.casting_modulus` on the same grid. The voxel-volume
+    error is not spread evenly over the zones, so the error of one zone modulus can be
+    larger or smaller than the deviation of the whole.
+
     Args:
         analysis: Result of :func:`find_hot_spots`.
         triangles_m: Triangles of the closed surface mesh of the casting, shape
             ``(n, 3, 3)``, in meters.
+        reference_volume_m3: The volume enclosed by the surface mesh, for the volume check;
+            ``None`` skips it. The ``reference_volume_m3`` of every returned modulus stays
+            ``None``: it would compare one zone with the whole casting.
 
     Returns:
         One modulus per zone, in the order of the zone labels.
+
+    Raises:
+        ValueError: ``reference_volume_m3`` is not positive and finite, or invalid
+            triangles.
     """
     grid = analysis.field.grid
+    deviation_warning: RuleWarning | None = None
+    if reference_volume_m3 is not None:
+        voxel_volume_m3 = int(np.count_nonzero(analysis.zones)) * grid.voxel_volume_m3
+        deviation_warning = volume_deviation_warning(
+            voxel_volume_m3,
+            reference_volume_m3,
+            subject=(
+                "the zone moduli are unreliable: the voxel volume of all feeding zones together"
+            ),
+            consequence=(
+                "every zone modulus V/A, and every value derived from it, carries the "
+                "voxel-volume error of its zone (or the mesh is not the one the distance "
+                "field was computed from)"
+            ),
+        )
     attribution = attribute_surface(grid, analysis.zones, triangles_m)
-    return tuple(
+    moduli = tuple(
         region_modulus(grid, analysis.zones, spot.zone, triangles_m, attribution=attribution)
         for spot in analysis.hot_spots
+    )
+    if deviation_warning is None:
+        return moduli
+    return tuple(
+        replace(modulus, warnings=(*modulus.warnings, deviation_warning)) for modulus in moduli
     )
