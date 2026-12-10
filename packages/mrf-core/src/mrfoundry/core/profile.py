@@ -32,7 +32,6 @@ import hashlib
 import json
 import math
 import re
-import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -72,6 +71,7 @@ from mrfoundry.core.materials import (
     missing_metadata,
 )
 from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
@@ -1100,26 +1100,20 @@ def _format_validation_error(error: ValidationError) -> str:
     return "; ".join(parts)
 
 
-def _read_toml(path: Path, error_type: Callable[[Path, str], Exception]) -> dict[str, Any]:
-    try:
-        with path.open("rb") as stream:
-            return tomllib.load(stream)
-    except OSError as error:
-        raise error_type(path, f"cannot read file: {error}") from error
-    except tomllib.TOMLDecodeError as error:
-        raise error_type(path, f"invalid TOML: {error}") from error
-
-
 def load_manifest(directory: Path) -> Manifest:
     """Load and validate ``profile.toml`` of a profile directory.
 
+    Every TOML file of a profile must be UTF-8 without a byte order mark, as TOML requires
+    (:mod:`mrfoundry.core.tomlfile`).
+
     Raises:
-        ProfileLoadError: if the directory or manifest is missing or the manifest is invalid.
+        ProfileLoadError: if the directory or manifest is missing, or the manifest is not valid
+            UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or fails the schema.
     """
     if not directory.is_dir():
         raise ProfileLoadError(directory, "profile directory does not exist")
     path = directory / MANIFEST_FILE
-    raw = _read_toml(path, ProfileLoadError)
+    raw = load_toml_file(path, ProfileLoadError)
     try:
         return Manifest.model_validate(raw)
     except ValidationError as error:
@@ -1130,10 +1124,11 @@ def read_profile_file(path: Path, section: str) -> ProfileFile:
     """Load one data file of ``section`` (a key of :data:`SECTIONS`) and validate it.
 
     Raises:
-        ProfileLoadError: if the file cannot be read, is not valid TOML, fails the schema, or
-            holds an array or record kind that does not belong in its section.
+        ProfileLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
+            byte order mark, is not valid TOML, fails the schema, or holds an array or record
+            kind that does not belong in its section.
     """
-    raw = _read_toml(path, ProfileLoadError)
+    raw = load_toml_file(path, ProfileLoadError)
     rules = SECTIONS[section]
     for name in raw:
         if name in ("parameters", "presets", "records", "tables") and name not in rules.arrays:
@@ -1235,9 +1230,10 @@ def canonical_file_hash(path: Path) -> str:
     """SHA-256 of one TOML file in canonical JSON form (the ``hash`` of a ``dataset``).
 
     Raises:
-        ProfileLoadError: if the file cannot be read or is not valid TOML.
+        ProfileLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
+            byte order mark, or is not valid TOML.
     """
-    return _sha256(canonical_json(_read_toml(path, ProfileLoadError)))
+    return _sha256(canonical_json(load_toml_file(path, ProfileLoadError)))
 
 
 def read_profile_refs(directory: Path) -> str | None:
@@ -1284,8 +1280,9 @@ def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool 
     once.
 
     Raises:
-        ProfileLoadError: if a file cannot be read or is not valid TOML, or ``refs.bib`` cannot
-            be read or holds an entry that is never closed (:func:`read_profile_refs`).
+        ProfileLoadError: if a TOML file cannot be read, is not valid UTF-8, starts with a
+            UTF-8 byte order mark or is not valid TOML, or ``refs.bib`` cannot be read or holds
+            an entry that is never closed (:func:`read_profile_refs`).
     """
     if omit_refs_not_a_regular_file and not (directory / REFS_FILE).is_file():
         return _content_hash(directory, None)
@@ -1295,7 +1292,7 @@ def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool 
 def _content_hash(directory: Path, refs_text: str | None) -> str:
     """:func:`profile_content_hash` with the text of ``refs.bib`` already read (``None``: none)."""
     items: list[tuple[str, Any]] = []
-    manifest = _read_toml(directory / MANIFEST_FILE, ProfileLoadError)
+    manifest = load_toml_file(directory / MANIFEST_FILE, ProfileLoadError)
     for name in _HASH_EXCLUDED_MANIFEST_FIELDS:
         manifest.pop(name, None)
     items.append((MANIFEST_FILE, manifest))
@@ -1306,7 +1303,9 @@ def _content_hash(directory: Path, refs_text: str | None) -> str:
     if materials.is_dir():
         paths.extend(material_files(materials))
     for path in paths:
-        items.append((path.relative_to(directory).as_posix(), _read_toml(path, ProfileLoadError)))
+        items.append(
+            (path.relative_to(directory).as_posix(), load_toml_file(path, ProfileLoadError))
+        )
     items.sort(key=lambda item: item[0])
     return _sha256(canonical_json([[name, content] for name, content in items]))
 
