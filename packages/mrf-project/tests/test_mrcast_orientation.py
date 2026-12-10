@@ -131,6 +131,41 @@ def test_a_damaged_orientation_in_a_file_is_rejected(tmp_path: Path) -> None:
         load_project(path)
 
 
+@pytest.mark.parametrize(
+    "up",
+    [
+        (True, False, False),
+        (0.0, 0.0, True),
+        [False, 1.0, False],
+    ],
+)
+def test_a_bool_component_is_rejected(up: Any) -> None:
+    with pytest.raises(ValidationError, match="not booleans"):
+        MoldOrientation(up=up)
+
+
+def test_int_components_are_still_accepted() -> None:
+    orientation = MoldOrientation(up=(0, 0, 1))
+
+    assert orientation.up == (0.0, 0.0, 1.0)
+    assert orientation.axis == "+z"
+
+
+def test_a_bool_orientation_in_a_file_is_rejected(tmp_path: Path) -> None:
+    project = {**_v2_project(), "schema_version": CURRENT_SCHEMA_VERSION}
+    project["casting_model"]["mold_orientation"] = {"up": [True, False, False]}
+    path = tmp_path / "bool.mrcast"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("project.json", json.dumps(project))
+        archive.writestr("provenance.json", "{}")
+        archive.writestr(MODEL_PATH, STL_BYTES)
+
+    with zipfile.ZipFile(path) as archive:
+        assert b'"up": [true, false, false]' in archive.read("project.json")
+    with pytest.raises(CorruptedProjectError, match="not booleans"):
+        load_project(path)
+
+
 def test_migrate_v2_to_v3_sets_the_orientation_to_not_set() -> None:
     original = RawDocuments(project=_v2_project(), provenance={"steps": []})
 

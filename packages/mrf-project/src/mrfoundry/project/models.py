@@ -111,6 +111,16 @@ class MoldOrientation(_FiniteFrozenModel):
         description="Unit vector in model coordinates pointing to the mold top (against gravity)."
     )
 
+    @field_validator("up", mode="before")
+    @classmethod
+    def _no_bool_components(cls, value: object) -> object:
+        # Pydantic turns True and False into 1.0 and 0.0, so a damaged file holding
+        # [true, false, false] would otherwise load as the +x direction.
+        if isinstance(value, (list, tuple)) and any(isinstance(c, bool) for c in value):
+            msg = "the mold-top direction components must be numbers, not booleans"
+            raise ValueError(msg)
+        return value
+
     @field_validator("up")
     @classmethod
     def _unit_vector(cls, value: Vector3) -> Vector3:
