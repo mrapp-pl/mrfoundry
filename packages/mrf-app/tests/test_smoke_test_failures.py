@@ -95,3 +95,49 @@ def test_an_empty_imported_mesh_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workflow, "import_casting_model", lambda *_a, **_k: imported)
     with pytest.raises(RuntimeError, match="empty surface mesh"):
         smoke_test._check_step(_log())
+
+
+def _bundle_root(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    """Make the help viewer look for the guide under ``root``, as in the frozen bundle."""
+    import sys
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(root), raising=False)
+
+
+def _copy_user_guide(root: Path) -> Path:
+    """Copy the repository's ``docs/user/*.md`` to ``root/docs/user``; return that folder."""
+    import shutil
+
+    from mrfoundry.app.help_viewer import USER_GUIDE_RELATIVE_PATH
+
+    source = Path(__file__).resolve().parents[3] / USER_GUIDE_RELATIVE_PATH
+    target = root / USER_GUIDE_RELATIVE_PATH
+    target.mkdir(parents=True)
+    for page in source.glob("*.md"):
+        shutil.copy(page, target / page.name)
+    return target
+
+
+def test_a_missing_user_guide_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _bundle_root(monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError, match=r"user guide missing from the bundle"):
+        smoke_test._check_user_guide(_log())
+
+
+def test_a_missing_user_guide_page_fails(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    guide = _copy_user_guide(tmp_path)
+    (guide / "getting-started.md").unlink()
+    _bundle_root(monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError, match=r"user guide page missing from the bundle: getting"):
+        smoke_test._check_user_guide(_log())
+
+
+def test_a_bundled_user_guide_passes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import io
+
+    _copy_user_guide(tmp_path)
+    _bundle_root(monkeypatch, tmp_path)
+    stream = io.StringIO()
+    smoke_test._check_user_guide(_Log(stream))
+    assert "user guide: index loaded, " in stream.getvalue()

@@ -103,14 +103,18 @@ def test_wall_uncertainty_is_shown_when_stored(tmp_path: Path) -> None:
     report = _report(tmp_path, uncertainty_m=0.006)
     assert (
         '<span data-si="0.04 m" title="0.04 m">40 mm</span> ± '
-        '<span data-si="0.006 m" title="0.006 m">6 mm</span> (estimated, 10 voxels across)'
+        '<span data-si="0.006 m" title="0.006 m">6 mm</span> (estimated, '
+        '<span data-si="10.0" title="10.0">10</span> voxels across)'
     ) in report
 
 
 def test_wall_without_uncertainty_has_no_plus_minus(tmp_path: Path) -> None:
     report = _report(tmp_path)
     assert "±" not in report
-    assert "40 mm</span> (estimated, 10 voxels across)" in report
+    assert (
+        '40 mm</span> (estimated, <span data-si="10.0" title="10.0">10</span> voxels across)'
+        in report
+    )
 
 
 def test_modulus_text_is_escaped(tmp_path: Path) -> None:
@@ -123,3 +127,7 @@ def test_output_is_deterministic(tmp_path: Path) -> None:
     first = _report(tmp_path, modulus=_modulus(), uncertainty_m=0.006)
     second = _report(tmp_path, modulus=_modulus(), uncertainty_m=0.006)
     assert first == second
+
+
+def test_report_has_no_older_method_note_without_a_current_version(tmp_path: Path) -> None:
+    assert "Modulus note" not in _report(tmp_path, modulus=_modulus(version="1"))

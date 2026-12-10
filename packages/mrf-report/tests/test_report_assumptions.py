@@ -90,7 +90,10 @@ def test_stl_unit_chosen_by_user_and_given_wall(tmp_path: Path) -> None:
     assert "chosen by the user" not in text
     assert "<td>Thinnest wall: given or estimated</td><td>given</td>" in text
     assert "<td>Voxel spacing source</td><td>explicit (given)</td>" in text
-    assert "<td>Voxels required across the wall</td><td>4</td>" in text
+    assert (
+        '<td>Voxels required across the wall</td><td><span data-si="4.0" title="4.0">4</span></td>'
+        in text
+    )
     assert "grid.generation.spacing_mode" in text
     assert page.index("<h2>Assumptions</h2>") < page.index("<h2>Sources and validity")
 
@@ -108,6 +111,30 @@ def test_step_declared_assumed_and_ignored_unit(tmp_path: Path) -> None:
         step={"reader": "step", "requested_unit": "in", "warnings": "unit_ignored"},
     )
     assert "the requested unit in was ignored" in _section(ignored)
+
+
+def test_step_without_a_unit_read_in_the_requested_unit(tmp_path: Path) -> None:
+    # A STEP file without a unit is read in the unit given at import (#242, finding 6).
+    base: dict[str, Any] = {"reader": "step", "warnings": "unit_unknown"}
+    assumed = _section(_page(tmp_path, analyses=[], step={**base, "requested_unit": None}))
+    assert "millimeters were assumed" in assumed
+    given = _section(_page(tmp_path, analyses=[], step={**base, "requested_unit": "in"}))
+    assert "the requested unit in was used" in given
+    assert "millimeters were assumed" not in given
+    partly = _section(
+        _page(
+            tmp_path,
+            analyses=[],
+            step={
+                "reader": "step",
+                "requested_unit": "in",
+                "warnings": "unit_unknown,unit_ignored",
+            },
+        )
+    )
+    assert "some parts only" in partly
+    assert "was used" not in partly
+    assert "the requested unit in was ignored" in partly
 
 
 def test_estimated_wall_auto_spacing_shows_uncertainty(tmp_path: Path) -> None:

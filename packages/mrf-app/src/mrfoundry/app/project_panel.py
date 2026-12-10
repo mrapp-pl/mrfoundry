@@ -1,5 +1,6 @@
 """Side panel of the open ``.mrcast`` project: its file and the analyses stored in it.
 
+The file lines also show the mold top, the parting plane and the alloy (``Project.alloy_id``).
 Each stored analysis is one row: when it ran (local time), the voxel spacing (one number,
 or its range with the three edges in the tool tip), the thinnest wall in millimeters (an
 estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
@@ -28,7 +29,11 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.field_panel import format_mm, format_spacing_mm, format_spacing_range_mm
-from mrfoundry.app.modulus_text import modulus_texts
+from mrfoundry.app.modulus_text import (
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
@@ -82,6 +87,7 @@ _COLUMN_COUNT = 5
 _SPACING_COLUMN = 1
 _MODULUS_COLUMN = 3
 _EN_DASH = "\u2013"
+_WARNING_SIGN = "⚠"
 
 
 class ProjectPanel(QDockWidget):
@@ -264,6 +270,11 @@ class ProjectPanel(QDockWidget):
                         offset=format_mm(plane.offset_m, decimal_point=self.decimal_point())
                     )
                 )
+        alloy_id = self._project.alloy_id
+        if alloy_id is None or not alloy_id.strip():
+            lines.append(self.tr("Alloy: not set"))
+        else:
+            lines.append(self.tr("Alloy: {alloy}").format(alloy=alloy_id))
         if not self._project.analyses:
             lines.append(self.tr("No analyses yet. Use Analyze to run one."))
         return "\n".join(lines)
@@ -297,16 +308,30 @@ class ProjectPanel(QDockWidget):
         texts = modulus_texts(record.modulus)
         if texts.modulus_mm is None:
             return self.tr("undefined")
-        return self.number(texts.modulus_mm)
+        number = self.number(texts.modulus_mm)
+        if outdated_modulus_version(record.modulus) is not None:
+            return f"{number} {_WARNING_SIGN}"
+        return number
 
     def modulus_tool_tip(self, record: AnalysisRecord) -> str:
         """Tool tip of the modulus cell: what the modulus is and its V and A."""
         if record.modulus is None:
             return self.tr("Not computed: this analysis was stored before the modulus was added")
         texts = modulus_texts(record.modulus)
-        return self.tr(
+        tip = self.tr(
             "Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²"
         ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        stored = outdated_modulus_version(record.modulus)
+        if stored is not None:
+            tip += "\n" + self.outdated_modulus_text(stored)
+        return tip
+
+    def outdated_modulus_text(self, stored_version: str) -> str:
+        """The notice for a modulus computed with an older method version."""
+        return self.tr(
+            "Computed with an older modulus method (v{stored}, current v{current}); "
+            "run the analysis again."
+        ).format(stored=stored_version, current=current_modulus_version())
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)

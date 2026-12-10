@@ -7,8 +7,10 @@ application with its own STEP translation code.
 
 Steps (``run``), all in one work directory:
 
-1. Build test solids with mrf-cad (a box with a cylinder, three T0 solids and a casting fused
-   with a cylindrical riser), write each as a STEP file and import it with ``mrf import``.
+1. Build test solids with mrf-cad (a box with a cylinder, three T0 solids, a casting fused
+   with a cylindrical riser, the same casting fused with two risers, the two risers alone as
+   a compound of two solids, and the PLACEHOLDER T1 and T4 solids), write each as a STEP
+   file and import it with ``mrf import``.
 2. ``mrf export-step`` each project as AP214 and AP242 (the "ours" files).
 3. ``freecadcmd`` opens every "ours" file (``tools/step_interop_freecad_probe.py``): valid
    shape, number of solids and faces, volume; it writes each shape back as a STEP file.
@@ -127,12 +129,22 @@ def _models() -> dict[str, Any]:
         make_cylindrical_riser,
         make_t0_solid,
     )
+    from mrfoundry.cad.placeholder_parts import make_placeholder_solid
+    from mrfoundry.cad.risers import CylinderRiserGeometry, casting_with_risers, riser_solids
     from mrfoundry.geometry import t0
 
     # Test dimensions without a source (same as packages/mrf-cad/tests/test_cylindrical_riser.py):
     # a 0.2 x 0.15 x 0.1 m box with a cylindrical riser and neck fused on its top face.
     casting = BRepPrimAPI_MakeBox(0.2, 0.15, 0.1).Shape()
     riser = make_cylindrical_riser(0.06, 0.09, 0.04, 0.015, (0.1, 0.075, 0.1), (0.0, 0.0, 1.0))
+    # Two risers on the top face of the same box, without a source (same as
+    # packages/mrf-cad/tests/test_casting_with_risers.py): fused with the casting, and alone as
+    # a compound of two separate solids.
+    up = (0.0, 0.0, 1.0)
+    two_risers = (
+        CylinderRiserGeometry(0.06, 0.09, 0.04, 0.015, (0.05, 0.075, 0.1), up),
+        CylinderRiserGeometry(0.05, 0.08, 0.03, 0.0, (0.15, 0.075, 0.1), up),
+    )
 
     return {
         "box_with_cylinder": make_box_with_cylinder(),
@@ -140,6 +152,11 @@ def _models() -> dict[str, Any]:
         "t0_cylinder": make_t0_solid(t0.cylinder(0.03, 0.08)),
         "t0_sphere": make_t0_solid(t0.sphere(0.04)),
         "casting_with_riser": fuse_with_casting(casting, riser),
+        "casting_with_two_risers": casting_with_risers(casting, two_risers),
+        "riser_solids": riser_solids(two_risers),
+        # PLACEHOLDER solids (not real T1/T4 geometry; only the envelope comes from PLAN.md).
+        "t1_placeholder": make_placeholder_solid("t1"),
+        "t4_placeholder": make_placeholder_solid("t4"),
     }
 
 
@@ -176,7 +193,7 @@ def run(work: Path, freecadcmd: str) -> int:
         _mrf("import", str(source), "-o", str(project), "--force")
         for schema in SCHEMAS:
             target = work / "ours" / f"{name}.{schema}.step"
-            _mrf("export-step", str(project), str(target), "--schema", schema, "--force")
+            _mrf("export-step", str(project), "-o", str(target), "--schema", schema, "--force")
             ours.append(target)
 
     freecad = _run_freecad(freecadcmd, ours, work / "fc", work / "freecad-forward.json")
@@ -210,7 +227,7 @@ def run(work: Path, freecadcmd: str) -> int:
         project = work / "projects" / f"fc-{written.stem}.mrcast"
         _mrf("import", str(written), "-o", str(project), "--force")
         back = work / "back" / written.name
-        _mrf("export-step", str(project), str(back), "--force")
+        _mrf("export-step", str(project), "-o", str(back), "--force")
         add("FreeCAD -> ours", written, _signature(back), expected[name])
 
     (work / "report.json").write_text(

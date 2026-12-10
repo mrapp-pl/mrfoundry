@@ -36,6 +36,7 @@ _ACTION_TEXTS = [
     ("open_model_action", "Open &model..."),
     ("quit_action", "&Quit"),
     ("analyze_action", "&Analyze"),
+    ("user_guide_action", "&User guide"),
     ("about_action", "&About"),
     ("licenses_action", "&Third-party licenses"),
     ("about_qt_action", "About &Qt"),
@@ -118,7 +119,11 @@ def settings_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def window(qapp: "QApplication", settings_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    settings_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -133,8 +138,7 @@ def window(qapp: "QApplication", settings_path: Path) -> Iterator["MainWindow"]:
     yield main_window
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 def test_window_builds_with_menus_status_bar_and_3d_view(window: "MainWindow") -> None:
@@ -533,6 +537,49 @@ def test_third_party_notices_open_failure_is_reported(
     )
     window.licenses_action.trigger()
     assert shown == [f"The file could not be opened: {tmp_path / 'x.txt'}"]
+
+
+def test_user_guide_opens_at_its_index(window: "MainWindow") -> None:
+    from mrfoundry.app.help_viewer import user_guide_index
+
+    window.user_guide_action.trigger()
+    viewer = window.help_viewer
+    assert viewer is not None
+    assert viewer.isVisible()
+    assert viewer.current_page() == user_guide_index()
+    window.user_guide_action.trigger()  # a second time: the same window, shown again
+    assert window.help_viewer is viewer
+
+
+def test_user_guide_stays_available_while_a_job_runs(window: "MainWindow") -> None:
+    window._worker = object()  # type: ignore[assignment]  # is_busy without a real job
+    try:
+        window._update_actions()
+        assert window.is_busy
+        assert not window.open_model_action.isEnabled()
+        assert window.user_guide_action.isEnabled()
+    finally:
+        window._worker = None
+        window._update_actions()
+
+
+def test_user_guide_missing_is_explained(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import main_window as main_window_module
+
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(main_window_module, "user_guide_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
+    window.user_guide_action.trigger()
+    assert shown == [("User guide", f"The user guide is missing: {tmp_path}")]
+    assert window.help_viewer is None
 
 
 def test_about_qt_action_shows_the_qt_dialog(

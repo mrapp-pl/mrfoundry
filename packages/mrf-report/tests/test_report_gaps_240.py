@@ -1,0 +1,161 @@
+"""Report gaps of #240: import warnings, model hash mismatch, unit ``1``, ``None`` in text."""
+
+import hashlib
+from datetime import UTC, datetime
+from pathlib import Path
+
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
+    CastingModelRef,
+    Project,
+    Provenance,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
+from mrfoundry.report import render_html
+
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+MODEL_BYTES = b"solid fake\nendsolid fake\n"
+MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
+
+
+def _count(number: int) -> str:
+    """A count cell as the report shows it: the stored number, its exact value in data-si."""
+    return f'<span data-si="{number}" title="{number}">{number}</span></td>'
+
+
+def _record(
+    *,
+    input_sha: str = MODEL_SHA,
+    shape: list[object] | None = None,
+    warnings: tuple[AnalysisWarning, ...] = (),
+    input_path: str = "input/part.stl",
+) -> AnalysisRecord:
+    return AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="2",
+        created_at=NOW,
+        input_model=AnalysisInputRef(
+            path=input_path, sha256=input_sha, source_unit="mm", scale_to_m=0.001
+        ),
+        grid={"shape": [3, 2, 1] if shape is None else shape},  # type: ignore[dict-item]
+        spacing_m=(0.004, 0.004, 0.004),
+        max_distance_m=0.02,
+        thinnest_wall_m=None,
+        thinnest_wall_source=None,
+        voxels_across_thinnest_wall=None,
+        min_voxels_across_wall=4.0,
+        timings_s={"distance_field": 0.5},
+        warnings=list(warnings),
+    )
+
+
+def _report(
+    tmp_path: Path,
+    analyses: list[AnalysisRecord],
+    *,
+    import_parameters: dict[str, str | int | float | bool | None] | None = None,
+) -> str:
+    project = Project(
+        name="Bracket",
+        casting_model=CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001),
+        created_at=NOW,
+        modified_at=NOW,
+        analyses=analyses,
+    )
+    steps = (
+        []
+        if import_parameters is None
+        else [ProvenanceStep(name="import", timestamp=NOW, parameters=import_parameters)]
+    )
+    path = tmp_path / "p.mrcast"
+    save_project(project, path, {"input/part.stl": MODEL_BYTES}, provenance=Provenance(steps=steps))
+    return render_html(load_project(path), project_sha256="0" * 64)
+
+
+def test_import_warnings_are_shown_in_a_block_and_counted(tmp_path: Path) -> None:
+    report = _report(tmp_path, [], import_parameters={"warnings": "unit_unknown,degenerate"})
+    assert "Import warnings (2)" in report
+    assert "<strong>unit_unknown</strong>" in report
+    assert "<strong>degenerate</strong>" in report
+    assert 'class="warnings"' in report
+    assert "Import warnings</th><td>" + _count(2) in report
+
+
+def test_no_import_warnings_leaves_the_report_without_the_block(tmp_path: Path) -> None:
+    cases: list[dict[str, str | int | float | bool | None] | None] = [
+        None,
+        {"warnings": ""},
+        {"reader": "stl"},
+    ]
+    for parameters in cases:
+        report = _report(tmp_path, [], import_parameters=parameters)
+        assert "Import warnings" not in report
+
+
+def test_a_different_model_hash_is_flagged(tmp_path: Path) -> None:
+    other = "b" * 64
+    report = _report(tmp_path, [_record(input_sha=other)])
+    assert "Model hash differs (1)" in report
+    assert "model_hash_mismatch" in report
+    assert f"<code>{other}</code>" in report
+    assert f"<code>{MODEL_SHA}</code>" in report
+    assert "Analyses with a different model hash</th><td>" + _count(1) in report
+
+
+def test_a_matching_model_hash_is_not_flagged(tmp_path: Path) -> None:
+    report = _report(tmp_path, [_record()])
+    assert "model_hash_mismatch" not in report
+    assert "different model hash" not in report
+
+
+def test_a_different_input_path_is_not_compared(tmp_path: Path) -> None:
+    report = _report(tmp_path, [_record(input_sha="b" * 64, input_path="input/other.stl")])
+    assert "model_hash_mismatch" not in report
+
+
+def test_a_dimensionless_unit_is_not_printed(tmp_path: Path) -> None:
+    warning = AnalysisWarning(
+        code="resolution",
+        message="few voxels",
+        quantity="voxels_across_wall",
+        value=2.5,
+        valid_min=4.0,
+        unit="1",
+    )
+    report = _report(tmp_path, [_record(warnings=(warning,))])
+    assert "value 2.5; valid range [4, +inf]</span>" in report
+    assert "value 2.5 1" not in report
+
+
+def test_a_real_unit_is_still_printed(tmp_path: Path) -> None:
+    warning = AnalysisWarning(code="w", message="m", value=2.5, unit="m")
+    assert "value 2.5 m</span>" in _report(tmp_path, [_record(warnings=(warning,))])
+
+
+def test_a_boolean_in_the_grid_shape_is_unknown(tmp_path: Path) -> None:
+    report = _report(tmp_path, [_record(shape=[3, True, 1])])
+    assert "unknown voxels" in report
+
+
+def test_unit_ignored_without_a_requested_unit_has_no_none(tmp_path: Path) -> None:
+    report = _report(
+        tmp_path,
+        [],
+        import_parameters={"reader": "step", "requested_unit": None, "warnings": "unit_ignored"},
+    )
+    assert "the requested unit was ignored" in report
+    # The raw step parameters in the workflow table are a stored dump; the sentence is not.
+    assert "requested unit None" not in report
+
+
+def test_unit_ignored_with_a_requested_unit_names_it(tmp_path: Path) -> None:
+    report = _report(
+        tmp_path,
+        [],
+        import_parameters={"reader": "step", "requested_unit": "in", "warnings": "unit_ignored"},
+    )
+    assert "the requested unit in was ignored" in report

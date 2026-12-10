@@ -7,9 +7,12 @@ Commands::
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf info <project.mrcast>
     mrf set-mold <project.mrcast> [--top AXIS] [--parting-height MM | --no-parting-plane]
+    mrf set-alloy <project.mrcast> --alloy ID (--profile DIR | --materials DIR)
+                  [--public-materials DIR]
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
-    mrf export-step <project.mrcast> <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf profile show|check <profile-dir> [...]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
 ``mrfoundry.workflow.import_casting_model`` with the reader registry built by
@@ -31,7 +34,9 @@ desktop app shows the same value from the same stored record, formatted by
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file after the OCCT validity check (:mod:`mrfoundry.app.step_export`); a project that
 has no such solid (an STL import, or a STEP import whose solid could not be stored) is an
-error.
+error. It takes the STEP file with ``-o/--output``, like ``mrf import`` and ``mrf report``;
+the older second positional argument still works, and giving both or neither is a usage
+error (exit code 2).
 
 ``mrf run`` is the entry point of the project's whole pipeline (PLAN layer L4). The only
 pipeline step that exists today is the distance-field analysis, so it calls the same
@@ -50,6 +55,18 @@ again in the same call. ``--parting-height`` is the signed offset in millimeters
 model origin along the mold top, as the panel shows it, within the range of the model
 along the mold top (the range of the panel's controls); ``--no-parting-plane`` removes the
 plane.
+
+``mrf set-alloy`` stores the alloy of the project (workflow step 4) in ``alloy_id``. The
+alloys come from the public material layer with the ``materials/`` of a foundry profile
+(``--profile``) or a materials directory (``--materials``) on top, as
+:mod:`mrfoundry.app.alloy_choice` lists them; an id that is not an alloy there is an error.
+It updates ``modified_at`` and nothing else, as ``mrf set-mold`` does. The public layer is the
+one of the source checkout, or the one given with ``--public-materials``.
+
+``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
+(ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
+``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
+but uses only its materials.
 
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
 
@@ -81,10 +98,25 @@ from typing import Final, TextIO
 
 import numpy as np
 
+from mrfoundry.app.alloy_choice import (
+    AlloyChoice,
+    UnknownAlloyError,
+    load_alloy_registry,
+    require_alloy,
+)
+from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
+from mrfoundry.app.cli_profile import manifest_warnings, public_layer, run_profile
+from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.parting_range import parting_height_in_range
 from mrfoundry.app.report_export import (
     REPORT_FORMATS,
@@ -96,8 +128,12 @@ from mrfoundry.app.wall_text import (
     UNRESOLVED_SOLID_QUANTITIES,
     format_length_mm,
     format_with_uncertainty_mm,
+    voxel_count_below,
     wall_not_determined,
 )
+from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.core.materials import MaterialLoadError
+from mrfoundry.core.profile import ProfileLoadError, load_profile
 from mrfoundry.core.units import (
     LENGTH_UNITS,
     LENGTH_ZERO_BELOW_M,
@@ -107,7 +143,10 @@ from mrfoundry.core.units import (
     m_to_mm,
     mm_to_m,
 )
+from mrfoundry.geometry import VOLUME_UNRELIABLE_CODES
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
+from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
@@ -128,6 +167,7 @@ from mrfoundry.workflow import (
     create_project_from_import,
     import_casting_model,
     import_casting_model_from_project,
+    merge_stored_analyses,
     run_distance_analysis,
 )
 
@@ -155,6 +195,7 @@ def build_registry() -> ReaderRegistry:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
+    use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)
@@ -167,12 +208,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _run(args, sys.stdout, sys.stderr)
         if args.command == "set-mold":
             return _set_mold(args, sys.stdout, sys.stderr)
+        if args.command == "set-alloy":
+            return _set_alloy(args, sys.stdout, sys.stderr)
         if args.command == "report":
             return _report(args, sys.stdout)
         if args.command == "hot-spots":
             return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
+        if args.command == "profile":
+            return run_profile(args, sys.stdout, sys.stderr)
         return _info(args, sys.stdout, sys.stderr)
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -198,19 +243,24 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Import a casting model into a new .mrcast project. STEP files declare their "
             f"length unit; STL files do not, so --unit is assumed '{DEFAULT_MESH_UNIT}' "
-            "when not given."
+            "when not given. --unit also applies to a STEP file that declares no unit."
         ),
     )
     importer.add_argument("model", help="the STL or STEP file")
     importer.add_argument(
         "--unit",
         choices=LENGTH_UNITS,
-        help=f"length unit of an STL file (default: {DEFAULT_MESH_UNIT})",
+        help=(
+            "length unit of an STL file, or of a STEP file that declares none "
+            f"(default: {DEFAULT_MESH_UNIT})"
+        ),
     )
     importer.add_argument(
         "-o", "--output", required=True, help="the .mrcast project file to create"
     )
-    importer.add_argument("--name", help="project name (default: the model file name)")
+    importer.add_argument(
+        "--name", type=project_name, help="project name (default: the model file name)"
+    )
     importer.add_argument(
         "--force", action="store_true", help="overwrite the project file if it exists"
     )
@@ -270,6 +320,35 @@ def _parser() -> argparse.ArgumentParser:
     )
     plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
 
+    set_alloy = commands.add_parser(
+        "set-alloy",
+        help="set the alloy of a .mrcast project from the alloys of a profile or materials",
+        description=(
+            "Set the alloy of the project to an alloy of the public material layer with a "
+            "foundry profile's materials/ (--profile) or a materials directory (--materials) "
+            "on top. An id that is not an alloy there is an error. Nothing else in the "
+            "project changes."
+        ),
+    )
+    set_alloy.add_argument("project", help="the .mrcast project file")
+    set_alloy.add_argument("--alloy", required=True, metavar="ID", help="the alloy id")
+    layer = set_alloy.add_mutually_exclusive_group(required=True)
+    layer.add_argument(
+        "--profile", type=Path, metavar="DIR", help="a foundry profile directory (ADR 0017)"
+    )
+    layer.add_argument(
+        "--materials",
+        type=Path,
+        metavar="DIR",
+        help="a materials directory loaded on top of the public layer (ADR 0010)",
+    )
+    set_alloy.add_argument(
+        "--public-materials",
+        type=Path,
+        metavar="DIR",
+        help="the public data/materials (default: the one of the source checkout)",
+    )
+
     add_hot_spots_parser(commands)
 
     report = commands.add_parser(
@@ -299,7 +378,7 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Write a solid from the cad/ folder of the project to a STEP file, after the "
             "OCCT validity check (BRepCheck). The new file is read back and compared with "
-            "the solid (validity, numbers of solids, shells and faces, volume, area, centre "
+            "the solid (validity, numbers of solids, shells and faces, volume, area, center "
             "of mass, inertia); on a mismatch nothing is written. A project imported from an STL "
             "file has no solid, nor has a STEP import whose solid could not be stored "
             "(mrf import warns then). AP242 is written as AP242DIS, the Draft International "
@@ -307,7 +386,18 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     export_step.add_argument("project", help="the .mrcast project file")
-    export_step.add_argument("output", help="the STEP file to create")
+    export_step.add_argument(
+        "-o",
+        "--output",
+        dest="output_option",
+        metavar="OUTPUT",
+        help="the STEP file to create",
+    )
+    export_step.add_argument(
+        "output",
+        nargs="?",
+        help="the STEP file to create (the older form of -o/--output; give only one of them)",
+    )
     export_step.add_argument(
         "--schema",
         choices=("AP214", "AP242"),
@@ -322,6 +412,10 @@ def _parser() -> argparse.ArgumentParser:
     export_step.add_argument(
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
+    # Bound here so _export_step reports a usage error as this subcommand, with its usage line.
+    export_step.set_defaults(usage_error=export_step.error)
+
+    add_profile_parser(commands)
     return parser
 
 
@@ -354,6 +448,9 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     model, output = Path(args.model), Path(args.output)
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
+    _require_output_folder(output)
+    if output.resolve() == model.resolve() or (output.exists() and os.path.samefile(output, model)):
+        raise ValueError(f"the project file must differ from the casting model file: {output}")
     if output.exists() and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()
@@ -404,7 +501,26 @@ def positive_length(text: str) -> float:
         raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
     if not (math.isfinite(value) and value > 0.0):
         raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    if value < sys.float_info.min:
+        # A subnormal number has lost precision, and its conversion to metres can underflow
+        # to zero (5e-324 mm) or overflow the cell count (1e-320 mm).
+        raise argparse.ArgumentTypeError(
+            f"too small, must be at least {sys.float_info.min:.3g}, got {text!r}"
+        )
     return value
+
+
+def project_name(text: str) -> str:
+    """Parse ``--name``: a non-blank, single-line project name.
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is empty, blank or has a line break.
+    """
+    if not text.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    if text.splitlines() != [text]:
+        raise argparse.ArgumentTypeError("must be a single line")
+    return text
 
 
 def finite_length(text: str) -> float:
@@ -429,15 +545,44 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
         raise FileNotFoundError(f"project file not found: {project}")
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm
-    run = run_distance_analysis(
-        project,
-        None if spacing_mm is None else mm_to_m(spacing_mm),
-        store_field=not args.no_field,
-        registry=build_registry(),
-        thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
-        parallel=os.cpu_count() or 1,
-    )
+    try:
+        run = run_distance_analysis(
+            project,
+            None if spacing_mm is None else mm_to_m(spacing_mm),
+            store_field=not args.no_field,
+            registry=build_registry(),
+            thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
+            parallel=os.cpu_count() or 1,
+        )
+    except CellLimitError as exc:
+        raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
     return project, run.record
+
+
+def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
+    """The cell-limit error with a hint for the command line.
+
+    The grid generator's text ends in a hint about its ``max_cells`` argument, which
+    ``mrf analyze`` and ``mrf run`` do not have; only the part before it is kept.
+    """
+    reason = str(error).split(";", 1)[0]
+    if spacing_given:
+        return f"{reason}; use a coarser --spacing-mm"
+    return f"{reason}; try giving the voxel spacing with --spacing-mm"
+
+
+def _require_output_folder(output: Path) -> None:
+    """Raise a clear error for an empty output path, a folder, or a missing folder.
+
+    ``Path("")`` is ``Path(".")``, so an empty ``-o ""`` shows up here as the current folder.
+    """
+    if output == Path("."):
+        raise ValueError("no output file given")
+    if output.is_dir():
+        raise ValueError(f"output path is a folder: {output}")
+    folder = output.parent
+    if not folder.is_dir():
+        raise FileNotFoundError(f"output folder not found: {folder}")
 
 
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -466,7 +611,13 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
     for warning in record.warnings:
         print(f"warning: {warning.message}", file=err)
     quantities = {w.quantity for w in record.warnings}
-    if quantities & UNRESOLVED_SOLID_QUANTITIES:
+    if UNRESOLVED_GAP_QUANTITY in quantities:
+        print(
+            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
+    elif quantities & UNRESOLVED_SOLID_QUANTITIES:
         print(
             "hint: part of the solid is missing from the voxel grid; give a finer voxel "
             "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
@@ -478,6 +629,20 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
             "--spacing-mm",
             file=err,
         )
+
+
+def _voxels_across_text(voxels: float, minimum: float) -> str:
+    """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
+
+    A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
+    so the line would read "4 voxels across; at least 4 needed"; such a count gets the decimals
+    of the app (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A count whose three
+    significant digits already read below the minimum keeps them (3.5, 0.0034).
+    """
+    text = format_significant(voxels, 3)
+    if voxels < minimum and not float(text) < minimum:
+        return voxel_count_below(voxels, minimum)
+    return text
 
 
 def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
@@ -495,7 +660,11 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:
         voxels = record.voxels_across_thinnest_wall
-        across = "" if voxels is None else f", {format_significant(voxels, 3)} voxels across"
+        across = (
+            ""
+            if voxels is None
+            else f", {_voxels_across_text(voxels, record.min_voxels_across_wall)} voxels across"
+        )
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
             f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
@@ -504,6 +673,13 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         )
     print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    stored_version = outdated_modulus_version(record.modulus)
+    if stored_version is not None:
+        print(
+            f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
+            f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
     deviation = _deviation_text(record)
     if deviation is not None:
         print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
@@ -581,6 +757,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     print(f"units: {project.units}", file=out)
     print(f"created: {project.created_at.isoformat()}", file=out)
     print(f"modified: {project.modified_at.isoformat()}", file=out)
+    print(f"alloy: {project.alloy_id if project.alloy_id is not None else 'not set'}", file=out)
     reference = project.casting_model
     if reference is None:
         print("casting model: none", file=out)
@@ -629,7 +806,7 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if orientation is None:
             raise ValueError("a parting plane needs a mold top: give --top")
         offset_m = mm_to_m(height_mm)
-        offset_m = _check_parting_range(loaded, orientation, offset_m)
+        offset_m = _check_parting_range(loaded, orientation, offset_m, err)
         plane = PartingPlane(offset_m=offset_m)
     if removed_by_top and plane is None:
         print(
@@ -644,20 +821,85 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         project = loaded.project.model_copy(
             update={"casting_model": updated, "modified_at": datetime.now(UTC)}
         )
-        save_project(project, path, loaded.files, provenance=loaded.provenance)
+        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+        # Read the file again right before writing: an analysis that `mrf analyze` or the
+        # desktop app stored while this command ran is kept. Another casting model in the
+        # file raises ProjectMismatchError (a ValueError), reported by main() as `error:`.
+        merged = merge_stored_analyses(load_project(path), held)
+        save_project(merged.project, path, merged.files, provenance=merged.provenance)
     print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
     print(f"mold top: {_mold_top_text(updated.mold_orientation)}", file=out)
     print(f"parting plane: {_parting_plane_text(updated.parting_plane)}", file=out)
     return EXIT_OK
 
 
+def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    path = Path(args.project)
+    public_dir: Path | None = args.public_materials
+    if public_dir is None:
+        layer = public_layer()
+        if layer is None:
+            raise ValueError(
+                "public material layer not bundled: this installation has no data/materials; "
+                "give it with --public-materials"
+            )
+        public_dir = layer.materials_dir
+    warnings: list[str] = []
+    try:
+        if args.profile is not None:
+            # Loaded here, not in load_alloy_registry, for the manifest: a draft profile warns.
+            profile = load_profile(args.profile, public_materials_dir=public_dir)
+            registry = profile.materials
+            warnings = manifest_warnings(profile.manifest, profile.content_hash)
+        else:
+            registry = load_alloy_registry(public_dir, materials_dir=args.materials)
+    except (MaterialLoadError, ProfileLoadError) as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see main()
+    for warning in warnings:  # before any error below, so a draft never goes unnoticed
+        print(f"warning: {warning}", file=err)
+    try:
+        choice = require_alloy(registry, args.alloy)
+    except UnknownAlloyError as exc:
+        raise ValueError(f"unknown alloy: {exc}") from exc
+    loaded = load_project(path)
+    changed = loaded.project.alloy_id != choice.alloy_id
+    if changed:
+        project = loaded.project.model_copy(
+            update={"alloy_id": choice.alloy_id, "modified_at": datetime.now(UTC)}
+        )
+        held = LoadedProject(project=project, provenance=loaded.provenance, files=loaded.files)
+        # As in _set_mold: an analysis stored while this command ran is kept.
+        merged = merge_stored_analyses(load_project(path), held)
+        save_project(merged.project, path, merged.files, provenance=merged.provenance)
+    print(f"{'updated' if changed else 'unchanged'} {path}", file=out)
+    print(f"alloy: {choice.alloy_id}", file=out)
+    for line in _alloy_lines(choice):
+        print(f"  {line}", file=out)
+    return EXIT_OK
+
+
+def _alloy_lines(choice: AlloyChoice) -> list[str]:
+    """The alloy's family, confidence and sources, as the material registry gives them."""
+    sources = ", ".join(choice.source_keys) or "none cited"
+    if choice.needs_source:
+        sources += f" ({TODO_SOURCE} in an entry)"
+    return [
+        f"family: {choice.family if choice.family is not None else 'not given'}",
+        f"confidence: {choice.confidence if choice.confidence is not None else 'no entries'}",
+        f"layers: {', '.join(choice.layers) or 'none'}",
+        f"origins: {', '.join(choice.origins) or 'none'}",
+        f"sources: {sources}",
+    ]
+
+
 def _check_parting_range(
-    loaded: LoadedProject, orientation: MoldOrientation, offset_m: float
+    loaded: LoadedProject, orientation: MoldOrientation, offset_m: float, err: TextIO
 ) -> float:
     """Return the offset clamped to the model's range along the mold top, or refuse it.
 
     The range is the panel's: ends rounded as its spin box rounds them, so the exact edge of
-    a model with float32 vertices is accepted and then stored as the true edge.
+    a model with float32 vertices is accepted and then stored as the true edge. A note on
+    ``err`` says so when the stored height differs from the given one as displayed.
     """
     surface = import_casting_model_from_project(loaded, build_registry()).mesh
     heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
@@ -669,11 +911,20 @@ def _check_parting_range(
             f"the parting height {format_significant(m_to_mm(offset_m))} mm is outside the "
             f"model along the mold top: {low} to {high} mm"
         )
-    return min(max(offset_m, low_m), high_m)
+    stored_m = min(max(offset_m, low_m), high_m)
+    given = format_significant(m_to_mm(offset_m))
+    stored = format_significant(m_to_mm(display_zero(stored_m, LENGTH_ZERO_BELOW_M)))
+    if given != stored:
+        print(
+            f"note: the parting height {given} mm was adjusted to the model edge, {stored} mm",
+            file=err,
+        )
+    return stored_m
 
 
 def _report(args: argparse.Namespace, out: TextIO) -> int:
     project, output = Path(args.project), Path(args.output)
+    _require_output_folder(output)
     try:
         write_project_report(project, output, overwrite=args.force, fmt=args.format)
     except PdfFontsMissingError as exc:
@@ -701,10 +952,11 @@ def _parting_plane_text(plane: PartingPlane | None) -> str:
 
 
 def _export_step(args: argparse.Namespace, out: TextIO) -> int:
+    output = _export_step_output(args)
     # Imported here: step_export loads OCP (about a second), which the other commands do not need.
     from mrfoundry.app.step_export import StepError, export_project_solid
 
-    output = Path(args.output)
+    _require_output_folder(output)
     try:
         exported = export_project_solid(
             Path(args.project), output, args.schema, args.solid, overwrite=args.force
@@ -720,6 +972,23 @@ def _export_step(args: argparse.Namespace, out: TextIO) -> int:
     return EXIT_OK
 
 
+def _export_step_output(args: argparse.Namespace) -> Path:
+    """Return the STEP file of ``mrf export-step``, given with -o/--output or positionally.
+
+    Both forms, or neither, are a usage error: argparse prints the usage and one error line
+    and exits with code 2, as for any other invalid command line.
+    """
+    if args.output is not None and args.output_option is not None:
+        args.usage_error(
+            "give the STEP file either with -o/--output or as the second argument, not both"
+        )
+    output: str | None = args.output_option if args.output_option is not None else args.output
+    if output is None:
+        args.usage_error("the following arguments are required: -o/--output")
+        raise AssertionError("unreachable: ArgumentParser.error exits")  # for mypy
+    return Path(output)
+
+
 def _print_model(result: ImportResult, out: TextIO) -> None:
     mesh = result.mesh
     extent_m = mesh.extent_m
@@ -730,7 +999,13 @@ def _print_model(result: ImportResult, out: TextIO) -> None:
     print(f"triangles: {len(mesh.faces)}", file=out)
     watertight = mesh.is_watertight
     print(f"watertight: {'yes' if watertight else 'no'}", file=out)
-    if watertight:
+    if not watertight:
+        return
+    if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in result.warnings):
+        # The signed volume of the surface would be wrong (inverted bodies subtract, overlaps
+        # count twice); the warnings say why. The model panel of the GUI withholds it too.
+        print("volume: not available (see the warnings)", file=out)
+    else:
         print(f"volume: {format_significant(mesh.volume_m3)} m3", file=out)
 
 

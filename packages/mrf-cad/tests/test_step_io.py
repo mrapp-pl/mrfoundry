@@ -371,27 +371,27 @@ def _mirrored_in_yz_plane() -> TopoDS_Shape:
     return _transformed(make_box_with_cylinder(), trsf)
 
 
-def _mirrored_through_own_centre() -> TopoDS_Shape:
-    """Mirror image through a tilted plane (normal x + z) through the centre of mass.
+def _mirrored_through_own_center() -> TopoDS_Shape:
+    """Mirror image through a tilted plane (normal x + z) through the center of mass.
 
-    Same volume, area and centre of mass as the original; only the inertia matrix differs."""
+    Same volume, area and center of mass as the original; only the inertia matrix differs."""
     from mrfoundry.cad.step_io import _mass_properties
 
-    centre = _mass_properties(make_box_with_cylinder())[0]
+    center = _mass_properties(make_box_with_cylinder())[0]
     trsf = gp_Trsf()
-    trsf.SetMirror(gp_Ax2(gp_Pnt(*centre), gp_Dir(1.0, 0.0, 1.0)))
+    trsf.SetMirror(gp_Ax2(gp_Pnt(*center), gp_Dir(1.0, 0.0, 1.0)))
     return _transformed(make_box_with_cylinder(), trsf)
 
 
 @pytest.mark.parametrize(
     ("make_result", "expected"),
     [
-        (_moved_1_m, "centre of mass moved"),
-        (_mirrored_in_yz_plane, "centre of mass moved"),
-        (_mirrored_through_own_centre, "inertia matrix differs"),
+        (_moved_1_m, "center of mass moved"),
+        (_mirrored_in_yz_plane, "center of mass moved"),
+        (_mirrored_through_own_center, "inertia matrix differs"),
         (lambda: _first_shell(make_box_with_cylinder()), "solid count 0, expected 1"),
     ],
-    ids=["moved", "mirrored", "mirrored-through-centre", "bare-shell"],
+    ids=["moved", "mirrored", "mirrored-through-center", "bare-shell"],
 )
 def test_verify_step_file_rejects_moved_mirrored_and_shell_only_results(
     tmp_path: Path,
@@ -470,5 +470,5 @@ def test_verification_messages_never_use_exponent_notation(
     with pytest.raises(StepVerificationError) as moved_error:
         step_io.verify_step_file(make_box_with_cylinder(), path)
     moved_message = str(moved_error.value)
-    assert re.search(r"centre of mass moved by 1 m \(tolerance 0\.0000\d+ m\)", moved_message)
+    assert re.search(r"center of mass moved by 1 m \(tolerance 0\.0000\d+ m\)", moved_message)
     assert not re.search(r"\de[+-]?\d", moved_message)

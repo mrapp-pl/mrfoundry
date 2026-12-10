@@ -374,6 +374,41 @@ def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Pat
     assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
 
 
+def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: Path) -> None:
+    # C section: two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall. On 8 mm
+    # voxels the slot is closed (finding 1 of the review of #306).
+    from mrfoundry.geometry import t0
+
+    arm, size, slot, back = 0.03, 0.08, 0.004, 0.02
+    top = arm + slot
+    section = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (size, size, arm)),
+            ((0.0, 0.0, top), (size, size, top + arm)),
+            ((0.0, 0.0, 0.0), (back, size, top + arm)),
+        ]
+    )
+    model = tmp_path / "c_section.stl"
+    trimesh.Trimesh(np.asarray(section.vertices) * 1000.0, section.faces, process=False).export(
+        model, file_type="stl"
+    )
+    project = tmp_path / "c_section.mrcast"
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "8", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    assert "thinnest wall: not determined" in analyzed.stdout
+    assert "thinnest wall: not found" not in analyzed.stdout
+    assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
+    assert "gaps narrower than a voxel" in analyzed.stderr
+    assert "hint: a gap narrower than a voxel is closed" in analyzed.stderr
+    assert "--spacing-mm" in analyzed.stderr
+    assert "--thinnest-wall-mm" not in analyzed.stderr.split("hint:")[-1]
+    record = load_project(project).project.analyses[0]
+    assert "unresolved_gap_fraction" in {w.quantity for w in record.warnings}
+
+
 def _open_housing_stl(path: Path) -> Path:
     """Open housing of 300 x 200 x 150 mm with 6 mm walls and a 100 mm boss (issue #21)."""
     from mrfoundry.geometry import t0
@@ -656,3 +691,79 @@ def test_report_refuses_to_overwrite_the_project_itself(tmp_path: Path) -> None:
         assert "must differ from the project file" in result.stderr
         assert project.read_bytes() == before
     assert _mrf("info", project).returncode == 0
+
+
+def test_missing_output_folder_names_the_folder_not_a_temporary_file(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    missing = tmp_path / "nodir"
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", missing / "p.mrcast"),
+        ("report", project, "-o", missing / "r.html"),
+        ("export-step", project, missing / "b.step"),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == f"error: output folder not found: {missing}", args
+    assert not missing.exists()
+
+
+def test_output_path_that_is_a_folder_is_reported_plainly(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+    folder = tmp_path / "outdir"
+    folder.mkdir()
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", folder),
+        ("report", project, "-o", folder, "--force"),
+        ("export-step", project, folder),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == f"error: output path is a folder: {folder}", args
+    assert list(folder.iterdir()) == []  # no temporary file was left behind
+
+
+def test_empty_output_path_is_reported_as_no_file_given(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    for args in (
+        ("import", model, "--unit", "mm", "-o", ""),
+        ("report", project, "-o", ""),
+        ("export-step", project, ""),
+    ):
+        result = _mrf(*args)
+        assert result.returncode == 1, args
+        assert result.stderr.strip() == "error: no output file given", args
+
+
+def test_absurd_spacing_hint_does_not_mention_max_cells(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    result = _mrf("analyze", project, "--spacing-mm", "1e-307")
+
+    assert result.returncode == 1
+    assert "max_cells=" in result.stderr  # the reason is kept
+    assert result.stderr.count("max_cells") == 1  # but not the advice to raise it
+    assert result.stderr.strip().endswith("use a coarser --spacing-mm")
+
+
+def test_absurd_thinnest_wall_is_printed_in_exponent_form(tmp_path: Path) -> None:
+    model = _block_stl(tmp_path / "block.stl", 1000.0)
+    project = tmp_path / "block.mrcast"
+    assert _mrf("import", model, "--unit", "mm", "-o", project).returncode == 0
+
+    result = _mrf("analyze", project, "--thinnest-wall-mm", "1e308", "--no-field")
+
+    assert result.returncode == 0, result.stderr
+    line = next(ln for ln in result.stdout.splitlines() if ln.startswith("thinnest wall: "))
+    assert line.startswith("thinnest wall: 1e+308 mm"), line
+    assert len(line) < 100

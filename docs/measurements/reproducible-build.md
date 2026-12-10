@@ -165,6 +165,44 @@ identical once the SHA-256 on the `uv_cache.json` line is masked (checked for `m
 other two `RECORD` files were not diffed). TODO(source): why only `mrf_app`, `mrf_mesh` and
 `mrf_report` have the file in the bundle.
 
+## Pinned interpreter run
+
+The workflow pins the interpreter as `build-windows.yml` does: `PYTHON_BUILD_VERSION` and
+`UV_PYTHON` are `3.13.17` and `UV_PYTHON_DOWNLOADS` is `never` (before this change it was
+`automatic`). Run: [47981453312](https://github.com/mrapp-pl/mrfoundry/actions/runs/47981453312)
+(event `workflow_dispatch` with `seeded=true`, branch `ci/l1-repro-pinned-python`, commit
+`cb9d99c`, 2026-12-08). All three jobs succeeded. Both build jobs recorded runner image
+`win25-vs2026` 20261129.326.1, Python 3.13.17 (`tags/v3.13.17:64e080d`, MSC v.1944 64 bit),
+`python executable` `D:\a\mrfoundry\mrfoundry\.venv\Scripts\python.exe`, PyInstaller 6.22.3, uv
+0.13.13, `PYTHONHASHSEED: 0` and `SOURCE_DATE_EPOCH: 1796700404`.
+
+Comparison: bundles **1760 identical, 0 different**, none missing or extra. Setups **1 of 1
+identical**. This run was not compared with an earlier one for the same commit; the bundle count
+differs from the earlier runs because `main` and the branch differ.
+
+### Installed file times (silent install of the setup)
+
+Each build job installs its own setup with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` into a
+temporary folder (`Start-Process -Wait`, exit code 0 in both jobs; 1762 files installed in both)
+and prints the times of the first twelve files. `LastWriteTimeUtc` values, build A and build B:
+
+| File under the install folder | A | B |
+| --- | --- | --- |
+| `mrf.exe` | 2026-12-08T03:53:10.4113960Z | 2026-12-08T03:51:31.8822584Z |
+| `mrfoundry.exe` | 2026-12-08T03:53:10.6717581Z | 2026-12-08T03:51:32.0392259Z |
+| `unins000.exe` | 2026-12-08T03:53:09.9360972Z | 2026-12-08T03:51:31.5707934Z |
+| `unins000.dat` | 2026-12-08T03:53:26.4814454Z | 2026-12-08T03:51:42.9814577Z |
+| `licenses\THIRD-PARTY-NOTICES.txt` | 2026-12-08T03:53:10.7184636Z | 2026-12-08T03:51:32.0548245Z |
+
+The first twelve files in both runs are the same files in the same order. Sizes are equal in A and
+B (for example `mrfoundry.exe` 19834210 bytes, `mrf.exe` 19562030 bytes). The installer log is
+528660 bytes in both. The times were not compared with the `notimestamp` flag or with
+`SOURCE_DATE_EPOCH`; the TODO(source) on the installed result stays open.
+
+An earlier attempt at this step (run 47978877721) printed nothing because `$LASTEXITCODE` was empty
+after the call operator and the step exited silently; run 47980179276 showed the same. The step now
+uses `Start-Process`. Those two runs are not measurements.
+
 ## Not measured
 
 Other runner images or dates, other Python patch versions, a second run

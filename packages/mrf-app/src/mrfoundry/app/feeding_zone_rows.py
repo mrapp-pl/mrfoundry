@@ -166,7 +166,7 @@ def length_mm_text(
     """One length in meters as millimeters, with the digits of the table (no unit text).
 
     For the single lengths around the table, such as the minimum prominence of the analysis.
-    A length below one picometre is shown as 0 (a float residue, not a length).
+    A length below one picometer is shown as 0 (a float residue, not a length).
     """
     return _number(length_m, m_to_mm, decimal_point, missing, LENGTH_ZERO_BELOW_M)
 

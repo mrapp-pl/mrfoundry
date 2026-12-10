@@ -22,7 +22,7 @@ repository defines no criterion for "converged" for the hot-spot set (the functi
 people who own the acceptance criteria (see ``docs/measurements/hot-spots.md``, "Not
 measured"); until then the exit status is 0 whenever the study ran.
 
-Lengths below one picometre (``LENGTH_ZERO_BELOW_M``) are printed as 0.
+Lengths below one picometer (``LENGTH_ZERO_BELOW_M``) are printed as 0.
 
 The T0 solids and their symmetric grid placement are those of ``tools/convergence_report.py``.
 Lengths are shown in millimeters; the conversion happens only on output (rule 1).
@@ -55,7 +55,7 @@ t0_cases = _CONVERGENCE_REPORT.t0_cases
 def _mm(value: float | None) -> str:
     """A length in meters as millimeters (``.4g``); ``-`` for None.
 
-    A length below ``LENGTH_ZERO_BELOW_M`` (one picometre) is printed as 0: it is a float
+    A length below ``LENGTH_ZERO_BELOW_M`` (one picometer) is printed as 0: it is a float
     residue (for example ``2.4e-14`` mm of a shift between two grids that agree), not a
     length. This is the display threshold of the report, the same as in the app tables.
     """

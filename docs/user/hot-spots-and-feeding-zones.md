@@ -50,7 +50,7 @@ For each zone the step gives:
 | Quantity | Meaning |
 | --- | --- |
 | Zone | Label 1, 2, ... in the order of decreasing inscribed radius `r`. Ordering by `r` is not ordering by modulus. |
-| Position | The reported place of the hot spot: the core voxel nearest to the core centroid. The core is the set of voxels of the zone that cannot be told from the peak on this grid (within the prominence threshold of the peak). On a plate or the axis of a bar the single highest voxel is arbitrary, which is why a core is used. |
+| Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 55 mm from it. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
 | `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
 | Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
 | Volume | Voxel volume of the zone. |
@@ -213,7 +213,7 @@ opens at the bottom of the window. It shows:
   (the number of warnings of the zone). The columns are those of
   [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
   The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
-  "Powierzchnia chłodzenia (cm²)", "Pole styku (cm²)" and Ostrzeżenia;
+  "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
   spots, in mm):", as a table with "Zone A", "Zone B" and "Neck radius (mm)", or "Necks: no two
   zones touch.";
@@ -233,9 +233,16 @@ result, and a new analysis or new zones drop them.
   a grid with half the voxel spacing and compares them with the zones shown, as described in
   [Convergence: compare h with h/2](#convergence-compare-h-with-h2). The result is a text
   below the buttons: the two voxel spacings, the numbers of hot spots at `h` and `h/2`, the
-  matched pairs and the largest shift of a matched hot spot, then "Result: every hot spot has a
-  counterpart on the other grid and its position converged." or "Result: the hot spots depend
-  on the grid.", and the warnings of the comparison. The status bar shows the stage of the job.
+  matched pairs, the largest shift of a matched hot spot and, next to it, the largest offset
+  from the position region at h/2 and its limit (all in mm), then "Result: every hot spot has a
+  counterpart on the other grid and its position converged: the offset is within its limit. ..."
+  or "Result: the hot spots depend on the grid.", and the warnings of the comparison. The
+  shift is the distance between the positions found on the two grids; whether the position
+  converged is decided by the offset (the distance from the position at h to the nearest voxel
+  center of the position region at h/2) against its limit (half the sum of the two voxel
+  diagonals), not by the shift. Where the geometry does not fix one position, for example on
+  the mid-plane of a plate, the shift can be several voxels and the offset still within the
+  limit (for the T0 `l_junction` at h = 5 mm: shift 28.37 mm, offset 2.17 mm, limit 6.50 mm). The status bar shows the stage of the job.
 - **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
   table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
   there is no default riser zone, and the button stays disabled with none chosen. The routes
@@ -260,18 +267,26 @@ from the riser is than a zone nearer to it, empty when the hot spots grow toward
 unfed zone shows an em dash in the last five columns.
 
 **A question before a large convergence check.** The check at h/2 builds a grid with about
-eight times as many voxels (the cube of the refinement factor, 2). When the estimated count at
-h/2 reaches the same threshold as above (5 x 10^6 inside voxels), the app first asks, in a
-dialog titled "Check convergence (h/2)" with Yes and No (No is the default). The text gives:
-"At h/2 the solid has about N voxels: M at h times 8, the cube of the refinement factor of the
-check."; the time range, "Finding hot spots took about L to H s on the measurement computer
-for grids of this size. The check also builds the voxel grids and distance fields at h and h/2
-and finds the hot spots at h; those figures do not include that."; the memory estimate, as
-above, followed by "The memory figure, too, covers only the hot-spot step at h/2; the check also
-keeps the analysis at h, about 1/8 more."; the extrapolation note outside the measured sizes;
-and "The figures come from one computer only and are a rough guide. Continue?". So the question
-estimates only the hot-spot step at h/2, not the whole check: the time of building the grids
-and distance fields and of finding the hot spots at h comes on top, and is not measured.
+eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
+measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
+the comparison) in the table "Result: `--step convergence`" of
+[hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2). The
+app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
+default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
+5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
+times 8, the cube of the refinement factor of the check."; the time range, "The whole check
+took about L to H s on the measurement computer for grids of this size." (4.4 to 20.4 s, the
+rows from 1 x 10^6 inside voxels at h: block 4.41 s, tilted cylinder 18.39 s, tilted plate
+20.37 s, block at 3 x 10^6 14.82 s); the memory estimate, "The memory estimate for the whole
+check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
+more)." (977 bytes per inside voxel
+at h, the highest figure from 1.0 x 10^6 inside voxels at h in the re-measurement after #377
+and #378: tilted plate at 1 009 714, 941 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
+were measured only on a plain block; shapes with many maxima need more time and memory.", and
+above 3 000 000 "The solid is outside the measured sizes, so these figures are an
+extrapolation." (below 625 000 the app does not ask); and "The figures come from one computer only and
+are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
+voxels at h (the block; the tilted shapes up to 10^6).
 
 **Markers in the 3D view.** Each hot spot gets a semi-transparent sphere with the radius of the
 largest inscribed sphere there, and a label with the zone number. The color only tells the zones

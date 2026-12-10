@@ -10,13 +10,13 @@ that runs inside FreeCAD, [`tools/step_interop_freecad_probe.py`](../../tools/st
 FreeCAD uses the same geometry kernel as mrFOUNDRY: OpenCASCADE (OCCT). A STEP file that
 FreeCAD reads therefore does not show that a program with a different kernel reads it. The M1
 criterion "STEP opens in >= 2 CAD programs" still needs the manual check in a program with an
-independent kernel (the choice and the check are Maciej's). What this check adds is a
+independent kernel (the choice and the check are partner B's). What this check adds is a
 repeatable, automatic test of our STEP writer and reader against a second application with its
 own STEP translation code and its own OCCT build, which catches regressions of the export.
 
 ## Manual check in Onshape (M1)
 
-Decision by Maciej (2026-12-07): the second CAD program for the manual STEP check is Onshape.
+Decision by partner B (2026-12-07): the second CAD program for the manual STEP check is Onshape.
 FreeCAD is not used for this, because it reads STEP through OCCT, the same kernel as ours, so it
 is not an independent reader.
 
@@ -64,6 +64,10 @@ Record the Onshape version or date of the test, the file name, and the result in
 | t0_sphere.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
 | casting_with_riser.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
 | casting_with_riser.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO |
+| t1_placeholder.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T1 geometry) |
+| t1_placeholder.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T1 geometry) |
+| t4_placeholder.AP214 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T4 geometry) |
+| t4_placeholder.AP242 | TODO | TODO | TODO | TODO | TODO | TODO | TODO (PLACEHOLDER solid, not real T4 geometry) |
 
 The M1 criterion "STEP opens in >= 2 CAD programs" is met only when this table is filled in and
 the results are recorded here.
@@ -72,9 +76,15 @@ the results are recorded here.
 
 Test solids (built with `mrf-cad`, all in meters): the demo box with a cylinder
 (`make_box_with_cylinder`) and three T0 solids (`make_t0_solid`): an L junction, a cylinder and a
-sphere. A fifth solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
+sphere. Another solid is a casting fused with a cylindrical riser (`make_cylindrical_riser` +
 `fuse_with_casting`): a 0.2 x 0.15 x 0.1 m box, riser 0.06 m in diameter and 0.09 m high, neck
-0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The input STEP file of
+0.04 m in diameter and 0.015 m high (test dimensions, TODO(source): none). The same box fused
+with two cylindrical risers on its top face (model `casting_with_two_risers`, built with
+`casting_with_risers`) and the two risers alone as a compound of two separate solids (model and
+function `riser_solids`), both from `mrf-cad/risers.py`: riser 1 is 0.06 m in diameter and 0.09 m high with a neck 0.04 m in
+diameter and 0.015 m high at (0.05, 0.075, 0.1) m, riser 2 is 0.05 m in diameter and 0.08 m high
+without a neck at (0.15, 0.075, 0.1) m (test dimensions, the same as
+`mrf-cad/tests/test_casting_with_risers.py`, TODO(source): none). Two more solids are the PLACEHOLDER T1 and T4 solids (`t1_placeholder`, `t4_placeholder`, `make_placeholder_solid` in `mrf-cad/placeholder_parts.py`): not real T1/T4 geometry, only the envelope comes from PLAN.md. The input STEP file of
 each is written with `write_step(verify=True)`. Area is not compared: the check and its probe
 measure validity, solids, faces and volume.
 
@@ -139,3 +149,47 @@ All 16 checks passed (the casting_with_riser rows come from the later run 478856
 
 Later runs write the same table to the job summary and keep the STEP files and `report.json`
 as the artifact `step-interop`.
+
+## Run with the PLACEHOLDER T1 and T4 solids (2026-12-08)
+
+Run [47963950219](https://github.com/mrapp-pl/mrfoundry/actions/runs/47963950219) (job
+147133055279, workflow "STEP interop", pull request #338, branch `test/j2-placeholder-freecad`):
+green. FreeCAD 26.3.0, build 20261203. Tolerance 1e-6. All 28 checks of the run passed (the 20 of
+the first run plus the 8 below). `t1_placeholder` and `t4_placeholder` are PLACEHOLDER solids
+(`make_placeholder_solid`), not real T1/T4 geometry: only the envelope comes from PLAN.md. Values
+from the run log:
+
+| check | file | solids | faces | volume (m3) | relative difference |
+|---|---|---|---|---|---|
+| ours -> FreeCAD | t1_placeholder.AP214 | 1 | 5 | 0.003298672286 | 6.71e-15 |
+| ours -> FreeCAD | t1_placeholder.AP242 | 1 | 5 | 0.003298672286 | 6.71e-15 |
+| ours -> FreeCAD | t4_placeholder.AP214 | 1 | 52 | 0.009024 | 1.54e-15 |
+| ours -> FreeCAD | t4_placeholder.AP242 | 1 | 52 | 0.009024 | 1.54e-15 |
+| FreeCAD -> ours | t1_placeholder.AP214 | 1 | 5 | 0.003298672286 | 6.44e-15 |
+| FreeCAD -> ours | t1_placeholder.AP242 | 1 | 5 | 0.003298672286 | 6.44e-15 |
+| FreeCAD -> ours | t4_placeholder.AP214 | 1 | 52 | 0.009024 | 9.61e-16 |
+| FreeCAD -> ours | t4_placeholder.AP242 | 1 | 52 | 0.009024 | 9.61e-16 |
+
+Timing from the log timestamps: the forward `mrf import` of `t4_placeholder.step` started at
+01:37:43 and the FreeCAD step started at about 01:37:47, so `mrf import` plus two `mrf export-step`
+runs of the T4 placeholder took about 4 s on the runner.
+
+## Run with the two-riser casting and riser_solids (2026-12-09)
+
+Run [48292940562](https://github.com/mrapp-pl/mrfoundry/actions/runs/48292940562) (job
+148264844778, workflow "STEP interop", pull request #519, branch
+`feat/step-interop-freecad-riser-models`): green. FreeCAD 26.3.0, build 20261203. Tolerance 1e-6.
+All 36 checks of the run passed (the 28 of the earlier runs plus the 8 below). `riser_solids` is a
+compound of two separate solids, so its rows show 2 solids; every other solid of the run is one
+solid. Values from the run log:
+
+| check | file | solids | faces | volume (m3) | relative difference |
+|---|---|---|---|---|---|
+| ours -> FreeCAD | casting_with_two_risers.AP214 | 1 | 12 | 0.003430398194 | 3.03e-15 |
+| ours -> FreeCAD | casting_with_two_risers.AP242 | 1 | 12 | 0.003430398194 | 3.03e-15 |
+| ours -> FreeCAD | riser_solids.AP214 | 2 | 8 | 0.0004303981935 | 1.45e-14 |
+| ours -> FreeCAD | riser_solids.AP242 | 2 | 8 | 0.0004303981935 | 1.45e-14 |
+| FreeCAD -> ours | casting_with_two_risers.AP214 | 1 | 12 | 0.003430398194 | 2.91e-15 |
+| FreeCAD -> ours | casting_with_two_risers.AP242 | 1 | 12 | 0.003430398194 | 2.91e-15 |
+| FreeCAD -> ours | riser_solids.AP214 | 2 | 8 | 0.0004303981935 | 1.42e-14 |
+| FreeCAD -> ours | riser_solids.AP242 | 2 | 8 | 0.0004303981935 | 1.42e-14 |

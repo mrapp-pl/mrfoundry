@@ -129,6 +129,28 @@ def test_the_exact_model_edge_is_accepted_and_stored_as_the_true_edge(
     assert float(np.float32(min(edge_m, 0.0))) <= stored <= float(np.float32(max(edge_m, 0.0)))
 
 
+def test_a_height_rounded_to_the_model_edge_gets_a_note(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["set-mold", str(project), "--top", "+x", "--parting-height", "120.004"]
+    assert cli.main(args) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "note: the parting height 120.004 mm was adjusted to the model edge, 120 mm" in (
+        captured.err
+    )
+    reference = load_project(project).project.casting_model
+    assert reference is not None
+    assert reference.parting_plane is not None
+    assert reference.parting_plane.offset_m == pytest.approx(0.12, abs=1e-6)
+
+
+def test_an_exact_height_gets_no_note(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["set-mold", str(project), "--top", "+x", "--parting-height", "120"]) == 0
+    assert "note:" not in capsys.readouterr().err
+    assert cli.main(["set-mold", str(project), "--top", "+x", "--parting-height", "50"]) == 0
+    assert "note:" not in capsys.readouterr().err
+
+
 def test_a_height_beyond_the_displayed_precision_is_still_refused(project: Path) -> None:
     assert cli.main(["set-mold", str(project), "--top", "+x", "--parting-height", "120.02"]) == 1
 

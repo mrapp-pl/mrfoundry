@@ -46,15 +46,59 @@ CLI_VERSION_FILE = _ver_tool.write_version_file(
 )
 
 # Compiled UI translations, at the path mrfoundry.app.languages looks for them. Qt's own
-# translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook.
-datas = [(str(qm), "mrfoundry/app/i18n") for qm in sorted(I18N_DIR.glob("*.qm"))]
+# translations (qtbase_*.qm) are collected by PyInstaller's PySide6 hook. The .qm files are
+# not committed: they are built from the .ts sources (uv sync runs the mrf-app build hook, and
+# the CI builds run `python -m mrfoundry.app.translation_build` first). Stop when one is
+# missing or older than its source rather than ship a bundle without that language.
+_I18N_SOURCES = sorted(I18N_DIR.glob("*.ts"))
+_I18N_MISSING = [
+    ts.name
+    for ts in _I18N_SOURCES
+    if not ts.with_suffix(".qm").exists()
+    or ts.with_suffix(".qm").stat().st_mtime < ts.stat().st_mtime
+]
+if not _I18N_SOURCES or _I18N_MISSING:
+    raise SystemExit(
+        f"missing or stale compiled translations for {_I18N_MISSING or 'no .ts files'} in "
+        f"{I18N_DIR}; run: uv run --no-sync python -m mrfoundry.app.translation_build"
+    )
+datas = [(str(ts.with_suffix(".qm")), "mrfoundry/app/i18n") for ts in _I18N_SOURCES]
 # Window icon images, at the path mrfoundry.app.app_icon looks for them.
 datas += [(str(png), "mrfoundry/app/resources") for png in sorted(RESOURCES_DIR.glob("*.png"))]
 # The bibliography the app checks user-supplied source keys against, at the path
 # mrfoundry.app.source_keys.refs_bib_path looks for it.
 datas += [(str(REPO_ROOT / "docs/theory/refs.bib"), "docs/theory")]
+# The offline user guide of Help > User guide, at the path mrfoundry.app.help_viewer looks for
+# it. Only docs/user/: the viewer shows links outside it as not available offline.
+_USER_GUIDE_PAGES = sorted((REPO_ROOT / "docs/user").glob("*.md"))
+if not _USER_GUIDE_PAGES:
+    raise SystemExit("no user guide pages in docs/user")
+datas += [(str(page), "docs/user") for page in _USER_GUIDE_PAGES]
+if (REPO_ROOT / "docs/user/images").is_dir():
+    datas += [(str(REPO_ROOT / "docs/user/images"), "docs/user/images")]
 # The About dialog reads the app version from the package metadata.
 datas += copy_metadata("mrf-app")
+# Build stamp: the commit this bundle is built from and whether tracked files differed from it.
+# The bundle has no .git, so the provenance of a project reads the commit from this file, which
+# goes next to mrfoundry.project.build_identity (BUILD_STAMP_PATH). An unknown commit is
+# stamped as null and recorded as "unknown".
+from mrfoundry.project.build_identity import BUILD_STAMP_FILE_NAME, write_build_stamp
+
+_stamp = write_build_stamp(BUILD_DIR / BUILD_STAMP_FILE_NAME, REPO_ROOT)
+print(f"build stamp: commit {_stamp.label} (from {_stamp.source})")
+datas += [(str(BUILD_DIR / BUILD_STAMP_FILE_NAME), "mrfoundry/project")]
+# The provenance of a project records the versions of these distributions with
+# importlib.metadata.version, which leaves out one that has no *.dist-info folder and says
+# nothing. Run 47970751142 had the folders of mrf-app, mrf-mesh and mrf-report only. The names
+# are listed in tools/check_bundle_tool_versions.py, which also checks the bundle for them.
+_tracked_spec = importlib.util.spec_from_file_location(
+    "check_bundle_tool_versions", REPO_ROOT / "tools" / "check_bundle_tool_versions.py"
+)
+_tracked_tool = importlib.util.module_from_spec(_tracked_spec)
+sys.modules[_tracked_spec.name] = _tracked_tool
+_tracked_spec.loader.exec_module(_tracked_tool)
+for _distribution in _tracked_tool.TRACKED_DISTRIBUTIONS:
+    datas += copy_metadata(_distribution)
 
 # Not used by the app; some are optional imports of pyvista or of other libraries. Leaving
 # out mypy also matters for correctness: pyvista imports its mypy plugin when mypy is found.
