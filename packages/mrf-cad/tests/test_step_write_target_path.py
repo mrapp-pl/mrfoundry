@@ -46,7 +46,7 @@ def test_an_existing_directory_is_rejected_by_name(
 
     assert caught.value.errno == errno.EISDIR
     assert caught.value.filename == str(target)
-    assert str(target) in str(caught.value)
+    assert repr(str(target)) in str(caught.value)  # OSError quotes it with repr()
     assert ".tmp" not in str(caught.value)
     assert no_temp_file == []
     assert _tree(tmp_path) == ["part.step"]
@@ -61,7 +61,7 @@ def test_a_missing_folder_is_rejected_by_name(tmp_path: Path, no_temp_file: list
 
     assert caught.value.errno == errno.ENOENT
     assert caught.value.filename == str(target)
-    assert str(target) in str(caught.value)
+    assert repr(str(target)) in str(caught.value)  # OSError quotes it with repr()
     assert ".tmp" not in str(caught.value)
     assert no_temp_file == []
     assert _tree(tmp_path) == []
@@ -79,7 +79,7 @@ def test_a_parent_that_is_a_file_is_rejected_by_name(
 
     assert caught.value.errno == errno.ENOTDIR
     assert caught.value.filename == str(target)
-    assert str(target) in str(caught.value)
+    assert repr(str(target)) in str(caught.value)  # OSError quotes it with repr()
     assert no_temp_file == []
     assert _tree(tmp_path) == ["notes.txt"]
 
