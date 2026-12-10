@@ -224,7 +224,7 @@ def _import_section(loaded: LoadedProject) -> str:
         )
         for step in steps:
             params = ", ".join(_step_parameter(k, v) for k, v in step.parameters.items())
-            outputs = ", ".join(step.outputs)
+            outputs = ", ".join(_closed(output) for output in step.outputs)
             detail = params + (f"<br>outputs: {_e(outputs)}" if outputs else "")
             out.append(
                 f"<tr><td>{_e(step.name)}</td><td>{_e(step.timestamp.isoformat())}</td>"
@@ -305,10 +305,10 @@ def _warnings_block(warnings: Iterable[AnalysisWarning]) -> str:
 def _warning_values(warning: AnalysisWarning) -> str:
     """The values a warning refers to, as stored (SI)."""
     # "1" is the stored marker of a dimensionless value: it is not a unit to print.
-    unit = f" {warning.unit}" if warning.unit and warning.unit != "1" else ""
+    unit = f" {_closed(warning.unit)}" if warning.unit and warning.unit != "1" else ""
     bits = []
     if warning.quantity is not None:
-        bits.append(f"quantity {warning.quantity}")
+        bits.append(f"quantity {_closed(warning.quantity)}")
     if warning.value is not None:
         bits.append(f"value {format_significant(warning.value)}{unit}")
     if warning.valid_min is not None or warning.valid_max is not None:
@@ -553,12 +553,12 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
     (``own method`` is true): they have no literature source to look up.
     """
     analysis_id = f"{record.name}@{record.version}"
-    analysis_label = f"{record.name} v{record.version}"
+    analysis_label = f"{_closed(record.name)} v{_closed(record.version)}"
     found = [("Largest distance", analysis_id, analysis_label, False)]
     if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
         label = record.thinnest_wall_source or "method not recorded"
         own = record.thinnest_wall_source == "estimated"
-        method = f"{analysis_label}, thinnest wall {label}"
+        method = f"{analysis_label}, thinnest wall {_closed(label)}"
         found.append(("Thinnest wall", f"{analysis_id}:{label}", method, own))
         if own and record.thinnest_wall_uncertainty_m is not None:
             found.append(
@@ -570,7 +570,7 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
             (
                 "Solidification modulus",
                 f"{modulus.method}@{modulus.version}",
-                f"{modulus.method} v{modulus.version}",
+                f"{_closed(modulus.method)} v{_closed(modulus.version)}",
                 False,
             )
         )
@@ -608,15 +608,62 @@ def _hash_section(loaded: LoadedProject, project_sha256: str) -> str:
             else "not recorded (no constants registry yet)",
         ),
     ]
-    rows.extend((f"File {name} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files))
+    rows.extend(
+        (f"File {_closed(name)} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files)
+    )
     return "<h2>Hashes</h2>" + _table(rows)
 
 
 # --- helpers ----------------------------------------------------------------------------
 
 
+# Unicode bidi controls (UAX #9) that open a scope: embeddings and overrides end at
+# POP DIRECTIONAL FORMATTING (U+202C), isolates at POP DIRECTIONAL ISOLATE (U+2069).
+_BIDI_EMBEDDINGS = frozenset("\u202a\u202b\u202d\u202e")  # LRE, RLE, LRO, RLO
+_BIDI_ISOLATES = frozenset("\u2066\u2067\u2068")  # LRI, RLI, FSI
+_PDF = "\u202c"
+_PDI = "\u2069"
+
+
 def _e(value: object) -> str:
-    return html.escape(str(value), quote=True)
+    """Escape ``value`` for HTML and close any bidi scope it leaves open.
+
+    Stored text (project and analysis names, units, step parameters, ...) may hold an
+    unterminated override, embedding or isolate. Left open, it would reorder the report
+    text after the field. The text itself is kept; only the missing closers are appended.
+    """
+    return html.escape(_closed(value), quote=True)
+
+
+def _closed(value: object) -> str:
+    """``value`` as text with every bidi scope it opens closed (not yet HTML-escaped).
+
+    Used for each stored piece of a string that is joined before :func:`_e` escapes it, so
+    a piece cannot reorder the text of the pieces after it.
+    """
+    text = str(value)
+    return text + _bidi_closers(text)
+
+
+def _bidi_closers(text: str) -> str:
+    """The PDF and PDI characters that close every bidi scope ``text`` leaves open."""
+    if not any(c in _BIDI_EMBEDDINGS or c in _BIDI_ISOLATES for c in text):
+        return ""
+    stack: list[str] = []  # _PDF for an open embedding or override, _PDI for an isolate
+    for char in text:
+        if char in _BIDI_EMBEDDINGS:
+            stack.append(_PDF)
+        elif char in _BIDI_ISOLATES:
+            stack.append(_PDI)
+        elif char == _PDF:
+            # Closes the innermost embedding, but never one outside an open isolate.
+            if stack and stack[-1] == _PDF:
+                stack.pop()
+        elif char == _PDI and _PDI in stack:
+            # Closes the innermost isolate and every embedding opened inside it.
+            while stack.pop() != _PDI:
+                pass
+    return "".join(reversed(stack))
 
 
 def _table_open() -> str:
@@ -681,7 +728,7 @@ def _provenance_rows(path: str, value: object, key: str = "") -> list[tuple[str,
         quantity = value.get("quantity")
         for name in sorted(value, key=str):
             unit_key = quantity if name == "value" and isinstance(quantity, str) else str(name)
-            child = f"{path}.{name}" if path else str(name)
+            child = f"{path}.{_closed(name)}" if path else _closed(name)
             rows.extend(_provenance_rows(child, value[name], unit_key))
         return rows
     if isinstance(value, list):

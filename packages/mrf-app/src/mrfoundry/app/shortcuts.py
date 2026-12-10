@@ -1,0 +1,109 @@
+"""The keyboard shortcuts of the main window, in one table.
+
+:data:`WINDOW_SHORTCUTS` maps the attribute name of each window action that has a shortcut
+to the platform's standard key (a ``QKeySequence.StandardKey`` member, named as text) and,
+where Qt defines no such key on some platform, a fallback. The window sets every shortcut
+from this table (:func:`key_sequences`), so a later list of the shortcuts and new shortcuts
+have one place to look at.
+
+Help > Keyboard shortcuts lists the table (:mod:`mrfoundry.app.shortcuts_dialog`) with each
+action's menu text without its keyboard mnemonic (:func:`without_mnemonic`).
+
+The module does not import Qt at import time: :func:`key_sequences` imports it when called,
+so the table, :func:`shared_keys` and :func:`without_mnemonic` can be used without a GUI.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QKeySequence
+
+
+@dataclass(frozen=True)
+class Shortcut:
+    """The keys of one window action.
+
+    ``standard_key`` names a ``QKeySequence.StandardKey`` member. ``fallback`` is a key in
+    Qt's portable text form, used where the platform has no binding for the standard key.
+    ``all_bindings`` says whether the action gets every key the platform binds to the
+    standard key (as ``QAction.setShortcuts``) or only the first one (as
+    ``QAction.setShortcut`` with a standard key does).
+    """
+
+    standard_key: str
+    fallback: str | None = None
+    all_bindings: bool = False
+
+
+WINDOW_SHORTCUTS: Final[Mapping[str, Shortcut]] = MappingProxyType(
+    {
+        "new_project_action": Shortcut("New"),
+        "open_project_action": Shortcut("Open"),
+        "save_project_action": Shortcut("Save"),
+        # Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S
+        # is used.
+        "save_project_as_action": Shortcut("SaveAs", fallback="Ctrl+Shift+S", all_bindings=True),
+        # Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
+        "quit_action": Shortcut("Quit", fallback="Ctrl+Q", all_bindings=True),
+        "user_guide_action": Shortcut("HelpContents"),
+    }
+)
+"""Window action attribute name -> its keys, in the order of the window's menus."""
+
+
+def key_sequences(shortcut: Shortcut) -> list[QKeySequence]:
+    """Return the keys of ``shortcut`` on this platform; needs a ``QGuiApplication``.
+
+    The standard key's bindings (all of them or the first, see :class:`Shortcut`), or the
+    fallback where the platform has none, or no key at all.
+    """
+    from PySide6.QtGui import QKeySequence
+
+    standard = getattr(QKeySequence.StandardKey, shortcut.standard_key)
+    if shortcut.all_bindings:
+        keys = QKeySequence.keyBindings(standard)
+    else:
+        first = QKeySequence(standard)
+        keys = [] if first.isEmpty() else [first]
+    if keys:
+        return keys
+    return [QKeySequence(shortcut.fallback)] if shortcut.fallback is not None else []
+
+
+def shared_keys(keys_by_action: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
+    """Return each key that more than one action uses, with those actions in table order.
+
+    ``keys_by_action`` maps an action name to its keys as text, e.g. from
+    :func:`key_sequences` in ``QKeySequence.SequenceFormat.PortableText``.
+    """
+    actions_by_key: dict[str, list[str]] = {}
+    for action, keys in keys_by_action.items():
+        for key in dict.fromkeys(keys):
+            actions_by_key.setdefault(key, []).append(action)
+    return {key: actions for key, actions in actions_by_key.items() if len(actions) > 1}
+
+
+def without_mnemonic(text: str) -> str:
+    """Return the menu text ``text`` without its ``&`` keyboard mnemonic.
+
+    As Qt draws it: ``&`` before a character marks the mnemonic and is dropped, and ``&&``
+    is a literal ``&``; a trailing ``&`` is dropped.
+    """
+    parts: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "&":
+            index += 1
+            if index < len(text) and text[index] == "&":
+                parts.append("&")
+                index += 1
+            continue
+        parts.append(char)
+        index += 1
+    return "".join(parts)

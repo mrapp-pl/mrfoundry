@@ -58,8 +58,9 @@ _text = st.text(min_size=1, max_size=20)
 _finite = st.floats(allow_nan=False, allow_infinity=False, min_value=-1e12, max_value=1e12)
 _positive = st.floats(min_value=1e-9, max_value=1e9, allow_nan=False, allow_infinity=False)
 _non_negative = st.floats(min_value=0.0, max_value=1e9, allow_nan=False, allow_infinity=False)
+# A component that ends in a dot is not a valid name: Windows strips the dot (#623).
 _file_part = st.text(alphabet="abcdefghij0123456789_-.", min_size=1, max_size=8).filter(
-    lambda s: s not in (".", "..")
+    lambda s: not s.endswith(".")
 )
 _utc_times = st.datetimes(
     min_value=datetime(2000, 1, 1), max_value=datetime(2100, 1, 1), timezones=st.just(UTC)
@@ -83,6 +84,23 @@ def _file_sets(draw: st.DrawFn) -> dict[str, bytes]:
     # A name must not be both a file and a directory prefix of another name.
     names = [n for n in names if not any(o.startswith(n + "/") for o in names)]
     return {n: draw(st.binary(max_size=200)) for n in names}
+
+
+@st.composite
+def _warning(draw: st.DrawFn) -> AnalysisWarning:
+    valid_min, valid_max = draw(st.none() | _finite), draw(st.none() | _finite)
+    if valid_min is not None and valid_max is not None and valid_min > valid_max:
+        # A range with both ends set is ordered (AnalysisWarning rejects swapped ends).
+        valid_min, valid_max = valid_max, valid_min
+    return AnalysisWarning(
+        code=draw(_text),
+        message=draw(_text),
+        quantity=draw(st.none() | _text),
+        value=draw(st.none() | _finite),
+        valid_min=valid_min,
+        valid_max=valid_max,
+        unit=draw(st.none() | _text),
+    )
 
 
 @st.composite
@@ -125,16 +143,7 @@ def _analysis(draw: st.DrawFn, files: dict[str, bytes]) -> AnalysisRecord:
         timings_s=draw(st.dictionaries(_text, _non_negative, max_size=3)),
         warnings=draw(
             st.lists(
-                st.builds(
-                    AnalysisWarning,
-                    code=_text,
-                    message=_text,
-                    quantity=st.none() | _text,
-                    value=st.none() | _finite,
-                    valid_min=st.none() | _finite,
-                    valid_max=st.none() | _finite,
-                    unit=st.none() | _text,
-                ),
+                _warning(),
                 max_size=2,
             )
         ),
@@ -177,7 +186,10 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
                         st.none() | st.booleans() | st.integers() | _finite | _text,
                         max_size=3,
                     ),
-                    outputs=st.lists(_text, max_size=3),
+                    outputs=st.lists(
+                        st.sampled_from(("input/", "cad/", "results/")).flatmap(_data_path),
+                        max_size=3,
+                    ),
                 ),
                 max_size=3,
             )
@@ -338,7 +350,7 @@ def test_valid_json_with_wrong_content(field: str, value: Any, record: str) -> N
 
 
 @_SETTINGS
-@given(limit=st.integers(0, 2 * len(_VALID_ARCHIVE)))
+@given(limit=st.integers(1, 2 * len(_VALID_ARCHIVE)))
 def test_small_size_limit_raises_only_project_errors(limit: int) -> None:
     _assert_only_documented_errors(_VALID_ARCHIVE, max_uncompressed_bytes=limit)
 
