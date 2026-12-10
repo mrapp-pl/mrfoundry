@@ -201,10 +201,10 @@ def test_convergence_cost_uses_its_own_figures_not_the_step_estimate_at_h_over_2
     voxels = 1_009_714
     check = convergence_check_cost(voxels)
     step_at_h2 = hot_spot_step_cost(voxels * 8)
-    assert check.memory_estimate_bytes == voxels * CONVERGENCE_MEMORY_BYTES_PER_VOXEL
-    assert check.memory_estimate_bytes != step_at_h2.memory_estimate_bytes
+    assert check.memory_estimate_bytes == voxels * 977
     assert check.time_range_s == (4.41, 20.37)
-    assert check.time_range_s != step_at_h2.time_range_s
+    # The step at h/2 would now under-state the check by about a quarter: 705.6 against 977 B.
+    assert step_at_h2.memory_estimate_bytes < 0.75 * check.memory_estimate_bytes
 
 
 def test_convergence_cost_warns_from_the_threshold() -> None:

@@ -27,7 +27,8 @@ or a limit.
   measurement (tilted cylinder, 1.0e6 inside voxels, 85 MiB; the page: "The highest
   B/voxel of the table is now 88.2"). The B/voxel figure differs between shapes by about
   2.3x at 1.0e6 (37.8 to 88.2) and about 1.9x at 3.0e6 (36.7 to 69.9), so one figure is not
-  a prediction: it is the largest seen, and it over-estimates large models (334 MiB were
+  a prediction: it is the largest seen (rounded as on the page; the raw median is 88.21, so
+  the estimate is 0.02 % below the peak of that one row), and it over-estimates large models (334 MiB were
   measured for the tilted cylinder at 5.0e6, where this gives about 424 MiB). The first
   measurement's 592 B/voxel (2026-12-07, before #377 and #378) no longer holds.
 * :data:`MEASURED_VOXELS_RANGE` = (1 009 714, 5 023 517): the inside voxel counts covered

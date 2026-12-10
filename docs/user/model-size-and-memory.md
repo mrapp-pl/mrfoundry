@@ -142,34 +142,35 @@ command ([cli.md](../cli.md#mrf-hot-spots)). From 5 x 10^6 inside voxels the app
 whether to continue, with a time range and a memory estimate taken from the table below
 ([hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#in-the-desktop-app)).
 Time of the step with the distance field already in memory, median of 3 runs, and the memory
-the step added ([hot-spots.md](../measurements/hot-spots.md#result)):
+the step added, from the second measurement on the Windows machine (2026-12-08, after #377 and
+#378; [hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)):
 
 | Shape | Inside voxels | Time s | Peak added MiB | Bytes per inside voxel |
 | --- | ---: | --- | ---: | ---: |
-| block | 1 021 650 | 0.87 | 137 | 140 |
-| block | 3 000 000 | 1.80 | 296 | 103 |
-| block | 10 091 250 | 5.66 | 700 | 73 |
-| tilted plate | 1 009 714 | 2.13 | 220 | 228 |
-| tilted plate | 3 023 973 | 5.75 | 509 | 176 |
-| tilted plate | 5 023 517 | 12.50 | 752 | 157 |
-| tilted cylinder | 1 010 137 | 4.42 | 570 | 592 |
-| tilted cylinder | 3 023 308 | 8.55 | 682 | 237 |
-| tilted cylinder | 5 037 498 | 9.65 | 828 | 172 |
+| block | 1 021 650 | 1.09 | 37 | 38 |
+| block | 3 000 000 | 2.84 | 105 | 37 |
+| block | 10 091 250 | 4.62 | 351 | 37 |
+| tilted plate | 1 009 714 | 3.36 | 69 | 72 |
+| tilted plate | 3 023 973 | 8.47 | 201 | 70 |
+| tilted plate | 5 023 517 | 10.37 | 335 | 70 |
+| tilted cylinder | 1 010 137 | 5.57 | 85 | 88 |
+| tilted cylinder | 3 023 308 | 5.70 | 202 | 70 |
+| tilted cylinder | 5 037 498 | 8.19 | 334 | 70 |
 
 - The time grows faster than the number of voxels when the field has many spurious maxima (the
-  plate: 5.75 s at 3.0 x 10^6 voxels with 51 maxima, 12.50 s at 5.0 x 10^6 with 2 015 maxima).
-- Memory per voxel differs between shapes by about 4x at 1.0 x 10^6 voxels (140 bytes for the
-  block, 592 for the tilted cylinder) and by about 2.3x at 3.0 x 10^6 (103 to 237 bytes), so a
-  single figure is not reliable. The highest measured value is 592 bytes per inside voxel; about
-  240 bytes is the upper value only at 3 x 10^6 to 5 x 10^6 voxels.
-- Larger models did not fit the 2.0 GB cap of the measurement while the grid and the distance
-  field were still being built, so the step was not measured there: tilted shapes at 10^7 inside
-  voxels and the block at 3 x 10^7 ([hot-spots.md](../measurements/hot-spots.md#not-run-skipped-not-failed)).
-  The largest completed process peak was 1.38 GiB, which includes the grid and distance field
-  made before the step.
-- The memory estimate in the app's question is the inside voxel count times 592 bytes, the highest
-  measured value, so it overestimates large models (at 5.0 x 10^6 voxels it gives about 2.8 GiB
-  where 828 MiB were measured). The time range is 5.66 to 12.50 s, the three rows at or above
+  plate: 8.47 s at 3.0 x 10^6 voxels with 51 maxima, 10.37 s at 5.0 x 10^6 with 2 015 maxima).
+  The machine was shared with other runs, so the times are indicative.
+- Memory per voxel differs between shapes by about 2.3x at 1.0 x 10^6 voxels (38 bytes for the
+  block, 88 for the tilted cylinder) and by about 1.9x at 3.0 x 10^6 (37 to 70 bytes). The
+  highest measured value is 88.2 bytes per inside voxel (tilted cylinder at 1.0 x 10^6).
+- In the first measurement (2026-12-07), larger models did not fit the 2.0 GB cap of the measurement
+  while the grid and the distance field were still being built, so the step was not measured there:
+  tilted shapes at 10^7 inside voxels and the block at 3 x 10^7
+  ([hot-spots.md](../measurements/hot-spots.md#not-run-skipped-not-failed)). The largest completed
+  process peak was 1.38 GiB, which includes the grid and distance field made before the step.
+- The memory estimate in the app's question is the inside voxel count times 88.2 bytes, the highest
+  measured value, so it overestimates large models (at 5.0 x 10^6 voxels it gives about 424 MiB
+  where 334 MiB were measured). The time range is 4.62 to 10.37 s, the three rows at or above
   5 x 10^6 voxels. Both come from one loaded machine and are a rough guide.
 - The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the
   hot spots on both, the comparison) was measured too
