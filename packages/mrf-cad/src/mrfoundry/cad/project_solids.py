@@ -170,9 +170,9 @@ def casting_model_to_cad(
         The archive path of the new file and a copy of ``loaded.files`` that contains it.
 
     Raises:
-        UnsafeArchiveError: ``name`` is unsafe (absolute, ``..`` and so on).
         ValueError: the project has no casting model, the model is not a STEP file, or
             ``name`` is invalid or already taken (see :func:`add_cad_solid`).
+        UnsafeArchiveError: ``name`` is unsafe (absolute, ``..`` and so on).
         NotClosedSolidError: the model contains no closed solid, e.g. it is an open shell
             (BRepCheck accepts those, so only a closed solid is stored).
         StepError: the model cannot be read or the solid cannot be written.
