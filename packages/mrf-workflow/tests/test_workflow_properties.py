@@ -4,9 +4,12 @@ Two contracts are checked on generated inputs:
 
 * ``_safe_file_name`` turns any text into a name that the project's archive name check
   accepts under ``input/``, where :func:`create_project_from_import` stores the model.
-* ``merge_stored_analyses`` keeps every analysis of the file on disk, gives the same project
-  when the same held project is merged into its result again, and keeps analyses and
-  provenance steps ordered by time.
+  The generated names are short, like the file names a file system holds; a name longer
+  than the archive limit of 65 535 bytes is not shortened, and the check rejects it.
+* ``merge_stored_analyses`` keeps every analysis of the file on disk, adds every held one
+  with a provenance step that names its (possibly renamed) results file, gives the same
+  project when the same held project is merged into its result again, and keeps analyses
+  and provenance steps ordered by time.
 
 The merge inputs are two in-memory copies of one real project (imported and analyzed once
 per module) that diverge: each adds its own synthetic analyses, named with
@@ -39,7 +42,7 @@ from mrfoundry.workflow.model_import import _safe_file_name
 _SETTINGS = settings(
     max_examples=200,
     deadline=None,
-    suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture],
+    suppress_health_check=[HealthCheck.too_slow],
     database=None,
 )
 
@@ -82,9 +85,12 @@ def test_known_tricky_names_pass_the_archive_name_check(name: str) -> None:
 
 
 @_SETTINGS
-@given(stem=st.text(alphabet="abcdefXYZ0189_-", min_size=1, max_size=12).filter(str.isalnum))
-def test_a_safe_name_keeps_the_suffix_that_selects_the_reader(stem: str) -> None:
-    assert _safe_file_name(stem + ".stl") == stem + ".stl"
+@given(
+    stem=st.text(alphabet="abcdefXYZ0189_-", min_size=1, max_size=12).filter(str.isalnum),
+    suffix=st.sampled_from([".stl", ".STL", ".step", ".STEP", ".stp", ".Stp"]),
+)
+def test_a_safe_name_keeps_the_suffix_that_selects_the_reader(stem: str, suffix: str) -> None:
+    assert _safe_file_name(stem + suffix) == stem + suffix
 
 
 # --- merge_stored_analyses -----------------------------------------------------------------
@@ -196,6 +202,9 @@ def test_every_analysis_on_disk_is_kept_with_its_results(
         assert merged.files[record.results_file] == pair.on_disk.files[record.results_file]
     for step in pair.on_disk.provenance.steps:
         assert step in merged.provenance.steps
+    assert merged.project.modified_at == max(
+        pair.on_disk.project.modified_at, pair.held.project.modified_at
+    )
 
 
 @_SETTINGS
@@ -242,3 +251,25 @@ def test_analyses_and_steps_stay_ordered_by_time(
     assert times == sorted(times)
     step_times = [step.timestamp for step in merged.provenance.steps]
     assert step_times == sorted(step_times)
+
+
+@_SETTINGS
+@given(data=st.data())
+def test_every_analysis_has_a_step_that_names_its_results_file(
+    analyzed_project: LoadedProject, data: st.DataObject
+) -> None:
+    pair = data.draw(_pairs(analyzed_project))
+
+    merged = merge_stored_analyses(pair.on_disk, pair.held)
+
+    for record in merged.project.analyses:
+        assert record.results_file in merged.files
+        assert any(
+            step.name == ANALYSIS_STEP_NAME
+            and step.timestamp == record.created_at
+            and record.results_file in step.outputs
+            for step in merged.provenance.steps
+        )
+    for step in merged.provenance.steps:
+        for output in step.outputs:
+            assert output in merged.files
