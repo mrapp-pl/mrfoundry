@@ -71,8 +71,10 @@ _SPEC_TO_ROW_FIELD: Final[dict[tuple[int | str, ...], str]] = {
 class RiserRow:
     """One riser as the GUI shows and edits it, lengths in millimeters.
 
-    The values are not checked here: a row may hold what the user typed, and
-    :func:`spec_from_row` says what is wrong with it.
+    The values are not checked here: a row may hold any numbers the user entered, and
+    :func:`spec_from_row` says what is wrong with them. Parsing the typed text into numbers
+    (and an empty neck cell into ``None``) is the job of the widget; the fields must have
+    the types below, and the base point and the axis exactly three components.
 
     Attributes:
         id: Id of the riser, lowercase ``snake_case``
@@ -205,9 +207,10 @@ def _row_messages(row: RiserRow) -> list[RiserRowMessage]:
 
 def _length_problem(name: str, value_mm: float) -> str | None:
     """Return what is wrong with a length in millimeters, or ``None`` if it is usable."""
-    if not math.isfinite(value_mm):
+    if isinstance(value_mm, bool) or not math.isfinite(value_mm):
         return f"The {name} must be a finite number of millimeters, got {value_mm!r}."
-    if value_mm <= 0.0:
+    # A positive length too small for a float in meters becomes 0.0 there; report it here.
+    if value_mm <= 0.0 or mm_to_m(value_mm) <= 0.0:
         return f"The {name} must be greater than 0 mm, got {value_mm!r} mm."
     return None
 

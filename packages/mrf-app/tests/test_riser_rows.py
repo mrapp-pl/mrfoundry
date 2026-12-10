@@ -131,6 +131,20 @@ def test_non_finite_length_is_a_message(field: str, value_mm: float) -> None:
     assert "must be a finite number of millimeters" in message.text
 
 
+def test_bool_length_is_a_message() -> None:
+    [message] = _messages(_row(body_d_mm=True))
+    assert message == RiserRowMessage(
+        "body_d_mm", "The body diameter must be a finite number of millimeters, got True."
+    )
+
+
+def test_length_that_is_zero_in_meters_is_a_row_message() -> None:
+    [message] = _messages(_row(body_h_mm=5e-324))
+    assert message == RiserRowMessage(
+        "body_h_mm", "The body height must be greater than 0 mm, got 5e-324 mm."
+    )
+
+
 def test_length_message_names_the_field() -> None:
     [message] = _messages(_row(neck_h_mm=0.0))
     assert message.text == "The neck height must be greater than 0 mm, got 0.0 mm."
