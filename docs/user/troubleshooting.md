@@ -152,8 +152,8 @@ project" says "The project <name> could not be saved:\n<reason>". The reasons co
 
 ### The project cannot be upgraded
 
-- **You see:** `no migration from project schema version N to N+1; this project file cannot be
-  opened`
+- **You see:** `<file>: no migration from project schema version N to N+1; this project file
+  cannot be opened`
 - **Cause:** an old file whose format has no upgrade path (`migrations.py`).
 - **What to do:** there is no workaround in the app. Create a new project from the model.
 
@@ -357,8 +357,8 @@ code 1; a wrong option gives the usage text and exit code 2 (`mrf-app/src/mrfoun
 
 - **Cause:** the time grows with the number of inside voxels, and faster than that when the field
   has many small spurious maxima (a tilted plate, for example). On the measured models the step
-  alone took 0.87 s at 1.0 x 10^6 inside voxels up to 12.50 s at 5.0 x 10^6 (tilted plate), on a
-  loaded development PC. Memory is about 73 to 592 bytes per inside voxel. Sources and more rows:
+  alone took 1.09 s at 1.0 x 10^6 inside voxels up to 10.37 s at 5.0 x 10^6 (tilted plate), on a
+  loaded development PC. Memory is about 37 to 88 bytes per inside voxel. Sources and more rows:
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones). The command
   prints no progress, and `total time:` in its output covers the step only.
 - **What to do:** wait; or analyze again with a coarser `--spacing-mm` (fewer voxels) and run

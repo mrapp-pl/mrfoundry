@@ -288,11 +288,53 @@ def test_write_step_header_has_time_stamp_and_final_file_name(
     assert "'2026-01-02T03:04:05'" in _file_name_entity(path)
 
 
-@pytest.mark.parametrize("bad", ["", "2026-01-02", "2026-01-02 03:04:05", "2026-01-02T03:04:05Z"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "2026-01-02",
+        "2026-01-02 03:04:05",
+        "2026-01-02T03:04:05Z",
+        "\u0662\u0660\u0662\u0666-01-02T03:04:05",  # Arabic-Indic digits for the year
+    ],
+)
 def test_write_step_rejects_malformed_timestamp(tmp_path: Path, bad: str) -> None:
     with pytest.raises(ValueError, match="timestamp"):
         write_step(make_box_with_cylinder(), tmp_path / "out.step", timestamp=bad)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "9999-99-99T99:99:99",  # every field out of range
+        "0000-01-02T03:04:05",  # year 0
+        "2026-00-02T03:04:05",  # month 0
+        "2026-13-02T03:04:05",  # month 13
+        "2026-01-00T03:04:05",  # day 0
+        "2026-01-32T03:04:05",  # day 32
+        "2026-04-31T03:04:05",  # April has 30 days
+        "2026-02-29T03:04:05",  # not a leap year
+        "2026-01-02T24:04:05",  # hour 24
+        "2026-01-02T03:60:05",  # minute 60
+        "2026-01-02T03:04:60",  # second 60
+    ],
+)
+def test_write_step_rejects_timestamp_that_is_not_a_real_date_and_time(
+    tmp_path: Path, bad: str
+) -> None:
+    with pytest.raises(ValueError, match="not a valid date and time"):
+        write_step(make_box_with_cylinder(), tmp_path / "out.step", timestamp=bad)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "good", ["0001-01-01T00:00:00", "2024-02-29T23:59:59", "9999-12-31T23:59:59"]
+)
+def test_write_step_accepts_boundary_timestamps(tmp_path: Path, good: str) -> None:
+    path = tmp_path / "out.step"
+    write_step(make_box_with_cylinder(), path, timestamp=good)
+    assert f"'{good}'" in _file_name_entity(path)
 
 
 def test_renumber_products_numbers_distinct_counters_in_order_of_appearance() -> None:

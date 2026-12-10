@@ -193,6 +193,13 @@ def test_step_reader_rejects_bad_deflection_settings(relative: float, angular: f
         StepReader(relative_linear_deflection=relative, angular_deflection_rad=angular)
 
 
+@pytest.mark.parametrize(("relative", "angular"), [(True, 0.5), (1e-3, True), (False, 0.5)])
+def test_step_reader_rejects_bool_deflection_settings(relative: float, angular: float) -> None:
+    # ``bool`` is an ``int``, so ``True`` would otherwise pass as a deflection of 1.
+    with pytest.raises(ValueError, match="not a bool"):
+        StepReader(relative_linear_deflection=relative, angular_deflection_rad=angular)
+
+
 def test_step_reader_warns_that_an_unknown_requested_unit_was_ignored(tmp_path: Path) -> None:
     path = _write_step_in_unit(_box(), tmp_path / "box.step", "MM")
 
