@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from mrfoundry.core import materials_check, profile_check
-from mrfoundry.core.bibtex import bibtex_read_error, load_bibtex_keys
+from mrfoundry.core.bibtex import BibtexParse, bibtex_read_error, load_bibtex
 from mrfoundry.core.profile import (
     ProfileQuery,
     ProfileResolver,
@@ -71,6 +71,11 @@ def test_fixture_profiles_pass() -> None:
     draft = check_profile(PROFILE_B, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
     assert draft.ok
     assert any("is a draft" in warning for warning in draft.warnings)
+    # Same wording as `mrf profile show`: the resolver warns on every resolved value.
+    assert any(
+        "every parameter, preset and table value resolved with it carries a warning" in warning
+        for warning in draft.warnings
+    )
 
 
 LOSS = Path("process") / "loss_coefficient.toml"
@@ -389,12 +394,12 @@ def test_the_public_bib_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """The profile and its materials/ are checked against one read of the public BibTeX file."""
     reads: list[Path] = []
 
-    def counting_load(path: Path) -> frozenset[str]:
+    def counting_load(path: Path) -> BibtexParse:
         reads.append(path)
-        return load_bibtex_keys(path)
+        return load_bibtex(path)
 
-    monkeypatch.setattr(profile_check, "load_bibtex_keys", counting_load)
-    monkeypatch.setattr(materials_check, "load_bibtex_keys", counting_load)
+    monkeypatch.setattr(profile_check, "load_bibtex", counting_load)
+    monkeypatch.setattr(materials_check, "load_bibtex", counting_load)
     report = check_profile(PROFILE_A, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
     assert report.ok, report.errors
     assert reads == [PUBLIC_BIB]
@@ -594,6 +599,92 @@ def test_main_prints_each_unreadable_bib_once(
         assert len(lines) == 1, err
         assert lines[0].startswith(f"error: {path}: cannot read BibTeX file: ")
     assert "2 error(s)" in err
+
+
+# Issue #570: an entry on line 2 that is never closed hides every entry after it.
+UNCLOSED_ENTRY = "% fictitious\n@manual{Unclosed1999,\n  title = {x},\n"
+
+
+def unclosed_line(path: Path) -> str:
+    """The one error line the checker reports for ``path`` starting with ``UNCLOSED_ENTRY``."""
+    return (
+        f"{path}: line 2: BibTeX entry @manual{{Unclosed1999 is never closed (add its closing "
+        "'}'), so any entry after it is ignored"
+    )
+
+
+def make_unclosed(bib: Path, text: str) -> None:
+    bib.write_text(UNCLOSED_ENTRY + text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("profile", [PROFILE_A, PROFILE_B])
+def test_an_unclosed_public_bib_is_reported_once(tmp_path: Path, profile: Path) -> None:
+    """The profile and its materials/ share the public BibTeX file: one error, not two."""
+    bib = tmp_path / "public.bib"
+    make_unclosed(bib, PUBLIC_BIB.read_text(encoding="utf-8"))
+    copy = copy_profile(profile, tmp_path / "p")
+    for report in (
+        check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS),
+        release_profile(copy, bib, public_materials_dir=PUBLIC_MATERIALS),
+    ):
+        bib_errors = [error for error in report.errors if error.startswith(f"{bib}:")]
+        assert bib_errors == [unclosed_line(bib)], report.errors
+
+
+def test_an_unclosed_public_bib_is_reported_next_to_the_keys_it_hides(tmp_path: Path) -> None:
+    bib = tmp_path / "public.bib"
+    make_unclosed(bib, FIXTURE_BIB)
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    edit(
+        profile / "process" / "riser_practice.toml",
+        'reason = "FICTITIOUS test fixture value."\n',
+        'reason = "FICTITIOUS test fixture value."\n'
+        'source = { bibtex_key = "Fixture2000", page = "1" }\n',
+    )
+    errors = check_profile(profile, bib, public_materials_dir=PUBLIC_MATERIALS).errors
+    assert errors[0] == unclosed_line(bib), errors
+    assert len(errors) == 2, errors
+    assert "bibtex_key 'Fixture2000' is neither in the public refs.bib" in errors[1]
+
+
+@pytest.mark.parametrize("draft", [True, False])
+def test_an_unclosed_profile_refs_bib_is_one_error_and_skips_key_checks(
+    tmp_path: Path, draft: bool
+) -> None:
+    """Like an unreadable refs.bib: one error, no key checked against it, no hash compared."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=draft)
+    refs = profile / "refs.bib"
+    make_unclosed(refs, refs.read_text(encoding="utf-8"))
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == [unclosed_line(refs)]
+    assert report.file_count == 14
+    assert not [warning for warning in report.warnings if "content_hash" in warning]
+
+
+def test_an_unclosed_profile_refs_bib_blocks_a_release(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unclosed(refs, refs.read_text(encoding="utf-8"))
+    before = (profile / "profile.toml").read_text(encoding="utf-8")
+    report = release_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.errors == [unclosed_line(refs), f"{profile}: not released: the check failed"]
+    assert (profile / "profile.toml").read_text(encoding="utf-8") == before
+
+
+def test_main_prints_each_unclosed_bib_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bib = tmp_path / "public.bib"
+    make_unclosed(bib, PUBLIC_BIB.read_text(encoding="utf-8"))
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    refs = profile / "refs.bib"
+    make_unclosed(refs, refs.read_text(encoding="utf-8"))
+    argv = ["--path", str(profile), "--bib", str(bib)]
+    assert main([*argv, "--public-materials", str(PUBLIC_MATERIALS)], root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    for path in (bib, refs):
+        lines = [line for line in err.splitlines() if line.startswith(f"error: {path}:")]
+        assert lines == [f"error: {unclosed_line(path)}"], err
 
 
 @pytest.mark.parametrize("with_materials", [True, False])

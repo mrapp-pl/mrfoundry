@@ -10,9 +10,14 @@ import pytest
 
 from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
+    BibtexProblem,
+    bibtex_problem_error,
+    bibtex_problem_message,
     bibtex_read_error,
     bibtex_read_message,
+    load_bibtex,
     load_bibtex_keys,
+    parse_bibtex,
     parse_bibtex_keys,
 )
 from mrfoundry.core.constants import (
@@ -125,6 +130,15 @@ def test_todo_source_loads_but_is_flagged(tmp_path: Path) -> None:
         ({"valid_range": 'valid_range = { min = 0.0, max = 0.1, unit = "m" }'}, "outside"),
         ({"valid_range": 'valid_range = { min = 1.0, max = 0.0, unit = "m" }'}, "greater"),
         ({"valid_range": 'valid_range = { min = 0.0, unit = "m" }'}, "max"),
+        # Finding 5 of #247: TOML booleans and strings were coerced to range bounds.
+        (
+            {"valid_range": 'valid_range = { min = false, max = true, unit = "m" }'},
+            "must be a number",
+        ),
+        (
+            {"valid_range": 'valid_range = { min = "0.0", max = "1.0", unit = "m" }'},
+            "must be a number",
+        ),
         ({"value": 'value = "0.5"'}, "number"),
         ({"value": "value = true"}, "number"),
         ({"value": "value = nan"}, "finite"),
@@ -206,6 +220,199 @@ def test_parse_bibtex_keys() -> None:
     assert parse_bibtex_keys(text) == frozenset({"Alpha2001", "Beta-2002:x"})
 
 
+# The three cases of finding 3 in #247: a key that only looks like an entry. Each file holds
+# at most the real entry Real2000.
+NOT_TOP_LEVEL_BIBS = {
+    "inside_a_comment_block": "@comment{\n@book{Hidden2001,\n title={not a real entry},\n}\n}\n",
+    "after_an_inline_percent": "@book{Real2000,\n title={x}, % see @book{Inline2001, ...}\n}\n",
+    "inside_a_field_value": (
+        "@book{Real2000,\n note={superseded by @book{Ghost2001, which we have not read}},\n}\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NOT_TOP_LEVEL_BIBS))
+def test_only_top_level_entries_are_keys(name: str) -> None:
+    keys = parse_bibtex_keys(NOT_TOP_LEVEL_BIBS[name])
+    assert keys <= frozenset({"Real2000"})
+    assert keys == (frozenset() if name == "inside_a_comment_block" else {"Real2000"})
+
+
+def test_an_entry_without_fields_is_a_key() -> None:
+    text = "@misc{Bare2001}\n@misc( Bare2002 )\n@misc{Bare2003 }\n"
+    assert parse_bibtex_keys(text) == frozenset({"Bare2001", "Bare2002", "Bare2003"})
+
+
+def test_parenthesis_entries() -> None:
+    text = """
+@book(Paren2001,
+  title = {A (parenthesized) title},
+  note = "a ) inside a quoted string",
+)
+@book(Paren2002, title = {B})
+@comment(@book{Hidden2003, title = {in a parenthesis comment}})
+@book{Brace2004, note = {a ) and a ( in braces}}
+"""
+    assert parse_bibtex_keys(text) == frozenset({"Paren2001", "Paren2002", "Brace2004"})
+
+
+def test_nested_braces_in_field_values() -> None:
+    text = """
+@article{Outer2001,
+  title = {The {CO$_2$} process {with {deeply} nested} braces},
+  note = {see @misc{Nested2002, title = {inner}} and %@book{Nested2003,}},
+}
+@article{After2004, title = {after the nested entry}}
+"""
+    assert parse_bibtex_keys(text) == frozenset({"Outer2001", "After2004"})
+
+
+def test_string_and_preamble_bodies_are_not_entries() -> None:
+    text = """
+@string{fake = "@book{StringBody2001, title = {x}}"}
+@preamble{"\\newcommand{\\x}{@book{PreambleBody2002, }}"}
+@STRING(other = {@book{StringBody2003,}})
+@book{Real2004, journal = fake}
+"""
+    assert parse_bibtex_keys(text) == frozenset({"Real2004"})
+
+
+def test_percent_outside_entries_starts_a_comment() -> None:
+    """Outside entries a % comments out the rest of the line; inside an entry it is text."""
+    text = """
+@book{Real2001, title = {x}} % @book{AfterEntry2002, title = {commented out}}
+  % @book{Indented2003, title = {commented out}}
+@book{Real2004, note = {50 % of the cases}, url = {https://example.org/a%20b}}
+@book{Real2005, title = {y}}
+"""
+    assert parse_bibtex_keys(text) == frozenset({"Real2001", "Real2004", "Real2005"})
+
+
+def test_percent_inside_an_entry_does_not_hide_its_braces() -> None:
+    """Inside an entry a % is text, so the braces after it still count.
+
+    Here the ``{`` of ``@book{Hidden2002,`` after the ``%`` opens a brace that the next
+    line's ``}`` closes, so Real2001 is never closed and swallows Later2003. Skipping the
+    rest of the line after the ``%`` would close Real2001 early and accept Later2003.
+    """
+    text = "@book{Real2001, title = {x}, % see @book{Hidden2002,\n}\n@book{Later2003,}\n"
+    assert parse_bibtex_keys(text) == frozenset({"Real2001"})
+
+
+def test_text_between_entries_is_ignored() -> None:
+    text = """
+Free text, a stray } and ) and an address like someone@example.org are ignored.
+@book{Real2001, title = {x}}
+"""
+    assert parse_bibtex_keys(text) == frozenset({"Real2001"})
+
+
+def test_an_unclosed_entry_keeps_its_key_and_hides_the_rest() -> None:
+    """An unclosed entry runs to the end of the file: its own key counts, nothing after it.
+
+    A constant that cites a hidden entry then fails the checker instead of passing.
+    """
+    text = """
+@book{Closed2001, title = {x}}
+@book{Unclosed2002,
+  title = {the closing brace is missing},
+@book{Swallowed2003, title = {y}}
+"""
+    assert parse_bibtex_keys(text) == frozenset({"Closed2001", "Unclosed2002"})
+    assert parse_bibtex_keys("@comment{never closed @book{Hidden2001,}") == frozenset()
+    assert parse_bibtex_keys("@book{Truncated2001") == frozenset()
+    assert parse_bibtex_keys("@book{") == frozenset()
+    assert parse_bibtex_keys("@book(Unclosed2001, title = {a)}") == frozenset({"Unclosed2001"})
+
+
+# Issue #570: Unclosed2002 on line 3 hides Swallowed2004.
+UNCLOSED_BIB = """% fictitious bibliography
+@book{Closed2001, title = {x}}
+@book{Unclosed2002,
+  title = {the closing brace is missing},
+  note = {a {nested} brace pair},
+
+@book{Swallowed2004, title = {y}}
+"""
+
+
+def test_parse_bibtex_reports_an_unclosed_entry_with_its_line_and_key() -> None:
+    parsed = parse_bibtex(UNCLOSED_BIB)
+    assert parsed.keys == frozenset({"Closed2001", "Unclosed2002"})
+    assert parsed.keys == parse_bibtex_keys(UNCLOSED_BIB)
+    assert parsed.problems == (
+        BibtexProblem(line=3, entry_type="book", key="Unclosed2002", closing="}"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "problem"),
+    [
+        (
+            "\n\n@comment{never closed @book{Hidden2001,}",
+            BibtexProblem(line=3, entry_type="comment", key=None, closing="}"),
+        ),
+        ("@book{Truncated2001", BibtexProblem(line=1, entry_type="book", key=None, closing="}")),
+        ("@Book{", BibtexProblem(line=1, entry_type="Book", key=None, closing="}")),
+        (
+            "@misc{A,}\r\n@book(Unclosed2001, title = {a)}",
+            BibtexProblem(line=2, entry_type="book", key="Unclosed2001", closing=")"),
+        ),
+        (
+            '@string{a = "x"}\n@string(b = "y"',
+            BibtexProblem(line=2, entry_type="string", key=None, closing=")"),
+        ),
+    ],
+    ids=["comment", "truncated_key", "no_key", "parenthesis", "string"],
+)
+def test_parse_bibtex_reports_every_kind_of_unclosed_entry(
+    text: str, problem: BibtexProblem
+) -> None:
+    assert parse_bibtex(text).problems == (problem,)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "% header only\n",
+        "@book{Real2001, title = {x}} % @book{Commented2002,\n",
+        "@comment{closed} stray } and ) text\n@book(Real2001, note = {)})\n",
+        *NOT_TOP_LEVEL_BIBS.values(),
+    ],
+)
+def test_a_well_formed_bib_has_no_problems(text: str) -> None:
+    assert parse_bibtex(text).problems == ()
+
+
+def test_an_unclosed_entry_gives_one_checker_error_line(tmp_path: Path) -> None:
+    path = write(tmp_path, "refs.bib", UNCLOSED_BIB)
+    parsed = load_bibtex(path)
+    assert parsed == parse_bibtex(UNCLOSED_BIB)
+    assert load_bibtex_keys(path) == parsed.keys
+    (problem,) = parsed.problems
+    message = bibtex_problem_error(path, problem)
+    assert message == (
+        f"{path}: line 3: BibTeX entry @book{{Unclosed2002 is never closed (add its closing "
+        "'}'), so any entry after it is ignored"
+    )
+    assert message == f"{path}: {bibtex_problem_message(problem)}"
+    comment = BibtexProblem(line=7, entry_type="comment", key=None, closing=")")
+    assert bibtex_problem_message(comment) == (
+        "line 7: BibTeX @comment is never closed (add its closing ')'), "
+        "so any entry after it is ignored"
+    )
+
+
+@pytest.mark.parametrize("newline", [b"\r", b"\r\n"], ids=["cr", "crlf"])
+def test_load_bibtex_counts_lines_of_any_line_ending(tmp_path: Path, newline: bytes) -> None:
+    path = tmp_path / "refs.bib"
+    path.write_bytes(newline.join([b"@book{A, t = {x}}", b"", b"@book{B,", b" t = {y},", b""]))
+    assert load_bibtex(path).problems == (
+        BibtexProblem(line=3, entry_type="book", key="B", closing="}"),
+    )
+
+
 def test_load_bibtex_keys(tmp_path: Path) -> None:
     path = write(tmp_path, "refs.bib", "% header only\n")
     assert load_bibtex_keys(path) == frozenset()
@@ -239,3 +446,4 @@ def test_an_unreadable_bib_gives_one_checker_error_line(tmp_path: Path, kind: st
 def test_repository_refs_bib_parses() -> None:
     refs = Path(__file__).resolve().parents[3] / "docs" / "theory" / "refs.bib"
     assert isinstance(load_bibtex_keys(refs), frozenset)
+    assert load_bibtex(refs).problems == ()

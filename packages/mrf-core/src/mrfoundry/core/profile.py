@@ -51,7 +51,13 @@ from pydantic import (
     model_validator,
 )
 
-from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_message, parse_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_problem_message,
+    bibtex_read_message,
+    parse_bibtex,
+    parse_bibtex_keys,
+)
 from mrfoundry.core.constants import TODO_SOURCE, Confidence, Constant, SourceRef
 from mrfoundry.core.materials import (
     CONFIDENCE_CEILINGS,
@@ -142,7 +148,7 @@ MassBasis = Literal["casting", "gross_poured"]
 """Which mass a pour time coefficient s refers to (ADR 0016)."""
 
 ProfileStatus = Literal["draft", "released"]
-"""A released profile has a content hash that must match; a draft adds a warning to results."""
+"""Released: the content hash must match. Draft: each value resolved with the profile warns."""
 
 ChokeElement = Literal["sprue_bottom", "runner", "ingate"]
 """The element of a gating ratio ``[sprue_bottom, runner, ingate]`` that is the choke."""
@@ -1240,10 +1246,13 @@ def read_profile_refs(directory: Path) -> str | None:
     A ``refs.bib`` that is there but cannot be read (a directory, a dangling symbolic link, not
     valid UTF-8, ...) raises with the line the checkers report for it
     (:func:`mrfoundry.core.bibtex.bibtex_read_error`). Anything else that is not a regular file
-    (a named pipe, a device, ...) is not opened, since reading it could wait forever.
+    (a named pipe, a device, ...) is not opened, since reading it could wait forever. A
+    ``refs.bib`` with an entry that is never closed, which would hide every entry after it,
+    raises the same way (:func:`mrfoundry.core.bibtex.bibtex_problem_error`).
 
     Raises:
-        ProfileLoadError: if ``refs.bib`` is there but cannot be read.
+        ProfileLoadError: if ``refs.bib`` is there but cannot be read, or an entry in it is
+            never closed.
     """
     refs = directory / REFS_FILE
     if not refs.exists() and not refs.is_symlink():
@@ -1251,9 +1260,13 @@ def read_profile_refs(directory: Path) -> str | None:
     if refs.exists() and not refs.is_file() and not refs.is_dir():
         raise ProfileLoadError(refs, bibtex_read_message(OSError("not a regular file")))
     try:
-        return refs.read_text(encoding="utf-8")
+        text = refs.read_text(encoding="utf-8")
     except BIBTEX_READ_ERRORS as error:
         raise ProfileLoadError(refs, bibtex_read_message(error)) from error
+    problems = parse_bibtex(text).problems
+    if problems:
+        raise ProfileLoadError(refs, bibtex_problem_message(problems[0]))
+    return text
 
 
 def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool = False) -> str:
@@ -1272,7 +1285,7 @@ def profile_content_hash(directory: Path, *, omit_refs_not_a_regular_file: bool 
 
     Raises:
         ProfileLoadError: if a file cannot be read or is not valid TOML, or ``refs.bib`` cannot
-            be read (:func:`read_profile_refs`).
+            be read or holds an entry that is never closed (:func:`read_profile_refs`).
     """
     if omit_refs_not_a_regular_file and not (directory / REFS_FILE).is_file():
         return _content_hash(directory, None)
@@ -1346,7 +1359,7 @@ class Profile:
 
     @property
     def is_draft(self) -> bool:
-        """Whether the profile is a draft (every result then carries a warning)."""
+        """Whether it is a draft: each parameter, preset and table value resolved with it warns."""
         return self.manifest.status == "draft"
 
     @property
@@ -1397,9 +1410,9 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
     Raises:
         ProfileLoadError: if the manifest or a data file is invalid, a file looks like profile
             data but would not load, an entry key repeats, ``refs.bib`` is there but cannot be
-            read (:func:`read_profile_refs`), the materials do not load on top of
-            ``public_materials_dir``, or a released profile's content does not match its
-            ``content_hash``.
+            read or holds an entry that is never closed (:func:`read_profile_refs`), the
+            materials do not load on top of ``public_materials_dir``, or a released profile's
+            content does not match its ``content_hash``.
     """
     manifest = load_manifest(directory)
     for path in unexpected_profile_paths(directory):

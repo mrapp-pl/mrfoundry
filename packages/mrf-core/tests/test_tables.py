@@ -68,6 +68,23 @@ def test_nan_query_is_a_non_finite_warning() -> None:
     assert result.warnings[0].code is WarningCode.NON_FINITE
 
 
+def test_an_overflowing_interpolation_is_a_non_finite_warning() -> None:
+    # Finite points far apart can interpolate to inf (y1 - y0 overflows); the result
+    # must not carry it silently (Result docstring, #569).
+    wide = PiecewiseLinearTable(x=(0.0, 1.0), y=(-1.0e308, 1.0e308), x_unit="K", y_unit="W/(m*K)")
+    result = wide.evaluate_result(0.5, quantity="q")
+    assert result.value is not None
+    assert not math.isfinite(result.value)
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.NON_FINITE
+    assert warning.quantity == "q"
+    assert warning.value == result.value
+    assert warning.message == (
+        "q interpolated at 0.5 K is inf, not a finite number: the table values are too far "
+        "apart to interpolate"
+    )
+
+
 def test_inside_table_result_has_no_warning() -> None:
     result = table().evaluate_result(400.0, quantity="q")
     assert result.value == 20.0

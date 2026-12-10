@@ -5,8 +5,11 @@ The check fails (exit code 1) when:
 - the profile directory, its ``profile.toml`` or the public BibTeX file is missing, the public
   BibTeX file or the profile's optional ``refs.bib`` cannot be read (not a regular file, not
   valid UTF-8: one error each, and the keys it would hold are not checked; a ``refs.bib``
-  that is not valid UTF-8 also leaves the content hash uncompared), or the manifest fails
-  its schema (unknown ``schema_version``, a released profile without ``content_hash``, ...),
+  that is not valid UTF-8 also leaves the content hash uncompared), an entry of either file
+  is never closed (it hides every entry after it: one error each; for the profile's
+  ``refs.bib`` its keys are then not checked and the content hash is not compared), or the
+  manifest fails its schema (unknown ``schema_version``, a released profile without
+  ``content_hash``, ...),
 - a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
   not be loaded (rule 11),
 - a data file is not valid TOML, fails the schema of :mod:`mrfoundry.core.profile` (units,
@@ -45,8 +48,9 @@ from typing import TextIO
 
 from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
+    bibtex_problem_error,
     bibtex_read_error,
-    load_bibtex_keys,
+    load_bibtex,
     parse_bibtex_keys,
 )
 from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants
@@ -160,9 +164,12 @@ def check_profile(
         report.errors.append(str(error))
     public_keys: frozenset[str] | None = None
     try:
-        public_keys = load_bibtex_keys(bibtex_path)
+        public_bibtex = load_bibtex(bibtex_path)
     except BIBTEX_READ_ERRORS as error:
         report.errors.append(bibtex_read_error(bibtex_path, error))
+    else:
+        public_keys = public_bibtex.keys
+        report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in public_bibtex.problems)
     profile_keys = _read_profile_keys(report, profile_dir)
     for path in unexpected_profile_paths(profile_dir):
         report.errors.append(f"{path}: looks like profile data but is not in a profile section")
@@ -197,9 +204,10 @@ def _read_profile_keys(report: CheckReport, profile_dir: Path) -> frozenset[str]
     """The keys of the profile's optional ``refs.bib``: none when it is absent.
 
     A ``refs.bib`` that is there but cannot be read (a directory, a dangling symbolic link, not
-    valid UTF-8, ...) is one error, and ``None`` is returned so that no key is checked against
-    it. Anything else that is not a regular file (a named pipe, a device, ...) is not opened,
-    since reading it could wait forever (:func:`~mrfoundry.core.profile.read_profile_refs`).
+    valid UTF-8, ...) or holds an entry that is never closed is one error, and ``None`` is
+    returned so that no key is checked against it. Anything else that is not a regular file (a
+    named pipe, a device, ...) is not opened, since reading it could wait forever
+    (:func:`~mrfoundry.core.profile.read_profile_refs`).
     """
     try:
         text = read_profile_refs(profile_dir)
@@ -528,7 +536,8 @@ def _check_manifest(context: _Context) -> None:
         if error.path != context.directory / REFS_FILE:
             context.report.errors.append(str(error))
             return
-        # The hash covers refs.bib, which cannot be read (reported once): not compared.
+        # The hash covers refs.bib, which cannot be read or holds an unclosed entry (reported
+        # once): not compared.
     if manifest.status == "released":
         if actual is not None and manifest.content_hash != actual:
             context.report.errors.append(
@@ -538,8 +547,8 @@ def _check_manifest(context: _Context) -> None:
             )
         return
     context.report.warnings.append(
-        f"{where}: profile {manifest.id!r} r{manifest.revision} is a draft; every result that "
-        "uses it carries a warning"
+        f"{where}: profile {manifest.id!r} r{manifest.revision} is a draft; every parameter, "
+        "preset and table value resolved with it carries a warning"
     )
     if actual is not None and manifest.content_hash not in (None, actual):
         context.report.warnings.append(f"{where}: content_hash is stale (draft)")

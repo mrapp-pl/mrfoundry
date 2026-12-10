@@ -106,6 +106,30 @@ def test_allow_todo_downgrades_to_warning(
     assert "1 warning(s)" in out
 
 
+@pytest.mark.parametrize(
+    "bib_text",
+    [
+        "@comment{\n@book{Fixture2000,\n title={not a real entry},\n}\n}\n",
+        "@book{Real2000,\n title={x}, % see @book{Fixture2000, ...}\n}\n",
+        "@book{Real2000,\n note={superseded by @book{Fixture2000, not read}},\n}\n",
+    ],
+    ids=["comment_block", "inline_percent", "field_value"],
+)
+def test_a_key_that_is_not_a_top_level_entry_fails(tmp_path: Path, bib_text: str) -> None:
+    """Finding 3 of #247: a constant must not cite a key that only looks like an entry."""
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    bib.write_text(bib_text, encoding="utf-8")
+    report = check_constants(constants_dir, bib)
+    assert not report.ok
+    assert any("'Fixture2000' is not in" in error for error in report.errors)
+
+
+def test_an_entry_without_fields_can_be_cited(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    bib.write_text("@misc{Fixture2000}\n", encoding="utf-8")
+    assert check_constants(constants_dir, bib).ok
+
+
 def test_missing_constants_dir_fails(tmp_path: Path) -> None:
     assert main(["--constants-dir", str(tmp_path / "missing")], root=tmp_path) == 1
 
@@ -150,6 +174,36 @@ def test_main_prints_an_unreadable_bib_once(
     lines = [line for line in err.splitlines() if str(bib) in line]
     assert len(lines) == 1, err
     assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file: ")
+
+
+# Issue #570: an entry on line 2 that is never closed hides Fixture2000 after it.
+UNCLOSED_BIB = "% fixture bibliography\n@book{Unclosed1999,\n  title = {x},\n" + BIB
+UNCLOSED_LINE = (
+    "line 2: BibTeX entry @book{Unclosed1999 is never closed (add its closing '}'), "
+    "so any entry after it is ignored"
+)
+
+
+def test_an_unclosed_entry_is_reported_next_to_the_keys_it_hides(tmp_path: Path) -> None:
+    constants_dir, bib = make_repo(tmp_path, {"a.toml": GOOD})
+    bib.write_text(UNCLOSED_BIB, encoding="utf-8")
+    report = check_constants(constants_dir, bib)
+    assert report.errors == [
+        f"{bib}: {UNCLOSED_LINE}",
+        f"{constants_dir / 'a.toml'}: fixture_length_m: bibtex_key 'Fixture2000' is not in {bib}",
+    ]
+
+
+def test_main_prints_an_unclosed_entry_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, bib = make_repo(tmp_path, {"a.toml": GOOD, "b.toml": UNKNOWN_KEY})
+    bib.write_text(UNCLOSED_BIB, encoding="utf-8")
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if line.startswith(f"error: {bib}:")]
+    assert lines == [f"error: {bib}: {UNCLOSED_LINE}"], err
+    assert "'Fixture2000' is not in" in err
 
 
 def test_bad_arguments_exit_2(tmp_path: Path) -> None:

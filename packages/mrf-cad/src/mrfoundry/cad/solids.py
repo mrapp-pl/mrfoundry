@@ -7,7 +7,6 @@ All lengths are in meters, areas in square meters and volumes in cubic meters
 from __future__ import annotations
 
 import math
-import sys
 from dataclasses import dataclass
 
 from OCP.BRep import BRep_Tool
@@ -29,6 +28,8 @@ from OCP.TopAbs import (
 )
 from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Solid
+
+from mrfoundry.core.validity import is_normal_positive
 
 __all__ = [
     "ShapeSignature",
@@ -54,6 +55,15 @@ def _require_number(name: str, value: object) -> None:
         raise ValueError(f"{name} must be a number, not a bool, got {value!r}")
 
 
+def _require_normal(name: str, value: float) -> None:
+    """Reject a positive subnormal ``value``, with the same message as the rules."""
+    if not is_normal_positive(value):
+        raise ValueError(
+            f"{name} = {value} must be a normal float, not subnormal (below the smallest "
+            "normal float, so it has lost precision)"
+        )
+
+
 def _require_positive(name: str, value: float) -> None:
     """Require a finite, positive, normal float (at least ``sys.float_info.min``).
 
@@ -61,21 +71,18 @@ def _require_positive(name: str, value: float) -> None:
     misleading error or does not return at all.
     """
     _require_number(name, value)
-    if not (math.isfinite(value) and value >= sys.float_info.min):
-        raise ValueError(
-            f"{name} must be a finite positive number of at least sys.float_info.min "
-            f"({sys.float_info.min!r}), got {value!r}"
-        )
+    if not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+    _require_normal(name, value)
 
 
 def _require_zero_or_positive(name: str, value: float) -> None:
     """Require ``0`` or a finite, positive, normal float (see :func:`_require_positive`)."""
     _require_number(name, value)
-    if not (math.isfinite(value) and (value == 0.0 or value >= sys.float_info.min)):
-        raise ValueError(
-            f"{name} must be a finite non-negative number, either 0 or at least "
-            f"sys.float_info.min ({sys.float_info.min!r}), got {value!r}"
-        )
+    if not (math.isfinite(value) and value >= 0.0):
+        raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
+    if value != 0.0:
+        _require_normal(name, value)
 
 
 def _require_finite_vector(name: str, vector: Vector3) -> None:

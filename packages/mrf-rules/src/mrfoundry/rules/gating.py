@@ -536,11 +536,9 @@ def pour_time_chart_s(
         )
     if min(chart.y) <= 0.0:
         raise ValueError(f"a pour time chart must have positive times, got {min(chart.y)} s")
-    if not all(is_normal_positive(time) for time in chart.y):
-        raise ValueError(
-            "a pour time chart must have normal times, not subnormal ones (below the "
-            f"smallest normal float), got {min(chart.y)} s"
-        )
+    # The times are finite (the table checks that) and positive here, so a subnormal one
+    # is the smallest. The message is the one of every other subnormal input.
+    _not_subnormal(min(chart.y), name="min(chart.y)")
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
     result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)
