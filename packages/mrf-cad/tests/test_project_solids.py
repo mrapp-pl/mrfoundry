@@ -279,3 +279,56 @@ def test_stored_solid_is_verified_by_reading_the_file_back(
         shape_to_step_bytes(make_box_with_cylinder())
     with pytest.raises(StepVerificationError, match="volume"):
         add_cad_solid({}, CAD_NAME, make_box_with_cylinder())
+
+
+def _fail_on_step_read(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    """Record every read of STEP bytes in ``casting_model_to_cad`` and fail it."""
+    from mrfoundry.cad import project_solids
+
+    reads: list[bytes] = []
+
+    def read(content: bytes, **_: object) -> TopoDS_Shape:
+        reads.append(content)
+        raise AssertionError("the casting model was read")
+
+    monkeypatch.setattr(project_solids, "shape_from_step_bytes", read)
+    return reads
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("cad/a.stl", r"CAD solid 'cad/a\.stl' must have one of the suffixes"),
+        ("input/a.step", r"CAD file 'input/a\.step' must be a file under 'cad/'"),
+        ("cad/part.stp", r"project file 'cad/part\.stp' already exists"),
+    ],
+)
+def test_casting_model_export_checks_the_name_before_reading_the_model(
+    monkeypatch: pytest.MonkeyPatch, name: str, message: str
+) -> None:
+    loaded = _loaded_with_step_model()
+    taken = LoadedProject(loaded.project, loaded.provenance, {**loaded.files, "cad/part.stp": b""})
+    reads = _fail_on_step_read(monkeypatch)
+
+    with pytest.raises(ValueError, match=message):
+        casting_model_to_cad(taken, name=name)
+    assert reads == []
+
+
+def test_casting_model_export_checks_an_unsafe_name_before_reading_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads = _fail_on_step_read(monkeypatch)
+    with pytest.raises(UnsafeArchiveError):
+        casting_model_to_cad(_loaded_with_step_model(), name="cad/../a.step")
+    assert reads == []
+
+
+def test_casting_model_export_reports_a_taken_default_name_before_an_open_shell() -> None:
+    # Without the early check this reported NotClosedSolidError, an error about the model.
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    files = {model.path: shape_to_step_bytes(_open_shell()), "cad/part.stp": b""}
+    loaded = LoadedProject(_project(model), Provenance(), files)
+
+    with pytest.raises(ValueError, match=r"project file 'cad/part\.stp' already exists"):
+        casting_model_to_cad(loaded)
