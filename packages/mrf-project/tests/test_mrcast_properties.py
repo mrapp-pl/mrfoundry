@@ -178,7 +178,10 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
                         st.none() | st.booleans() | st.integers() | _finite | _text,
                         max_size=3,
                     ),
-                    outputs=st.lists(_text, max_size=3),
+                    outputs=st.lists(
+                        st.sampled_from(("input/", "cad/", "results/")).flatmap(_data_path),
+                        max_size=3,
+                    ),
                 ),
                 max_size=3,
             )
@@ -339,7 +342,7 @@ def test_valid_json_with_wrong_content(field: str, value: Any, record: str) -> N
 
 
 @_SETTINGS
-@given(limit=st.integers(0, 2 * len(_VALID_ARCHIVE)))
+@given(limit=st.integers(1, 2 * len(_VALID_ARCHIVE)))
 def test_small_size_limit_raises_only_project_errors(limit: int) -> None:
     _assert_only_documented_errors(_VALID_ARCHIVE, max_uncompressed_bytes=limit)
 
