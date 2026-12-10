@@ -33,6 +33,7 @@ from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
     NewerSchemaVersionError,
+    UnsupportedSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
@@ -213,9 +214,14 @@ def _load(
     provenance_raw = _parse_json_object(entries, PROVENANCE_JSON, source)
     version = _schema_version(project_raw, source)
     if version != CURRENT_SCHEMA_VERSION:
-        migrated = migrations.migrate(
-            RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
-        )
+        try:
+            migrated = migrations.migrate(
+                RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
+            )
+        except UnsupportedSchemaVersionError as exc:
+            # The registry does not know the file; name it like every other load error.
+            msg = f"{source}: {exc}"
+            raise UnsupportedSchemaVersionError(msg) from exc
         project_raw, provenance_raw = migrated.project, migrated.provenance
 
     project = _validate(Project, project_raw, PROJECT_JSON, source)
