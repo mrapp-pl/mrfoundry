@@ -1,4 +1,4 @@
-"""``write_step`` with a shape that has no geometry, or no solid (#577)."""
+"""``write_step`` and ``verify_step_file`` with no geometry or no solid (#577, #586)."""
 
 from __future__ import annotations
 
@@ -9,12 +9,15 @@ from OCP.BRep import BRep_Builder
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+from OCP.IFSelect import IFSelect_RetDone
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Shell
 
 from mrfoundry.cad import StepVerificationError, read_step, write_step
 from mrfoundry.cad.solids import shape_signature
+from mrfoundry.cad.step_io import verify_step_file
 
 EDGE_M = 0.1  # edge of the test box; any positive length works
 
@@ -94,3 +97,42 @@ def test_write_step_still_writes_a_shell_compound(tmp_path: Path) -> None:
     write_step(_compound(shell), target, verify=True)
     signature = shape_signature(read_step(target))
     assert (signature.solids, signature.shells, signature.faces) == (0, 1, 6)
+
+
+def _write_geometry_free_step(path: Path) -> None:
+    # write_step refuses an empty compound, so the plain OCCT writer makes the file: it has
+    # a product and a shape representation but no geometry.
+    writer = STEPControl_Writer()
+    assert writer.Transfer(_compound(), STEPControl_AsIs) == IFSelect_RetDone
+    assert writer.Write(str(path)) == IFSelect_RetDone
+
+
+@pytest.mark.parametrize("kind", ["null", "empty", "nested-empty", "empty-shell"])
+def test_verify_step_file_rejects_a_shape_without_geometry(tmp_path: Path, kind: str) -> None:
+    # Before #586 this raised OCCT's Standard_ConstructionError ("Bnd_Box is void").
+    shapes = {
+        "null": TopoDS_Shape(),
+        "empty": _compound(),
+        "nested-empty": _compound(_compound()),
+        "empty-shell": _compound(_empty_shell()),
+    }
+    target = tmp_path / "box.step"
+    write_step(_box(), target)
+    with pytest.raises(ValueError, match=r"empty shape|no geometry"):
+        verify_step_file(shapes[kind], target)
+
+
+def test_verify_step_file_rejects_a_file_without_geometry(tmp_path: Path) -> None:
+    # Before #586 this raised OCCT's Standard_ConstructionError ("Bnd_Box is void").
+    target = tmp_path / "empty.step"
+    _write_geometry_free_step(target)
+    with pytest.raises(StepVerificationError, match="no geometry") as caught:
+        verify_step_file(_box(), target)
+    assert str(target) in str(caught.value)
+
+
+def test_verify_step_file_still_accepts_a_matching_file(tmp_path: Path) -> None:
+    target = tmp_path / "box.step"
+    write_step(_box(), target)
+    signature = verify_step_file(_box(), target)
+    assert (signature.solids, signature.shells, signature.faces) == (1, 1, 6)

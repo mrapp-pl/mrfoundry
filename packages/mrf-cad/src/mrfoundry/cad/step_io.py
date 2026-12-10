@@ -471,9 +471,10 @@ def _has_geometry(shape: TopoDS_Shape) -> bool:
     """Whether ``shape`` has any geometry, i.e. a bounding box that is not void.
 
     The box is void for an empty compound (also a nested one) and for an empty shell or
-    solid. OCCT writes such a shape as a STEP file without geometry, and the read-back check
-    of ``verify=True`` fails on it with ``Standard_ConstructionError: Bnd_Box is void``. An
-    unbounded face or edge has an open, not a void, box and is not rejected here.
+    solid. OCCT writes such a shape as a STEP file without geometry, and the bounding box of
+    the read-back check raises ``Standard_ConstructionError: Bnd_Box is void`` on it, so
+    :func:`write_step` and :func:`verify_step_file` reject it first. An unbounded face or
+    edge has an open, not a void, box and is not rejected here.
     """
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
@@ -533,14 +534,28 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         The signature of the shape read back.
 
     Raises:
+        ValueError: ``shape`` is null or has no geometry at all (for example an empty
+            compound), so there is nothing to compare the file with. The file is not read.
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
-        StepVerificationError: the file differs from ``shape``; the message lists every
-            difference.
+        StepVerificationError: the file cannot be read back, the shape read back has no
+            geometry (the message names the file), or the file differs from ``shape`` (the
+            message lists every difference).
     """
+    if shape.IsNull():
+        raise ValueError("cannot verify a STEP file against an empty shape")
+    if not _has_geometry(shape):
+        raise ValueError(
+            "cannot verify a STEP file against a shape with no geometry (its bounding box is "
+            "void), for example an empty compound or a compound with only empty shells or solids"
+        )
     try:
         restored = read_step(path)
     except StepError as exc:
         raise StepVerificationError(f"the STEP file written cannot be read back: {exc}") from exc
+    if not _has_geometry(restored):
+        raise StepVerificationError(
+            f"the STEP file read back has no geometry (its bounding box is void): {Path(path)}"
+        )
     problems: list[str] = []
     if not is_valid(restored):
         problems.append("the shape read back fails the OCCT validity check (BRepCheck_Analyzer)")
