@@ -3,7 +3,10 @@
 A pure function of the number of inside voxels of the shown analysis
 (``ShownAnalysis.inside_count``, known from the grid before the step runs). No Qt, no
 user-visible text: the window decides how to word a warning (rule 1: units are SI here,
-bytes and seconds; conversion to GiB is for the text only).
+bytes and seconds; conversion to GiB is for the text only). The two factors the texts
+share are defined here once: :data:`BYTES_PER_GIB` for that conversion and
+:data:`REFINEMENT_VOXEL_FACTOR` (the cube of
+:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the voxel count at h/2.
 
 Every number comes from ``docs/measurements/hot-spots.md``: the time and memory figures
 from the table "Windows, step (find_hot_spots + zone_moduli)" of the section "Re-measured
