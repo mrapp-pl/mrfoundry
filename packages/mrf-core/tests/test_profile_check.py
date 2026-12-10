@@ -847,3 +847,89 @@ def test_main_prints_a_missing_bib_once(tmp_path: Path, capsys: pytest.CaptureFi
     lines = [line for line in err.splitlines() if str(bib) in line]
     assert len(lines) == 1, err
     assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")
+
+
+# ---------------------------------------------------------------------------
+# Files that are not valid UTF-8 or start with a byte order mark (issue #646)
+# ---------------------------------------------------------------------------
+
+UTF8_BOM = b"\xef\xbb\xbf"
+SPOILED_MESSAGES = {
+    "cp1250": "not valid UTF-8 (invalid start byte at byte ",
+    "bom": "starts with a UTF-8 byte order mark (BOM); save the file as UTF-8 without BOM",
+    "invalid_toml": "invalid TOML: ",
+}
+
+
+def spoil(path: Path, how: str) -> None:
+    """Save ``path`` as Windows-1250 (with a degree sign), with a BOM, or as invalid TOML."""
+    text = path.read_text(encoding="utf-8")
+    if how == "cp1250":
+        path.write_bytes(("# FICTITIOUS, at 20 °C\n" + text).encode("cp1250"))
+    elif how == "bom":
+        path.write_bytes(UTF8_BOM + text.encode("utf-8"))
+    else:
+        path.write_text("broken [\n" + text, encoding="utf-8")
+
+
+def errors_naming(errors: list[str], path: Path) -> list[str]:
+    """The errors that name ``path``: at their start or after another location."""
+    return [error for error in errors if error.startswith(f"{path}: ") or f" {path}: " in error]
+
+
+@pytest.mark.parametrize("how", sorted(SPOILED_MESSAGES))
+def test_a_bad_data_file_and_a_bad_material_are_one_error_each(tmp_path: Path, how: str) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    bad_data = profile / EQUIPMENT
+    bad_material = profile / "materials" / "fictitious_steel_b.toml"
+    spoil(bad_data, how)
+    spoil(bad_material, how)
+    # A schema error in another file is still found.
+    riser = profile / "process" / "riser_practice.toml"
+    edit(riser, 'origin = "foundry_practice"', 'origin = "fictitious_origin"')
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    for path in (bad_data, bad_material):
+        named = errors_naming(report.errors, path)
+        assert len(named) == 1, report.errors
+        assert named[0].startswith(f"{path}: {SPOILED_MESSAGES[how]}"), named
+    riser_errors = errors_naming(report.errors, riser)
+    assert len(riser_errors) == 1, report.errors
+    assert "origin" in riser_errors[0]
+    assert report.file_count == 8
+
+
+@pytest.mark.parametrize("how", sorted(SPOILED_MESSAGES))
+def test_a_bad_manifest_is_one_error_and_the_rest_is_checked(tmp_path: Path, how: str) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    spoil(profile / "profile.toml", how)
+    edit(profile / EQUIPMENT, "333.0", "-1.0")
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.manifest is None
+    named = errors_naming(report.errors, profile / "profile.toml")
+    assert len(named) == 1, report.errors
+    assert named[0].startswith(f"{profile / 'profile.toml'}: {SPOILED_MESSAGES[how]}")
+    assert any("must be above 0" in error for error in report.errors), report.errors
+
+
+@pytest.mark.parametrize("how", sorted(SPOILED_MESSAGES))
+def test_a_bad_dataset_file_is_one_error(tmp_path: Path, how: str) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    spoil(profile / POURS, how)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    named = errors_naming(report.errors, profile / POURS)
+    assert len(named) == 1, report.errors
+    assert named[0].startswith(f"{profile / POURS}: {SPOILED_MESSAGES[how]}")
+
+
+def test_main_prints_a_badly_encoded_file_once_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    spoil(profile / EQUIPMENT, "cp1250")
+    argv = ["--path", str(profile), "--public-materials", str(PUBLIC_MATERIALS)]
+    assert main(argv, root=REPO_ROOT) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if f"{profile / EQUIPMENT}: " in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {profile / EQUIPMENT}: not valid UTF-8"), err
+    assert "Traceback" not in err
