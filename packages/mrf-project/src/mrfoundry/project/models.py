@@ -365,8 +365,9 @@ class ProvenanceStep(_FiniteFrozenModel):
     outputs: list[_ArchivePath] = Field(
         default_factory=list,
         description=(
-            "Archive paths the step produced. Each must be a safe archive entry name: "
-            "not empty, relative, without '.' or '..' components."
+            "Archive paths the step produced. Each must pass the archive entry name "
+            "check: not empty, relative, with no empty, '.' or '..' component, and no "
+            "backslash, colon, control character or Windows reserved device name."
         ),
     )
 

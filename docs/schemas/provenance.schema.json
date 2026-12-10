@@ -11,7 +11,7 @@
           "type": "string"
         },
         "outputs": {
-          "description": "Archive paths the step produced. Each must be a safe archive entry name: not empty, relative, without '.' or '..' components.",
+          "description": "Archive paths the step produced. Each must pass the archive entry name check: not empty, relative, with no empty, '.' or '..' component, and no backslash, colon, control character or Windows reserved device name.",
           "items": {
             "type": "string"
           },
