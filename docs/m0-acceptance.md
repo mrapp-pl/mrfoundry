@@ -64,7 +64,8 @@ never fail, and they change neither a criterion nor its tolerance:
 - **2 EDT max at 5 and 7 voxels across the wall** (T and X junctions): the distance field
   maximum against the inscribed radius on a grid with the wall thickness over 5 and over 7
   as spacing, with the default alignment (`analyze_casting_model` with that spacing). They
-  show whether the criterion 2 result of the default grid holds on finer grids.
+  show whether the criterion 2 result of the default grid (5.6 voxels across the wall)
+  holds on a slightly coarser (5) and a finer (7) grid.
 - **5 modulus at h/2 (default path)**: the whole-casting modulus on the h/2 grid of the
   criterion 5 study on the default path, computed as on the default path (the volume
   enclosed by the surface mesh as reference), printed next to the modulus at h and V/A.

@@ -107,7 +107,7 @@ def test_m0_6_analysis_time_is_measured(name: str) -> None:
 
 @pytest.mark.parametrize("voxels_across", tool.FINE_EDT_VOXELS_ACROSS_WALL)
 @pytest.mark.parametrize("name", tool.FINE_EDT_SOLIDS)
-def test_m0_2_finer_grids_of_the_t_and_x_junctions_are_measured(
+def test_m0_2_other_grids_of_the_t_and_x_junctions_are_measured(
     name: str, voxels_across: int
 ) -> None:
     check = tool.check_edt_max_fine(name, voxels_across)
@@ -123,7 +123,7 @@ def test_m0_2_finer_grids_of_the_t_and_x_junctions_are_measured(
     assert f"margin {check.details['margin_voxels']:+.3f} voxel" in check.measured
 
 
-def test_the_finer_grids_are_the_t_and_x_junctions_at_5_and_7_voxels() -> None:
+def test_the_other_grids_are_the_t_and_x_junctions_at_5_and_7_voxels() -> None:
     assert tool.FINE_EDT_SOLIDS == ("t_junction", "x_junction")
     assert tool.FINE_EDT_VOXELS_ACROSS_WALL == (5, 7)
 
@@ -143,8 +143,9 @@ def test_m0_3_rows_print_the_margin_to_the_tolerance(name: str) -> None:
     h = tool.default_analysis(name).analysis.grid.max_spacing_m
     assert d["tolerance_m"] == pytest.approx(min(tool.MODULUS_RTOL_T0 * d["exact_m"], h))
     assert d["margin_m"] == pytest.approx(d["tolerance_m"] - abs(d["modulus_m"] - d["exact_m"]))
-    # The margin only reports the criterion: a positive margin is a pass here.
-    assert check.passed is (d["margin_m"] >= 0.0)
+    # The margin only reports the criterion: without warnings, a positive margin is a pass.
+    warnings = tool.default_analysis(name).modulus.warnings
+    assert check.passed is (d["margin_m"] >= 0.0 and not warnings)
     assert "margin " in check.measured
 
 
@@ -265,7 +266,7 @@ def test_report_prints_the_measured_rows(capsys: pytest.CaptureFixture[str]) -> 
     assert "FAIL" not in text
 
 
-def test_finer_grid_rows_only_for_the_t_and_x_junctions(
+def test_other_grid_rows_only_for_the_t_and_x_junctions(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert tool.main(["--solids", "cube"]) == 0

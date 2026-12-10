@@ -28,7 +28,7 @@ Criteria (see ``docs/m0-acceptance.md``):
 6. The analysis time is measured and printed. M0 sets no limit, so it never fails.
 
 Measured rows, which never fail, add context to criteria 2 and 5: the distance field maximum
-of the T and X junctions on finer grids (5 and 7 voxels across the wall, default alignment),
+of the T and X junctions on other grids (5 and 7 voxels across the wall, default alignment),
 and the modulus at h/2 on the default path of criterion 5. Every criterion 2 and criterion 3
 row also prints its margin: the tolerance minus the measured deviation, positive inside it.
 
@@ -104,11 +104,11 @@ of ``tools/convergence_report.py`` that the nightly job runs (four voxels across
 wall). A test parameter, not a physical constant."""
 
 FINE_EDT_SOLIDS = ("t_junction", "x_junction")
-"""T0 solids whose distance field maximum is also measured on finer grids (criterion 2,
+"""T0 solids whose distance field maximum is also measured on other grids (criterion 2,
 measured rows). Test selection, not a physical constant."""
 
 FINE_EDT_VOXELS_ACROSS_WALL = (5, 7)
-"""Voxels across the wall of the finer grids of the measured criterion 2 rows. Test
+"""Voxels across the wall of the other grids of the measured criterion 2 rows. Test
 parameters, not physical constants."""
 
 STL_RTOL = 1e-6
@@ -367,7 +367,7 @@ def fine_edt_criterion(voxels_across_wall: int) -> str:
 
 
 def check_edt_max_fine(name: str, voxels_across_wall: int, threads: int = 1) -> Check:
-    """Criterion 2, measured: the maximum on a finer grid (default alignment), never fails.
+    """Criterion 2, measured: the maximum on another grid (default alignment), never fails.
 
     The spacing is the wall thickness over ``voxels_across_wall``; the analysis takes the
     default path otherwise (``analyze_casting_model`` with the default alignment).
