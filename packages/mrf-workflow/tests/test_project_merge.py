@@ -152,3 +152,23 @@ def test_check_same_model_accepts_the_same_model_and_rejects_another(
     other = _project(tmp_path, "cube", t0.cube(0.02))
     with pytest.raises(ProjectMismatchError, match="another casting model"):
         check_same_model(load_project(other), held)
+
+
+def test_merging_the_same_held_project_twice_changes_nothing_more(
+    plate_project: Path, tmp_path: Path
+) -> None:
+    # The first merge renames the held results file, because the file already uses its
+    # name for other content. Merging the same held project again must not add it twice.
+    copy = tmp_path / "copy.mrcast"
+    shutil.copyfile(plate_project, copy)
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    _analyze(copy, FINER_SPACING_M, LATER)
+    held, on_disk = load_project(plate_project), load_project(copy)
+    first_merge = merge_stored_analyses(on_disk, held)
+    assert len(first_merge.project.analyses) == 2
+
+    second_merge = merge_stored_analyses(first_merge, held)
+
+    assert second_merge.project.analyses == first_merge.project.analyses
+    assert second_merge.files == first_merge.files
+    assert second_merge.provenance == first_merge.provenance
