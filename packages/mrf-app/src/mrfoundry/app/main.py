@@ -1,7 +1,7 @@
 """Application entry point: ``mrf-app`` or ``python -m mrfoundry.app``.
 
-A file given on the command line is opened at start-up as a drop of that file on the window
-opens it (:mod:`mrfoundry.app.main_window_drop`): a ``.mrcast`` project is opened (this is how
+A file given on the command line is opened at start-up the same way as dropping that file on
+the window (:mod:`mrfoundry.app.main_window_drop`): a ``.mrcast`` project is opened (this is how
 the Windows file association starts the app), and a casting model whose suffix the reader
 registry knows (STL, STEP) starts File > New project from model with that file. Only the first
 such file is used. Options (other arguments go to Qt):
@@ -17,14 +17,20 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths
+from PySide6.QtCore import QCoreApplication, QMimeData, QSettings, QStandardPaths, QUrl
 from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
 from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow, app_version
-from mrfoundry.app.main_window_drop import DropKind, DroppedFile, open_dropped_file
+from mrfoundry.app.main_window_drop import (
+    DropKind,
+    DroppedFile,
+    Refusal,
+    open_dropped_file,
+    refusal_text,
+)
 from mrfoundry.app.model_readers import model_format_for
 from mrfoundry.app.opengl import probe_opengl
 from mrfoundry.app.smoke_test import run_smoke_test
@@ -106,7 +112,7 @@ def _file_kind(arg: str) -> DropKind | None:
     """
     if arg.startswith("-"):
         return None
-    if arg.lower().endswith(PROJECT_SUFFIX):
+    if Path(arg).suffix.lower() == PROJECT_SUFFIX:
         return DropKind.PROJECT
     try:
         model_format_for(arg)
@@ -134,12 +140,19 @@ def open_file_argument(window: MainWindow, file: DroppedFile) -> None:
 
     A project is opened with :meth:`MainWindow.open_project`; a casting model starts a new
     project from it exactly as a drop of that file on the window does
-    (:func:`mrfoundry.app.main_window_drop.open_dropped_file`). The path is made absolute
-    first, against the folder the app was started in.
+    (:func:`mrfoundry.app.main_window_drop.open_dropped_file`). A model path that is not a
+    file (missing, or a folder) is refused as a drop refuses it: the status bar says why and
+    nothing is asked. The path is made absolute first, against the folder the app was
+    started in.
     """
     path = file.path.resolve()
     if file.kind is DropKind.PROJECT:
         window.open_project(path)
+    elif not path.is_file():
+        mime_data = QMimeData()
+        mime_data.setUrls([QUrl.fromLocalFile(str(path))])
+        _log.warning("the model given on the command line is not a file: %s", path)
+        window.statusBar().showMessage(refusal_text(Refusal.NOT_A_FILE, mime_data))
     else:
         open_dropped_file(window, DroppedFile(path, DropKind.MODEL))
 

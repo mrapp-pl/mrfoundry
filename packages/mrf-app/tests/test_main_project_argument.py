@@ -137,7 +137,35 @@ def test_main_makes_a_relative_model_path_absolute(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    (tmp_path / "Part.STEP").write_bytes(b"")  # never read: the import is recorded, not run
 
     _, imported, _ = _run_main(monkeypatch, tmp_path, qapp, ["mrfoundry", "Part.STEP"])
 
     assert imported == [(tmp_path / "Part.STEP").resolve()]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("folder", [False, True])
+def test_main_refuses_a_model_path_that_is_not_a_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication", folder: bool
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    model = tmp_path / "missing.stl"
+    if folder:
+        model.mkdir()
+    messages: list[str] = []
+    real_status_bar = QMainWindow.statusBar
+
+    def status_bar(self: QMainWindow) -> object:
+        bar = real_status_bar(self)
+        monkeypatch.setattr(bar, "showMessage", lambda text, *_: messages.append(text))
+        return bar
+
+    monkeypatch.setattr(QMainWindow, "statusBar", status_bar)
+
+    opened, imported, _ = _run_main(monkeypatch, tmp_path, qapp, ["mrfoundry", str(model)])
+
+    assert imported == []
+    assert opened == []
+    assert "missing.stl is not a file." in messages
