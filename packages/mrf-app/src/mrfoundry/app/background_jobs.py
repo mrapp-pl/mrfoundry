@@ -87,8 +87,7 @@ class ProgressJob:
     """A job of :class:`JobWorker` that also reports how far it is.
 
     ``run`` takes the stage reporter and the :data:`ProgressReporter` and returns the result,
-    like a :data:`Job`. No job reports a fraction yet; the window shows a busy indicator for
-    the others.
+    like a :data:`Job`. For a plain :data:`Job` the window shows a busy indicator.
     """
 
     run: Callable[[StageReporter, ProgressReporter], object]
