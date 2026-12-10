@@ -186,7 +186,7 @@ def test_load_of_a_directory_raises_is_a_directory_error_naming_it(
         load_project(directory)
 
     assert excinfo.value.filename == str(directory)
-    assert str(directory) in str(excinfo.value)
+    assert repr(str(directory)) in str(excinfo.value)  # OSError shows the repr of filename
 
 
 def test_save_to_a_directory_fails_before_creating_a_temp_file(
@@ -204,7 +204,7 @@ def test_save_to_a_directory_fails_before_creating_a_temp_file(
         save_project(project, directory, files)
 
     assert excinfo.value.filename == str(directory)
-    assert str(directory) in str(excinfo.value)
+    assert repr(str(directory)) in str(excinfo.value)  # OSError shows the repr of filename
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
     assert list(directory.iterdir()) == []
 
