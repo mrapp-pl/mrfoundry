@@ -110,14 +110,29 @@ class PiecewiseLinearTable(BaseModel):
     def evaluate_result(self, at: float, *, quantity: str) -> Result[float | None]:
         """Return ``y(at)`` as a :class:`Result`; outside the table: no value and a warning.
 
+        Finite points far apart (e.g. ``y`` from ``-1e308`` to ``1e308``) can interpolate to
+        an infinity or NaN; such a value comes with a ``non_finite`` warning (the contract of
+        :class:`~mrfoundry.core.validity.Result`).
+
         Args:
             at: abscissa in :attr:`x_unit`.
             quantity: name used in the warning, e.g. ``"thermal_conductivity_w_per_m_k"``.
         """
         value = self.evaluate(at)
+        domain = self.domain
+        if value is not None and not math.isfinite(value):
+            overflow = RuleWarning(
+                code=WarningCode.NON_FINITE,
+                quantity=quantity,
+                value=value,
+                message=(
+                    f"{quantity} interpolated at {at}{domain.unit_suffix()} is {value}, not a "
+                    "finite number: the table values are too far apart to interpolate"
+                ),
+            )
+            return Result[float | None](value=value, unit=self.y_unit, warnings=(overflow,))
         if value is not None:
             return Result[float | None](value=value, unit=self.y_unit)
-        domain = self.domain
         message = (
             f"{quantity} is tabulated only for {domain.format_bounds()}; "
             f"{at}{domain.unit_suffix()} is outside the table and it is not extrapolated"
