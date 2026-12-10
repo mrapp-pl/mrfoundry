@@ -277,8 +277,8 @@ default), when the solid has at least 625 000 inside voxels at h (the same thres
 5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
 times 8, the cube of the refinement factor of the check."; the time range, "The whole check
 took about L to H s on the measurement computer for 1 million voxels at h and more; fewer
-voxels took less." (4.4 to 20.4 s, the
-rows from 1 x 10^6 inside voxels at h: block 4.41 s, tilted cylinder 18.39 s, tilted plate
+voxels took less." (4.4 to 20.4 s, the rows from 1 x 10^6 inside voxels at h: block 4.41 s,
+tilted cylinder 18.39 s, tilted plate
 20.37 s, block at 3 x 10^6 14.82 s); the memory estimate, "The memory estimate for the whole
 check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
 more)." (977 bytes per inside voxel
