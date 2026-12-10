@@ -8,10 +8,11 @@ OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 The solid is not changed: it is read in meters and written in millimeters, as every
 STEP file of mrFOUNDRY.
 
-This is the only module of ``mrf-app`` besides :mod:`mrfoundry.app.model_readers` and the
-bundle smoke test that imports ``mrfoundry.cad`` (an allowed edge of the contract "Only
-mrfoundry.cad imports OCP" in ``pyproject.toml``). The CLI imports this module only, so it
-re-exports :class:`~mrfoundry.cad.StepError` for the CLI's error handling.
+Besides :mod:`mrfoundry.app.model_readers`, the bundle smoke test and
+:mod:`mrfoundry.app.cli_risers` (``mrf risers``), this is the only module of ``mrf-app`` that
+imports ``mrfoundry.cad`` (an allowed edge of the contract "Only mrfoundry.cad imports OCP"
+in ``pyproject.toml``). ``mrf export-step`` imports this module only, so it re-exports
+:class:`~mrfoundry.cad.StepError` for the CLI's error handling.
 """
 
 from __future__ import annotations

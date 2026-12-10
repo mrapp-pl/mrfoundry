@@ -22,7 +22,8 @@ Output, one of:
   ``--risers-only``, ``cad/casting_with_risers.step`` for the fused solid
   (:func:`mrfoundry.cad.add_cad_solid`, which reads every file back before it is stored). A
   file of the same name is replaced only with ``--force``; the casting solid is never
-  replaced. The project is saved with its files and provenance, and ``modified_at`` is
+  replaced. Riser files of an earlier run that are not in the file are kept. The project is
+  saved with its files and provenance, and ``modified_at`` is
   updated. The specs are not stored in ``project.json``.
 * with ``-o OUT.step``: one STEP file of the fused solid (or of the compound of the riser
   solids with ``--risers-only``), written with :func:`mrfoundry.cad.write_step` and read
@@ -88,7 +89,10 @@ def add_risers_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
     parser.add_argument(
         "--risers-only",
         action="store_true",
-        help="build only the riser solids, without the casting (for a project without one)",
+        help=(
+            "build only the riser solids, without the casting (for a project without one); "
+            "not with --solid"
+        ),
     )
     parser.add_argument(
         "--solid",
@@ -133,6 +137,8 @@ def load_riser_specs(path: Path) -> list[RiserSpec]:
         RiserFileError: the file is not UTF-8 JSON, is not a non-empty list, or a record is
             not a valid ``RiserSpec``; the message names the record index and the field.
     """
+    if path.is_dir():
+        raise IsADirectoryError(f"riser file is a folder: {path}")
     if not path.is_file():
         raise FileNotFoundError(f"riser file not found: {path}")
     try:
@@ -197,6 +203,8 @@ def _target_names(
 def run_risers(args: argparse.Namespace, out: TextIO) -> int:
     """Run ``mrf risers`` and return its exit code (errors are raised, see ``cli.main``)."""
     project = Path(args.project)
+    if args.risers_only and args.solid is not None:
+        args.usage_error("--solid chooses the casting, which --risers-only does not read")
     try:
         specs = load_riser_specs(Path(args.risers))
     except RiserFileError as exc:

@@ -6,6 +6,8 @@ riser dimensions below are test values chosen to touch the cube, not engineering
 
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -307,3 +309,30 @@ def test_risers_only_output_is_a_compound_of_the_risers(tmp_path: Path) -> None:
         2 * _riser_volume_m3(), rel=STEP_VERIFY_RTOL
     )
     assert project.read_bytes() == before
+
+
+def test_risers_only_with_solid_is_a_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _cube_project(tmp_path)
+    risers = _riser_file(tmp_path, [_record()])
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["risers", str(project), str(risers), "--risers-only", "--solid", "cube.step"])
+
+    assert exit_info.value.code == 2
+    assert "--risers-only does not read" in capsys.readouterr().err
+
+
+def test_importing_the_cli_does_not_load_ocp() -> None:
+    """``mrf risers`` imports mrf-cad (OCP) only when it runs, like ``mrf export-step``."""
+    probe = (
+        "import sys\n"
+        "import mrfoundry.app.cli\n"
+        "print(','.join(sorted(m for m in sys.modules if m == 'OCP' or m.startswith(\n"
+        "    ('OCP.', 'mrfoundry.cad')))))\n"
+    )
+    run = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
+    )
+    assert run.stdout.strip() == ""

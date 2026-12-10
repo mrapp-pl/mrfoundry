@@ -674,7 +674,7 @@ options:
   -o, --output OUTPUT   write one STEP file here instead of storing the solids
                         in the project
   --risers-only         build only the riser solids, without the casting (for
-                        a project without one)
+                        a project without one); not with --solid
   --solid NAME          the casting solid in cad/, e.g. casting.step (default:
                         the only solid)
   --schema {AP214,AP242}
@@ -706,12 +706,14 @@ The risers are fused with the B-rep casting stored in the `cad/` folder of the p
 chosen as `mrf export-step` chooses it: the only STEP solid, or the one named with `--solid`.
 Every riser must touch the casting itself (along a face or a volume), and no two risers may
 overlap. A project imported from an STL file has no B-rep casting; `--risers-only` then builds
-only the riser solids, without reading the casting.
+only the riser solids, without reading the casting (so it cannot be given with `--solid`).
 
 Without `-o`, the project gets `cad/<id>.step` for every riser and, unless `--risers-only`,
 `cad/casting_with_risers.step` for the casting fused with its risers. Every solid is read back
 before it is stored, with the check of `mrf export-step`. A file of the same name is replaced
-only with `--force`, and the casting solid is never replaced. The project is saved with its
+only with `--force`, and the casting solid is never replaced. Riser files of an earlier run
+whose ids are not in the file are kept: `--force` does not remove them, although they are not
+part of the new `cad/casting_with_risers.step`. The project is saved with its
 other files and its provenance, and its modification time is updated. The riser specs are not
 stored in the project. After this, the project holds several solids, so `mrf export-step` and
 a later `mrf risers` need `--solid`. The examples below use a 100 mm cube imported from a
