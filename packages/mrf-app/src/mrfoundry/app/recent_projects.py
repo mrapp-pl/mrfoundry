@@ -90,9 +90,14 @@ def _unique(paths: list[Path]) -> list[Path]:
 
 
 def _resolved(path: Path) -> Path:
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved.
+
+    Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
+    a path with a NUL character (``ValueError``), which a hand-edited settings file can hold.
+    """
     try:
         return path.resolve()
-    except (OSError, RuntimeError):  # for example a symlink loop
+    except (OSError, RuntimeError, ValueError):
         return path.absolute()
 
 
