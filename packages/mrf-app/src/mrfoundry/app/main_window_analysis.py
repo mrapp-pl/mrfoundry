@@ -150,7 +150,8 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
 
     Nothing is recomputed: the numbers come from the stored entry and the field from
     ``mrfoundry.workflow.load_distance_field``. Returns ``False`` (after a dialog) when
-    the entry has no readable distance field, and while a background job is running.
+    the entry has no readable distance field (also when the field does not fit in memory),
+    and while a background job is running.
     """
     loaded = window._loaded_project
     if loaded is None:
@@ -171,7 +172,7 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
         return False
     try:
         field = load_distance_field(loaded, record)
-    except (OSError, ValueError, KeyError, EOFError, BadZipFile) as error:
+    except (OSError, ValueError, KeyError, EOFError, BadZipFile, MemoryError) as error:
         log_error(_log, "reading the stored distance field", error)
         restore_analysis_selection(window)
         show_error_dialog(
