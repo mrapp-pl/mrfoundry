@@ -190,6 +190,8 @@ _log = logging.getLogger(__name__)
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
+EXIT_INTERRUPTED: Final = 130
+"""Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
 
 
 def build_registry() -> ReaderRegistry:
@@ -219,6 +221,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
+        print("error: interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
     except Exception as exc:
         _log.exception("unexpected error in 'mrf %s'", args.command)
         print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)

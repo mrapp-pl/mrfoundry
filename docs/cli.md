@@ -750,6 +750,7 @@ console keeps its own encoding.
 | 0 | Success (warnings allowed) |
 | 1 | Error |
 | 2 | Invalid command line (printed by the argument parser) |
+| 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
 
 When the reader of stdout goes away before `mrf` has written everything (for example
 `mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
@@ -760,6 +761,10 @@ until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the 
 the write that failed, so what it would have done after that write (for example storing the
 solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
 not treated this way: the command stops with exit code 1.
+
+When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
+stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
+convention of POSIX shells).
 
 An error is one line on stderr, starting with `error:`. Examples with their exit codes:
 
