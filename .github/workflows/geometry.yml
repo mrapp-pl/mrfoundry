@@ -1,18 +1,32 @@
 name: Geometry
 
-# Solid and STEP tests of mrf-cad (OCP/OpenCascade). Runs on changes to the CAD package
-# (pushes to main and pull requests) and nightly, so kernel/wheel drift is caught even when
-# nobody touches the package.
+# Solid and STEP tests of mrf-cad (OCP/OpenCascade). Runs on changes to the CAD package, the
+# workspace packages it imports, and uv.lock (pushes to main and pull requests), and nightly,
+# so kernel/wheel drift is caught even when nobody touches the package.
 
 on:
   push:
     branches: [main]
     paths:
       - "packages/mrf-cad/**"
+      # Workspace packages that mrf-cad imports (src: core, geometry, project; tests also
+      # import workflow) and uv.lock (OCP wheel and other pins), so a change there that
+      # breaks the CAD tests fails on its own PR instead of in the nightly run.
+      - "packages/mrf-core/**"
+      - "packages/mrf-geometry/**"
+      - "packages/mrf-project/**"
+      - "packages/mrf-workflow/**"
+      - "uv.lock"
       - ".github/workflows/geometry.yml"
   pull_request:
     paths:
       - "packages/mrf-cad/**"
+      # Same list as for push above.
+      - "packages/mrf-core/**"
+      - "packages/mrf-geometry/**"
+      - "packages/mrf-project/**"
+      - "packages/mrf-workflow/**"
+      - "uv.lock"
       - ".github/workflows/geometry.yml"
   schedule:
     - cron: "17 3 * * *"
