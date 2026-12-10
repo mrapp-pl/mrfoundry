@@ -7,6 +7,8 @@ All lengths are in meters, areas in square meters and volumes in cubic meters
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from OCP.BRep import BRep_Tool
@@ -92,6 +94,21 @@ def _require_finite_vector(name: str, vector: Vector3) -> None:
         raise ValueError(f"{name} must be three finite numbers (not bools), got {vector!r}")
 
 
+@contextmanager
+def _occt_errors(action: str) -> Iterator[None]:
+    """Turn an OCCT exception raised inside the block into a chained ``RuntimeError``.
+
+    OCP raises OCCT exceptions as classes that derive directly from ``Exception``
+    (``Standard_DomainError`` for a box edge of ``1e300``, for example), with no common
+    OCCT base class to catch instead. Keep only OCCT calls inside the block, so that this
+    module's own ``ValueError`` is not turned into a ``RuntimeError``.
+    """
+    try:
+        yield
+    except Exception as exc:
+        raise RuntimeError(f"OCCT failed to {action}: {type(exc).__name__}: {exc}") from exc
+
+
 def _to_solid(shape: TopoDS_Shape) -> TopoDS_Solid:
     """Downcast a shape whose type is ``TopAbs_SOLID`` to ``TopoDS_Solid``."""
     # OCP 8 exposes the cast as ``TopoDS.Solid``; OCP 7.x as ``TopoDS.Solid_s``.
@@ -113,12 +130,16 @@ def _single_solid(shape: TopoDS_Shape, what: str) -> TopoDS_Solid:
 
 def _fuse(first: TopoDS_Shape, second: TopoDS_Shape, what: str) -> TopoDS_Solid:
     """Boolean union of two shapes, with coplanar faces merged, as one solid."""
-    fuse = BRepAlgoAPI_Fuse(first, second)
-    if not fuse.IsDone():
+    with _occt_errors(f"build the boolean union for {what}"):
+        fuse = BRepAlgoAPI_Fuse(first, second)
+        done = fuse.IsDone()
+    if not done:
         raise RuntimeError(f"OCCT boolean union failed for {what}")
-    unify = ShapeUpgrade_UnifySameDomain(fuse.Shape(), True, True, False)
-    unify.Build()
-    return _single_solid(unify.Shape(), what)
+    with _occt_errors(f"merge the coplanar faces of {what}"):
+        unify = ShapeUpgrade_UnifySameDomain(fuse.Shape(), True, True, False)
+        unify.Build()
+        unified = unify.Shape()
+    return _single_solid(unified, what)
 
 
 def make_box_with_cylinder(
@@ -136,7 +157,9 @@ def make_box_with_cylinder(
         ValueError: a ``box_size_m`` component is a ``bool`` or not finite, or a
             dimension is a ``bool``, not finite, or not positive and normal (below
             ``sys.float_info.min``).
-        RuntimeError: the OCCT boolean union fails.
+        RuntimeError: OCCT fails to build the box or the cylinder (an OCCT exception
+            is wrapped and chained), for example for a box edge of ``1e300`` or
+            ``1e-300``, or the OCCT boolean union fails.
     """
     _require_finite_vector("box_size_m", box_size_m)
     size_x, size_y, size_z = box_size_m
@@ -145,9 +168,11 @@ def make_box_with_cylinder(
     _require_positive("cylinder_d_m", cylinder_d_m)
     _require_positive("cylinder_h_m", cylinder_h_m)
 
-    box = BRepPrimAPI_MakeBox(size_x, size_y, size_z).Shape()
-    cylinder_axis = gp_Ax2(gp_Pnt(size_x / 2.0, size_y / 2.0, size_z), gp_Dir(0.0, 0.0, 1.0))
-    cylinder = BRepPrimAPI_MakeCylinder(cylinder_axis, cylinder_d_m / 2.0, cylinder_h_m).Shape()
+    with _occt_errors("build the box"):
+        box = BRepPrimAPI_MakeBox(size_x, size_y, size_z).Shape()
+    with _occt_errors("build the cylinder"):
+        cylinder_axis = gp_Ax2(gp_Pnt(size_x / 2.0, size_y / 2.0, size_z), gp_Dir(0.0, 0.0, 1.0))
+        cylinder = BRepPrimAPI_MakeCylinder(cylinder_axis, cylinder_d_m / 2.0, cylinder_h_m).Shape()
     return _fuse(box, cylinder, "box with cylinder")
 
 
@@ -176,8 +201,10 @@ def make_cylindrical_riser(
         ValueError: a dimension is a ``bool``, not finite, or not positive and normal
             (below ``sys.float_info.min``; ``neck_h_m`` may also be ``0``), a vector
             component is a ``bool`` or not finite, or ``axis`` is zero.
-        RuntimeError: the OCCT boolean union of the neck and the body fails, for
-            example for a diameter far outside any casting scale such as ``1e300``.
+        RuntimeError: OCCT fails to build the neck or the body (an OCCT exception is
+            wrapped and chained), or the OCCT boolean union of the neck and the body
+            fails, for example for a diameter far outside any casting scale such as
+            ``1e300``.
     """
     _require_positive("d_m", d_m)
     _require_positive("h_m", h_m)
@@ -189,16 +216,18 @@ def make_cylindrical_riser(
     if length == 0.0:
         raise ValueError("axis must be a non-zero vector")
     ux, uy, uz = (component / length for component in axis)
-    direction = gp_Dir(ux, uy, uz)
-
     px, py, pz = position_m
-    body_base = gp_Pnt(px + ux * neck_h_m, py + uy * neck_h_m, pz + uz * neck_h_m)
-    body = BRepPrimAPI_MakeCylinder(gp_Ax2(body_base, direction), d_m / 2.0, h_m).Shape()
+
+    with _occt_errors("build the riser body"):
+        direction = gp_Dir(ux, uy, uz)
+        body_base = gp_Pnt(px + ux * neck_h_m, py + uy * neck_h_m, pz + uz * neck_h_m)
+        body = BRepPrimAPI_MakeCylinder(gp_Ax2(body_base, direction), d_m / 2.0, h_m).Shape()
     if neck_h_m == 0.0:
         return _to_solid(body)
 
-    neck_axis = gp_Ax2(gp_Pnt(px, py, pz), direction)
-    neck = BRepPrimAPI_MakeCylinder(neck_axis, neck_d_m / 2.0, neck_h_m).Shape()
+    with _occt_errors("build the riser neck"):
+        neck_axis = gp_Ax2(gp_Pnt(px, py, pz), direction)
+        neck = BRepPrimAPI_MakeCylinder(neck_axis, neck_d_m / 2.0, neck_h_m).Shape()
     return _fuse(neck, body, "riser")
 
 
@@ -218,7 +247,8 @@ def fuse_solids(
     Raises:
         ValueError: the union is not exactly one solid, for example because the solids
             do not touch.
-        RuntimeError: the OCCT boolean operation fails.
+        RuntimeError: the OCCT boolean operation fails (an OCCT exception is wrapped
+            and chained).
     """
     return _fuse(first, second, what)
 
@@ -229,7 +259,8 @@ def fuse_with_casting(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Soli
     Raises:
         ValueError: the union is not exactly one solid, for example because the riser
             does not touch the casting.
-        RuntimeError: the OCCT boolean operation fails.
+        RuntimeError: the OCCT boolean operation fails (an OCCT exception is wrapped
+            and chained).
     """
     return _fuse(casting, riser, "casting with riser")
 
