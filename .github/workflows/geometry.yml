@@ -10,12 +10,15 @@ on:
     paths:
       - "packages/mrf-cad/**"
       # Workspace packages that mrf-cad imports (src: core, geometry, project; tests also
-      # import workflow) and uv.lock (OCP wheel and other pins), so a change there that
-      # breaks the CAD tests fails on its own PR instead of in the nightly run.
+      # import workflow, which imports mesh and analysis at import time) and uv.lock (OCP
+      # wheel and other pins), so a change there that breaks the CAD tests fails on its own
+      # PR instead of in the nightly run.
       - "packages/mrf-core/**"
       - "packages/mrf-geometry/**"
       - "packages/mrf-project/**"
       - "packages/mrf-workflow/**"
+      - "packages/mrf-mesh/**"
+      - "packages/mrf-analysis/**"
       - "uv.lock"
       - ".github/workflows/geometry.yml"
   pull_request:
@@ -26,6 +29,8 @@ on:
       - "packages/mrf-geometry/**"
       - "packages/mrf-project/**"
       - "packages/mrf-workflow/**"
+      - "packages/mrf-mesh/**"
+      - "packages/mrf-analysis/**"
       - "uv.lock"
       - ".github/workflows/geometry.yml"
   schedule:
