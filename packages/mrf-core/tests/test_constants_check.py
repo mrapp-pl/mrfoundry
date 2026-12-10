@@ -266,9 +266,7 @@ def test_an_id_without_the_suffix_of_its_unit_fails(
         ("fixture_coefficient_m1_5", "m^1.5"),
     ],
 )
-def test_a_unit_without_a_suffix_mapping_fails(
-    tmp_path: Path, constant_id: str, unit: str
-) -> None:
+def test_a_unit_without_a_suffix_mapping_fails(tmp_path: Path, constant_id: str, unit: str) -> None:
     """A unit the mapping cannot handle is an error naming the id and the unit."""
     constants_dir, bib = make_repo(tmp_path, {"a.toml": with_id_and_unit(constant_id, unit)})
     report = check_constants(constants_dir, bib)

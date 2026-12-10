@@ -1,6 +1,7 @@
 """Tests for mrfoundry.core.units: boundary conversions and SI unit strings."""
 
 import math
+import re
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -345,6 +346,11 @@ def test_constants_readme_lists_every_symbol_suffix() -> None:
     text = readme.read_text(encoding="utf-8")
     for symbol, suffix in units.SI_SYMBOL_ID_SUFFIXES.items():
         assert f"| `{symbol}` | `_{suffix}` |" in text, symbol
+    rows = re.findall(r"^\| `([^`]+)` \| (?:`_([a-z0-9_]+)`|none) \|", text, flags=re.MULTILINE)
+    assert ("1", "") in rows
+    assert ("s/kg^0.5", "s_per_sqrt_kg") in rows
+    for unit, suffix in rows:
+        assert units.si_unit_id_suffix(unit) == suffix, unit
 
 
 # ---------------------------------------------------------------------------

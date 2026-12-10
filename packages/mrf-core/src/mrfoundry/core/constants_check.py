@@ -8,6 +8,10 @@ The check fails (exit code 1) when:
   (missing source, page, validity range or description, a non-SI unit, a value outside its
   own validity range, ...),
 - a constant id is defined twice,
+- a constant id does not end with the suffix of its unit (rule 1: ``_kg_per_m3`` for
+  ``kg/m3``, see :func:`mrfoundry.core.units.si_unit_id_suffix`; a dimensionless constant needs
+  none), or its unit has no suffix (``S``, a negative or a fractional exponent other than
+  ``^0.5``),
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
 - a constant still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given (then
   it is reported as a warning).
@@ -28,12 +32,32 @@ from mrfoundry.core.bibtex import (
     bibtex_read_error,
     load_bibtex,
 )
-from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants_file
+from mrfoundry.core.constants import (
+    TODO_SOURCE,
+    Constant,
+    ConstantsLoadError,
+    load_constants_file,
+)
+from mrfoundry.core.units import si_unit_id_suffix
 
 __all__ = ["CheckReport", "check_constants", "main"]
 
 CONSTANTS_DIR_RELATIVE = Path("data") / "constants"
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
+
+
+def _id_suffix_error(constant: Constant) -> str | None:
+    """Return why ``constant.id`` does not carry the suffix of its unit, or ``None``."""
+    try:
+        suffix = si_unit_id_suffix(constant.unit)
+    except ValueError as error:
+        return str(error)
+    if suffix and not constant.id.endswith(f"_{suffix}"):
+        return (
+            f"id must end with '_{suffix}' for unit {constant.unit!r} "
+            "(rule 1 in AGENTS.md, see data/constants/README.md)"
+        )
+    return None
 
 
 @dataclass
@@ -86,6 +110,9 @@ def check_constants(
                 report.errors.append(f"{where}: id is already defined in {origins[constant.id]}")
             else:
                 origins[constant.id] = path
+            suffix_error = _id_suffix_error(constant)
+            if suffix_error is not None:
+                report.errors.append(f"{where}: {suffix_error}")
             if constant.needs_source:
                 message = f"{where}: source is {TODO_SOURCE}"
                 (report.warnings if allow_todo else report.errors).append(message)
