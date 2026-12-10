@@ -288,7 +288,16 @@ def test_write_step_header_has_time_stamp_and_final_file_name(
     assert "'2026-01-02T03:04:05'" in _file_name_entity(path)
 
 
-@pytest.mark.parametrize("bad", ["", "2026-01-02", "2026-01-02 03:04:05", "2026-01-02T03:04:05Z"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "2026-01-02",
+        "2026-01-02 03:04:05",
+        "2026-01-02T03:04:05Z",
+        "\u0662\u0660\u0662\u0666-01-02T03:04:05",  # Arabic-Indic digits for the year
+    ],
+)
 def test_write_step_rejects_malformed_timestamp(tmp_path: Path, bad: str) -> None:
     with pytest.raises(ValueError, match="timestamp"):
         write_step(make_box_with_cylinder(), tmp_path / "out.step", timestamp=bad)
@@ -299,6 +308,7 @@ def test_write_step_rejects_malformed_timestamp(tmp_path: Path, bad: str) -> Non
     "bad",
     [
         "9999-99-99T99:99:99",  # every field out of range
+        "0000-01-02T03:04:05",  # year 0
         "2026-00-02T03:04:05",  # month 0
         "2026-13-02T03:04:05",  # month 13
         "2026-01-00T03:04:05",  # day 0
