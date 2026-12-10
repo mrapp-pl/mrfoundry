@@ -505,7 +505,7 @@ speed; the analysis run before it warned that only about 2 voxels cross the thin
 use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
-command line.
+command line, 130 interrupted with Ctrl-C.
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --analysis 5
@@ -764,7 +764,9 @@ not treated this way: the command stops with exit code 1.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
-convention of POSIX shells).
+convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT after that line, as
+an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
+instead of going on with the next command; the shell reports the exit status as 130.
 
 An error is one line on stderr, starting with `error:`. Examples with their exit codes:
 
