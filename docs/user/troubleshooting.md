@@ -152,8 +152,8 @@ project" says "The project <name> could not be saved:\n<reason>". The reasons co
 
 ### The project cannot be upgraded
 
-- **You see:** `no migration from project schema version N to N+1; this project file cannot be
-  opened`
+- **You see:** `<file>: no migration from project schema version N to N+1; this project file
+  cannot be opened`
 - **Cause:** an old file whose format has no upgrade path (`migrations.py`).
 - **What to do:** there is no workaround in the app. Create a new project from the model.
 
