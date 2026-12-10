@@ -32,7 +32,9 @@ def workflow_name(text: str) -> str:
 def table_rows(readme: str) -> list[str]:
     """Return the body rows of the table whose header starts with ``| Workflow |``."""
     lines = readme.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("| Workflow |"))
+    start = next((i for i, line in enumerate(lines) if line.startswith("| Workflow |")), None)
+    if start is None:
+        raise ValueError("no table with a '| Workflow |' header")
     rows: list[str] = []
     for line in lines[start + 2 :]:
         if not line.startswith("|"):
@@ -43,7 +45,10 @@ def table_rows(readme: str) -> list[str]:
 
 def cells(row: str) -> list[str]:
     """Return the cells of a table row, stripped of spaces and backticks."""
-    return [cell.strip().strip("`") for cell in row.strip().strip("|").split("|")]
+    result = [cell.strip().strip("`") for cell in row.strip().strip("|").split("|")]
+    if len(result) < 2:
+        raise ValueError(f"table row with fewer than 2 cells: {row!r}")
+    return result
 
 
 WORKFLOW_FILES = sorted(WORKFLOWS.glob("*.yml")) + sorted(WORKFLOWS.glob("*.yaml"))
@@ -96,6 +101,16 @@ def test_workflow_name_missing() -> None:
 
 def test_cells() -> None:
     assert cells("| `CI` | `ci.yml` | a | b |") == ["CI", "ci.yml", "a", "b"]
+
+
+def test_cells_rejects_a_short_row() -> None:
+    with pytest.raises(ValueError, match="fewer than 2 cells"):
+        cells("| only |")
+
+
+def test_table_rows_without_the_header() -> None:
+    with pytest.raises(ValueError, match="Workflow"):
+        table_rows("| Other | File |\n| --- | --- |\n")
 
 
 def test_table_rows_stops_at_the_end_of_the_table() -> None:
