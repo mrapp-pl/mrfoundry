@@ -1,0 +1,330 @@
+"""The offline user guide: Help > User guide shows ``docs/user/*.md`` in a window.
+
+The pages are Markdown, rendered by ``QTextBrowser`` (no network, no extra dependency). The
+viewer follows a link only to another page of the guide. A link that leaves ``docs/user/``
+(for example ``../desktop-app.md``, a reference page for developers) is shown as not
+available offline, and a link to the network is never opened: the viewer shows its address
+instead. The guide folder is ``docs/user`` in the repository; the Windows bundle holds a copy
+at the same relative path under its resource root (``installer/mrfoundry.spec``, ``datas``).
+"""
+
+import re
+import sys
+from enum import Enum
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QEvent, Qt, QUrl
+from PySide6.QtGui import QTextCharFormat, QTextCursor, QTextDocument
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+__all__ = [
+    "USER_GUIDE_INDEX_NAME",
+    "USER_GUIDE_RELATIVE_PATH",
+    "HelpViewer",
+    "LinkKind",
+    "add_heading_anchors",
+    "classify_link",
+    "escape_angle_brackets",
+    "heading_slug",
+    "markdown_links",
+    "user_guide_dir",
+    "user_guide_index",
+]
+
+USER_GUIDE_RELATIVE_PATH: Final = Path("docs/user")
+"""Location of the guide below the repository root or the bundle's resource root."""
+
+USER_GUIDE_INDEX_NAME: Final = "README.md"
+"""The page the viewer opens first."""
+
+_PAGE_SUFFIX: Final = ".md"
+_LOCAL_SCHEMES: Final = frozenset({"", "file"})
+# This file is packages/mrf-app/src/mrfoundry/app/help_viewer.py: parents[5] is the repo root.
+_REPO_ROOT_PARENT_INDEX: Final = 5
+_DEFAULT_SIZE_PX: Final = (820, 640)
+# Heading anchors as GitHub makes them: lower case, punctuation dropped, spaces to hyphens.
+_SLUG_DROP_RE: Final = re.compile(r"[^\w\- ]")
+_FENCE_RE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_BACKTICKS_RE: Final = re.compile(r"`+")
+
+
+def user_guide_dir() -> Path:
+    """Return the guide folder: in the bundle under its resource root, else in the repo."""
+    bundle_root = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and bundle_root is not None:
+        return Path(bundle_root) / USER_GUIDE_RELATIVE_PATH
+    root = Path(__file__).resolve().parents[_REPO_ROOT_PARENT_INDEX]
+    return root / USER_GUIDE_RELATIVE_PATH
+
+
+def user_guide_index() -> Path:
+    """Return the path of the guide's first page (it may be missing)."""
+    return user_guide_dir() / USER_GUIDE_INDEX_NAME
+
+
+class LinkKind(Enum):
+    """Where a link of a guide page leads."""
+
+    PAGE = "page"
+    """Another page of the guide (or a place on the same page): the viewer opens it."""
+    OUTSIDE = "outside"
+    """A local file outside the guide folder: not available offline."""
+    MISSING = "missing"
+    """A page of the guide folder that does not exist."""
+    EXTERNAL = "external"
+    """An address on the network (``https:``, ``mailto:`` ...): never opened."""
+
+
+def classify_link(current: QUrl, link: QUrl, guide_dir: Path) -> tuple[LinkKind, QUrl]:
+    """Classify ``link`` of the page ``current``; return the kind and the resolved URL."""
+    resolved = current.resolved(link)
+    if resolved.scheme() not in _LOCAL_SCHEMES or not resolved.isLocalFile():
+        return LinkKind.EXTERNAL, link
+    target = Path(resolved.toLocalFile()).resolve()
+    if not target.is_relative_to(guide_dir.resolve()):
+        return LinkKind.OUTSIDE, resolved
+    if target.suffix.lower() != _PAGE_SUFFIX or not target.is_file():
+        return LinkKind.MISSING, resolved
+    return LinkKind.PAGE, resolved
+
+
+def escape_angle_brackets(markdown: str) -> str:
+    """Return ``markdown`` with every ``<`` outside code escaped as ``\\<``.
+
+    The guide writes placeholders such as ``"Log file: <path>"`` in running text. Qt's
+    Markdown import reads them as HTML tags and drops the rest of the page, so the viewer
+    escapes them. Fenced code blocks and code spans (which may wrap to the next line of a
+    paragraph) are left as they are: a backslash would show there.
+    """
+    out: list[str] = []
+    prose: list[str] = []  # lines of the current run outside fenced code
+
+    def flush_prose() -> None:
+        out.append(_escape_outside_code_spans("".join(prose)))
+        prose.clear()
+
+    fence: str | None = None
+    for line in markdown.splitlines(keepends=True):
+        match = _FENCE_RE.match(line)
+        if fence is None and match:
+            flush_prose()
+            fence = match.group(1)
+            out.append(line)
+        elif fence is not None:
+            out.append(line)
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+                fence = None
+        else:
+            prose.append(line)
+    flush_prose()
+    return "".join(out)
+
+
+def _escape_outside_code_spans(text: str) -> str:
+    """Escape ``<`` in ``text`` except inside code spans (a backtick run closed by an equal one).
+
+    A run with no equal closing run before the end of its paragraph is literal text, as in
+    CommonMark.
+    """
+    pieces: list[str] = []
+    position = 0
+    while True:
+        opening = _BACKTICKS_RE.search(text, position)
+        if opening is None:
+            break
+        paragraph_end = text.find("\n\n", opening.end())
+        limit = len(text) if paragraph_end < 0 else paragraph_end
+        closing = None
+        for candidate in _BACKTICKS_RE.finditer(text, opening.end(), limit):
+            if len(candidate.group()) == len(opening.group()):
+                closing = candidate
+                break
+        if closing is None:
+            pieces.append(text[position : opening.end()].replace("<", "\\<"))
+            position = opening.end()
+            continue
+        pieces.append(text[position : opening.start()].replace("<", "\\<"))
+        pieces.append(text[opening.start() : closing.end()])
+        position = closing.end()
+    pieces.append(text[position:].replace("<", "\\<"))
+    return "".join(pieces)
+
+
+class _GuideBrowser(QTextBrowser):
+    """A ``QTextBrowser`` that loads guide pages through :func:`escape_angle_brackets`."""
+
+    def loadResource(self, resource_type: int, name: QUrl | str) -> object:
+        """Return a Markdown page with its placeholders escaped; other resources as Qt does."""
+        url = QUrl(name)
+        if resource_type == QTextDocument.ResourceType.MarkdownResource.value and url.isLocalFile():
+            try:
+                text = Path(url.toLocalFile()).read_text(encoding="utf-8")
+            except OSError:
+                return None
+            return escape_angle_brackets(text)
+        return super().loadResource(resource_type, name)
+
+
+def heading_slug(heading: str) -> str:
+    """Return the anchor of a Markdown heading the way GitHub makes it (``#the-anchor``)."""
+    return _SLUG_DROP_RE.sub("", heading.strip().lower()).replace(" ", "-")
+
+
+def add_heading_anchors(document: QTextDocument) -> None:
+    """Give every heading of ``document`` its GitHub anchor name (calling it again is harmless).
+
+    Qt's Markdown import makes no anchors for headings, so a link such as
+    ``troubleshooting.md#analysis`` would otherwise open the page at its top. A repeated
+    heading gets ``-1``, ``-2`` ... as on GitHub. ``QTextBrowser`` reuses one document for
+    every page, so this runs on every page change.
+    """
+    seen: dict[str, int] = {}
+    block = document.begin()
+    while block.isValid():
+        text = block.text()
+        if block.blockFormat().headingLevel() > 0 and text.strip():
+            slug = heading_slug(text)
+            count = seen.get(slug, 0)
+            seen[slug] = count + 1
+            anchor_format = QTextCharFormat()
+            anchor_format.setAnchor(True)
+            anchor_format.setAnchorNames([slug if count == 0 else f"{slug}-{count}"])
+            cursor = QTextCursor(block)
+            cursor.movePosition(
+                QTextCursor.MoveOperation.NextCharacter, QTextCursor.MoveMode.KeepAnchor
+            )
+            cursor.mergeCharFormat(anchor_format)
+        block = block.next()
+
+
+def markdown_links(markdown: str) -> list[str]:
+    """Return the link targets of a Markdown text, in order, as ``QTextDocument`` reads them."""
+    document = QTextDocument()
+    document.setMarkdown(escape_angle_brackets(markdown))
+    links: list[str] = []
+    block = document.begin()
+    while block.isValid():
+        fragments = block.begin()
+        while not fragments.atEnd():
+            char_format = fragments.fragment().charFormat()
+            if char_format.isAnchor() and char_format.anchorHref():
+                links.append(char_format.anchorHref())
+            fragments += 1
+        block = block.next()
+    return links
+
+
+class HelpViewer(QWidget):
+    """A window that shows the guide and follows the links between its pages."""
+
+    def __init__(self, guide_dir: Path, parent: QWidget | None = None) -> None:
+        super().__init__(parent, Qt.WindowType.Window)
+        self.guide_dir = guide_dir
+        self.back_button = QPushButton()
+        self.forward_button = QPushButton()
+        self.home_button = QPushButton()
+        self.browser = _GuideBrowser()
+        self.browser.setOpenLinks(False)  # every link goes through open_link
+        self.browser.setOpenExternalLinks(False)
+        self.link_notice = QLabel()
+        self.link_notice.setWordWrap(True)
+        self.link_notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        self.back_button.setEnabled(False)
+        self.forward_button.setEnabled(False)
+        self.back_button.clicked.connect(self.browser.backward)
+        self.forward_button.clicked.connect(self.browser.forward)
+        self.home_button.clicked.connect(self.show_index)
+        self.browser.backwardAvailable.connect(self.back_button.setEnabled)
+        self.browser.forwardAvailable.connect(self.forward_button.setEnabled)
+        self.browser.anchorClicked.connect(self.open_link)
+        self.browser.sourceChanged.connect(self._page_shown)
+        self._notice: tuple[LinkKind, QUrl] | None = None
+
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.back_button)
+        buttons.addWidget(self.forward_button)
+        buttons.addWidget(self.home_button)
+        buttons.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.addLayout(buttons)
+        layout.addWidget(self.browser, 1)
+        layout.addWidget(self.link_notice)
+        self.resize(*_DEFAULT_SIZE_PX)
+        self.retranslate_ui()
+
+    @property
+    def index_path(self) -> Path:
+        """The guide's first page."""
+        return self.guide_dir / USER_GUIDE_INDEX_NAME
+
+    def show_index(self) -> None:
+        """Show the guide's first page."""
+        self.browser.setSource(QUrl.fromLocalFile(str(self.index_path)))
+
+    def current_page(self) -> Path | None:
+        """Return the file of the page shown, or ``None`` before the first page."""
+        source = self.browser.source()
+        return Path(source.toLocalFile()) if source.isLocalFile() else None
+
+    def open_link(self, link: QUrl) -> None:
+        """Follow ``link`` when it leads to a page of the guide; otherwise say why not."""
+        kind, resolved = classify_link(self.browser.source(), link, self.guide_dir)
+        if kind is LinkKind.PAGE:
+            self.browser.setSource(resolved)
+            self._scroll_to_fragment(resolved)
+            return
+        self._notice = (kind, link)
+        self._show_notice()
+
+    def _page_shown(self, url: QUrl) -> None:
+        """Anchor the headings of the new page, go to the place in ``url``, drop the notice."""
+        self._notice = None
+        self.link_notice.clear()
+        self._scroll_to_fragment(url)
+
+    def _scroll_to_fragment(self, url: QUrl) -> None:
+        add_heading_anchors(self.browser.document())
+        if url.hasFragment() and url.fragment():
+            self.browser.scrollToAnchor(url.fragment())
+
+    def _show_notice(self) -> None:
+        """Show why the last link was not followed, in the current language."""
+        if self._notice is None:
+            return
+        kind, link = self._notice
+        if kind is LinkKind.EXTERNAL:
+            text = self.tr(
+                "This link leads to {address}, which is not part of the offline user guide. "
+                "The guide does not open it; copy the address into a web browser to see it."
+            )
+        elif kind is LinkKind.OUTSIDE:
+            text = self.tr(
+                "This link leads to {address}, a page outside the user guide. It is not "
+                "available offline."
+            )
+        else:
+            text = self.tr("This page of the user guide is missing: {address}")
+        self.link_notice.setText(text.format(address=link.toString()))
+
+    def retranslate_ui(self) -> None:
+        """Set every visible text in the current language."""
+        self.setWindowTitle(self.tr("User guide"))
+        self.back_button.setText(self.tr("Back"))
+        self.forward_button.setText(self.tr("Forward"))
+        self.home_button.setText(self.tr("Contents"))
+        self._show_notice()
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Retranslate when the application language changes."""
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)

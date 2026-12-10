@@ -187,7 +187,9 @@ class StepLengthUnit:
             otherwise the lower-case name from the file, e.g. ``"foot"``.
         scale_to_m: Length of one file unit in meters.
         declared: ``False`` when no context used by a shape representation declares a
-            usable length unit; OCCT then assumes millimeters, and so does this record.
+            usable length unit. The coordinates are then taken in an assumed unit:
+            millimeters, or the ``assumed_unit`` given to :func:`read_step_with_unit`;
+            ``name`` and ``scale_to_m`` describe that assumed unit.
         consistent: ``False`` when representations in the file declare different units.
             OCCT converts each representation with its own unit; ``name`` and
             ``scale_to_m`` describe the first one.
@@ -218,13 +220,24 @@ def read_step(path: str | Path) -> TopoDS_Shape:
     return read_step_with_unit(path)[0]
 
 
-def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]:
+def read_step_with_unit(
+    path: str | Path, *, assumed_unit: str | None = None
+) -> tuple[TopoDS_Shape, StepLengthUnit]:
     """Read a STEP file; return its shape in meters and the length unit the file declares.
+
+    Args:
+        path: the STEP file.
+        assumed_unit: the length unit (one of
+            :data:`mrfoundry.core.units.LENGTH_UNITS`) the coordinates are taken in when
+            the file declares no length unit; ``None`` means millimeters. Not used when the
+            file declares a unit.
 
     Raises:
         FileNotFoundError: the file does not exist.
         StepError: the file cannot be parsed, has syntax errors in an entity, or contains
             no transferable shape.
+        ValueError: the file declares no length unit and ``assumed_unit`` is not a known
+            length unit.
     """
     file_path = Path(path)
     if not file_path.is_file():
@@ -248,8 +261,14 @@ def read_step_with_unit(path: str | Path) -> tuple[TopoDS_Shape, StepLengthUnit]
     # After the checks above, so a file with no geometry at all keeps its own message.
     _reject_syntax_errors(reader, file_path)
     if not unit.declared:
+        if assumed_unit is not None:
+            unit = StepLengthUnit(
+                name=assumed_unit,
+                scale_to_m=length_unit_scale_to_m(assumed_unit),
+                declared=False,
+            )
         # OCCT scales only declared units, so the coordinates come back unchanged: they are
-        # millimeters (the assumed unit) and must be converted to meters here.
+        # in the assumed unit and must be converted to meters here.
         shape = _scaled(shape, unit.scale_to_m)
     return shape, unit
 

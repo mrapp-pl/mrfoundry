@@ -198,6 +198,71 @@ def test_missing_bib_fails(tmp_path: Path) -> None:
     assert any("cannot read BibTeX file" in error for error in report.errors)
 
 
+# Not valid UTF-8: a UTF-16 byte order mark in front of an entry.
+NOT_UTF8_BIB = b"\xff\xfe@misc{x,}"
+
+
+def make_unreadable(bib: Path, kind: str) -> None:
+    """Replace ``bib`` by bytes that are not UTF-8, or by a directory."""
+    bib.unlink()
+    if kind == "not_utf8":
+        bib.write_bytes(NOT_UTF8_BIB)
+    else:
+        bib.mkdir()
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_an_unreadable_bib_is_one_error_and_skips_key_checks(tmp_path: Path, kind: str) -> None:
+    materials, bib = make_repo(tmp_path, named(GOOD, UNKNOWN_KEY))
+    make_unreadable(bib, kind)
+    report = check_materials(materials, bib)
+    assert len(report.errors) == 1, report.errors
+    assert report.errors[0].startswith(f"{bib}: cannot read BibTeX file: ")
+    assert report.material_count == 2
+
+
+@pytest.mark.parametrize("kind", ["not_utf8", "directory"])
+def test_main_prints_an_unreadable_bib_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    _, bib = make_repo(tmp_path, named(GOOD))
+    make_unreadable(bib, kind)
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if str(bib) in line]
+    assert len(lines) == 1, err
+    assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file: ")
+
+
+# Issue #570: an entry on line 2 that is never closed hides Fixture2000 after it.
+UNCLOSED_BIB = "% fixture bibliography\n@book{Unclosed1999,\n  title = {x},\n" + BIB
+UNCLOSED_LINE = (
+    "line 2: BibTeX entry @book{Unclosed1999 is never closed (add its closing '}'), "
+    "so any entry after it is ignored"
+)
+
+
+def test_an_unclosed_entry_is_reported_next_to_the_keys_it_hides(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(GOOD))
+    bib.write_text(UNCLOSED_BIB, encoding="utf-8")
+    report = check_materials(materials, bib)
+    assert report.errors[0] == f"{bib}: {UNCLOSED_LINE}", report.errors
+    assert len(report.errors) == 2, report.errors
+    assert "bibtex_key 'Fixture2000' is not in" in report.errors[1]
+
+
+def test_main_prints_an_unclosed_entry_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, bib = make_repo(tmp_path, named(GOOD, UNKNOWN_KEY))
+    bib.write_text(UNCLOSED_BIB, encoding="utf-8")
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    lines = [line for line in err.splitlines() if line.startswith(f"error: {bib}:")]
+    assert lines == [f"error: {bib}: {UNCLOSED_LINE}"], err
+    assert "'Fixture2000' is not in" in err
+
+
 def test_tool_script_on_repository() -> None:
     completed = subprocess.run(
         [sys.executable, str(REPO_ROOT / "tools" / "check_materials.py")],
@@ -267,3 +332,24 @@ def test_files_that_would_not_load_are_reported(tmp_path: Path) -> None:
         "material files must lie directly in the layer directory and end in '.toml' (lowercase)"
         for name in ("STEEL.TOML", "sub")
     ]
+
+
+# A fictitious sleeve material from a fictitious vendor document, cited by a profile's own key.
+VENDOR_MOLD = MOLD.replace("example_fictitious_sand", "example_fictitious_sleeve").replace(
+    'origin = "default"\nreason = "fictitious"\n'
+    'source = { bibtex_key = "Fixture2000", page = "7" }',
+    'origin = "vendor_document"\nmanufacturer = "fictitious"\ndocument_title = "fictitious"\n'
+    'date = "2026-01-01"\nsource = { bibtex_key = "fixture_vendor", page = "2" }',
+)
+
+
+def test_vendor_documents_are_not_public_and_may_cite_extra_keys(tmp_path: Path) -> None:
+    materials, bib = make_repo(tmp_path, named(VENDOR_MOLD))
+    report = check_materials(materials, bib)
+    assert any("origin 'vendor_document' is foundry data" in error for error in report.errors)
+    assert any("'fixture_vendor' is not in" in error for error in report.errors)
+
+    report = check_materials(
+        materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"fixture_vendor"})
+    )
+    assert report.errors == []

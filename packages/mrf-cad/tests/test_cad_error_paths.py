@@ -229,7 +229,9 @@ def test_step_reader_rejects_a_shape_with_an_empty_bounding_box(
 ) -> None:
     path = _write_step_in_unit(_box(), tmp_path / "box.step", "MM")
     monkeypatch.setattr(
-        step_reader_module, "read_step_with_unit", lambda _path: (TopoDS_Shape(), MM_UNIT)
+        step_reader_module,
+        "read_step_with_unit",
+        lambda _path, **_options: (TopoDS_Shape(), MM_UNIT),
     )
     with pytest.raises(ModelImportError, match="empty bounding box"):
         StepReader().read(path, None)

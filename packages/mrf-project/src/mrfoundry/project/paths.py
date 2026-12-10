@@ -1,6 +1,7 @@
 """Archive layout of a ``.mrcast`` file and checks on entry names."""
 
 import re
+from collections.abc import Iterable
 
 from mrfoundry.project.errors import UnsafeArchiveError
 
@@ -82,6 +83,28 @@ def validate_member_name(name: str) -> None:
         if is_reserved_device_name(part):
             raise UnsafeArchiveError(
                 f"archive entry {name!r} has a component named after a Windows reserved device"
+            )
+
+
+def validate_member_names_distinct_case(names: Iterable[str]) -> None:
+    """Reject archive entry names that are equal after case folding.
+
+    ``input/A.stl`` and ``input/a.stl`` are two entries in a ZIP archive but one file on
+    a case-insensitive file system (Windows, the default macOS volume), so extracting
+    or writing both would overwrite one with the other. Names are compared with
+    :meth:`str.casefold`. Names that are exactly equal are not reported here; the
+    caller checks exact duplicates on its own.
+
+    Raises:
+        UnsafeArchiveError: Two different names are equal after case folding.
+    """
+    seen: dict[str, str] = {}
+    for name in names:
+        key = name.casefold()
+        other = seen.setdefault(key, name)
+        if other != name:
+            raise UnsafeArchiveError(
+                f"archive entries {other!r} and {name!r} differ only in letter case"
             )
 
 

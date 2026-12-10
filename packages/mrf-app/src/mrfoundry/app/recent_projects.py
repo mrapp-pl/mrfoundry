@@ -1,0 +1,101 @@
+"""The list of recently used projects behind File > Open recent.
+
+The list holds the ``.mrcast`` files the user opened, created or saved, newest first, and is
+stored in ``QSettings`` under one key, like the language in :mod:`mrfoundry.app.languages`.
+The functions here are plain logic over a ``QSettings``; the menu is built by
+``mrfoundry.app.main_window``.
+
+Paths are stored resolved, and two entries name the same project when their paths are
+equal (on Windows also ignoring the letter case, as the file system does), so a project is
+listed once. Only a newly added or removed path is resolved: reading the list does not touch
+the file system, so a stored project on an unreachable network drive cannot stall the window.
+
+A stored value that is not a list of paths (for example written by hand or by another
+version) is ignored: the list then reads as empty or keeps only its valid entries, and never
+raises.
+"""
+
+import os
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QSettings
+
+RECENT_PROJECTS_SETTINGS_KEY: Final = "files/recent_projects"
+"""QSettings key that stores the list of recent projects."""
+
+MAX_RECENT_PROJECTS: Final = 8
+"""How many projects File > Open recent lists (a user interface choice)."""
+
+
+def load_recent_projects(settings: QSettings) -> list[Path]:
+    """Return the recent projects stored in ``settings``, newest first.
+
+    Entries that are not non-empty strings are skipped, duplicates are kept once (the newest)
+    and the list is cut to :data:`MAX_RECENT_PROJECTS`. Whether the files still exist is not
+    checked here.
+    """
+    value = settings.value(RECENT_PROJECTS_SETTINGS_KEY)
+    # An INI file reads a list of one string back as that string.
+    items = [value] if isinstance(value, str) else value
+    if not isinstance(items, list):
+        return []
+    paths = [Path(item).absolute() for item in items if isinstance(item, str) and item.strip()]
+    return _unique(paths)[:MAX_RECENT_PROJECTS]
+
+
+def add_recent_project(settings: QSettings, path: Path) -> list[Path]:
+    """Put ``path`` at the top of the recent projects in ``settings``; return the new list.
+
+    The path is stored resolved. An earlier entry for the same file is removed, and the
+    oldest entries beyond :data:`MAX_RECENT_PROJECTS` are dropped.
+    """
+    paths = _unique([_resolved(path), *load_recent_projects(settings)])[:MAX_RECENT_PROJECTS]
+    _store(settings, paths)
+    return paths
+
+
+def remove_recent_project(settings: QSettings, path: Path) -> list[Path]:
+    """Remove ``path`` from the recent projects in ``settings``; return the new list."""
+    key = _key(_resolved(path))
+    paths = [entry for entry in load_recent_projects(settings) if _key(entry) != key]
+    _store(settings, paths)
+    return paths
+
+
+def clear_recent_projects(settings: QSettings) -> None:
+    """Empty the list of recent projects in ``settings``."""
+    settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
+    settings.sync()
+
+
+def _store(settings: QSettings, paths: list[Path]) -> None:
+    if paths:
+        settings.setValue(RECENT_PROJECTS_SETTINGS_KEY, [str(path) for path in paths])
+    else:
+        settings.remove(RECENT_PROJECTS_SETTINGS_KEY)
+    settings.sync()
+
+
+def _unique(paths: list[Path]) -> list[Path]:
+    """Return ``paths`` without later entries that name the same file as an earlier one."""
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for path in paths:
+        key = _key(path)
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique
+
+
+def _resolved(path: Path) -> Path:
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError):  # for example a symlink loop
+        return path.absolute()
+
+
+def _key(path: Path) -> str:
+    """Compare ``path`` (absolute, already resolved when stored) as the file system does."""
+    return os.path.normcase(str(path))

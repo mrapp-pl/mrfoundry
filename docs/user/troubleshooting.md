@@ -77,7 +77,7 @@ itself after `error:`. The reason is one of:
 | `<path> is truncated or malformed: it has N 'solid' lines but M 'endsolid' lines; ...` or `<path> is malformed: it has N 'facet' lines but M triangles were read` | An ASCII STL file was cut off, so a body (for example the riser in a file with several solids) would be missing, or a facet is damaged. Export the file again from CAD. | `model_readers.py` (`_count_ascii_stl_facets`, `StlReader.read`) |
 | `cannot parse STEP file: <path>` or `STEP file produced an empty shape: <path>` | OCCT cannot read the file, or it holds no geometry. | `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | An entity in the file is damaged, for example a coordinate written as `NaN`. The message gives the line. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_io.py` (`_reject_syntax_errors`) |
-| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... m when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 
 ### The model is 1000 times too large or too small
@@ -124,11 +124,18 @@ column):
   the surface counts the overlap more than once. Merge the bodies in CAD if they form one casting.
 - "The file declares its own length unit; the chosen unit was ignored." (STEP) Nothing to do: the
   unit of the file was used.
-- "The file declares no length unit or inconsistent units; an assumption was made." (STEP)
-  Millimeters were assumed. Check "Size" in the Casting model panel.
-- "The file declares a length unit for some parts only; the parts without one were not converted."
-  (STEP) The numbers of the parts without a unit were read as meters, so those parts may be 1000
-  times too large if the author meant millimeters. Check their size in CAD.
+- "The file declares no length unit or inconsistent units; an assumption was made." (STEP) The
+  panel shows this one text for three cases. The tooltip of the warnings and the command line
+  (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
+  - `<file> declares no length unit; millimeters were assumed`: check "Size" in the Casting model
+    panel.
+  - `<file> declares a length unit for some parts only; ...`: the numbers of the parts without a
+    unit were read as meters, so those parts may be 1000 times too large if the author meant
+    millimeters. Check their size in CAD.
+  - `<file> declares different length units in different parts; ...`: each part was converted
+    with its own unit.
+
+  One file can give both of the last two cases; the panel then shows the text twice.
 
 ## Opening and saving a project
 
@@ -204,6 +211,11 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 "not computed (analysis stored before the modulus)" ([report.md](../report.md)). A project
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
+
+The modulus shows a warning sign (⚠), or the note "Computed with an older modulus method (v1,
+current v2); run the analysis again": the analysis was computed with an earlier version of the
+modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
+method. The stored result is not changed until you do.
 
 ## Analysis
 
@@ -373,7 +385,8 @@ The desktop app exports the same solid with **File > Export STEP...**; from a te
 | `error: project file already exists: <path> (use --force)` | `mrf import` does not overwrite. Choose another name, or add `--force` (it replaces the whole project, `cad/` included). | `cli.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py` |
 | `error: project file not found: <path>` | Wrong path. | `cli.py`, `step_export.py`, `report_export.py` |
 | `note: <file> carries no length unit; assuming 'mm' (use --unit)` | An STL file without `--unit`. Add `--unit` if the model is not in millimeters. | `cli.py` |
-| `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `warning: <file> declares no length unit; millimeters were assumed` | A STEP file without a unit. Check the size; if the model is not in millimeters, import it again with `--unit`. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `warning: <file> declares no length unit; the requested unit '<unit>' was used` | A STEP file without a unit, read in the unit given with `--unit`. Check the size. | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
 | `error: the project has no STEP solid in 'cad/': its model '...' is not a STEP file, so it has only a surface mesh` | `mrf export-step` on a project made from an STL file. Only a STEP import has a solid. | `mrf-app/src/mrfoundry/app/step_export.py` (`_no_solid_reason`) |
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: ... the STEP model is not a closed solid` (during `mrf import`) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py`, `mrf-cad/src/mrfoundry/cad/project_solids.py` |

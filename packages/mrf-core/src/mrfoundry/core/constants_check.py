@@ -3,6 +3,7 @@
 The check fails (exit code 1) when:
 
 - the constants directory or the BibTeX file is missing,
+- an entry of the BibTeX file is never closed (it hides every entry after it),
 - a file is not valid TOML or an entry fails the schema in :mod:`mrfoundry.core.constants`
   (missing source, page, validity range or description, a non-SI unit, a value outside its
   own validity range, ...),
@@ -21,7 +22,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from mrfoundry.core.bibtex import load_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_problem_error,
+    bibtex_read_error,
+    load_bibtex,
+)
 from mrfoundry.core.constants import TODO_SOURCE, ConstantsLoadError, load_constants_file
 
 __all__ = ["CheckReport", "check_constants", "main"]
@@ -58,9 +64,12 @@ def check_constants(
         return report
     bibtex_keys: frozenset[str] | None = None
     try:
-        bibtex_keys = load_bibtex_keys(bibtex_path)
-    except OSError as error:
-        report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+        bibtex = load_bibtex(bibtex_path)
+    except BIBTEX_READ_ERRORS as error:
+        report.errors.append(bibtex_read_error(bibtex_path, error))
+    else:
+        bibtex_keys = bibtex.keys
+        report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in bibtex.problems)
 
     origins: dict[str, Path] = {}
     for path in sorted(constants_dir.glob("*.toml")):

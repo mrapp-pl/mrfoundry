@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD_VERSION,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
     Shape,
@@ -37,7 +38,9 @@ __all__ = [
     "DEVIATION_LIMIT_PERCENT",
     "ModulusTexts",
     "comparison_mm",
+    "current_modulus_version",
     "modulus_texts",
+    "outdated_modulus_version",
 ]
 
 _SIGNIFICANT_DIGITS: Final = 4
@@ -90,6 +93,23 @@ def modulus_texts(record: ModulusRecord) -> ModulusTexts:
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
     )
+
+
+def current_modulus_version() -> str:
+    """The version of the modulus method this program computes."""
+    return MODULUS_METHOD_VERSION
+
+
+def outdated_modulus_version(record: ModulusRecord | None) -> str | None:
+    """The stored method version when it is older than the current one, else ``None``.
+
+    A stored modulus computed with an older method (for example version 1, which counted the
+    contact faces of touching bodies as cooling area) is still shown, with a notice to run the
+    analysis again. ``None`` for a current record and for an analysis without a modulus.
+    """
+    if record is None or not record.is_older_than(MODULUS_METHOD_VERSION):
+        return None
+    return record.version
 
 
 def comparison_mm(max_distance_m: float) -> list[tuple[Shape, int, str]]:

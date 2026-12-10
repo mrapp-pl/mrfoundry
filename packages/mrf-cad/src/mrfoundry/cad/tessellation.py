@@ -53,7 +53,8 @@ def tessellate(
 
     Raises:
         ValueError: A deflection is not positive and finite, or the shape is empty.
-        TessellationError: OCCT fails, or a face gets no triangulation.
+        TessellationError: OCCT fails (an OCCT exception is wrapped), or a face gets no
+            triangulation.
     """
     for name, value in (
         ("linear_deflection_m", linear_deflection_m),
@@ -64,9 +65,15 @@ def tessellate(
     if shape.IsNull():
         raise ValueError("cannot tessellate an empty shape")
 
-    mesher = BRepMesh_IncrementalMesh(
-        shape, linear_deflection_m, False, angular_deflection_rad, False
-    )
+    try:
+        mesher = BRepMesh_IncrementalMesh(
+            shape, linear_deflection_m, False, angular_deflection_rad, False
+        )
+    except Exception as exc:
+        # OCP raises OCCT exceptions as classes that derive directly from ``Exception``
+        # (``Standard_NumericError`` for a deflection below OCCT's tolerance, for example),
+        # with no common OCCT base class to catch instead.
+        raise TessellationError(f"OCCT meshing failed: {type(exc).__name__}: {exc}") from exc
     if not mesher.IsDone():
         raise TessellationError("OCCT meshing failed")
 
