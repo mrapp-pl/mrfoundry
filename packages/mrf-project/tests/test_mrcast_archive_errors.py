@@ -6,6 +6,7 @@ import os
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -15,6 +16,7 @@ from mrfoundry.project import (
     CorruptedProjectError,
     Project,
     UnsafeArchiveError,
+    archive,
     load_project,
     save_project,
 )
@@ -166,6 +168,45 @@ def test_interrupted_write_leaves_no_temp_files(
         save_project(project, tmp_path / "bracket.mrcast", files)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_load_of_a_directory_raises_is_a_directory_error_naming_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "bracket.mrcast"
+    directory.mkdir()
+
+    # Opening a directory raises IsADirectoryError on Linux but PermissionError on
+    # Windows, so the directory must be rejected before the archive is opened.
+    def no_open(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("load_project opened a directory as an archive")
+
+    monkeypatch.setattr(archive, "_load", no_open)
+    with pytest.raises(IsADirectoryError) as excinfo:
+        load_project(directory)
+
+    assert excinfo.value.filename == str(directory)
+    assert str(directory) in str(excinfo.value)
+
+
+def test_save_to_a_directory_fails_before_creating_a_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, files = _small_project()
+    directory = tmp_path / "bracket.mrcast"
+    directory.mkdir()
+
+    def no_temp_file(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("save_project created a temp file for a directory target")
+
+    monkeypatch.setattr(archive, "create_temp_file", no_temp_file)
+    with pytest.raises(IsADirectoryError) as excinfo:
+        save_project(project, directory, files)
+
+    assert excinfo.value.filename == str(directory)
+    assert str(directory) in str(excinfo.value)
+    assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
+    assert list(directory.iterdir()) == []
 
 
 def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path) -> None:
