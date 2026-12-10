@@ -867,8 +867,9 @@ def generate_voxel_grid(
     Raises:
         ValueError: For an open mesh, invalid parameters (including a
             ``thinnest_wall_m / min_voxels_across_wall`` that underflows to zero or
-            overflows), an alignment that cannot be satisfied, or an explicit spacing that
-            exceeds ``max_cells``.
+            overflows, or a ``thinnest_wall_m`` that is not a finite number of voxels of
+            the explicit spacing), an alignment that cannot be satisfied, or an explicit
+            spacing that exceeds ``max_cells``.
     """
     require_watertight(surface_mesh)
     if not (math.isfinite(min_voxels_across_wall) and min_voxels_across_wall > 0.0):
