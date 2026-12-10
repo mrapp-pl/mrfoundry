@@ -1,15 +1,18 @@
 """Tests for mrfoundry.core.validity: ranges, warnings and results (rule 11)."""
 
+import ast
 import json
 import math
 import sys
-from typing import NoReturn
+from pathlib import Path
+from typing import Final, NoReturn
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 
+from mrfoundry.core import validity as validity_module
 from mrfoundry.core.validity import (
     Result,
     RuleWarning,
@@ -342,6 +345,149 @@ def test_range_accepts_int_bounds() -> None:
     assert valid_range == ValidityRange(min=0.0, max=2.0, unit="m")
     assert isinstance(valid_range.min, float)
     assert isinstance(valid_range.max, float)
+
+
+_NOT_NUMBERS = [True, False, "1.5", "nan", "Infinity", b"1.5"]
+_NOT_NUMBER_IDS = ["true", "false", "str", "str-nan", "str-infinity", "bytes"]
+
+
+@pytest.mark.parametrize("value", _NOT_NUMBERS, ids=_NOT_NUMBER_IDS)
+@pytest.mark.parametrize(
+    "result_type", [Result[float], Result[float | None]], ids=["float", "optional-float"]
+)
+def test_float_result_rejects_bool_and_string_values(
+    result_type: type[Result[float]], value: object
+) -> None:
+    # Finding 5 of #247 (#569): Result[float](value="1.5") and value=True were coerced.
+    with pytest.raises(ValidationError, match="must be a number"):
+        result_type.model_validate({"value": value, "unit": "m"})
+
+
+@pytest.mark.parametrize("item", _NOT_NUMBERS, ids=_NOT_NUMBER_IDS)
+@pytest.mark.parametrize(
+    "result_type",
+    [Result[tuple[float, ...]], Result[tuple[float, float, float]]],
+    ids=["variadic", "fixed"],
+)
+def test_tuple_of_floats_result_rejects_bool_and_string_items(
+    result_type: type[Result[tuple[float, ...]]], item: object
+) -> None:
+    with pytest.raises(ValidationError, match="must be a number"):
+        result_type.model_validate({"value": (1.0, item, 2.0), "unit": "m"})
+
+
+@pytest.mark.parametrize(
+    ("result_type", "text"),
+    [
+        (Result[float], '{"value": "1.5", "unit": "m"}'),
+        (Result[float], '{"value": true, "unit": "m"}'),
+        (Result[float], '{"value": "inf", "unit": "m"}'),
+        (Result[float | None], '{"value": "1.5", "unit": "m"}'),
+        (Result[tuple[float, ...]], '{"value": [1.0, "2.0"], "unit": "m"}'),
+        (Result[tuple[float, float]], '{"value": [false, 2.0], "unit": "m"}'),
+    ],
+    ids=["str", "bool", "str-inf", "optional-str", "tuple-str", "tuple-bool"],
+)
+def test_float_result_rejects_bool_and_string_values_in_json(
+    result_type: type[Result[float]], text: str
+) -> None:
+    # Only the serializer's "NaN", "Infinity" and "-Infinity" are read back as floats.
+    with pytest.raises(ValidationError, match="must be a number"):
+        result_type.model_validate_json(text)
+
+
+def test_float_result_accepts_int_and_numpy_values() -> None:
+    np = pytest.importorskip("numpy")
+    for value in (2, np.int64(2), np.float32(2.0), np.float64(2.0)):
+        result = Result[float](value=value, unit="m")
+        assert result.value == 2.0
+        assert type(result.value) is float
+    optional = Result[float | None](value=np.int32(3), unit="m")
+    assert optional.value == 3.0
+    assert Result[float | None](value=None, unit="m").value is None
+    triple = Result[tuple[float, float, float]](value=(1, np.float32(2.0), 3.0), unit="1")
+    assert triple.value == (1.0, 2.0, 3.0)
+    assert all(type(item) is float for item in triple.value)
+
+
+def test_other_results_keep_their_own_validation() -> None:
+    # Only float values are checked here; a bool result or a model value is unchanged.
+    assert Result[bool](value=True, unit="1").value is True
+    assert Result[str](value="text", unit="1").value == "text"
+    assert Result[tuple[str, ...]](value=("a", "b"), unit="1").value == ("a", "b")
+
+
+def test_derived_copies_keep_rejecting_string_values() -> None:
+    result = Result[float](value=1.0, unit="m")
+    with pytest.raises(ValidationError, match="must be a number"):
+        result._validated_copy(value="2.0")
+
+
+def test_a_non_finite_value_is_neither_rejected_nor_warned_by_the_constructor() -> None:
+    # The contract of #569 (Result docstring): the constructor stays permissive and adds
+    # nothing silently; the factories attach the non_finite warning (see below).
+    result = Result[float](value=math.nan, unit="m")
+    assert math.isnan(result.value)
+    assert result.warnings == ()
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf], ids=str)
+def test_check_range_warns_on_every_non_finite_value(value: float) -> None:
+    result = check_range(value, unit="m", valid_range=UNIT_RANGE, quantity="length_m")
+    assert [w.code for w in result.warnings] == [WarningCode.NON_FINITE]
+
+
+_CORE_SRC = Path(validity_module.__file__).parent
+"""The sources of mrf-core."""
+
+_FLOAT_RESULT_FACTORIES: Final = {
+    # A non-finite value gets a non_finite warning (test above and test_tables.py).
+    ("validity.py", "check_range"),
+    ("tables.py", "PiecewiseLinearTable.evaluate_result"),
+    # The value comes from a model that rejects a non-finite number when it is loaded
+    # (test_constants.py, test_materials.py, test_profile.py), so it is always finite.
+    ("constants.py", "Constant.as_result"),
+    ("materials.py", "ResolvedMaterial.scalar"),
+    ("materials.py", "ResolvedMaterial.at_temperature"),
+    ("profile.py", "ProfileResolver._parameter_result"),
+    ("profile.py", "ProfileResolver.preset"),
+    ("profile.py", "ProfileResolver.table_value"),
+}
+"""Every place in mrf-core that builds a ``Result`` of a float or a tuple of floats, and
+why a non-finite value there never comes without a ``non_finite`` warning."""
+
+
+def _float_result_constructions(tree: ast.Module) -> set[str]:
+    found: set[str] = set()
+
+    def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                visit(child, (*scope, child.name))
+                continue
+            if (
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Subscript)
+                and isinstance(child.func.value, ast.Name)
+                and child.func.value.id == "Result"
+                and "float" in ast.unparse(child.func.slice)
+            ):
+                found.add(".".join(scope))
+            visit(child, scope)
+
+    visit(tree, ())
+    return found
+
+
+def test_every_float_result_factory_in_core_is_covered_by_the_non_finite_contract() -> None:
+    # A new factory must be added above, with a test that a non-finite value is warned
+    # about or cannot occur (Result docstring, #569).
+    found = {
+        (path.name, scope)
+        for path in sorted(_CORE_SRC.glob("*.py"))
+        for scope in _float_result_constructions(ast.parse(path.read_text(encoding="utf-8")))
+    }
+    assert found == _FLOAT_RESULT_FACTORIES
 
 
 def test_with_warnings_validates_the_warnings() -> None:

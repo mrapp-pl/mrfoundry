@@ -30,9 +30,10 @@ from __future__ import annotations
 
 import math
 import sys
+import types
 from enum import StrEnum
 from numbers import Real
-from typing import Annotated, Any, Final, Self
+from typing import Annotated, Any, Final, Self, Union, get_args, get_origin
 
 from pydantic import (
     BaseModel,
@@ -72,6 +73,46 @@ _MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid", ser_json_inf_nan=
 
 _JSON_NON_FINITE_STRINGS: Final = frozenset({"Infinity", "-Infinity", "NaN"})
 """How ``ser_json_inf_nan="strings"`` writes a non-finite float in ``model_dump_json``."""
+
+
+def _require_number(value: object, *, what: str, info: ValidationInfo) -> object:
+    """Return ``value`` if it is a real number, else raise ``ValueError``.
+
+    A real number is an int, a float or a NumPy scalar. ``numbers.Real`` covers them, but
+    neither str nor bytes (nor ``decimal.Decimal``); bool is an int, so it is excluded by
+    name. In JSON input a non-finite float arrives as the string ``model_dump_json`` writes
+    (module docstring, "JSON"), and only that string passes.
+    """
+    if info.mode == "json" and isinstance(value, str) and value in _JSON_NON_FINITE_STRINGS:
+        return value
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{what} must be a number, not {value!r}")
+    return value
+
+
+def _require_float_items(value: object, annotation: object, info: ValidationInfo) -> None:
+    """Apply :func:`_require_number` to the parts of ``value`` that ``annotation`` types
+    as a float: the value itself for ``float`` or ``float | None``, or each item of a
+    ``tuple[float, ...]`` or ``tuple[float, float]``. Other types are left to pydantic."""
+    if annotation is float:
+        _require_number(value, what="a result value", info=info)
+        return
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    if origin in (Union, types.UnionType):
+        others = [arg for arg in args if arg is not type(None)]
+        if value is not None and others == [float]:
+            _require_float_items(value, float, info)
+        return
+    if origin is tuple and isinstance(value, tuple | list):
+        if args[1:] == (Ellipsis,):  # tuple[X, ...]
+            item_types: tuple[object, ...] = (args[0],) * len(value)
+        elif len(args) == len(value):
+            item_types = args
+        else:
+            return  # a wrong length is pydantic's error
+        for item, item_type in zip(value, item_types, strict=True):
+            _require_float_items(item, item_type, info)
 
 
 class WarningCode(StrEnum):
@@ -119,14 +160,7 @@ class ValidityRange(BaseModel):
     @field_validator("min", "max", mode="before")
     @classmethod
     def _is_number(cls, bound: object, info: ValidationInfo) -> object:
-        # numbers.Real covers int, float and NumPy scalars, but neither str nor bytes
-        # (nor decimal.Decimal); bool is an int, so it is excluded by name. In JSON input
-        # an open side arrives as the string model_dump_json writes (module docstring).
-        if info.mode == "json" and isinstance(bound, str) and bound in _JSON_NON_FINITE_STRINGS:
-            return bound
-        if isinstance(bound, bool) or not isinstance(bound, Real):
-            raise ValueError(f"a range bound must be a number, not {bound!r}")
-        return bound
+        return _require_number(bound, what="a range bound", info=info)
 
     @field_validator("min", "max")
     @classmethod
@@ -220,6 +254,25 @@ class Result[T](BaseModel):
     a new result; both validate the copy like the constructor does. A source key has no
     blanks, commas, braces or parentheses: a parameter without a source has no key and a
     ``missing_source`` warning instead, never a ``TODO(source)`` key.
+
+    A float value (``Result[float]``, ``Result[float | None]``, or each item of
+    ``Result[tuple[float, ...]]`` and ``Result[tuple[float, float]]``) must be a real number,
+    as a :class:`ValidityRange` bound must: an int or a NumPy scalar is stored as a float,
+    and a bool or a string (e.g. ``"1.5"``) is rejected instead of being coerced. The only
+    exception is ``model_validate_json``, which reads back the strings ``"NaN"``,
+    ``"Infinity"`` and ``"-Infinity"`` that ``model_dump_json`` writes. Other value types
+    keep their own validation.
+
+    A non-finite float value (NaN or an infinity) is accepted as it is: the constructor
+    neither rejects it nor adds a warning, so a result is never changed behind the caller's
+    back and a stored result reads back unchanged. The guarantee of rule 11 lies with the
+    code that builds a result: every factory in ``mrf-core`` that returns a float result
+    attaches a ``non_finite`` warning to a non-finite value (:func:`check_range`,
+    ``PiecewiseLinearTable.evaluate_result``), or takes the value from a model that rejects
+    a non-finite number when it is loaded (constants, materials, profiles). A test lists
+    every such factory, so a new one must state which of the two it does. Code outside
+    ``mrf-core`` that may compute a non-finite value wraps it with :func:`check_range` or
+    rejects it.
     """
 
     model_config = _MODEL_CONFIG
@@ -228,6 +281,14 @@ class Result[T](BaseModel):
     unit: str = Field(min_length=1)
     warnings: tuple[RuleWarning, ...] = ()
     source_keys: tuple[_SourceKey, ...] = ()
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def _float_is_number(cls, value: object, info: ValidationInfo) -> object:
+        # cls is the parametrized class (e.g. Result[float]); its field annotation is the
+        # concrete type. An unparametrized Result has a type variable here and is skipped.
+        _require_float_items(value, cls.model_fields["value"].annotation, info)
+        return value
 
     @field_validator("unit")
     @classmethod
