@@ -142,8 +142,8 @@ command ([cli.md](../cli.md#mrf-hot-spots)). From 5 x 10^6 inside voxels the app
 whether to continue, with a time range and a memory estimate taken from the table below
 ([hot-spots-and-feeding-zones.md](hot-spots-and-feeding-zones.md#in-the-desktop-app)).
 Time of the step with the distance field already in memory, median of 3 runs, and the memory
-the step added, from the second measurement on the Windows machine (2026-12-08, after #377 and
-#378; [hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)):
+the step added, from the second measurement on the Windows machine (2026-12-08, after the
+changes #377 and #378; [hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)):
 
 | Shape | Inside voxels | Time s | Peak added MiB | Bytes per inside voxel |
 | --- | ---: | --- | ---: | ---: |
