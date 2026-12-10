@@ -11,14 +11,18 @@ Every argument and return value name carries its unit suffix, for example
 units (for example 1 mm = 10^-3 m and 0 degC = 273.15 K), so they are not physical constants
 and do not belong in ``data/constants/``.
 
-Floating point: the length, area, volume, density and time factors are applied as integers,
-which a float holds exactly (10^3 is exact as a float, 10^-3 is not). A conversion to a
-larger unit divides by the integer, so it rounds once and gives the float nearest to the exact
-value: ``cm3_to_m3(1e6) == 1.0`` and ``mm_to_m(9.0) == 0.009``. The inch conversions multiply
-and divide by the integers of 1 in = 254/10000 m; they round twice, which still gives the
-nearest float for round whole numbers such as ``in_to_m(3.0) == 0.0762``. The offset 273.15 K is
-not exact as a float, so ``degc_to_k`` and ``k_to_degc`` can be one rounding step away from
-the nearest float (``degc_to_k(-18.0)`` is ``255.14999999999998``).
+Floating point: the length, area, volume, density and time conversion functions apply their
+factors as integers, which a float holds exactly (10^3 is exact as a float, 10^-3 is not). A
+conversion to a larger unit divides by the integer, so it rounds once and gives the float
+nearest to the exact value: ``cm3_to_m3(1e6) == 1.0`` and ``mm_to_m(9.0) == 0.009``. The inch
+conversions multiply and divide by the integers of 1 in = 254/10000 m; they round twice, which
+still gives the nearest float for round whole numbers such as ``in_to_m(3.0) == 0.0762``.
+:data:`LENGTH_UNIT_SCALES_TO_M` is different: it holds the nearest floats to the exact factors
+(``0.001``, ``0.01``, ``0.0254``), and a value multiplied by them can be one rounding step away
+from the conversion functions (``9.0 * 0.001`` is ``0.009000000000000001``).
+The offset 273.15 K is not exact as a float either: it is stored about 2.3e-14 K low. So
+``degc_to_k`` and ``k_to_degc`` carry an absolute error of that size, which is many float
+steps for results near 0 K or 0 degC (``degc_to_k(-273.0)`` is ``0.14999999999997726``).
 """
 
 import math
@@ -109,12 +113,20 @@ def m_to_cm(length_m: float) -> float:
 
 
 def in_to_m(length_in: float) -> float:
-    """Convert a length from inches to meters."""
+    """Convert a length from inches to meters.
+
+    The intermediate product with 254 overflows to infinity for ``abs(length_in)`` above about
+    7e305, far beyond any real length.
+    """
     return length_in * _TENTHS_OF_MM_PER_IN / _TENTHS_OF_MM_PER_M
 
 
 def m_to_in(length_m: float) -> float:
-    """Convert a length from meters to inches."""
+    """Convert a length from meters to inches.
+
+    The intermediate product with 10000 overflows to infinity for ``abs(length_m)`` above about
+    1.8e304, far beyond any real length.
+    """
     return length_m * _TENTHS_OF_MM_PER_M / _TENTHS_OF_MM_PER_IN
 
 
@@ -254,7 +266,11 @@ LENGTH_UNITS: Final[tuple[LengthUnit, ...]] = get_args(LengthUnit)
 LENGTH_UNIT_SCALES_TO_M: Final[Mapping[LengthUnit, float]] = MappingProxyType(
     {"mm": _M_PER_MM, "cm": _M_PER_CM, "m": 1.0, "in": _M_PER_IN}
 )
-"""Length of one unit in meters (exact by definition), by :data:`LengthUnit`."""
+"""Length of one unit in meters, by :data:`LengthUnit`.
+
+The units are exact by definition, but ``0.001``, ``0.01`` and ``0.0254`` are only the nearest
+floats to them, so ``value * scale`` can be one rounding step away from :func:`mm_to_m`,
+:func:`cm_to_m` and :func:`in_to_m` (``3.0 * 0.0254`` is ``0.07619999999999999``)."""
 
 
 def length_unit_scale_to_m(unit: str) -> float:

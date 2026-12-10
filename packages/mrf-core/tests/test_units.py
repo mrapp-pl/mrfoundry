@@ -95,7 +95,8 @@ def test_non_finite_temperature_is_rejected(
 
 
 # Each linear conversion with its exact factor (by definition of the units) as a fraction.
-# All of these factors are integers or reciprocals of integers, which a float holds exactly.
+# Each function multiplies or divides by an integer (10^k, 60, 3600), which a float holds
+# exactly, so it rounds once.
 EXACT_INTEGER_FACTORS: list[tuple[Callable[[float], float], Fraction]] = [
     (units.mm_to_m, Fraction(1, 10**3)),
     (units.m_to_mm, Fraction(10**3)),
@@ -163,7 +164,7 @@ def test_exact_factors_give_the_nearest_float_for_any_input(
 @pytest.mark.parametrize(
     ("function", "value", "expected"),
     [
-        # Findings 9 of #247 and #565: the result must be exact, not 1 ULP off.
+        # Finding 9 of #247 and #565: the result must be exact, not 1 ULP off.
         (units.cm3_to_m3, 1e6, 1.0),
         (units.cm3_to_m3, 1.0, 1e-6),
         (units.mm3_to_m3, 1e9, 1.0),
@@ -304,6 +305,40 @@ def test_temperature_difference_has_no_offset() -> None:
 def test_length_unit_names_are_exact_and_case_sensitive(unit: str) -> None:
     with pytest.raises(ValueError, match="unknown length unit"):
         units.length_unit_scale_to_m(unit)
+
+
+@pytest.mark.parametrize(
+    ("unit", "exact_scale_to_m"),
+    [
+        ("mm", Fraction(1, 10**3)),
+        ("cm", Fraction(1, 10**2)),
+        ("m", Fraction(1)),
+        ("in", Fraction(254, 10**4)),
+    ],
+)
+def test_length_unit_scales_are_the_nearest_floats(
+    unit: units.LengthUnit, exact_scale_to_m: Fraction
+) -> None:
+    assert units.LENGTH_UNIT_SCALES_TO_M[unit] == float(exact_scale_to_m)
+
+
+def test_multiplying_by_a_length_scale_can_be_one_step_off_the_conversion_functions() -> None:
+    # Documented in the module docstring and on LENGTH_UNIT_SCALES_TO_M: the scales are not
+    # exact as floats, so their callers do not always round like mm_to_m and in_to_m.
+    assert 9.0 * units.length_unit_scale_to_m("mm") == 0.009000000000000001
+    assert units.mm_to_m(9.0) == 0.009
+    assert 3.0 * units.length_unit_scale_to_m("in") == 0.07619999999999999
+    assert units.in_to_m(3.0) == 0.0762
+
+
+def test_celsius_offset_error_is_absolute_not_one_rounding_step() -> None:
+    # Documented in the module docstring: the float 273.15 is about 2.3e-14 K below the exact
+    # offset, and that absolute error is many float steps for results near 0 K or 0 degC.
+    offset_error_k = Fraction(units.CELSIUS_ZERO_K) - Fraction(27315, 100)
+    assert -2.3e-14 < offset_error_k < -2.2e-14
+    assert units.degc_to_k(-273.0) == 0.14999999999997726
+    assert units.k_to_degc(274.0) == 0.8500000000000227
+    assert units.degc_to_k(-18.0) == 255.14999999999998
 
 
 def test_length_unit_scale_agrees_with_the_conversion_functions() -> None:
