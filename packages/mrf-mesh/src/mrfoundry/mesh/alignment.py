@@ -33,7 +33,7 @@ on it: the band is :data:`COORDINATE_BAND_ULPS` float32 ulps of the largest abso
 coordinate of the bounding box (see :func:`coordinate_band_voxels`), far above that
 rounding and far below anything the grid resolves. So both versions of the model get the
 same number of cells and, up to rounding, the same origin and spacing. The voxel fill uses
-the same band (see :mod:`mrfoundry.mesh.voxelize`). The same holds for a spacing that
+the same band (see :mod:`mrfoundry.mesh.voxelization`). The same holds for a spacing that
 carries rounding noise of its own, such as one derived from a single-precision distance
 field: an extent of 15.0000002 voxels gets 15 cells, not 16.
 """
