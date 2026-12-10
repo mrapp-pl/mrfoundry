@@ -31,6 +31,7 @@ from __future__ import annotations
 import math
 import sys
 import types
+from collections.abc import Iterable, Mapping
 from enum import StrEnum
 from numbers import Real
 from typing import Annotated, Any, Final, Self, Union, get_args, get_origin
@@ -90,29 +91,45 @@ def _require_number(value: object, *, what: str, info: ValidationInfo) -> object
     return value
 
 
-def _require_float_items(value: object, annotation: object, info: ValidationInfo) -> None:
+def _require_float_items(value: object, annotation: object, info: ValidationInfo) -> object:
     """Apply :func:`_require_number` to the parts of ``value`` that ``annotation`` types
-    as a float: the value itself for ``float`` or ``float | None``, or each item of a
-    ``tuple[float, ...]`` or ``tuple[float, float]``. Other types are left to pydantic."""
+    as a float, and return ``value`` for pydantic to validate.
+
+    A float part is the value itself for ``float``, each item for a tuple of floats
+    (``tuple[float, ...]`` or ``tuple[float, float]``), and the same inside ``X | None``
+    and nested tuples. For a tuple type, any iterable that pydantic would accept (a list,
+    a set, a deque, a generator, a NumPy array) is turned into a tuple first and returned,
+    so pydantic validates the very items checked here and a generator is read only once.
+    A str, bytes or a mapping is not split into items; pydantic rejects it. Other types
+    (e.g. ``list[float]`` or ``float | int``) are left to pydantic.
+    """
     if annotation is float:
-        _require_number(value, what="a result value", info=info)
-        return
+        return _require_number(value, what="a result value", info=info)
     origin = get_origin(annotation)
     args = get_args(annotation)
     if origin in (Union, types.UnionType):
         others = [arg for arg in args if arg is not type(None)]
-        if value is not None and others == [float]:
-            _require_float_items(value, float, info)
-        return
-    if origin is tuple and isinstance(value, tuple | list):
-        if args[1:] == (Ellipsis,):  # tuple[X, ...]
-            item_types: tuple[object, ...] = (args[0],) * len(value)
-        elif len(args) == len(value):
-            item_types = args
-        else:
-            return  # a wrong length is pydantic's error
-        for item, item_type in zip(value, item_types, strict=True):
-            _require_float_items(item, item_type, info)
+        if value is not None and len(others) == 1:
+            return _require_float_items(value, others[0], info)
+        return value
+    if origin is not tuple or isinstance(value, str | bytes | bytearray | Mapping):
+        return value
+    if not isinstance(value, Iterable):
+        return value
+    try:
+        items = tuple(value)
+    except TypeError:  # e.g. a 0-d NumPy array: pydantic's error
+        return value
+    if args[1:] == (Ellipsis,):  # tuple[X, ...]
+        item_types: tuple[object, ...] = (args[0],) * len(items)
+    elif len(args) == len(items):
+        item_types = args
+    else:
+        return items  # a wrong length is pydantic's error
+    return tuple(
+        _require_float_items(item, item_type, info)
+        for item, item_type in zip(items, item_types, strict=True)
+    )
 
 
 class WarningCode(StrEnum):
@@ -255,13 +272,16 @@ class Result[T](BaseModel):
     blanks, commas, braces or parentheses: a parameter without a source has no key and a
     ``missing_source`` warning instead, never a ``TODO(source)`` key.
 
-    A float value (``Result[float]``, ``Result[float | None]``, or each item of
-    ``Result[tuple[float, ...]]`` and ``Result[tuple[float, float]]``) must be a real number,
-    as a :class:`ValidityRange` bound must: an int or a NumPy scalar is stored as a float,
-    and a bool or a string (e.g. ``"1.5"``) is rejected instead of being coerced. The only
-    exception is ``model_validate_json``, which reads back the strings ``"NaN"``,
-    ``"Infinity"`` and ``"-Infinity"`` that ``model_dump_json`` writes. Other value types
-    keep their own validation.
+    A float value (``Result[float]``, or each item of ``Result[tuple[float, ...]]`` and
+    ``Result[tuple[float, float]]``, also inside ``X | None``) must be a real number, as a
+    :class:`ValidityRange` bound must: an int or a NumPy scalar is stored as a float, and a
+    bool or a string (e.g. ``"1.5"``) is rejected instead of being coerced. A tuple value may
+    be given as any iterable pydantic accepts (a list, a set, a deque, a generator, a NumPy
+    array); its items are checked the same way. The only exception is
+    ``model_validate_json``, which reads back the strings ``"NaN"``, ``"Infinity"`` and
+    ``"-Infinity"`` that ``model_dump_json`` writes; ``model_validate`` of the parsed JSON
+    rejects them. Other value types, e.g. ``list[float]`` or ``float | int``, keep
+    pydantic's own validation.
 
     A non-finite float value (NaN or an infinity) is accepted as it is: the constructor
     neither rejects it nor adds a warning, so a result is never changed behind the caller's
@@ -271,8 +291,8 @@ class Result[T](BaseModel):
     ``PiecewiseLinearTable.evaluate_result``), or takes the value from a model that rejects
     a non-finite number when it is loaded (constants, materials, profiles). A test lists
     every such factory, so a new one must state which of the two it does. Code outside
-    ``mrf-core`` that may compute a non-finite value wraps it with :func:`check_range` or
-    rejects it.
+    ``mrf-core`` that may compute a non-finite value must wrap it with :func:`check_range`
+    or reject it; no test enforces this outside ``mrf-core`` yet.
     """
 
     model_config = _MODEL_CONFIG
@@ -287,8 +307,7 @@ class Result[T](BaseModel):
     def _float_is_number(cls, value: object, info: ValidationInfo) -> object:
         # cls is the parametrized class (e.g. Result[float]); its field annotation is the
         # concrete type. An unparametrized Result has a type variable here and is skipped.
-        _require_float_items(value, cls.model_fields["value"].annotation, info)
-        return value
+        return _require_float_items(value, cls.model_fields["value"].annotation, info)
 
     @field_validator("unit")
     @classmethod

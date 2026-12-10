@@ -1,9 +1,11 @@
 """Tests for mrfoundry.core.validity: ranges, warnings and results (rule 11)."""
 
 import ast
+import collections
 import json
 import math
 import sys
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Final, NoReturn
 
@@ -376,6 +378,55 @@ def test_tuple_of_floats_result_rejects_bool_and_string_items(
         result_type.model_validate({"value": (1.0, item, 2.0), "unit": "m"})
 
 
+def _generator(items: Iterable[object]) -> Iterator[object]:
+    yield from items
+
+
+def _numpy_array(items: Iterable[object]) -> object:
+    np = pytest.importorskip("numpy")
+    return np.array(list(items))
+
+
+_ITERABLES = [frozenset, set, collections.deque, _generator, _numpy_array]
+_ITERABLE_IDS = ["frozenset", "set", "deque", "generator", "ndarray"]
+
+
+@pytest.mark.parametrize("item", _NOT_NUMBERS, ids=_NOT_NUMBER_IDS)
+@pytest.mark.parametrize("make", _ITERABLES, ids=_ITERABLE_IDS)
+@pytest.mark.parametrize(
+    "result_type",
+    [Result[tuple[float, ...]], Result[tuple[float, ...] | None]],
+    ids=["variadic", "optional-variadic"],
+)
+def test_tuple_of_floats_result_rejects_bool_and_string_items_of_any_iterable(
+    result_type: type[Result[tuple[float, ...]]], make: Callable[..., object], item: object
+) -> None:
+    # Review of #569: pydantic turns any iterable into a tuple, so a set, a deque, a
+    # generator or a NumPy array of strings was still coerced to floats.
+    with pytest.raises(ValidationError, match="must be a number"):
+        result_type.model_validate({"value": make([item]), "unit": "m"})
+
+
+@pytest.mark.parametrize("make", _ITERABLES, ids=_ITERABLE_IDS)
+def test_tuple_of_floats_result_accepts_numbers_from_any_iterable(
+    make: Callable[..., object],
+) -> None:
+    result = Result[tuple[float, ...]].model_validate({"value": make([2, 2.5]), "unit": "m"})
+    assert sorted(result.value) == [2.0, 2.5]
+    assert all(type(item) is float for item in result.value)
+
+
+def test_a_generator_value_is_read_once() -> None:
+    result = Result[tuple[float, float]](value=_generator([1.0, 2.0]), unit="m")  # type: ignore[arg-type]
+    assert result.value == (1.0, 2.0)
+
+
+def test_a_string_is_not_split_into_tuple_items() -> None:
+    # A str is not taken as an iterable of items; pydantic rejects it as a tuple.
+    with pytest.raises(ValidationError, match="valid tuple"):
+        Result[tuple[float, ...]](value="12", unit="m")  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
     ("result_type", "text"),
     [
@@ -458,25 +509,69 @@ why a non-finite value there never comes without a ``non_finite`` warning."""
 
 
 def _float_result_constructions(tree: ast.Module) -> set[str]:
+    """Scopes (``Class.method``, ``function`` or ``""`` for the module) that use a
+    ``Result[...]`` of a float outside a type annotation.
+
+    Any such use counts, so a call (``Result[float](...)``), a classmethod call
+    (``Result[float].model_validate(...)``), an alias (``FloatResult = Result[float]``) or
+    passing the class on are all found. Not found: a ``Result[T]`` built in a generic
+    factory and a float spelled under another name (e.g. ``Result[Real]``).
+    """
     found: set[str] = set()
+
+    def is_float_result(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "Result"
+            and "float" in ast.unparse(node.slice)
+        )
+
+    annotations: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.returns:
+            annotations.add(id(node.returns))
+        elif isinstance(node, ast.arg | ast.AnnAssign) and node.annotation:
+            annotations.add(id(node.annotation))
 
     def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
         for child in ast.iter_child_nodes(node):
+            if id(child) in annotations:
+                continue
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 visit(child, (*scope, child.name))
                 continue
-            if (
-                isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Subscript)
-                and isinstance(child.func.value, ast.Name)
-                and child.func.value.id == "Result"
-                and "float" in ast.unparse(child.func.slice)
-            ):
+            if is_float_result(child):
                 found.add(".".join(scope))
             visit(child, scope)
 
     visit(tree, ())
     return found
+
+
+def test_the_float_result_scan_finds_every_kind_of_use() -> None:
+    source = """
+FloatResult = Result[float]
+
+def annotated(x: Result[float]) -> Result[float | None]:
+    y: Result[float] = x
+    return y
+
+class Factory:
+    def call(self):
+        return Result[float](value=1.0, unit="m")
+
+    def validate(self):
+        return Result[tuple[float, ...]].model_validate({"value": (1.0,), "unit": "m"})
+
+def unrelated():
+    return Result[str](value="a", unit="1")
+"""
+    assert _float_result_constructions(ast.parse(source)) == {
+        "",
+        "Factory.call",
+        "Factory.validate",
+    }
 
 
 def test_every_float_result_factory_in_core_is_covered_by_the_non_finite_contract() -> None:
