@@ -215,10 +215,9 @@ def test_an_entry_with_a_nul_character_can_be_loaded_added_and_removed(tmp_path:
         remove_recent_project,
     )
 
-    # A hand-edited settings file can hold a path that no file system accepts.
-    nul_entry = tmp_path / "a\x00b.mrcast"
-    with pytest.raises(ValueError, match="null"):
-        nul_entry.resolve()
+    # A hand-edited settings file can hold a path that no file system accepts. On POSIX
+    # resolving it raises ValueError; on Windows it falls back to the absolute path.
+    nul_entry = tmp_path.resolve() / "a\x00b.mrcast"
     path = tmp_path / "settings.ini"
     project = _project_file(tmp_path / "c.mrcast")
     settings = _settings(path)
