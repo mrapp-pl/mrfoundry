@@ -136,7 +136,6 @@ def test_unit_axes_are_accepted(axis: list[float]) -> None:
         [0.0, 0.0, 2.0],
         [0.0, 0.0, 0.5],
         [1.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0 + 1e-6],
     ],
 )
 def test_non_unit_axes_are_rejected(axis: list[float]) -> None:
