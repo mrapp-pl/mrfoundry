@@ -88,6 +88,7 @@ shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import io
 import logging
@@ -229,7 +230,9 @@ class _StdoutGuard(io.TextIOBase):
     """Pass writes through to stdout and remember whether its reader has gone.
 
     A ``BrokenPipeError`` can also come from stderr; only one raised by stdout means that the
-    output has no reader and ``mrf`` may exit quietly.
+    output has no reader and ``mrf`` may exit quietly. On Windows a write to a pipe whose
+    reader has gone raises ``OSError`` with ``EINVAL`` instead; the guard raises it as a
+    ``BrokenPipeError``, so the commands and ``main`` see one kind of error on every platform.
     """
 
     def __init__(self, stream: TextIO) -> None:
@@ -243,16 +246,24 @@ class _StdoutGuard(io.TextIOBase):
     def write(self, s: str) -> int:
         try:
             return self._stream.write(s)
-        except BrokenPipeError:
-            self.reader_gone = True
-            raise
+        except OSError as exc:
+            raise self._closed_reader_error(exc) from None
 
     def flush(self) -> None:
         try:
             self._stream.flush()
-        except BrokenPipeError:
+        except OSError as exc:
+            raise self._closed_reader_error(exc) from None
+
+    def _closed_reader_error(self, exc: OSError) -> OSError:
+        """Return the error to raise for ``exc``, noting a reader that has gone."""
+        if isinstance(exc, BrokenPipeError):
             self.reader_gone = True
-            raise
+            return exc
+        if sys.platform == "win32" and exc.errno == errno.EINVAL:
+            self.reader_gone = True
+            return BrokenPipeError(errno.EPIPE, os.strerror(errno.EPIPE))
+        return exc
 
     def close(self) -> None:
         """Leave the real stdout open; Python closes it at shutdown."""

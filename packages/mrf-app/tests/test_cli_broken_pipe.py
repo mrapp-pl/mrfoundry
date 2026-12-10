@@ -5,6 +5,7 @@ no "Exception ignored" message from the interpreter's last flush. A broken pipe 
 still an error.
 """
 
+import errno
 import io
 import os
 import subprocess
@@ -23,16 +24,20 @@ PROFILE_DIR = Path(__file__).parents[3] / "tests" / "fixtures" / "profiles" / "f
 
 
 class _ClosedStdout(io.TextIOBase):
-    """A stdout whose reader has gone: every write and flush raises ``BrokenPipeError``."""
+    """A stdout whose reader has gone: every write and flush raises ``error``."""
+
+    def __init__(self, error: OSError | None = None) -> None:
+        super().__init__()
+        self._error = error if error is not None else BrokenPipeError(errno.EPIPE, "Broken pipe")
 
     def writable(self) -> bool:
         return True
 
     def write(self, s: str) -> int:
-        raise BrokenPipeError(32, "Broken pipe")
+        raise self._error
 
     def flush(self) -> None:
-        raise BrokenPipeError(32, "Broken pipe")
+        raise self._error
 
     def close(self) -> None:
         """Do not flush when garbage-collected, so the test leaves no unraisable exception."""
@@ -66,6 +71,25 @@ def test_a_closed_stdout_exits_quietly_with_code_0(
     code = cli.main([arg.format(project=project) for arg in argv])
     assert code == cli.EXIT_OK
     assert "error:" not in capsys.readouterr().err
+
+
+def test_einval_on_windows_is_a_closed_stdout(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows reports a write to a pipe whose reader has gone as ``OSError`` ``EINVAL``."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "stdout", _ClosedStdout(OSError(errno.EINVAL, "Invalid argument")))
+    assert cli.main(["info", str(project)]) == cli.EXIT_OK
+    assert "error:" not in capsys.readouterr().err
+
+
+def test_einval_elsewhere_is_still_an_error(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "stdout", _ClosedStdout(OSError(errno.EINVAL, "Invalid argument")))
+    assert cli.main(["info", str(project)]) == cli.EXIT_ERROR
+    assert "error: [Errno 22] Invalid argument" in capsys.readouterr().err
 
 
 def test_a_failed_final_flush_keeps_the_exit_code_of_the_command(
