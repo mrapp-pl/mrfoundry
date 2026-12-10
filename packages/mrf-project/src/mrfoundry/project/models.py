@@ -30,6 +30,7 @@ from pydantic import (
     AfterValidator,
     AwareDatetime,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     JsonValue,
@@ -81,6 +82,23 @@ MoldUpAxis = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
 
 Vector3 = tuple[float, float, float]
 
+
+def _real_number(value: object) -> object:
+    # ``bool`` is a subclass of ``int``, and ``numpy.bool_`` and numeric strings are
+    # turned into floats by lax pydantic, so check the type before pydantic converts.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = f"a vector component must be an int or a float, got {type(value).__name__}"
+        raise ValueError(msg)
+    return value
+
+
+_NumberComponent = Annotated[float, BeforeValidator(_real_number)]
+_CheckedVector3 = tuple[_NumberComponent, _NumberComponent, _NumberComponent]
+"""A :data:`Vector3` whose components must be ints or floats, never booleans or strings.
+
+Without the check, a damaged file holding ``[true, false, false]`` would load as the +x
+direction."""
+
 AXIS_DIRECTIONS: Final[Mapping[MoldUpAxis, Vector3]] = MappingProxyType(
     {
         "+x": (1.0, 0.0, 0.0),
@@ -107,19 +125,9 @@ class MoldOrientation(_FiniteFrozenModel):
     axis-aligned ones offered by the app are reported by :attr:`axis`.
     """
 
-    up: Vector3 = Field(
+    up: _CheckedVector3 = Field(
         description="Unit vector in model coordinates pointing to the mold top (against gravity)."
     )
-
-    @field_validator("up", mode="before")
-    @classmethod
-    def _no_bool_components(cls, value: object) -> object:
-        # Pydantic turns True and False into 1.0 and 0.0, so a damaged file holding
-        # [true, false, false] would otherwise load as the +x direction.
-        if isinstance(value, (list, tuple)) and any(isinstance(c, bool) for c in value):
-            msg = "the mold-top direction components must be numbers, not booleans"
-            raise ValueError(msg)
-        return value
 
     @field_validator("up")
     @classmethod

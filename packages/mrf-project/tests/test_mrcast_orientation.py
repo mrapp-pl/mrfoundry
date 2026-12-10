@@ -3,6 +3,7 @@
 import json
 import math
 import zipfile
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
@@ -137,11 +138,18 @@ def test_a_damaged_orientation_in_a_file_is_rejected(tmp_path: Path) -> None:
         (True, False, False),
         (0.0, 0.0, True),
         [False, 1.0, False],
+        deque([True, False, False]),
+        (component for component in (True, False, False)),
     ],
 )
 def test_a_bool_component_is_rejected(up: Any) -> None:
-    with pytest.raises(ValidationError, match="not booleans"):
+    with pytest.raises(ValidationError, match="must be an int or a float"):
         MoldOrientation(up=up)
+
+
+def test_a_string_component_in_json_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="must be an int or a float"):
+        MoldOrientation.model_validate_json('{"up": ["1", "0", "0"]}')
 
 
 def test_int_components_are_still_accepted() -> None:
@@ -162,7 +170,7 @@ def test_a_bool_orientation_in_a_file_is_rejected(tmp_path: Path) -> None:
 
     with zipfile.ZipFile(path) as archive:
         assert b'"up": [true, false, false]' in archive.read("project.json")
-    with pytest.raises(CorruptedProjectError, match="not booleans"):
+    with pytest.raises(CorruptedProjectError, match="must be an int or a float"):
         load_project(path)
 
 
