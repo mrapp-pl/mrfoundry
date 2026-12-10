@@ -98,7 +98,6 @@ from numbers import Real
 from typing import Any, Final, Literal
 
 import numpy as np
-import trimesh
 from numpy.typing import ArrayLike, NDArray
 from pydantic import BaseModel, ConfigDict
 
@@ -146,12 +145,6 @@ memory of the brute-force search (a few arrays of this many points), not a physi
 quantity; it does not change the result."""
 
 Point3 = tuple[float, float, float]
-
-_closest_point_on_triangles: Final[
-    Callable[[NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]]
-] = trimesh.triangles.closest_point
-"""Ericson's ``ClosestPtPointTriangle`` for pairs of triangles ``(n, 3, 3)`` and points
-``(n, 3)``, as implemented by trimesh (which ships it without type annotations)."""
 
 
 class CastingHeights(BaseModel):
@@ -444,10 +437,17 @@ def _nearest_on_surface(
     best_point = triangles[0, 0]
     best_squared = math.inf
     best_index = -1
+    # Ericson's ClosestPtPointTriangle for pairs of triangles (n, 3, 3) and points (n, 3),
+    # as implemented by trimesh (which ships it without type annotations).
+    from trimesh.triangles import closest_point  # heavy: keep it off the import path of the GUI
+
+    closest_point_on_triangles: Callable[
+        [NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]
+    ] = closest_point
     for start in range(0, len(triangles), _TRIANGLE_CHUNK):
         chunk = triangles[start : start + _TRIANGLE_CHUNK]
         queries = np.broadcast_to(point, (len(chunk), 3))
-        closest = np.asarray(_closest_point_on_triangles(chunk, queries), dtype=np.float64)
+        closest = np.asarray(closest_point_on_triangles(chunk, queries), dtype=np.float64)
         squared = np.einsum("ij,ij->i", closest - point, closest - point)
         local = int(np.argmin(squared))
         if squared[local] < best_squared:
