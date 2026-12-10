@@ -274,6 +274,17 @@ def test_percent_outside_entries_starts_a_comment() -> None:
     assert parse_bibtex_keys(text) == frozenset({"Real2001", "Real2004", "Real2005"})
 
 
+def test_percent_inside_an_entry_does_not_hide_its_braces() -> None:
+    """Inside an entry a % is text, so the braces after it still count.
+
+    Here the ``{`` of ``@book{Hidden2002,`` after the ``%`` opens a brace that the next
+    line's ``}`` closes, so Real2001 is never closed and swallows Later2003. Skipping the
+    rest of the line after the ``%`` would close Real2001 early and accept Later2003.
+    """
+    text = "@book{Real2001, title = {x}, % see @book{Hidden2002,\n}\n@book{Later2003,}\n"
+    assert parse_bibtex_keys(text) == frozenset({"Real2001"})
+
+
 def test_text_between_entries_is_ignored() -> None:
     text = """
 Free text, a stray } and ) and an address like someone@example.org are ignored.

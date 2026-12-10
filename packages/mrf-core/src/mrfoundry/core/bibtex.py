@@ -34,8 +34,11 @@ def parse_bibtex_keys(text: str) -> frozenset[str]:
     Only an ``@type{key,`` or ``@type(key,`` outside every other entry is a key; the key may
     also be followed directly by the closing delimiter (``@misc{Bare2001}``). The rules:
 
-    - Text outside entries is ignored, as in BibTeX. There a ``%`` comments out the rest of
-      the line, so a commented-out entry is not a key.
+    - Text outside entries is ignored, as in BibTeX. In addition, a ``%`` outside entries
+      comments out the rest of the line, as biber does and as the header of
+      ``docs/theory/refs.bib`` assumes, so a commented-out entry is not a key. BibTeX 0.99
+      has no comment character and would still read ``% @book{X,`` as an entry, so this is
+      stricter: it accepts fewer keys, never more.
     - An entry body runs to its matching ``}`` or ``)``. Braces in field values nest, a
       ``)`` inside braces or a quoted string does not close a parenthesis entry, and ``%``
       inside an entry is plain text, as in BibTeX. So ``@type{key,`` inside a field value or
