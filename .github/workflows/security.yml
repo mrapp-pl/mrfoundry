@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # github.ref is refs/pull/<n>/merge for a pull_request run, so each PR has its own group
+  # and a new push cancels only the older run of the same PR. The event name keeps the
+  # weekly scheduled scan and manual runs (both on a branch ref) out of every PR group.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Only PR runs are superseded; scheduled and manual runs are not cancelled once started.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   dependency-review:
     if: github.event_name == 'pull_request'
