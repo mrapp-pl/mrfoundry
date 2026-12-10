@@ -4,6 +4,26 @@ A value computed outside the range where its rule or constant is valid is never 
 silently: it comes back inside a :class:`Result` together with a :class:`RuleWarning`.
 :func:`is_normal_positive` is the shared check that a positive input or computed value is
 a finite, normal float and not a subnormal one that has lost precision.
+
+JSON
+----
+
+:class:`ValidityRange`, :class:`RuleWarning` and :class:`Result` write a non-finite float
+in ``model_dump_json`` as the JSON strings ``"Infinity"``, ``"-Infinity"`` and ``"NaN"``
+(pydantic's ``ser_json_inf_nan="strings"``), and ``model_validate_json`` reads them back as
+the same floats. The default would write ``null``, which loses the value of a NaN warning
+and cannot be read back as an open range side (``-inf`` or ``inf``). Strings keep the
+output strict JSON (RFC 8259), which has no ``NaN`` or ``Infinity`` literals: the project
+reader in ``mrf-project`` rejects those literals as a damaged file, and so do strict
+parsers such as ``JSON.parse``. A range bound must otherwise be a number, so
+:class:`ValidityRange` accepts the strings ``"Infinity"`` and ``"-Infinity"`` only in
+``model_validate_json`` (a ``"NaN"`` bound is rejected as NaN).
+
+The setting covers the fields of these three models, so a ``Result`` whose value is a
+float or a tuple of floats round-trips. A value that is another pydantic model (e.g.
+``Result[GatingAreas]``), and a model that embeds these types, keep their own config: a
+non-finite float in their own fields is still written as ``null``.
+``model_dump(mode="json")`` is not affected: it keeps the floats.
 """
 
 from __future__ import annotations
@@ -11,9 +31,17 @@ from __future__ import annotations
 import math
 import sys
 from enum import StrEnum
-from typing import Self
+from numbers import Real
+from typing import Annotated, Any, Final, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from mrfoundry.core.units import is_si_unit
 
@@ -29,6 +57,21 @@ __all__ = [
 
 _DIMENSIONLESS_UNIT = "1"
 """SI unit of a dimensionless quantity; messages leave it out after a number."""
+
+_SOURCE_KEY_PATTERN: Final = r"^[^\s,{}()]+$"
+"""A source key: a BibTeX key or a profile source key (ADR 0017), with no blanks, commas,
+braces or parentheses, so ``TODO(source)`` is never a key. It repeats
+:data:`mrfoundry.core.constants.BIBTEX_KEY_PATTERN`, which this module cannot import
+(``constants`` imports ``validity``); a test keeps the two equal."""
+
+_SourceKey = Annotated[str, Field(pattern=_SOURCE_KEY_PATTERN)]
+
+_MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid", ser_json_inf_nan="strings")
+"""Immutable, no unknown fields, and a JSON round trip that keeps NaN and infinities
+(module docstring, "JSON")."""
+
+_JSON_NON_FINITE_STRINGS: Final = frozenset({"Infinity", "-Infinity", "NaN"})
+"""How ``ser_json_inf_nan="strings"`` writes a non-finite float in ``model_dump_json``."""
 
 
 class WarningCode(StrEnum):
@@ -59,14 +102,31 @@ class WarningCode(StrEnum):
 class ValidityRange(BaseModel):
     """Closed interval ``[min, max]`` in an SI unit where a rule or constant is valid.
 
-    Use ``-inf`` or ``inf`` for an open side.
+    Use ``-inf`` or ``inf`` for an open side. A bound is a real number (an int, a float or
+    a NumPy scalar) and is stored as a float; a bool or a string (e.g. TOML ``true`` or
+    ``"0.5"``) is rejected, as ``Constant.value`` rejects them, and so is a
+    ``decimal.Decimal``, which is not a :class:`numbers.Real`. The only exception is
+    ``model_validate_json``, which reads the strings ``"Infinity"`` and ``"-Infinity"``
+    that ``model_dump_json`` writes for an open side.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     min: float
     max: float
     unit: str = Field(min_length=1)
+
+    @field_validator("min", "max", mode="before")
+    @classmethod
+    def _is_number(cls, bound: object, info: ValidationInfo) -> object:
+        # numbers.Real covers int, float and NumPy scalars, but neither str nor bytes
+        # (nor decimal.Decimal); bool is an int, so it is excluded by name. In JSON input
+        # an open side arrives as the string model_dump_json writes (module docstring).
+        if info.mode == "json" and isinstance(bound, str) and bound in _JSON_NON_FINITE_STRINGS:
+            return bound
+        if isinstance(bound, bool) or not isinstance(bound, Real):
+            raise ValueError(f"a range bound must be a number, not {bound!r}")
+        return bound
 
     @field_validator("min", "max")
     @classmethod
@@ -144,7 +204,7 @@ class ValidityRange(BaseModel):
 class RuleWarning(BaseModel):
     """A warning attached to a result, e.g. a value outside its validity range."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     code: WarningCode
     message: str = Field(min_length=1)
@@ -157,15 +217,17 @@ class Result[T](BaseModel):
     """A value with its SI unit, warnings and the source keys (BibTeX) it depends on.
 
     ``Result`` is immutable. Use :meth:`with_warnings` and :meth:`with_source_keys` to derive
-    a new result.
+    a new result; both validate the copy like the constructor does. A source key has no
+    blanks, commas, braces or parentheses: a parameter without a source has no key and a
+    ``missing_source`` warning instead, never a ``TODO(source)`` key.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = _MODEL_CONFIG
 
     value: T
     unit: str = Field(min_length=1)
     warnings: tuple[RuleWarning, ...] = ()
-    source_keys: tuple[str, ...] = ()
+    source_keys: tuple[_SourceKey, ...] = ()
 
     @field_validator("unit")
     @classmethod
@@ -180,13 +242,25 @@ class Result[T](BaseModel):
         return bool(self.warnings)
 
     def with_warnings(self, *warnings: RuleWarning) -> Self:
-        """Return a copy with ``warnings`` appended."""
-        return self.model_copy(update={"warnings": (*self.warnings, *warnings)})
+        """Return a copy with ``warnings`` appended.
+
+        Raises:
+            pydantic.ValidationError: if an item is not a :class:`RuleWarning`.
+        """
+        return self._validated_copy(warnings=(*self.warnings, *warnings))
 
     def with_source_keys(self, *source_keys: str) -> Self:
-        """Return a copy with new ``source_keys`` appended, keeping order and no duplicates."""
+        """Return a copy with new ``source_keys`` appended, keeping order and no duplicates.
+
+        Raises:
+            pydantic.ValidationError: if a key is not a string or not a valid source key.
+        """
         merged = tuple(dict.fromkeys((*self.source_keys, *source_keys)))
-        return self.model_copy(update={"source_keys": merged})
+        return self._validated_copy(source_keys=merged)
+
+    def _validated_copy(self, **update: Any) -> Self:
+        # model_copy(update=...) would skip validation (finding 10 of #247).
+        return self.model_validate({**dict(self), **update})
 
 
 def check_range(
