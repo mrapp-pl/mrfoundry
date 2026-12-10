@@ -12,6 +12,8 @@ Commands::
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf risers <project.mrcast> <risers.json> [-o <out.step>] [--risers-only] [--solid NAME]
+               [--schema AP214|AP242] [--force]
     mrf profile show|check <profile-dir> [...]
 
 The CLI lives in ``mrf-app``, the top layer. Like the desktop app, it reads models through
@@ -108,6 +110,7 @@ from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
 from mrfoundry.app.cli_profile import manifest_warnings, public_layer, run_profile
 from mrfoundry.app.cli_profile import register as add_profile_parser
+from mrfoundry.app.cli_risers import add_risers_parser, run_risers
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
 from mrfoundry.app.modulus_text import (
@@ -216,6 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return run_hot_spots(args, sys.stdout, sys.stderr)
         if args.command == "export-step":
             return _export_step(args, sys.stdout)
+        if args.command == "risers":
+            return run_risers(args, sys.stdout)
         if args.command == "profile":
             return run_profile(args, sys.stdout, sys.stderr)
         return _info(args, sys.stdout, sys.stderr)
@@ -415,6 +420,7 @@ def _parser() -> argparse.ArgumentParser:
     # Bound here so _export_step reports a usage error as this subcommand, with its usage line.
     export_step.set_defaults(usage_error=export_step.error)
 
+    add_risers_parser(commands)
     add_profile_parser(commands)
     return parser
 

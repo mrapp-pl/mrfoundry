@@ -10,6 +10,7 @@ dependencies = [
     # vtkmodules (VTK classes used directly); the floor that the locked pyvista requires.
     "vtk>=9.3.1",
     "numpy>=2.2",
+    "pydantic>=2.10",
     "trimesh>=4.5",
     "mrf-core",
     "mrf-project",

@@ -260,4 +260,6 @@ ignore_imports = [
     "mrfoundry.app.smoke_test -> mrfoundry.cad",
     # STEP export of a project solid (mrf export-step); the CLI imports only this module.
     "mrfoundry.app.step_export -> mrfoundry.cad",
+    # Risers from RiserSpec JSON (mrf risers); it imports mrf-cad lazily, like the CLI does.
+    "mrfoundry.app.cli_risers -> mrfoundry.cad",
 ]

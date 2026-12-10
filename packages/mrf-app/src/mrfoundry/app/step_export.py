@@ -8,10 +8,11 @@ OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 The solid is not changed: it is read in meters and written in millimeters, as every
 STEP file of mrFOUNDRY.
 
-This is the only module of ``mrf-app`` besides :mod:`mrfoundry.app.model_readers` and the
-bundle smoke test that imports ``mrfoundry.cad`` (an allowed edge of the contract "Only
-mrfoundry.cad imports OCP" in ``pyproject.toml``). The CLI imports this module only, so it
-re-exports :class:`~mrfoundry.cad.StepError` for the CLI's error handling.
+Besides :mod:`mrfoundry.app.model_readers`, the bundle smoke test and
+:mod:`mrfoundry.app.cli_risers` (``mrf risers``), this is the only module of ``mrf-app`` that
+imports ``mrfoundry.cad`` (an allowed edge of the contract "Only mrfoundry.cad imports OCP"
+in ``pyproject.toml``). ``mrf export-step`` imports this module only, so it re-exports
+:class:`~mrfoundry.cad.StepError` for the CLI's error handling.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ __all__ = [
     "check_step_arguments",
     "export_loaded_solid",
     "export_project_solid",
+    "select_project_solid",
     "store_casting_solid",
 ]
 
@@ -97,6 +99,22 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
     return name
 
 
+def select_project_solid(loaded: LoadedProject, solid: str | None = None) -> str:
+    """Return the archive path of the STEP solid in ``cad/`` that ``solid`` names.
+
+    The choice of ``mrf export-step --solid``, shared with ``mrf risers``: ``solid`` with or
+    without the ``cad/`` prefix, or by default the only STEP solid of the project.
+
+    Raises:
+        ValueError: the project has no such solid, or no solid, or several and ``solid`` is
+            ``None``; the message says why.
+    """
+    model = loaded.project.casting_model
+    return _select_solid(
+        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
+    )
+
+
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
     """Check the paths of an export (the first three errors of :func:`export_project_solid`)."""
     if not project.is_file():
@@ -121,10 +139,7 @@ def export_loaded_solid(
     the project once (and checked it) exports exactly that object. The paths are not
     checked here, see :func:`check_step_arguments`.
     """
-    model = loaded.project.casting_model
-    name = _select_solid(
-        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
-    )
+    name = select_project_solid(loaded, solid)
     try:
         shape = read_cad_solid(loaded.files, name)
     except StepError as exc:
