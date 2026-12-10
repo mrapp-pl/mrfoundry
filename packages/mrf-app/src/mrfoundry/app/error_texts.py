@@ -15,7 +15,11 @@ import zipfile
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QMessageBox, QWidget
 
-from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
+from mrfoundry.app.report_export import (
+    OutputIsProjectFileError,
+    PdfFontsMissingError,
+    ProjectReplacedError,
+)
 from mrfoundry.geometry.model_readers import ModelImportError, UnsupportedFormatError
 from mrfoundry.mesh import CellLimitError, OpenSurfaceError
 from mrfoundry.project import (
@@ -86,6 +90,11 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         return QCoreApplication.translate(
             "ErrorTexts",
             "The project file was replaced by another program. Reopen it, then export again.",
+        )
+    if isinstance(error, PdfFontsMissingError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The PDF report needs fonts, and this Qt platform has none installed.",
         )
     if isinstance(error, OpenSurfaceError):
         return QCoreApplication.translate(

@@ -111,8 +111,47 @@ def test_read_cad_solid_reports_a_missing_file() -> None:
 
 
 def test_read_cad_solid_reports_content_that_is_not_step() -> None:
-    with pytest.raises(StepError):
+    with pytest.raises(StepError) as raised:
         read_cad_solid({CAD_NAME: b"not a STEP file\n"}, CAD_NAME)
+    assert type(raised.value) is StepError
+    assert str(raised.value) == f"cannot parse STEP file: {CAD_NAME}"
+
+
+def test_read_cad_solid_names_the_member_of_a_corrupted_step_file() -> None:
+    content = shape_to_step_bytes(make_box_with_cylinder())
+    corrupted = content[: len(content) // 2]
+    with pytest.raises(StepError) as raised:
+        read_cad_solid({CAD_NAME: corrupted}, CAD_NAME)
+    assert type(raised.value) is StepError
+    message = str(raised.value)
+    assert message.endswith(f": {CAD_NAME}")
+    assert "solid.step" not in message
+
+
+def test_read_cad_solid_names_the_member_of_a_step_file_with_a_syntax_error() -> None:
+    # A box vertex in millimeters, as in test_step_syntax_errors.py.
+    point = "CARTESIAN_POINT('',(0.,0.,300.));"
+    text = shape_to_step_bytes(BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape()).decode("latin-1")
+    assert point in text
+    broken = text.replace(point, "CARTESIAN_POINT('',(0.,0.,NaN));", 1).encode("latin-1")
+    with pytest.raises(StepError, match="syntax errors") as raised:
+        read_cad_solid({CAD_NAME: broken}, CAD_NAME)
+    assert type(raised.value) is StepError
+    assert str(raised.value).endswith(f": {CAD_NAME}")
+
+
+def test_casting_model_export_names_the_member_of_a_corrupted_model() -> None:
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    loaded = LoadedProject(_project(model), Provenance(), {model.path: b"not a STEP file\n"})
+    with pytest.raises(StepError) as raised:
+        casting_model_to_cad(loaded)
+    assert type(raised.value) is StepError
+    assert str(raised.value) == f"cannot parse STEP file: {model.path}"
+
+
+def test_step_bytes_without_a_source_keep_the_temporary_path() -> None:
+    with pytest.raises(StepError, match=r"solid\.step"):
+        shape_from_step_bytes(b"not a STEP file\n")
 
 
 def test_casting_model_solid_is_exported_into_cad(tmp_path: Path) -> None:
