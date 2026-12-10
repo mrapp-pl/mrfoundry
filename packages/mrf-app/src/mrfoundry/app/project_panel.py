@@ -114,6 +114,8 @@ class ProjectPanel(QDockWidget):
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
         self.info_label = QLabel(body)
+        # A project name or alloy id may contain "<": never read it as rich text.
+        self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setWordWrap(True)
         self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.info_label)
