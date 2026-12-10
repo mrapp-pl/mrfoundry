@@ -244,11 +244,72 @@ def test_load_reports_a_missing_results_file(tmp_path: Path) -> None:
         ("thinnest_wall_source", "guessed"),
         ("thinnest_wall_uncertainty_m", -0.001),
         ("thinnest_wall_uncertainty_m", math.nan),
+        ("thinnest_wall_m", -1.0),
+        ("thinnest_wall_m", 0.0),
+        ("voxels_across_thinnest_wall", -3),
+        ("voxels_across_thinnest_wall", 0.0),
     ],
 )
 def test_invalid_analysis_records_are_rejected(field: str, value: Any) -> None:
     with pytest.raises(ValidationError):
         _record(**{field: value})
+
+
+def test_an_analysis_without_a_thinnest_wall_is_accepted() -> None:
+    # A grid without inside voxels has no thinnest wall and no voxel count.
+    record = _record(
+        thinnest_wall_m=None, thinnest_wall_source=None, voxels_across_thinnest_wall=None
+    )
+
+    assert record.thinnest_wall_m is None
+    assert record.voxels_across_thinnest_wall is None
+
+
+def _warning(valid_min: float | None, valid_max: float | None) -> AnalysisWarning:
+    return AnalysisWarning(
+        code="out_of_range",
+        message="x",
+        quantity="voxels_across_wall",
+        value=3.0,
+        valid_min=valid_min,
+        valid_max=valid_max,
+        unit="1",
+    )
+
+
+def test_a_warning_with_a_reversed_range_is_rejected() -> None:
+    with pytest.raises(ValidationError, match=r"valid_min 5\.0 is greater than valid_max 1\.0"):
+        _warning(5.0, 1.0)
+
+
+@pytest.mark.parametrize(
+    ("valid_min", "valid_max"),
+    [(4.0, 4.0), (4.0, None), (None, 4.0), (None, None), (-1.0, 1.0)],
+    ids=["equal-ends", "min-only", "max-only", "no-range", "ordered"],
+)
+def test_warning_ranges_that_are_not_reversed_are_accepted(
+    valid_min: float | None, valid_max: float | None
+) -> None:
+    warning = _warning(valid_min, valid_max)
+
+    assert (warning.valid_min, warning.valid_max) == (valid_min, valid_max)
+
+
+def test_load_rejects_a_stored_warning_with_a_reversed_range(tmp_path: Path) -> None:
+    path = tmp_path / "cube.mrcast"
+    save_project(_project(_record()), path, {"input/cube.stl": STL_BYTES, RESULTS_FILE: NPZ_BYTES})
+    damaged = tmp_path / "damaged.mrcast"
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(damaged, "w") as out:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "project.json":
+                document = json.loads(data)
+                document["analyses"][0]["warnings"][0]["valid_max"] = 1.0
+                data = json.dumps(document).encode("utf-8")
+            out.writestr(info, data)
+
+    with pytest.raises(CorruptedProjectError):
+        load_project(damaged)
 
 
 def test_analysis_input_must_be_under_input() -> None:

@@ -126,6 +126,7 @@
         "thinnest_wall_m": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -185,6 +186,7 @@
         "voxels_across_thinnest_wall": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -219,7 +221,7 @@
     },
     "AnalysisWarning": {
       "additionalProperties": false,
-      "description": "A warning of an analysis (rule 11), with the values it refers to.\n\nAn open end of the validity range is stored as ``None``.",
+      "description": "A warning of an analysis (rule 11), with the values it refers to.\n\nAn open end of the validity range is stored as ``None``. When both ends are set,\n``valid_min`` must not be greater than ``valid_max`` (equal ends are a single value).",
       "properties": {
         "code": {
           "description": "Machine-readable warning code.",
