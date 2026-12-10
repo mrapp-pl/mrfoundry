@@ -29,6 +29,17 @@ forms (``¹``, ``²``, ``³``) of COM and LPT. It adds that such a name followed
 immediately by an extension (``NUL.txt``, ``NUL.tar.gz``) is equivalent to the bare name.
 """
 
+_WINDOWS_FORBIDDEN_CHARS = frozenset('<>"|?*')
+"""Printable characters that Windows forbids in file names, besides ``/``, ``\\`` and ``:``.
+
+Microsoft's "Naming Files, Paths, and Namespaces" lists ``< > : " / \\ | ? *`` and the
+characters 1-31; the separators, the colon and the control characters have their own
+checks in :func:`validate_member_name`.
+"""
+
+_TRAILING_DOT_OR_SPACE = ". "
+"""Characters that Windows strips from the end of a path component, so ``a.stl.`` is ``a.stl``."""
+
 
 def is_reserved_device_name(component: str) -> bool:
     """Whether a path component is a Windows reserved device name (``CON``, ``nul.txt``...)."""
@@ -47,7 +58,10 @@ def validate_member_name(name: str) -> None:
             in UTF-8, contains an ASCII control character (below ``0x20``), or has a
             component whose stem (the part before the first dot) is a Windows reserved
             device name such as ``CON``, ``NUL``, ``COM1`` or ``LPT1``, with or
-            without an extension, in any letter case.
+            without an extension, in any letter case. Names that Windows cannot
+            create are rejected too: a name that contains one of ``< > " | ? *``, or
+            has a component that ends in a dot or a space (``input/a.stl.``), which
+            Windows strips, so the entry would name another file.
     """
     if not name:
         raise UnsafeArchiveError("empty archive entry name")
@@ -74,6 +88,10 @@ def validate_member_name(name: str) -> None:
         raise UnsafeArchiveError(f"archive entry {name!r} contains a colon")
     if any(ord(char) < 0x20 for char in name):
         raise UnsafeArchiveError(f"archive entry {name!r} contains a control character")
+    if any(char in _WINDOWS_FORBIDDEN_CHARS for char in name):
+        raise UnsafeArchiveError(
+            f"archive entry {name!r} contains a character that Windows forbids in file names"
+        )
     parts = name.removesuffix("/").split("/")
     if any(part in ("", ".", "..") for part in parts):
         raise UnsafeArchiveError(
@@ -84,28 +102,46 @@ def validate_member_name(name: str) -> None:
             raise UnsafeArchiveError(
                 f"archive entry {name!r} has a component named after a Windows reserved device"
             )
+        if part.endswith(tuple(_TRAILING_DOT_OR_SPACE)):
+            raise UnsafeArchiveError(
+                f"archive entry {name!r} has a path component that ends in a dot or a space"
+            )
+
+
+def _windows_file_key(name: str) -> str:
+    """The name as Windows compares it: case folded, trailing dots and spaces stripped."""
+    return "/".join(part.rstrip(_TRAILING_DOT_OR_SPACE) for part in name.casefold().split("/"))
 
 
 def validate_member_names_distinct_case(names: Iterable[str]) -> None:
-    """Reject archive entry names that are equal after case folding.
+    """Reject archive entry names that Windows would treat as one file.
 
     ``input/A.stl`` and ``input/a.stl`` are two entries in a ZIP archive but one file on
     a case-insensitive file system (Windows, the default macOS volume), so extracting
     or writing both would overwrite one with the other. Names are compared with
-    :meth:`str.casefold`. Names that are exactly equal are not reported here; the
-    caller checks exact duplicates on its own.
+    :meth:`str.casefold`. Windows also strips trailing dots and spaces from each path
+    component, so ``input/a.stl`` and ``input/a.stl.`` are one file there as well;
+    names are compared with those removed too. Names that are exactly equal are not
+    reported here; the caller checks exact duplicates on its own.
 
     Raises:
-        UnsafeArchiveError: Two different names are equal after case folding.
+        UnsafeArchiveError: Two different names are equal after case folding, or
+            after case folding and removing trailing dots and spaces from each
+            component.
     """
     seen: dict[str, str] = {}
     for name in names:
-        key = name.casefold()
-        other = seen.setdefault(key, name)
-        if other != name:
+        other = seen.setdefault(_windows_file_key(name), name)
+        if other == name:
+            continue
+        if other.casefold() == name.casefold():
             raise UnsafeArchiveError(
                 f"archive entries {other!r} and {name!r} differ only in letter case"
             )
+        raise UnsafeArchiveError(
+            f"archive entries {other!r} and {name!r} differ only in trailing dots or "
+            "spaces (and letter case), so Windows would treat them as one file"
+        )
 
 
 def validate_data_file_name(name: str) -> None:
