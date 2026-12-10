@@ -41,8 +41,10 @@ driver).
   **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
   to show; the Parting plane panel appears with a project open, and the Feeding zones panel
   after Analysis > Find hot spots.
-- The status bar at the bottom, and a progress bar in its corner while the app works. The right
-  corner always shows the foundry profile in use (see [Foundry profile](#foundry-profile)).
+- The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
+  a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
+  step starts. The right corner always shows the foundry profile in use (see
+  [Foundry profile](#foundry-profile)).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
 
