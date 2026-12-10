@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Final
 
 from mrfoundry.core.units import m_to_mm
@@ -104,7 +104,9 @@ def format_length_mm(length_m: float) -> str:
 def _decimals(uncertainty_mm: float) -> int:
     """Decimal places of the rounded uncertainty (may be negative: tens, hundreds)."""
     exponent = math.floor(math.log10(uncertainty_mm))
-    leading = int(uncertainty_mm / 10.0 ** (exponent - 2) + 1e-9)
+    # In decimal arithmetic: the float power of ten underflows to a subnormal or zero for a
+    # tiny uncertainty (1e-300 mm), which would give wrong digits or a division by zero.
+    leading = int(Decimal(repr(uncertainty_mm)).scaleb(2 - exponent) + Decimal("1e-9"))
     if leading >= _ROUND_UP_FROM:
         # 950 to 999 become 1000: two significant digits of the next power of ten.
         return -exponent
@@ -114,21 +116,42 @@ def _decimals(uncertainty_mm: float) -> int:
 
 
 def _rounded(value: float, decimals: int) -> str:
-    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds)."""
+    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds).
+
+    The precision of the decimal context is raised to every digit of the result, so a large
+    value or many decimals (1e30 to a thousandth) are not an ``InvalidOperation``.
+    """
+    exact = Decimal(repr(value))
     step = Decimal(1).scaleb(-decimals)
-    rounded = Decimal(repr(value)).quantize(step, rounding=ROUND_HALF_UP)
+    # Digits before the point, after it, and one for a carry (999.5 rounds to 1000).
+    digits = max(exact.adjusted(), 0) + 1 + max(decimals, 0) + 1
+    with localcontext() as context:
+        context.prec = max(context.prec, digits)
+        rounded = exact.quantize(step, rounding=ROUND_HALF_UP)
     return f"{rounded:f}" if decimals > 0 else str(int(rounded))
 
 
 def format_with_uncertainty_mm(value_m: float, uncertainty_m: float) -> tuple[str, str]:
     """Return the value and its uncertainty as millimeter texts (module docstring).
 
+    Every finite value and uncertainty whose millimeters are finite too gives a text, also
+    an absurd one: 1e30 m with an uncertainty of 1 mm keeps all its 34 digits before the
+    point, and an uncertainty of 1e-300 m shows about 300 decimals.
+
     Raises:
-        ValueError: ``uncertainty_m`` is not positive and finite.
+        ValueError: ``uncertainty_m`` is not positive and finite, ``value_m`` is not finite,
+            or either is too large to be converted to millimeters (above about 1.8e305 m).
     """
     if not (math.isfinite(uncertainty_m) and uncertainty_m > 0.0):
         raise ValueError(f"uncertainty must be positive and finite, got {uncertainty_m!r}")
+    if not math.isfinite(value_m):
+        raise ValueError(f"value must be finite, got {value_m!r}")
     value_mm, uncertainty_mm = m_to_mm(value_m), m_to_mm(uncertainty_m)
+    if not (math.isfinite(value_mm) and math.isfinite(uncertainty_mm)):
+        raise ValueError(
+            f"value {value_m!r} m or uncertainty {uncertainty_m!r} m is too large "
+            "to be shown in millimeters"
+        )
     decimals = _decimals(uncertainty_mm)
     return _rounded(value_mm, decimals), _rounded(uncertainty_mm, decimals)
 
