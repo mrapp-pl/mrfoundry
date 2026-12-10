@@ -303,6 +303,22 @@ def test_load_rejects_archives_over_the_size_limit(
         load_project(path, max_uncompressed_bytes=100)
 
 
+def test_declared_size_error_carries_the_declared_size_and_the_limit(tmp_path: Path) -> None:
+    entries = _valid_entries(**{"cad/a.step": b"x" * 1_000})
+    path = _write_zip(tmp_path / "big.mrcast", entries)
+    declared_bytes = sum(len(content) for content in entries.values())
+
+    with pytest.raises(ArchiveTooLargeError) as caught:
+        load_project(path, max_uncompressed_bytes=500)
+
+    assert caught.value.size_bytes == declared_bytes
+    assert caught.value.limit_bytes == 500
+    with pytest.raises(ArchiveTooLargeError) as caught_bytes:
+        load_project_bytes(path.read_bytes(), name=path, max_uncompressed_bytes=500)
+    assert caught_bytes.value.size_bytes == declared_bytes
+    assert caught_bytes.value.limit_bytes == 500
+
+
 def test_load_size_limit_catches_highly_compressible_content(tmp_path: Path) -> None:
     bomb = b"\0" * 1_000_000
     path = _write_zip(tmp_path / "bomb.mrcast", _valid_entries(**{"cad/bomb.step": bomb}))
@@ -318,6 +334,24 @@ def test_save_rejects_content_over_the_size_limit(
     with pytest.raises(ArchiveTooLargeError, match="over the limit"):
         save_project(project, tmp_path / "p.mrcast", files, max_uncompressed_bytes=100)
     assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_save_rejects_a_non_positive_size_limit(
+    tmp_path: Path, project: Project, files: dict[str, bytes], limit: int
+) -> None:
+    with pytest.raises(ValueError, match="max_uncompressed_bytes must be positive"):
+        save_project(project, tmp_path / "p.mrcast", files, max_uncompressed_bytes=limit)
+    assert not any(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_load_rejects_a_non_positive_size_limit_before_reading(tmp_path: Path, limit: int) -> None:
+    # The file does not exist and the bytes are no archive: the limit is checked first.
+    with pytest.raises(ValueError, match="max_uncompressed_bytes must be positive"):
+        load_project(tmp_path / "missing.mrcast", max_uncompressed_bytes=limit)
+    with pytest.raises(ValueError, match="max_uncompressed_bytes must be positive"):
+        load_project_bytes(b"", name="empty.mrcast", max_uncompressed_bytes=limit)
 
 
 # --- corrupted files --------------------------------------------------------------------
