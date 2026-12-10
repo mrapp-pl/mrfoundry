@@ -98,6 +98,14 @@ def _check_step_name(name: str) -> None:
         raise ValueError(msg)
 
 
+def _check_new_step_name(files: Mapping[str, bytes], name: str) -> None:
+    """Check that ``name`` is a valid STEP file name under ``cad/`` not yet in ``files``."""
+    _check_step_name(name)
+    if name in files:
+        msg = f"project file {name!r} already exists"
+        raise ValueError(msg)
+
+
 def add_cad_solid(
     files: Mapping[str, bytes],
     name: str,
@@ -118,10 +126,7 @@ def add_cad_solid(
             with that name is already in ``files``, or the shape is empty.
         StepError: OCCT fails to translate or write the shape.
     """
-    _check_step_name(name)
-    if name in files:
-        msg = f"project file {name!r} already exists"
-        raise ValueError(msg)
+    _check_new_step_name(files, name)
     return {**files, name: shape_to_step_bytes(shape, schema)}
 
 
@@ -165,6 +170,7 @@ def casting_model_to_cad(
         The archive path of the new file and a copy of ``loaded.files`` that contains it.
 
     Raises:
+        UnsafeArchiveError: ``name`` is unsafe (absolute, ``..`` and so on).
         ValueError: the project has no casting model, the model is not a STEP file, or
             ``name`` is invalid or already taken (see :func:`add_cad_solid`).
         NotClosedSolidError: the model contains no closed solid, e.g. it is an open shell
@@ -182,6 +188,9 @@ def casting_model_to_cad(
         )
         raise ValueError(msg)
     target = name if name is not None else f"{CAD_DIR}{source.name}"
+    # Check the target before the model is read: a bad name fails fast and is not
+    # hidden behind an error about the model.
+    _check_new_step_name(loaded.files, target)
     assumed = model.original_units if model.original_units in LENGTH_UNITS else None
     shape = shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed, source=model.path)
     if not is_closed_solid(shape):
