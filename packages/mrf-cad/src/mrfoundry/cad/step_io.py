@@ -148,7 +148,9 @@ def _occt_messages_silenced() -> Iterator[None]:
     truncated file, with the highest gravity ``Message_Fail``, which a printer prints at any
     trace level. The printers are therefore detached from the messenger
     (``Message_Messenger::RemovePrinter``) while the block runs and attached again in their
-    original order afterwards. Errors are reported by the return statuses of the reader and
+    original order afterwards. The messenger is process-wide, so OCCT messages from other
+    threads are dropped too while a block runs; nothing else in mrFOUNDRY prints through
+    it. Errors are reported by the return statuses of the reader and
     writer, which this module checks.
     """
     global _silence_depth
