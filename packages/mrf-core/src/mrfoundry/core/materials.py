@@ -17,7 +17,6 @@ warning, and a table is never extrapolated.
 import datetime
 import math
 import re
-import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -28,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from mrfoundry.core.constants import TODO_SOURCE, Confidence, SourceRef
 from mrfoundry.core.tables import PiecewiseLinearTable
+from mrfoundry.core.tomlfile import load_toml_file
 from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningCode
 
 __all__ = [
@@ -794,16 +794,14 @@ def _format_validation_error(error: ValidationError) -> str:
 def load_material_file(path: Path) -> Material:
     """Load and validate one material TOML file.
 
+    The file must be UTF-8 without a byte order mark, as TOML requires
+    (:mod:`mrfoundry.core.tomlfile`).
+
     Raises:
-        MaterialLoadError: if the file cannot be read, is not valid TOML, or fails the schema.
+        MaterialLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
+            byte order mark, is not valid TOML, or fails the schema.
     """
-    try:
-        with path.open("rb") as stream:
-            raw: dict[str, Any] = tomllib.load(stream)
-    except OSError as error:
-        raise MaterialLoadError(path, f"cannot read file: {error}") from error
-    except tomllib.TOMLDecodeError as error:
-        raise MaterialLoadError(path, f"invalid TOML: {error}") from error
+    raw = load_toml_file(path, MaterialLoadError)
     try:
         return Material.model_validate(raw)
     except ValidationError as error:
