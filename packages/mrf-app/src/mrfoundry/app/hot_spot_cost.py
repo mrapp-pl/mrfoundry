@@ -58,8 +58,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+
 __all__ = [
     "BLOCK_ONLY_MAX_VOXELS",
+    "BYTES_PER_GIB",
     "CONVERGENCE_BLOCK_ONLY_MAX_VOXELS",
     "CONVERGENCE_MEASURED_VOXELS_RANGE",
     "CONVERGENCE_MEMORY_BYTES_PER_VOXEL",
@@ -68,11 +71,19 @@ __all__ = [
     "DEFAULT_MEMORY_BYTES_PER_VOXEL",
     "DEFAULT_TIME_WARNING_VOXELS",
     "MEASURED_VOXELS_RANGE",
+    "REFINEMENT_VOXEL_FACTOR",
     "TIME_RANGE_AT_WARNING_S",
     "HotSpotCost",
     "convergence_check_cost",
     "hot_spot_step_cost",
 ]
+
+# Bytes in one GiB: the divisor that turns ``HotSpotCost.memory_estimate_bytes`` into the
+# GiB of the CLI note and of the window's question (a unit conversion for the text only).
+BYTES_PER_GIB: int = 1024**3
+# Cells of the grid at h/2 per cell at h: the cube of the refinement factor of the
+# convergence check. Turns the inside voxel count at h into the indicative count at h/2.
+REFINEMENT_VOXEL_FACTOR: float = REFINEMENT_FACTOR**3
 
 # docs/measurements/hot-spots.md, "For a GUI warning threshold": warning at 5e6.
 DEFAULT_TIME_WARNING_VOXELS: int = 5_000_000
