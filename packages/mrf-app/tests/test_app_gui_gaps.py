@@ -1,6 +1,7 @@
 """GUI paths that the other app tests do not reach.
 
-* a stored analysis without a distance field file, and one whose file cannot be read,
+* a stored analysis without a distance field file, and one whose file cannot be read or
+  does not fit in memory,
 * Analyze on a modified project when saving it first fails (the file now holds another
   casting model),
 * closing the window while an analysis runs,
@@ -208,6 +209,45 @@ def test_stored_distance_field_that_cannot_be_read_shows_a_warning(
     title, text = messages.warnings[0]
     assert title == "Cannot show analysis"
     assert text.startswith("The stored distance field could not be read:\n")
+    assert window.shown_analysis is None
+    assert not window.is_modified
+
+
+def test_stored_distance_field_that_does_not_fit_in_memory_shows_a_warning(
+    window: "MainWindow",
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from mrfoundry.app import main_window_analysis
+
+    _window_with_stored_analysis(window, tmp_path, wait_until)
+    window._shown = None
+
+    def out_of_memory(*_args: object, **_kwargs: object) -> object:
+        raise MemoryError
+
+    monkeypatch.setattr(main_window_analysis, "load_distance_field", out_of_memory)
+    messages = _Messages(monkeypatch)
+
+    with caplog.at_level(logging.ERROR, logger=main_window_analysis.__name__):
+        window.project_panel.select(0)  # as a click on the row
+        assert not window.show_stored_analysis(0)
+
+    assert messages.informations == []
+    assert len(messages.warnings) == 2
+    for title, text in messages.warnings:
+        assert title == "Cannot show analysis"
+        assert text == (
+            "The stored distance field could not be read:\n"
+            "Not enough memory. Try a coarser resolution or close other programs."
+        )
+    assert [record.exc_info[0] for record in caplog.records if record.exc_info] == [
+        MemoryError,
+        MemoryError,
+    ]
+    assert window.project_panel.selected_index is None  # not left on the row
     assert window.shown_analysis is None
     assert not window.is_modified
 
