@@ -58,8 +58,9 @@ _text = st.text(min_size=1, max_size=20)
 _finite = st.floats(allow_nan=False, allow_infinity=False, min_value=-1e12, max_value=1e12)
 _positive = st.floats(min_value=1e-9, max_value=1e9, allow_nan=False, allow_infinity=False)
 _non_negative = st.floats(min_value=0.0, max_value=1e9, allow_nan=False, allow_infinity=False)
+# A component that ends in a dot is not a valid name: Windows strips the dot (#623).
 _file_part = st.text(alphabet="abcdefghij0123456789_-.", min_size=1, max_size=8).filter(
-    lambda s: s not in (".", "..")
+    lambda s: not s.endswith(".")
 )
 _utc_times = st.datetimes(
     min_value=datetime(2000, 1, 1), max_value=datetime(2100, 1, 1), timezones=st.just(UTC)

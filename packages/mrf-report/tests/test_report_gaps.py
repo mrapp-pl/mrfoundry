@@ -98,8 +98,9 @@ def _save(
 
 
 def test_every_user_string_is_escaped(tmp_path: Path) -> None:
-    hostile_model = "input/<b>&\"'.stl"
-    hostile_results = "results/<i>&\"'.npz"
+    # Entry names cannot carry < > or " (Windows forbids them, #623); & and ' still need escaping.
+    hostile_model = "input/&amp;b'.stl"
+    hostile_results = "results/&lt;i'.npz"
     warning = AnalysisWarning(
         code=f"code {PAYLOAD}",
         message=f"msg {PAYLOAD}",
