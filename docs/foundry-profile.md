@@ -42,7 +42,7 @@ An array or record kind in the wrong section fails to load (`read_profile_file`,
 
 ## Entry kinds and origin
 
-Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:62`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:458`).
+Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:66`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:458`).
 
 The enum of origins is `Origin` (`materials.py:88`). The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:196`):
 
