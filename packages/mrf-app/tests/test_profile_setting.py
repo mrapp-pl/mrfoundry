@@ -64,6 +64,16 @@ def test_a_relative_path_is_stored_resolved(
     assert load_profile_dir(settings) == PROFILE_A.resolve()
 
 
+def test_a_path_with_a_nul_character_is_stored_absolute(tmp_path: Path) -> None:
+    # No file system accepts this path. On POSIX resolving it raises ValueError, so the path
+    # is only made absolute; on Windows resolving it does not raise and gives the same path.
+    nul_dir = tmp_path.resolve() / "a\x00b"
+    settings = _settings(tmp_path)
+    assert save_profile_dir(settings, nul_dir) == nul_dir
+    assert settings.value(PROFILE_DIR_SETTINGS_KEY) == str(nul_dir)
+    assert load_profile_dir(_settings(tmp_path)) == nul_dir
+
+
 def test_a_stored_valid_profile_loads(tmp_path: Path) -> None:
     settings = _settings(tmp_path)
     save_profile_dir(settings, PROFILE_A)
