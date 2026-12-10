@@ -33,6 +33,7 @@ from mrfoundry.project.errors import (
     ArchiveTooLargeError,
     CorruptedProjectError,
     NewerSchemaVersionError,
+    UnsupportedSchemaVersionError,
 )
 from mrfoundry.project.migrations import DEFAULT_MIGRATIONS, MigrationRegistry, RawDocuments
 from mrfoundry.project.models import CURRENT_SCHEMA_VERSION, Project, Provenance
@@ -101,12 +102,13 @@ def save_project(
         ValueError: The project schema version is not the current one, a file
             path is outside ``input/``, ``cad/`` and ``results/``, or the casting
             model file or a results file of a stored analysis is missing from
-            ``files``.
+            ``files``, or ``max_uncompressed_bytes`` is zero or negative.
         UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
-            two file paths differ only in letter case.
+            two file paths differ only in letter case or in trailing dots or spaces.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
     """
+    _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
         msg = (
             f"can only save projects with schema version {CURRENT_SCHEMA_VERSION}, "
@@ -165,6 +167,7 @@ def load_project(
     """Read a ``.mrcast`` file, migrating it to the current schema if needed.
 
     Raises:
+        ValueError: ``max_uncompressed_bytes`` is zero or negative.
         FileNotFoundError: ``path`` does not exist.
         CorruptedProjectError: The file is not a ZIP archive, an entry is
             damaged, a required entry is missing, or the JSON is invalid.
@@ -174,6 +177,7 @@ def load_project(
             (as its subclass ``NewerSchemaVersionError``) is newer than this version of
             mrFOUNDRY supports.
     """
+    _check_size_limit(max_uncompressed_bytes)
     source = Path(path)
     return _load(source, source, migrations, max_uncompressed_bytes)
 
@@ -190,7 +194,15 @@ def load_project_bytes(
     ``name`` stands for the file in error messages. Lets a caller hash and load the same
     bytes of a file that another program may replace at any time.
     """
+    _check_size_limit(max_uncompressed_bytes)
     return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _check_size_limit(max_uncompressed_bytes: int) -> None:
+    """Raise :class:`ValueError` unless the size limit is a positive number of bytes."""
+    if max_uncompressed_bytes <= 0:
+        msg = f"max_uncompressed_bytes must be positive, got {max_uncompressed_bytes}"
+        raise ValueError(msg)
 
 
 def _load(
@@ -213,9 +225,15 @@ def _load(
     provenance_raw = _parse_json_object(entries, PROVENANCE_JSON, source)
     version = _schema_version(project_raw, source)
     if version != CURRENT_SCHEMA_VERSION:
-        migrated = migrations.migrate(
-            RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
-        )
+        try:
+            migrated = migrations.migrate(
+                RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
+            )
+        except UnsupportedSchemaVersionError as exc:
+            # The registry does not know the file; name it like every other load error
+            # and keep the exact exception class a migration raised.
+            msg = f"{source}: {exc}"
+            raise type(exc)(msg) from exc
         project_raw, provenance_raw = migrated.project, migrated.provenance
 
     project = _validate(Project, project_raw, PROJECT_JSON, source)
@@ -307,7 +325,9 @@ def _read_entries(
             f"{source} expands to {declared_bytes} bytes, "
             f"over the limit of {max_uncompressed_bytes} bytes"
         )
-        raise ArchiveTooLargeError(msg)
+        raise ArchiveTooLargeError(
+            msg, size_bytes=declared_bytes, limit_bytes=max_uncompressed_bytes
+        )
     # A newer mrFOUNDRY may add entries this release does not know, so the schema
     # version is checked before entry names. Unknown entries are only an error
     # for schema versions this release understands.
@@ -374,7 +394,11 @@ def _read_entry(
                         f"{source} expands beyond the limit of {max_uncompressed_bytes} bytes "
                         f"(while reading {info.filename!r})"
                     )
-                    raise ArchiveTooLargeError(msg)
+                    raise ArchiveTooLargeError(
+                        msg,
+                        size_bytes=max_uncompressed_bytes - budget,
+                        limit_bytes=max_uncompressed_bytes,
+                    )
                 chunks.append(chunk)
     except (
         zipfile.BadZipFile,

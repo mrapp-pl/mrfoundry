@@ -182,6 +182,21 @@ def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path
     assert left == 50
 
 
+def test_streaming_size_error_carries_the_bytes_read_and_the_limit(tmp_path: Path) -> None:
+    content = b"x" * 100
+    path = _write_zip(tmp_path / "big.mrcast", {PAYLOAD_NAME: content}, stored=True)
+    with zipfile.ZipFile(path) as archive:
+        info = archive.getinfo(PAYLOAD_NAME)
+        with pytest.raises(ArchiveTooLargeError) as fresh:
+            _read_entry(archive, info, path, 50, 50)
+        # 30 of the 80 bytes were used by earlier entries: those count as read too.
+        with pytest.raises(ArchiveTooLargeError) as shared:
+            _read_entry(archive, info, path, 50, 80)
+
+    assert (fresh.value.size_bytes, fresh.value.limit_bytes) == (100, 50)
+    assert (shared.value.size_bytes, shared.value.limit_bytes) == (130, 80)
+
+
 @pytest.mark.parametrize(
     "content",
     [b"[" * 200_000 + b"]" * 200_000, b'{"schema_version": ' + b"9" * 20_000 + b"}"],

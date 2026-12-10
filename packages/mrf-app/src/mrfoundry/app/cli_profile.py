@@ -159,6 +159,8 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if args.profile_command == "show":
             return _show(args.directory, out, err)
         return _check(args, out, err)
+    except BrokenPipeError:
+        raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
     except (ProfileLoadError, OSError, ValueError) as error:
         # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``
         print(f"error: {error}", file=err)

@@ -37,6 +37,7 @@ __all__ = [
     "LENGTH_UNITS",
     "LENGTH_UNIT_SCALES_TO_M",
     "LENGTH_ZERO_BELOW_M",
+    "SI_SYMBOL_ID_SUFFIXES",
     "SI_UNIT_SYMBOLS",
     "VECTOR_COMPONENT_ZERO_BELOW",
     "LengthUnit",
@@ -66,6 +67,7 @@ __all__ = [
     "mm_to_m",
     "s_to_h",
     "s_to_min",
+    "si_unit_id_suffix",
     "temperature_difference_degc_to_k",
     "temperature_difference_k_to_degc",
 ]
@@ -367,6 +369,94 @@ def is_si_unit(unit: str) -> bool:
         inner = denominator[1:-1]
         return bool(_PRODUCT_SEPARATORS_RE.search(inner)) and _is_si_product(inner)
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
+
+
+_AMBIGUOUS_ID_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "S": "'S' (siemens) would read as 's' (second)",
+        "C": "'C' (coulomb) would read as 'c' (degree Celsius)",
+        "F": "'F' (farad) would read as 'f' (degree Fahrenheit)",
+        "H": "'H' (henry) would read as 'h' (hour, as in s_to_h)",
+    }
+)
+"""SI symbols without an identifier suffix word, and why: their lowercase already reads as
+another unit in names (``time_h``, ``s_to_h``) or as a non-SI temperature."""
+
+SI_SYMBOL_ID_SUFFIXES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        symbol: symbol.lower()
+        for symbol in sorted(SI_UNIT_SYMBOLS - frozenset(_AMBIGUOUS_ID_SYMBOLS))
+    }
+)
+"""Identifier suffix word of each SI symbol: the symbol in lowercase (``K`` -> ``k``,
+``Pa`` -> ``pa``). ``S``, ``C``, ``F`` and ``H`` (siemens, coulomb, farad, henry) have none,
+because their lowercase reads as the second, degree Celsius, degree Fahrenheit and hour."""
+
+_HALF_EXPONENT: Final = "0.5"
+"""The only fractional exponent with a suffix word: ``kg^0.5`` -> ``sqrt_kg``."""
+
+
+def _product_id_suffix(unit: str, text: str) -> str:
+    words = []
+    for term in _PRODUCT_SEPARATORS_RE.split(text):
+        match = _TERM_RE.fullmatch(term)
+        assert match is not None, unit  # is_si_unit has accepted the unit
+        symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+        word = SI_SYMBOL_ID_SUFFIXES.get(symbol)
+        if word is None:
+            raise ValueError(
+                f"unit {unit!r} has no identifier suffix: {_AMBIGUOUS_ID_SYMBOLS[symbol]}"
+            )
+        if (exponent or half or "").startswith("-"):
+            raise ValueError(
+                f"unit {unit!r} has no identifier suffix: negative exponent in {term!r}; "
+                "write the term after '/' instead"
+            )
+        if half is not None:
+            if half != _HALF_EXPONENT:
+                raise ValueError(
+                    f"unit {unit!r} has no identifier suffix: fractional exponent in {term!r} "
+                    f"(only ^{_HALF_EXPONENT} has one, as sqrt_)"
+                )
+            word = f"sqrt_{word}"
+        elif exponent is not None and exponent != "1":
+            word = f"{word}{exponent}"
+        words.append(word)
+    return "_".join(words)
+
+
+def si_unit_id_suffix(unit: str) -> str:
+    """Return the suffix an identifier in ``unit`` ends with, without its leading underscore.
+
+    Rule 1 in AGENTS.md: a name carries its unit, e.g. ``density_kg_per_m3`` in ``"kg/m3"``.
+    The suffix is built from the unit string, term by term and in its order:
+
+    - each symbol becomes its word in :data:`SI_SYMBOL_ID_SUFFIXES` (its lowercase),
+    - an integer exponent other than 1 follows the word (``m2`` and ``m^2`` -> ``m2``),
+    - the exponent ``^0.5`` becomes ``sqrt_`` before the word (``kg^0.5`` -> ``sqrt_kg``),
+    - the terms of a product are joined with ``_`` (``Pa*s`` -> ``pa_s``),
+    - ``/`` becomes ``per`` (``W/(m*K)`` -> ``w_per_m_k``, ``1/K`` -> ``per_k``).
+
+    Dimensionless ``"1"`` gives the empty string: such an identifier needs no suffix.
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`), or it has no
+            suffix: it uses ``S``, ``C``, ``F`` or ``H`` (siemens, coulomb, farad, henry,
+            whose lowercase reads as another unit), a negative exponent (write ``1/m``, not
+            ``m^-1``) or a fractional exponent other than ``^0.5``. The message names the
+            unit and the reason.
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} has no identifier suffix: it is not an SI unit")
+    if unit == "1":
+        return ""
+    numerator, slash, denominator = unit.partition("/")
+    parts = [] if numerator == "1" else [_product_id_suffix(unit, numerator)]
+    if slash:
+        if denominator.startswith("(") and denominator.endswith(")"):
+            denominator = denominator[1:-1]
+        parts += ["per", _product_id_suffix(unit, denominator)]
+    return "_".join(parts)
 
 
 PLAIN_DECIMAL_MIN: Final = 1e-15
