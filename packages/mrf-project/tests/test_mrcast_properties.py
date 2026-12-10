@@ -177,7 +177,10 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
                         st.none() | st.booleans() | st.integers() | _finite | _text,
                         max_size=3,
                     ),
-                    outputs=st.lists(_text, max_size=3),
+                    outputs=st.lists(
+                        st.sampled_from(("input/", "cad/", "results/")).flatmap(_data_path),
+                        max_size=3,
+                    ),
                 ),
                 max_size=3,
             )

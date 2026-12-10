@@ -27,6 +27,7 @@ from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -54,11 +55,21 @@ class _FiniteFrozenModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
-def _file_under(value: str, directory: str, what: str) -> str:
+def _safe_member_name(value: str) -> str:
+    """Return ``value`` if it is a safe archive entry name; raise ``ValueError`` otherwise."""
     try:
         validate_member_name(value)
     except UnsafeArchiveError as exc:
         raise ValueError(str(exc)) from exc
+    return value
+
+
+_ArchivePath = Annotated[str, AfterValidator(_safe_member_name)]
+"""Archive entry name checked with :func:`~mrfoundry.project.paths.validate_member_name`."""
+
+
+def _file_under(value: str, directory: str, what: str) -> str:
+    _safe_member_name(value)
     if value.endswith("/") or not value.startswith(directory):
         msg = f"{what} path must be a file under '{directory}', got {value!r}"
         raise ValueError(msg)
@@ -351,7 +362,13 @@ class ProvenanceStep(_FiniteFrozenModel):
     parameters: dict[str, JsonScalar] = Field(
         default_factory=dict, description="Scalar parameters the step was called with."
     )
-    outputs: list[str] = Field(default_factory=list, description="Archive paths the step produced.")
+    outputs: list[_ArchivePath] = Field(
+        default_factory=list,
+        description=(
+            "Archive paths the step produced. Each must be a safe archive entry name: "
+            "not empty, relative, without '.' or '..' components."
+        ),
+    )
 
 
 class Provenance(_FiniteFrozenModel):

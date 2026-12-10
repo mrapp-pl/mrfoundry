@@ -11,7 +11,7 @@
           "type": "string"
         },
         "outputs": {
-          "description": "Archive paths the step produced.",
+          "description": "Archive paths the step produced. Each must be a safe archive entry name: not empty, relative, without '.' or '..' components.",
           "items": {
             "type": "string"
           },
