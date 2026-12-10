@@ -1,7 +1,8 @@
 """``mrf`` when the reader of its stdout has gone (``mrf info x.mrcast | head -0``).
 
-The command did its work; only its output has no reader. ``mrf`` then exits quietly with code
-0: no ``error:`` line, and no "Exception ignored" message from the interpreter's last flush.
+Only its output has no reader. ``mrf`` then exits quietly with code 0: no ``error:`` line, and
+no "Exception ignored" message from the interpreter's last flush. A broken pipe on stderr is
+still an error.
 """
 
 import io
@@ -70,10 +71,23 @@ def test_a_closed_stdout_exits_quietly_with_code_0(
 def test_a_failed_final_flush_keeps_the_exit_code_of_the_command(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(cli, "_dispatch", lambda args: cli.EXIT_ERROR)
+    monkeypatch.setattr(cli, "_dispatch", lambda args, out: cli.EXIT_ERROR)
     monkeypatch.setattr(sys, "stdout", _ClosedStdout())
     assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_ERROR
     assert "error:" not in capsys.readouterr().err
+
+
+def test_a_closed_stderr_is_an_error_not_a_closed_stdout(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broken pipe on stderr stops the command: exit code 1, and stdout is left as it is."""
+
+    def write_to_closed_stderr(args: object, out: object) -> int:
+        raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr(cli, "_dispatch", write_to_closed_stderr)
+    monkeypatch.setattr(cli, "_discard_stdout", lambda: pytest.fail("stdout was discarded"))
+    assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_ERROR
 
 
 def test_other_errors_still_print_an_error_line_with_code_1(
@@ -89,7 +103,7 @@ def test_another_os_error_still_prints_an_error_line(
 ) -> None:
     """A plain OSError is still reported; only BrokenPipeError is taken for a closed stdout."""
 
-    def fail(args: object) -> int:
+    def fail(args: object, out: object) -> int:
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(cli, "_dispatch", fail)

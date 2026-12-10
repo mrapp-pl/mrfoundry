@@ -755,7 +755,11 @@ When the reader of stdout goes away before `mrf` has written everything (for exa
 `mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
 writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
 code 0. When only the last write of a finished command fails, the command's own exit code is
-kept. The output that had no reader is lost.
+kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
+until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
+the write that failed, so what it would have done after that write (for example storing the
+solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
+not treated this way: the command stops with exit code 1.
 
 An error is one line on stderr, starting with `error:`. Examples with their exit codes:
 

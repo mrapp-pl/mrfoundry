@@ -89,6 +89,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import logging
 import math
 import os
@@ -96,7 +97,7 @@ import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Final, TextIO, cast
 
 import numpy as np
 
@@ -201,12 +202,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)
+    out = _StdoutGuard(sys.stdout) if sys.stdout is not None else None
     code = EXIT_OK
     try:
-        code = _dispatch(args)
-        if sys.stdout is not None:  # None when started without a console (pythonw)
-            sys.stdout.flush()  # a closed stdout fails here, not at interpreter shutdown
+        code = _dispatch(args, cast(TextIO, out))
+        if out is not None:  # None when started without a console (pythonw)
+            out.flush()  # a closed stdout fails here, not at interpreter shutdown
     except BrokenPipeError:
+        if out is None or not out.reader_gone:  # another pipe (stderr) broke: a real error
+            return EXIT_ERROR
         # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
         # The command's own exit code stands when only the final flush failed.
         _discard_stdout()
@@ -219,6 +223,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
     return code
+
+
+class _StdoutGuard(io.TextIOBase):
+    """Pass writes through to stdout and remember whether its reader has gone.
+
+    A ``BrokenPipeError`` can also come from stderr; only one raised by stdout means that the
+    output has no reader and ``mrf`` may exit quietly.
+    """
+
+    def __init__(self, stream: TextIO) -> None:
+        super().__init__()
+        self._stream = stream
+        self.reader_gone = False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        try:
+            return self._stream.write(s)
+        except BrokenPipeError:
+            self.reader_gone = True
+            raise
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except BrokenPipeError:
+            self.reader_gone = True
+            raise
+
+    def close(self) -> None:
+        """Leave the real stdout open; Python closes it at shutdown."""
 
 
 def _discard_stdout() -> None:
@@ -241,27 +278,27 @@ def _discard_stdout() -> None:
         os.close(devnull)
 
 
-def _dispatch(args: argparse.Namespace) -> int:
-    """Run the chosen command and return its exit code."""
+def _dispatch(args: argparse.Namespace, out: TextIO) -> int:
+    """Run the chosen command, writing its output to ``out``, and return its exit code."""
     if args.command == "import":
-        return _import(args, sys.stdout, sys.stderr)
+        return _import(args, out, sys.stderr)
     if args.command == "analyze":
-        return _analyze(args, sys.stdout, sys.stderr)
+        return _analyze(args, out, sys.stderr)
     if args.command == "run":
-        return _run(args, sys.stdout, sys.stderr)
+        return _run(args, out, sys.stderr)
     if args.command == "set-mold":
-        return _set_mold(args, sys.stdout, sys.stderr)
+        return _set_mold(args, out, sys.stderr)
     if args.command == "set-alloy":
-        return _set_alloy(args, sys.stdout, sys.stderr)
+        return _set_alloy(args, out, sys.stderr)
     if args.command == "report":
-        return _report(args, sys.stdout)
+        return _report(args, out)
     if args.command == "hot-spots":
-        return run_hot_spots(args, sys.stdout, sys.stderr)
+        return run_hot_spots(args, out, sys.stderr)
     if args.command == "export-step":
-        return _export_step(args, sys.stdout)
+        return _export_step(args, out)
     if args.command == "profile":
-        return run_profile(args, sys.stdout, sys.stderr)
-    return _info(args, sys.stdout, sys.stderr)
+        return run_profile(args, out, sys.stderr)
+    return _info(args, out, sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:
