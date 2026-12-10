@@ -222,9 +222,10 @@ def _voxel_count(thickness_m: float, largest_m: float) -> float:
 
     A count that is not finite comes only from an absurd thickness or voxel edge (e.g.
     ``1e300 / 1e-300``); like a given wall whose spacing overflows in the grid generator,
-    it is an invalid input, not a result to warn about.
+    it is an invalid input, not a result to warn about. The division runs in double
+    precision even for a NumPy float32 thickness, which would otherwise overflow sooner.
     """
-    count = thickness_m / largest_m
+    count = float(thickness_m) / largest_m
     if not math.isfinite(count):
         raise ValueError(
             f"thickness_m / voxel edge = {thickness_m!r} / {largest_m!r} m is not a finite "
@@ -288,8 +289,10 @@ def voxels_across_wall(
         out-of-range warning when it is below ``min_voxels`` by more than rounding.
 
     Raises:
-        ValueError: For an input that is not positive and finite, or a count that
-            overflows (e.g. a 1e300 m wall on 1e-300 m voxels): the count is always finite.
+        ValueError: For a ``thickness_m``, ``min_voxels`` or voxel edge that is not
+            positive and finite, a ``band_voxels`` that is negative or not finite, or a
+            count that overflows (e.g. a 1e300 m wall on 1e-300 m voxels): the count is
+            always finite.
     """
     _positive(thickness_m, "thickness_m")
     _positive(min_voxels, "min_voxels")

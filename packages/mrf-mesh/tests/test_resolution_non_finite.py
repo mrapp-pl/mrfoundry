@@ -8,8 +8,9 @@ rejects the same way (``thinnest_wall_m / min_voxels_across_wall`` that overflow
 """
 
 import math
-from typing import Literal
+from typing import Literal, cast
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -35,11 +36,26 @@ def test_an_overflowing_count_of_a_given_wall_is_rejected() -> None:
 
 
 @pytest.mark.parametrize("source", SOURCES)
+@pytest.mark.parametrize("spacing_m", [1e-300, (1e-300, 1e-300, 1e-301)])
 def test_an_overflowing_count_is_rejected_in_both_branches(
-    source: Literal["given", "estimated"],
+    source: Literal["given", "estimated"], spacing_m: float | tuple[float, float, float]
 ) -> None:
     with pytest.raises(ValueError, match="not a finite number of voxels"):
-        wall_resolution_check(1e300, 1e-300, source)
+        wall_resolution_check(1e300, spacing_m, source)
+
+
+@pytest.mark.parametrize("source", SOURCES)
+def test_a_float32_thickness_is_counted_in_double_precision(
+    source: Literal["given", "estimated"],
+) -> None:
+    # 1e20 / 1e-20 = 1e40 overflows float32 but not float64; the count is a Python float.
+    thickness_m = cast(float, np.float32(1e20))
+
+    result = wall_resolution_check(thickness_m, 1e-20, source)
+
+    assert type(result.value) is float
+    assert result.value == pytest.approx(float(np.float32(1e20)) / 1e-20)
+    assert result.warnings == ()
 
 
 @pytest.mark.parametrize("source", SOURCES)
@@ -78,13 +94,24 @@ def test_a_zero_or_negative_estimate_still_counts_as_zero_voxels() -> None:
 def test_a_returned_count_is_finite_and_warned_below_the_minimum(
     thickness_m: float, spacing_m: float, source: Literal["given", "estimated"]
 ) -> None:
-    try:
-        result = wall_resolution_check(thickness_m, spacing_m, source)
-    except ValueError:
+    invalid = (
+        not math.isfinite(thickness_m)
+        or (source == "given" and thickness_m <= 0.0)
+        or not math.isfinite(max(thickness_m, 0.0) / spacing_m)
+    )
+    if invalid:
+        with pytest.raises(ValueError, match="thickness_m"):
+            wall_resolution_check(thickness_m, spacing_m, source)
         return
+
+    result = wall_resolution_check(thickness_m, spacing_m, source)
+
     assert math.isfinite(result.value)
-    if result.value < MIN_VOXELS_ACROSS_WALL * (1.0 - max(COUNT_RTOL, DISTANCE_FIELD_RTOL)):
+    rtol = COUNT_RTOL if source == "given" else DISTANCE_FIELD_RTOL
+    if result.value < MIN_VOXELS_ACROSS_WALL * (1.0 - rtol):
         assert [w.code for w in result.warnings] == [WarningCode.OUT_OF_RANGE]
+    else:
+        assert result.warnings == ()
 
 
 def test_the_grid_generator_rejects_a_given_wall_with_an_overflowing_count() -> None:
