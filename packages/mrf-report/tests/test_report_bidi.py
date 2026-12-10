@@ -30,14 +30,14 @@ from mrfoundry.report import render_html
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_BYTES = b"solid fake\nendsolid fake\n"
 
-RLO = "‮"  # RIGHT-TO-LEFT OVERRIDE
-RLE = "‫"  # RIGHT-TO-LEFT EMBEDDING
-RLI = "⁧"  # RIGHT-TO-LEFT ISOLATE
-PDF = "‬"  # POP DIRECTIONAL FORMATTING
-PDI = "⁩"  # POP DIRECTIONAL ISOLATE
+RLO = "\u202e"  # RIGHT-TO-LEFT OVERRIDE
+RLE = "\u202b"  # RIGHT-TO-LEFT EMBEDDING
+RLI = "\u2067"  # RIGHT-TO-LEFT ISOLATE
+PDF = "\u202c"  # POP DIRECTIONAL FORMATTING
+PDI = "\u2069"  # POP DIRECTIONAL ISOLATE
 
-_OPENERS = {"‪": PDF, "‫": PDF, "‭": PDF, "‮": PDF}
-_OPENERS |= {"⁦": PDI, "⁧": PDI, "⁨": PDI}
+_OPENERS = {"\u202a": PDF, "\u202b": PDF, "\u202d": PDF, "\u202e": PDF}
+_OPENERS |= {"\u2066": PDI, "\u2067": PDI, "\u2068": PDI}
 
 
 def _open_scopes(text: str) -> list[str]:
@@ -65,7 +65,7 @@ def _report(tmp_path: Path, control: str, *, for_print: bool) -> str:
             source_unit=f"mm{control}",
             scale_to_m=0.001,
         ),
-        grid={"shape": [30, 20, 10]},
+        grid={"shape": [30, 20, 10], f"gen{control}": {"spacing_m": 0.004}},
         spacing_m=(0.004, 0.004, 0.004),
         max_distance_m=0.02,
         thinnest_wall_m=0.04,
@@ -102,7 +102,8 @@ def _report(tmp_path: Path, control: str, *, for_print: bool) -> str:
         ],
     )
     path = tmp_path / "p.mrcast"
-    save_project(project, path, {"input/part.stl": MODEL_BYTES}, provenance=provenance)
+    files = {"input/part.stl": MODEL_BYTES, f"input/x{control}.bin": b"1"}
+    save_project(project, path, files, provenance=provenance)
     return render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
 
 
@@ -121,6 +122,8 @@ def test_stored_bidi_controls_are_closed_after_their_field(
     assert f"quantity voxels_across_wall{control}{closer}; value 2.5" in report
     assert f"input/part.stl{control}{closer}, input/other.stl" in report
     assert f"too coarse{control}{closer}" in report
+    assert f"File input/x{control}.bin{closer} SHA-256" in report  # hashes table
+    assert f"gen{control}{closer}.spacing_m" in report  # grid provenance
     # No text between two tags leaves a scope open, so nothing after a field is reordered.
     for text in re.split(r"<[^>]*>", report):
         assert _open_scopes(html.unescape(text)) == [], repr(text)

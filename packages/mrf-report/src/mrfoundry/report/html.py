@@ -608,7 +608,9 @@ def _hash_section(loaded: LoadedProject, project_sha256: str) -> str:
             else "not recorded (no constants registry yet)",
         ),
     ]
-    rows.extend((f"File {name} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files))
+    rows.extend(
+        (f"File {_closed(name)} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files)
+    )
     return "<h2>Hashes</h2>" + _table(rows)
 
 
@@ -726,7 +728,7 @@ def _provenance_rows(path: str, value: object, key: str = "") -> list[tuple[str,
         quantity = value.get("quantity")
         for name in sorted(value, key=str):
             unit_key = quantity if name == "value" and isinstance(quantity, str) else str(name)
-            child = f"{path}.{name}" if path else str(name)
+            child = f"{path}.{_closed(name)}" if path else _closed(name)
             rows.extend(_provenance_rows(child, value[name], unit_key))
         return rows
     if isinstance(value, list):
