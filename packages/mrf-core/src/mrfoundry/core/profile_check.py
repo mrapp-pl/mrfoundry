@@ -16,7 +16,8 @@ The check fails (exit code 1) when:
 - a data file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML,
   fails the schema of :mod:`mrfoundry.core.profile` (units, ranges, origin metadata and
   confidence ceilings, preset ratio against its system type, ...) or holds an entry kind that
-  does not belong in its section (one error per file, however many checks read it),
+  does not belong in its section (one error per data file of a section, however many checks
+  read it; a dataset outside the sections is reported by each parameter that points to it),
 - an entry id repeats, one parameter id is given in two units (or in another unit than the
   public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
@@ -437,8 +438,9 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     try:
         actual = canonical_file_hash(path)
     except ProfileLoadError as error:
-        # The dataset is a data file of measurements/, so its loader has reported the same
-        # error already (a file that is not valid UTF-8, ...): one error per file.
+        # A dataset that is a data file of the measurements section has had the same error
+        # reported by its loader already (a file that is not valid UTF-8, ...): one error per
+        # file. One outside the section is not loaded, so the parameter reports it here.
         if str(error) not in context.report.errors:
             context.report.errors.append(f"{where}: dataset: {error}")
         return

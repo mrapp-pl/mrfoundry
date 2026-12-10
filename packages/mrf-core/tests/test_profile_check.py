@@ -933,3 +933,25 @@ def test_main_prints_a_badly_encoded_file_once_without_a_traceback(
     assert len(lines) == 1, err
     assert lines[0].startswith(f"error: {profile / EQUIPMENT}: not valid UTF-8"), err
     assert "Traceback" not in err
+
+
+def test_a_bad_dataset_outside_the_section_keeps_its_parameter_location(tmp_path: Path) -> None:
+    # Only a section data file is reported once by its loader; a dataset in a subdirectory of
+    # measurements/ is not loaded, so the parameter that points to it still reports it.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    nested = Path("measurements") / "sub" / POURS.name
+    (profile / nested).parent.mkdir()
+    (profile / POURS).rename(profile / nested)
+    edit(profile / "process" / "loss_coefficient.toml", str(POURS), str(nested))
+    spoil(profile / nested, "cp1250")
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    named = errors_naming(report.errors, profile / nested)
+    assert len(named) == 2, report.errors
+    assert any(
+        error.startswith(f"{profile / nested}: looks like profile data but is not in a profile")
+        for error in named
+    ), named
+    assert any(
+        f": dataset: {profile / nested}: not valid UTF-8 (invalid start byte at byte " in error
+        for error in named
+    ), named
