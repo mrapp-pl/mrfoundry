@@ -6,6 +6,8 @@ Every physical or material constant used by mrFOUNDRY lives in a `*.toml` file i
 
 A file holds one or more `[[constants]]` tables. Group related constants in one file, e.g. `cast_steel.toml`.
 
+Only this `README.md` and `*.toml` files with a lower-case extension belong in this directory, directly in it: subdirectories are not loaded. Anything else, such as `A.TOML`, `steel.toml.bak`, a subdirectory or a hidden file like `.gitkeep` (this README already keeps the directory in git), fails the check. Save the files as UTF-8 without a byte order mark (BOM).
+
 ```toml
 [[constants]]
 id = "example_length_m"
@@ -41,4 +43,4 @@ Never invent a source (rule 4). When a value is needed but its source is not kno
 uv run python tools/check_constants.py
 ```
 
-The checker fails (exit code 1) on invalid TOML, a schema error (missing `source`, `page`, `valid_range` or `description`, a non-SI unit, a value outside its own range), a duplicate `id`, a `bibtex_key` missing from `refs.bib`, or a `TODO(source)` entry. Every change here needs a new or changed test (rule 3) and a review by the other partner.
+The checker fails (exit code 1) on an entry of this directory that is not `README.md` or a `*.toml` file, a file that is not valid UTF-8 or starts with a byte order mark, invalid TOML, a schema error (missing `source`, `page`, `valid_range` or `description`, a non-SI unit, a value outside its own range), a duplicate `id`, a `bibtex_key` missing from `refs.bib`, or a `TODO(source)` entry. Every change here needs a new or changed test (rule 3) and a review by the other partner.
