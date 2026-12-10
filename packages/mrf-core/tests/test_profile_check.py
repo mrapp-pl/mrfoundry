@@ -942,7 +942,7 @@ def test_a_bad_dataset_outside_the_section_keeps_its_parameter_location(tmp_path
     nested = Path("measurements") / "sub" / POURS.name
     (profile / nested).parent.mkdir()
     (profile / POURS).rename(profile / nested)
-    edit(profile / "process" / "loss_coefficient.toml", str(POURS), str(nested))
+    edit(profile / "process" / "loss_coefficient.toml", POURS.as_posix(), nested.as_posix())
     spoil(profile / nested, "cp1250")
     report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
     named = errors_naming(report.errors, profile / nested)
