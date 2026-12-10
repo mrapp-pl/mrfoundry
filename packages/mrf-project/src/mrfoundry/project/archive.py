@@ -219,9 +219,10 @@ def _load(
                 RawDocuments(project_raw, provenance_raw), version, CURRENT_SCHEMA_VERSION
             )
         except UnsupportedSchemaVersionError as exc:
-            # The registry does not know the file; name it like every other load error.
+            # The registry does not know the file; name it like every other load error
+            # and keep the exact exception class a migration raised.
             msg = f"{source}: {exc}"
-            raise UnsupportedSchemaVersionError(msg) from exc
+            raise type(exc)(msg) from exc
         project_raw, provenance_raw = migrated.project, migrated.provenance
 
     project = _validate(Project, project_raw, PROJECT_JSON, source)
