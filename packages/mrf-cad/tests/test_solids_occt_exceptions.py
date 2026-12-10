@@ -50,9 +50,11 @@ def test_box_that_occt_rejects_raises_runtime_error(box_size_m: tuple[float, ...
         make_box_with_cylinder(box_size_m)  # type: ignore[arg-type]
 
     assert isinstance(caught.value.__cause__, Standard_DomainError)
+    assert not str(caught.value).endswith(": ")
 
 
-def test_riser_neck_that_occt_rejects_raises_runtime_error() -> None:
+def test_riser_with_a_neck_height_occt_cannot_merge_raises_runtime_error() -> None:
+    """A neck height of ``1e-300`` builds, but merging the coplanar faces fails."""
     with pytest.raises(
         RuntimeError, match=r"^OCCT failed to merge the coplanar faces of riser: "
     ) as caught:

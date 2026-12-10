@@ -106,7 +106,8 @@ def _occt_errors(action: str) -> Iterator[None]:
     try:
         yield
     except Exception as exc:
-        raise RuntimeError(f"OCCT failed to {action}: {type(exc).__name__}: {exc}") from exc
+        detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        raise RuntimeError(f"OCCT failed to {action}: {detail}") from exc
 
 
 def _to_solid(shape: TopoDS_Shape) -> TopoDS_Solid:
