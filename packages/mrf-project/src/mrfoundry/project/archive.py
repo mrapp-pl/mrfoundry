@@ -13,6 +13,7 @@ module. Entry names are still checked against zip slip, so a caller that writes
 the files out later cannot be tricked into writing outside its directory.
 """
 
+import errno
 import io
 import json
 import lzma
@@ -107,6 +108,9 @@ def save_project(
             two file paths differ only in letter case or in trailing dots or spaces.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
+        IsADirectoryError: ``path`` is an existing directory. Raised before any
+            temporary file is created; its ``filename`` is ``path``.
+        OSError: The temporary file cannot be written or moved into place.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -139,6 +143,7 @@ def save_project(
         raise ArchiveTooLargeError(msg, size_bytes=total_bytes, limit_bytes=max_uncompressed_bytes)
 
     target = Path(path)
+    _reject_directory(target)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -169,6 +174,7 @@ def load_project(
     Raises:
         ValueError: ``max_uncompressed_bytes`` is zero or negative.
         FileNotFoundError: ``path`` does not exist.
+        IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
         CorruptedProjectError: The file is not a ZIP archive, an entry is
             damaged, a required entry is missing, or the JSON is invalid.
         UnsafeArchiveError: An entry name could escape the project (zip slip).
@@ -179,6 +185,7 @@ def load_project(
     """
     _check_size_limit(max_uncompressed_bytes)
     source = Path(path)
+    _reject_directory(source)
     return _load(source, source, migrations, max_uncompressed_bytes)
 
 
@@ -196,6 +203,17 @@ def load_project_bytes(
     """
     _check_size_limit(max_uncompressed_bytes)
     return _load(io.BytesIO(content), Path(name), migrations, max_uncompressed_bytes)
+
+
+def _reject_directory(path: Path) -> None:
+    """Raise :class:`IsADirectoryError` naming ``path`` if it is a directory.
+
+    Checked up front so the error is the same on every platform (Windows reports a
+    directory as ``PermissionError`` when opened) and, for a save, names the target
+    instead of the temporary file next to it.
+    """
+    if path.is_dir():
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
 
 
 def _check_size_limit(max_uncompressed_bytes: int) -> None:
