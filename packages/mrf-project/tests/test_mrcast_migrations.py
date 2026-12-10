@@ -102,6 +102,35 @@ def test_load_without_a_migration_path_is_a_clear_error(tmp_path: Path) -> None:
         load_project(path)
 
 
+def test_a_missing_migration_names_the_file(tmp_path: Path) -> None:
+    path = _write_archive(tmp_path / "v0.mrcast", _v0_project(), {})
+
+    with pytest.raises(UnsupportedSchemaVersionError) as excinfo:
+        load_project(path)
+
+    assert type(excinfo.value) is UnsupportedSchemaVersionError
+    assert str(excinfo.value).startswith(f"{path}: no migration from project schema version 0")
+
+
+def test_a_migration_error_keeps_its_class_and_names_the_file(tmp_path: Path) -> None:
+    class StepFailedError(UnsupportedSchemaVersionError):
+        pass
+
+    def failing_step(documents: RawDocuments) -> RawDocuments:
+        msg = "step failed"
+        raise StepFailedError(msg)
+
+    registry = MigrationRegistry()
+    registry.register(0)(failing_step)
+    path = _write_archive(tmp_path / "v0.mrcast", _v0_project(), {})
+
+    with pytest.raises(StepFailedError, match="step failed") as excinfo:
+        load_project(path, migrations=registry)
+
+    assert str(excinfo.value) == f"{path}: step failed"
+    assert isinstance(excinfo.value.__cause__, StepFailedError)
+
+
 def test_load_rejects_a_future_schema_version(tmp_path: Path) -> None:
     project = {"schema_version": CURRENT_SCHEMA_VERSION + 1, "name": "From the future"}
     path = _write_archive(tmp_path / "future.mrcast", project, {})
