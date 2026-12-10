@@ -560,8 +560,9 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
 def _require_project_file(project: str | Path) -> Path:
     """Return ``project`` as a path, or raise the CLI's error for a missing or non-file path.
 
-    Every command that reads a project reports a missing path and a folder with the same
-    ``project file not found`` line, which main() prints as ``error:`` with exit code 1.
+    The text is the one ``report``, ``hot-spots`` and ``export-step`` use too, so every
+    command reports a missing path and a folder with the same line; main() prints it as
+    ``error:`` with exit code 1.
     """
     path = Path(project)
     if not path.is_file():
