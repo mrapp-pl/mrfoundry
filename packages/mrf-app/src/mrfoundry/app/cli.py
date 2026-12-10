@@ -68,7 +68,9 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
 but uses only its materials.
 
-Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. When the reader of
+stdout has gone (``mrf info x.mrcast | head -1``), ``mrf`` exits quietly with code 0, or with
+the command's own code when only the final flush failed.
 
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
 stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
@@ -199,26 +201,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)
+    code = EXIT_OK
     try:
-        if args.command == "import":
-            return _import(args, sys.stdout, sys.stderr)
-        if args.command == "analyze":
-            return _analyze(args, sys.stdout, sys.stderr)
-        if args.command == "run":
-            return _run(args, sys.stdout, sys.stderr)
-        if args.command == "set-mold":
-            return _set_mold(args, sys.stdout, sys.stderr)
-        if args.command == "set-alloy":
-            return _set_alloy(args, sys.stdout, sys.stderr)
-        if args.command == "report":
-            return _report(args, sys.stdout)
-        if args.command == "hot-spots":
-            return run_hot_spots(args, sys.stdout, sys.stderr)
-        if args.command == "export-step":
-            return _export_step(args, sys.stdout)
-        if args.command == "profile":
-            return run_profile(args, sys.stdout, sys.stderr)
-        return _info(args, sys.stdout, sys.stderr)
+        code = _dispatch(args)
+        if sys.stdout is not None:  # None when started without a console (pythonw)
+            sys.stdout.flush()  # a closed stdout fails here, not at interpreter shutdown
+    except BrokenPipeError:
+        # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
+        # The command's own exit code stands when only the final flush failed.
+        _discard_stdout()
+        return code
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -226,6 +218,50 @@ def main(argv: Sequence[str] | None = None) -> int:
         _log.exception("unexpected error in 'mrf %s'", args.command)
         print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    return code
+
+
+def _discard_stdout() -> None:
+    """Point stdout at the null device after its reader closed the pipe.
+
+    Python flushes ``sys.stdout`` again at shutdown; output still in its buffer would raise
+    ``BrokenPipeError`` once more and print "Exception ignored ..." on stderr. Redirecting the
+    file descriptor to :data:`os.devnull` makes that last flush succeed, as the Python
+    documentation recommends for SIGPIPE. A stdout without a file descriptor (a test double)
+    is left alone.
+    """
+    try:
+        fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, fd)
+    finally:
+        os.close(devnull)
+
+
+def _dispatch(args: argparse.Namespace) -> int:
+    """Run the chosen command and return its exit code."""
+    if args.command == "import":
+        return _import(args, sys.stdout, sys.stderr)
+    if args.command == "analyze":
+        return _analyze(args, sys.stdout, sys.stderr)
+    if args.command == "run":
+        return _run(args, sys.stdout, sys.stderr)
+    if args.command == "set-mold":
+        return _set_mold(args, sys.stdout, sys.stderr)
+    if args.command == "set-alloy":
+        return _set_alloy(args, sys.stdout, sys.stderr)
+    if args.command == "report":
+        return _report(args, sys.stdout)
+    if args.command == "hot-spots":
+        return run_hot_spots(args, sys.stdout, sys.stderr)
+    if args.command == "export-step":
+        return _export_step(args, sys.stdout)
+    if args.command == "profile":
+        return run_profile(args, sys.stdout, sys.stderr)
+    return _info(args, sys.stdout, sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:
