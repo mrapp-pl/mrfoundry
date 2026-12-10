@@ -18,7 +18,7 @@ import datetime
 import math
 import re
 import tomllib
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -33,7 +33,9 @@ from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningC
 __all__ = [
     "CONFIDENCE_CEILINGS",
     "MATERIAL_FILE_SUFFIX",
+    "MATERIAL_ORIGINS",
     "PROPERTY_CATALOG",
+    "REQUIRED_METADATA",
     "UNLOADED_PATH_MESSAGE",
     "AlloyFamily",
     "Layer",
@@ -50,11 +52,13 @@ __all__ = [
     "TableProperty",
     "ThermalModel",
     "ValueDomain",
+    "confidence_exceeds",
     "load_material_file",
     "load_materials",
     "lowest_confidence",
     "material_file_name",
     "material_files",
+    "missing_metadata",
     "unloaded_layer_paths",
 ]
 
@@ -82,13 +86,24 @@ class AlloyFamily(StrEnum):
 
 
 class Origin(StrEnum):
-    """Where a value comes from, most reliable first (levels A-E of the literature review)."""
+    """Where a value comes from.
+
+    The first five are the origins of ADR 0010 (levels A-E of the literature review, most
+    reliable first). The last three were added by ADR 0017 for foundry profile data; they are
+    not ranked against the others; their confidence ceilings are in :data:`CONFIDENCE_CEILINGS`.
+    """
 
     FOUNDRY_MEASUREMENT = "foundry_measurement"
     LAB_MEASUREMENT = "lab_measurement"
     CALPHAD = "calphad"
     LITERATURE = "literature"
     DEFAULT = "default"
+    FOUNDRY_CALIBRATION = "foundry_calibration"
+    """Fitted from the foundry's measured pours (ADR 0017 section 6); profile parameters only."""
+    VENDOR_DOCUMENT = "vendor_document"
+    """A manufacturer catalog, leaflet or data sheet; in material data only for mold materials."""
+    FOUNDRY_PRACTICE = "foundry_practice"
+    """A value used by decision, not by measurement (a ratio, a riser margin); profile only."""
 
 
 class ThermalModel(StrEnum):
@@ -235,7 +250,7 @@ _THERMAL_CP_LATENT: Final = frozenset(
 )
 _THERMAL_ENTHALPY: Final = frozenset({"enthalpy_j_per_kg"})
 
-_REQUIRED_METADATA: Final[Mapping[Origin, tuple[str, ...]]] = {
+REQUIRED_METADATA: Final[Mapping[Origin, tuple[str, ...]]] = {
     Origin.FOUNDRY_MEASUREMENT: ("method", "instrument", "date", "sample_reference"),
     Origin.LAB_MEASUREMENT: ("method", "laboratory", "instrument", "date"),
     Origin.CALPHAD: (
@@ -248,7 +263,41 @@ _REQUIRED_METADATA: Final[Mapping[Origin, tuple[str, ...]]] = {
     ),
     Origin.LITERATURE: ("source",),
     Origin.DEFAULT: ("source", "reason"),
+    Origin.FOUNDRY_CALIBRATION: (
+        "method",
+        "date",
+        "author",
+        "dataset",
+        "sample_count",
+        "spread",
+        "input_domain",
+        "pour_time_definition",
+    ),
+    Origin.VENDOR_DOCUMENT: ("manufacturer", "document_title", "source"),
+    Origin.FOUNDRY_PRACTICE: ("author", "date", "reason"),
 }
+"""Metadata each origin requires (ADR 0010 section 3, ADR 0017 section 2).
+
+``vendor_document`` also needs ``document_version`` or ``date``, and a calibrated pour time
+coefficient also needs ``mass_basis``: see :func:`missing_metadata`.
+"""
+
+MATERIAL_ORIGINS: Final = frozenset(Origin) - {Origin.FOUNDRY_CALIBRATION, Origin.FOUNDRY_PRACTICE}
+"""Origins a material entry may have. Calibrated and chosen values are process data (ADR 0017)."""
+
+
+def missing_metadata(origin: Origin, present: Callable[[str], bool]) -> tuple[str, ...]:
+    """Return the metadata ``origin`` requires that ``present`` reports as missing.
+
+    Args:
+        origin: the origin of the entry.
+        present: tells whether the entry has a value for a metadata field name.
+    """
+    missing = [name for name in REQUIRED_METADATA[origin] if not present(name)]
+    if origin is Origin.VENDOR_DOCUMENT and not present("document_version") and not present("date"):
+        missing.append("document_version or date")
+    return tuple(missing)
+
 
 _CONFIDENCE_RANK: Final = {Confidence.LOW: 0, Confidence.MEDIUM: 1, Confidence.HIGH: 2}
 
@@ -258,8 +307,18 @@ CONFIDENCE_CEILINGS: Final[Mapping[Origin, Confidence]] = {
     Origin.CALPHAD: Confidence.MEDIUM,
     Origin.LITERATURE: Confidence.HIGH,
     Origin.DEFAULT: Confidence.LOW,
+    Origin.FOUNDRY_CALIBRATION: Confidence.HIGH,
+    Origin.VENDOR_DOCUMENT: Confidence.MEDIUM,
+    Origin.FOUNDRY_PRACTICE: Confidence.MEDIUM,
 }
-"""Highest confidence an origin allows (ADR 0010, section 3). A reviewer judges within it."""
+"""Highest confidence an origin allows (ADR 0010 section 3, ADR 0017 section 2). A reviewer
+judges within it."""
+
+
+def confidence_exceeds(confidence: Confidence, ceiling: Confidence) -> bool:
+    """Whether ``confidence`` is above ``ceiling``."""
+    return _CONFIDENCE_RANK[confidence] > _CONFIDENCE_RANK[ceiling]
+
 
 _CALPHAD_LOW_FAMILIES: Final = frozenset({AlloyFamily.GRAY_IRON, AlloyFamily.DUCTILE_IRON})
 
@@ -334,6 +393,9 @@ class _Entry(BaseModel):
     license: str | None = None
     composition_reference: str | None = None
     reason: str | None = None
+    manufacturer: str | None = None
+    document_title: str | None = None
+    document_version: str | None = None
     notes: str | None = None
 
     @field_validator(
@@ -356,6 +418,9 @@ class _Entry(BaseModel):
         "license",
         "composition_reference",
         "reason",
+        "manufacturer",
+        "document_title",
+        "document_version",
         "notes",
     )
     @classmethod
@@ -425,11 +490,15 @@ class _Entry(BaseModel):
                 raise ValueError(f"{self.prop} does not take the qualifier {name!r}")
         if self.element is not None and not _ELEMENT_PATTERN.match(self.element):
             raise ValueError(f"element {self.element!r} is not a chemical symbol")
-        for field in _REQUIRED_METADATA[self.origin]:
-            if getattr(self, field) is None:
-                raise ValueError(f"origin {self.origin.value!r} needs {field!r}")
+        if self.origin not in MATERIAL_ORIGINS:
+            raise ValueError(
+                f"origin {self.origin.value!r} is for foundry profile process data, not for "
+                "material properties"
+            )
+        for field in missing_metadata(self.origin, lambda name: getattr(self, name) is not None):
+            raise ValueError(f"origin {self.origin.value!r} needs {field!r}")
         ceiling = CONFIDENCE_CEILINGS[self.origin]
-        if _CONFIDENCE_RANK[self.confidence] > _CONFIDENCE_RANK[ceiling]:
+        if confidence_exceeds(self.confidence, ceiling):
             raise ValueError(
                 f"confidence {self.confidence.value!r} is above the ceiling {ceiling.value!r} "
                 f"for origin {self.origin.value!r}"
@@ -516,7 +585,7 @@ class ScalarProperty(_Entry):
         if not self.valid_range.contains(self.value):
             raise ValueError(
                 f"value {self.value} is outside its own valid_range "
-                f"[{self.valid_range.min}, {self.valid_range.max}] {self.unit}"
+                f"{self.valid_range.format_bounds()}"
             )
         _check_domain(self.prop, (self.value,))
         return self
@@ -624,6 +693,11 @@ class Material(BaseModel):
             spec = PROPERTY_CATALOG[entry.prop]
             if self.kind not in spec.kinds:
                 raise ValueError(f"{entry.prop} does not apply to a {self.kind.value}")
+            if entry.origin is Origin.VENDOR_DOCUMENT and self.kind is not MaterialKind.MOLD:
+                raise ValueError(
+                    f"{entry.prop}: origin 'vendor_document' is accepted only for mold materials "
+                    "(sleeves and chills, ADR 0017)"
+                )
             if (
                 entry.origin is Origin.CALPHAD
                 and self.family in _CALPHAD_LOW_FAMILIES

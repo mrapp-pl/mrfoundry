@@ -216,6 +216,23 @@ def _positive(value: float, name: str) -> float:
     return float(value)
 
 
+def _voxel_count(thickness_m: float, largest_m: float) -> float:
+    """``thickness_m / largest_m``, rejected when it overflows (issue #572).
+
+    A count that is not finite comes only from an absurd thickness or voxel edge (e.g.
+    ``1e300 / 1e-300``); like a given wall whose spacing overflows in the grid generator,
+    it is an invalid input, not a result to warn about. The division runs in double
+    precision even for a NumPy float32 thickness, which would otherwise overflow sooner.
+    """
+    count = float(thickness_m) / largest_m
+    if not math.isfinite(count):
+        raise ValueError(
+            f"thickness_m / voxel edge = {thickness_m!r} / {largest_m!r} m is not a finite "
+            "number of voxels"
+        )
+    return count
+
+
 def wall_count_band_voxels(grid: VoxelGrid) -> float:
     """Coordinate band of a grid, in voxels: the rounding allowance of a given-wall count.
 
@@ -269,6 +286,12 @@ def voxels_across_wall(
     Returns:
         ``thickness_m`` divided by the largest voxel edge (unit ``"1"``), with an
         out-of-range warning when it is below ``min_voxels`` by more than rounding.
+
+    Raises:
+        ValueError: For a ``thickness_m``, ``min_voxels`` or voxel edge that is not
+            positive and finite, a ``band_voxels`` that is negative or not finite, or a
+            count that overflows (e.g. a 1e300 m wall on 1e-300 m voxels): the count is
+            always finite.
     """
     _positive(thickness_m, "thickness_m")
     _positive(min_voxels, "min_voxels")
@@ -278,7 +301,7 @@ def voxels_across_wall(
     if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
     largest = float(edges.max())
-    count = thickness_m / largest
+    count = _voxel_count(thickness_m, largest)
     if count >= min_voxels * (1.0 - COUNT_RTOL) - band_voxels:
         return Result[float](value=count, unit="1")
     warning = RuleWarning(
@@ -755,17 +778,23 @@ def wall_resolution_check(
         The number of voxels (unit ``"1"``) with a warning when it is below
         ``min_voxels``. For an estimate, the warning also says that the estimate itself is
         unreliable, since it relies on the same too coarse grid.
+
+    Raises:
+        ValueError: For a thickness that is not finite (in both branches), an invalid
+            spacing or ``min_voxels``, or a count that overflows: the count is always finite.
     """
     if source == "given":
         return voxels_across_wall(
             thickness_m, spacing_m, min_voxels=min_voxels, band_voxels=band_voxels
         )
+    if not math.isfinite(thickness_m):
+        raise ValueError(f"thickness_m must be finite, got {thickness_m!r}")
     _positive(min_voxels, "min_voxels")
     edges = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
     if not np.all(np.isfinite(edges)) or np.any(edges <= 0.0):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
     largest = float(edges.max())
-    count = max(thickness_m, 0.0) / largest
+    count = _voxel_count(max(thickness_m, 0.0), largest)
     if count >= min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
         return Result[float](value=count, unit="1")
     warning = RuleWarning(

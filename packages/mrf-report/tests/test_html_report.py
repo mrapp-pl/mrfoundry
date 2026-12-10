@@ -29,6 +29,11 @@ MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
 RESULTS_PATH = "results/distance_field_001.npz"
 
 
+def _count(number: int) -> str:
+    """A count cell as the report shows it: the stored number, its exact value in data-si."""
+    return f'<span data-si="{number}" title="{number}">{number}</span></td>'
+
+
 def _record(
     *,
     spacing_m: float = 0.004,
@@ -100,7 +105,7 @@ def test_project_without_analyses(tmp_path: Path) -> None:
     assert "numpy" in report
     assert "9.9.9" in report
     assert "mm per original unit" not in report  # the scale is in meters per unit
-    assert "m per original unit" in report
+    assert 'data-si="0.001 m" title="0.001 m">0.001 m</span> per original unit' in report
     assert project_sha in report
 
 
@@ -112,7 +117,10 @@ def test_one_analysis_shows_millimeters_and_si(tmp_path: Path) -> None:
     assert "4 mm</span> x" in report  # spacing 0.004 m
     assert 'data-si="0.004 m"' in report
     assert 'data-si="0.04 m"' in report  # thinnest wall
-    assert "30 x 20 x 10 voxels" in report
+    assert (
+        '<span data-si="30" title="30">30</span> x <span data-si="20" title="20">20</span> x '
+        '<span data-si="10" title="10">10</span> voxels'
+    ) in report
     assert "No warnings." in report
     assert hashlib.sha256(RESULTS_BYTES).hexdigest() in report
     assert MODEL_SHA in report
@@ -144,7 +152,7 @@ def test_warnings_are_shown_prominently(tmp_path: Path) -> None:
     assert "only 2.5 voxels across the wall" in report
     assert "valid range [4, +inf]" in report
     assert "No warnings." not in report
-    assert "Warnings in all analyses</th><td>1</td>" in report
+    assert "Warnings in all analyses</th><td>" + _count(1) in report
 
 
 def test_project_hash_matches_sha256_of_the_file(tmp_path: Path) -> None:
@@ -287,7 +295,18 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # own html.py renders the same fixture to this hash, so for_print still changes nothing here.
 # Re-taken again after merging main's mold top and parting plane rows (#114, "not set" here):
 # main's html.py at 4b4d8f1 renders the fixture to this hash too.
-_DEFAULT_REPORT_SHA256 = "afe49d20c80b3f0b49afa3142f39450c2e6304a6fe62b04296df5cb989dac2fa"
+# Re-taken after the counts and the scale to meters got a data-si span (#525): a diff of the
+# rendered fixture against main showed those three cells as the only change.
+# Re-taken after the build identity rows of the versions table (#533): a diff of the rendered
+# fixture against main showed the two new rows ("Build commit" and "App version (mrf-app)",
+# both "not recorded" here) as the only change.
+# Re-taken after the analysis numbers got a data-si span and the grid provenance became a
+# table (#544): a diff of the rendered fixture against main showed the scale to meters (now
+# "0.001 m per original unit", as in the import section), the grid shape, the voxels across
+# the wall, the voxels required, the timings and the grid provenance cells as the only change.
+# Re-taken after the Assumptions row "Voxels required across the wall" got a data-si span
+# (#550): a diff of the rendered fixture against main showed that cell as the only change.
+_DEFAULT_REPORT_SHA256 = "b726ab37a897b5c9d7615d1a28e533325aa64b989c887d569f599689505875f7"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -362,3 +381,38 @@ def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
     row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
     assert "not found" in row
     assert "not determined" not in row
+
+
+BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _versions_report(tmp_path: Path, tool_versions: dict[str, str]) -> str:
+    project = Project(name="Bracket", created_at=NOW, modified_at=NOW)
+    path = tmp_path / "v.mrcast"
+    save_project(project, path, {}, provenance=Provenance(tool_versions=tool_versions))
+    return render_project_file(path)
+
+
+def test_versions_table_shows_the_recorded_build_identity(tmp_path: Path) -> None:
+    report = _versions_report(
+        tmp_path,
+        {"build commit": f"{BUILD_COMMIT} (modified)", "app version": "1.2.3", "numpy": "2"},
+    )
+    assert f"<th>Build commit</th><td><code>{BUILD_COMMIT} (modified)</code></td>" in report
+    assert "<th>App version (mrf-app)</th><td>1.2.3</td>" in report
+    # The identity has its own rows, not "Tool:" rows; the other tools keep theirs.
+    assert "Tool: build commit" not in report
+    assert "Tool: app version" not in report
+    assert "<th>Tool: numpy</th><td>2</td>" in report
+
+
+def test_versions_table_shows_an_unknown_commit(tmp_path: Path) -> None:
+    report = _versions_report(tmp_path, {"build commit": "unknown", "app version": "unknown"})
+    assert "<th>Build commit</th><td><code>unknown</code></td>" in report
+    assert "<th>App version (mrf-app)</th><td>unknown</td>" in report
+
+
+def test_versions_table_of_a_project_without_a_build_identity(tmp_path: Path) -> None:
+    report = _versions_report(tmp_path, {"numpy": "2"})
+    assert "<th>Build commit</th><td>not recorded</td>" in report
+    assert "<th>App version (mrf-app)</th><td>not recorded</td>" in report

@@ -21,10 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_UNFED_ZONE_QUANTITY,
 )
+from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
     HOT_SPOT_COUNT_CHANGE_QUANTITY,
     HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -41,12 +43,20 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
-from mrfoundry.app.modulus_text import DEVIATION_LIMIT_PERCENT, comparison_mm, modulus_texts
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
+    voxel_count_below,
+    voxels_across_wall_text,
     wall_not_determined,
 )
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant
@@ -111,23 +121,6 @@ def _fixed_significant_above(value: float, limit: float, digits: int = 3) -> str
         if not (value > limit) or float(text) > limit:
             break
         text = _fixed_significant(value, digits + extra)
-    return text
-
-
-def _voxel_count_below(value: float, minimum: float | None) -> str:
-    """Return a voxel count in fixed-point notation, with two decimals at least.
-
-    A count just below the ``minimum`` of a warning would round to the minimum itself
-    (3.996 against 4 is "4.00"), so the warning would not say why it fires; decimals are
-    added until the shown number is smaller than ``minimum``.
-    """
-    text = f"{value:.2f}"
-    if minimum is None or not value < minimum:
-        return text
-    for decimals in range(3, 10):
-        if float(text) < minimum:
-            break
-        text = f"{value:.{decimals}f}"
     return text
 
 
@@ -340,7 +333,11 @@ class FieldPanel(QDockWidget):
         if analysis.voxels_across_thinnest_wall is not None and not undetermined:
             lines.append(
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
-                    count=self.number(f"{analysis.voxels_across_thinnest_wall:.1f}"),
+                    count=self.number(
+                        voxels_across_wall_text(
+                            analysis.voxels_across_thinnest_wall, analysis.min_voxels_across_wall
+                        )
+                    ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
                 )
             )
@@ -350,6 +347,14 @@ class FieldPanel(QDockWidget):
             )
         )
         lines.append(self.modulus_text(analysis))
+        stored = outdated_modulus_version(analysis.modulus)
+        if stored is not None:
+            lines.append(
+                self.tr(
+                    "Computed with an older modulus method (v{stored}, current v{current}); "
+                    "run the analysis again."
+                ).format(stored=stored, current=current_modulus_version())
+            )
         deviation = self.deviation_text(analysis)
         if deviation is not None:
             lines.append(deviation)
@@ -447,7 +452,7 @@ class FieldPanel(QDockWidget):
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
                 "needed); the distance field may be inaccurate."
             ).format(
-                count=self.number(_voxel_count_below(warning.value, minimum)),
+                count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if warning.quantity == VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY and warning.value is not None:
@@ -457,7 +462,7 @@ class FieldPanel(QDockWidget):
                 "{minimum} are needed); the distance field is unreliable. Give a thinnest "
                 "wall no thicker than the model, or a finer voxel spacing."
             ).format(
-                count=self.number(_voxel_count_below(warning.value, minimum)),
+                count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if warning.quantity == GIVEN_WALL_ABOVE_EXTENT_QUANTITY and warning.value is not None:
@@ -548,7 +553,7 @@ class FieldPanel(QDockWidget):
                 "{minimum} are needed); its position and its existence depend on the grid. "
                 "Give a finer voxel spacing."
             ).format(
-                count=self.number(_voxel_count_below(warning.value, minimum)),
+                count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
             )
         if (
@@ -605,5 +610,25 @@ class FieldPanel(QDockWidget):
                     else _fixed_significant_above(warning.value, limit)
                 ),
                 limit=self.number(_fixed_significant(limit, 1)) if limit is not None else "?",
+            )
+        if warning.quantity == LOSS_COEFFICIENT_QUANTITY and warning.value is not None:
+            low, high = warning.valid_min, warning.valid_max
+            return self.tr(
+                "The loss coefficient of a pour is {value}, outside ({low}, {high}], so its "
+                "data are inconsistent; the pour is left out of the calibration."
+            ).format(
+                value=self.number(format_significant(warning.value)),
+                low=self.number(format_significant(low)) if low is not None else "?",
+                high=self.number(format_significant(high)) if high is not None else "?",
+            )
+        if warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY and warning.value is not None:
+            height = warning.valid_max
+            return self.tr(
+                "The reference gate level lies outside the casting: the casting height above "
+                "it is {value} mm, outside 0 to {height} mm (the casting height), so it was "
+                "clamped to that range. Check the gate level."
+            ).format(
+                value=self.mm(warning.value),
+                height=self.mm(height) if height is not None else "?",
             )
         return warning.message

@@ -942,8 +942,11 @@ dependencies = [
     { name = "mrf-core" },
     { name = "mrf-geometry" },
     { name = "mrf-mesh" },
+    { name = "mrf-project" },
     { name = "numpy" },
+    { name = "pydantic" },
     { name = "scipy" },
+    { name = "trimesh" },
 ]
 
 [package.metadata]
@@ -952,8 +955,11 @@ requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
     { name = "mrf-mesh", editable = "packages/mrf-mesh" },
+    { name = "mrf-project", editable = "packages/mrf-project" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "pydantic", specifier = ">=2.10" },
     { name = "scipy", specifier = ">=1.14" },
+    { name = "trimesh", specifier = ">=4.5" },
 ]
 
 [[package]]
@@ -974,6 +980,7 @@ dependencies = [
     { name = "pyvista" },
     { name = "pyvistaqt" },
     { name = "trimesh" },
+    { name = "vtk" },
 ]
 
 [package.metadata]
@@ -991,6 +998,7 @@ requires-dist = [
     { name = "pyvista", specifier = ">=0.44" },
     { name = "pyvistaqt", specifier = ">=0.11" },
     { name = "trimesh", specifier = ">=4.5" },
+    { name = "vtk", specifier = ">=9.3.1" },
 ]
 
 [[package]]
@@ -1114,10 +1122,14 @@ version = "0.0.0"
 source = { editable = "packages/mrf-rules" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mrf-core", editable = "packages/mrf-core" }]
+requires-dist = [
+    { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "pydantic", specifier = ">=2.10" },
+]
 
 [[package]]
 name = "mrf-workflow"

@@ -16,8 +16,10 @@ on:
       - "uv.lock"
       - "tools/build_app_icon.py"
       - "tools/bundle_metadata.py"
+      - "tools/check_bundle_notices.py"
       - "tools/check_bundle_packages.py"
       - "tools/check_bundle_tool_versions.py"
+      - "tools/tests/test_check_bundle_notices.py"
       - "tools/tests/test_check_bundle_packages.py"
       - "tools/tests/test_check_bundle_tool_versions.py"
       - "tools/check_qt_gpl_only.py"
@@ -97,10 +99,13 @@ jobs:
       # pal1000/mesa-dist-win, run `gh release download <tag> -R pal1000/mesa-dist-win
       # --pattern "mesa3d-*-release-msvc.7z"`, compute `sha256sum` of the archive, and
       # change both values together. To update Inno Setup: pick a version listed at
-      # https://community.chocolatey.org/packages/innosetup and change the version.
+      # https://community.chocolatey.org/packages/innosetup, take the file-hash from
+      # https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig and change both values
+      # (and the copy in build-reproducibility.yml).
       MESA_TAG: "26.3.1"
       MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
       INNOSETUP_VERSION: "6.7.1"
+      INNOSETUP_SHA256: "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0"
       # "true" only when release.yml asked for signing in a push of a v* tag (see `environment`).
       # In a workflow_call run github.event_name and github.ref are the caller's.
       SIGN_REQUESTED: ${{ inputs.sign == true && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
@@ -145,7 +150,10 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
+          version: "0.13.13"
+          # No uv cache in a release build (signed run or tag): a poisoned cache entry must not
+          # reach the shipped bundle.
+          enable-cache: ${{ inputs.sign != true && !startsWith(github.ref, 'refs/tags/') }}
           cache-dependency-glob: uv.lock
 
       # Runtime dependencies and the installer group only. uv adds the default group `dev` to
@@ -299,6 +307,16 @@ jobs:
           if (-not $step) { throw "$Name smoke test: no STEP round trip line in the log" }
           $report = Select-String -Path $Log -Pattern 'report: HTML [0-9]+ bytes, PDF [0-9]+ bytes \(starts with %PDF-\), [0-9.]+ s$'
           if (-not $report) { throw "$Name smoke test: no report line in the log" }
+          # The provenance must record the commit stamped by the build (installer/mrfoundry.spec):
+          # the bundle has no .git, so a missing or wrong stamp shows here as another commit or
+          # "unknown". The checked-out commit is the one PyInstaller stamped.
+          $head = (git rev-parse HEAD).Trim()
+          $build = Select-String -Path $Log -Pattern "build: commit $head( \(modified( state unknown)?\))?, app version \S+$"
+          if (-not $build) {
+            $found = Select-String -Path $Log -Pattern 'build: .*'
+            throw "$Name smoke test: expected the build line with commit $head, found: $($found.Matches.Value)"
+          }
+          Write-Host "$Name smoke test: $($build.Matches[0].Value)"
           "SMOKE_${Name}_ANALYSIS_S=$($analysis.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           "SMOKE_${Name}_STEP_S=$($step.Matches[0].Groups[1].Value)" >> $env:GITHUB_ENV
           exit 0
@@ -468,6 +486,17 @@ jobs:
           uv run --no-sync python tools/check_bundle_packages.py dist\mrfoundry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check that every distribution in the bundle has a third-party notice
+        run: |
+          # Backlog M16 / #245 (coverage gaps, point 1). The step that greps the notices file
+          # checks seven names only; this one starts from the bundle: every distribution behind a
+          # folder or *.pyd in _internal and behind a module in the PYZ of mrfoundry.exe and
+          # mrf.exe must have a "<name> <version>" line in licenses\THIRD-PARTY-NOTICES.txt. It
+          # needs the build environment (PyInstaller's archive reader, installed metadata). A
+          # missing note is a bug in tools/third_party_licenses.py, not an exception to add here.
+          uv run --no-sync python tools/check_bundle_notices.py dist\mrfoundry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Check that the bundle can report the tool versions of a project
         run: |
           # tool_versions (mrf-workflow) leaves out a distribution with no *.dist-info in the
@@ -496,17 +525,31 @@ jobs:
       - name: Install Inno Setup
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          # ISCC.exe has no file version and its banner omits it, so install the pin and read the
-          # version back from the Chocolatey package metadata.
-          choco install innosetup --version=$env:INNOSETUP_VERSION --allow-downgrade --force -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
-          $nuspec = "$env:ChocolateyInstall\lib\innosetup\innosetup.nuspec"
-          $installed = ([xml](Get-Content $nuspec)).package.metadata.version
-          Write-Host "Inno Setup installed by Chocolatey: $installed"
-          if ($installed -ne $env:INNOSETUP_VERSION) {
-            throw "Inno Setup $env:INNOSETUP_VERSION expected, Chocolatey package is $installed"
+          # The setup is checked against the SHA-256 that jrsoftware publishes for this version
+          # (file-hash in https://files.jrsoftware.org/is/6/innosetup-<version>.exe.issig). The
+          # file server no longer serves the old .exe, so the same file is taken from the
+          # Chocolatey package (a zip) and run directly: no `choco install`, which would trust
+          # whatever the package contains.
+          $dir = Join-Path $env:RUNNER_TEMP "innosetup"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $nupkg = Join-Path $dir "innosetup.zip"
+          $setup = Join-Path $dir "innosetup-$env:INNOSETUP_VERSION.exe"
+          Invoke-WebRequest -Uri "https://community.chocolatey.org/api/v2/package/innosetup/$env:INNOSETUP_VERSION" -OutFile $nupkg
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($nupkg)
+          try {
+            $entry = $zip.GetEntry("tools/innosetup-$env:INNOSETUP_VERSION.exe")
+            if ($null -eq $entry) { throw "tools/innosetup-$env:INNOSETUP_VERSION.exe not found in the package" }
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $setup, $true)
+          } finally { $zip.Dispose() }
+          $actual = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Host "Inno Setup $env:INNOSETUP_VERSION installer SHA-256: $actual"
+          if ($actual -ne $env:INNOSETUP_SHA256) {
+            throw "SHA-256 mismatch for the Inno Setup installer: expected $env:INNOSETUP_SHA256, got $actual"
           }
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The Inno Setup installer exited with code $($p.ExitCode)" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after the install" }
           "ISCC=$iscc" >> $env:GITHUB_ENV
 
       - name: Build the setup .exe (Inno Setup)
@@ -678,7 +721,7 @@ jobs:
           Invoke-Mrf import "$work\input.step" -o "$work\project.mrcast"
           foreach ($schema in 'AP214', 'AP242') {
             $step = "$work\out-$schema.step"
-            Invoke-Mrf export-step "$work\project.mrcast" $step --schema $schema
+            Invoke-Mrf export-step "$work\project.mrcast" -o $step --schema $schema
             if (-not (Test-Path $step)) { throw "${schema}: $step was not written" }
             $size = (Get-Item $step).Length
             $head = Get-Content $step -TotalCount 1
@@ -687,6 +730,46 @@ jobs:
             if ($head -ne 'ISO-10303-21;') { throw "${schema}: the file does not start with ISO-10303-21;" }
           }
           Write-Host "installed STEP import and export-step check passed (AP214 and AP242)"
+
+      - name: "[installer checks] installed mrf.exe: main CLI flow (analyze, run, info, set-mold, hot-spots, report)"
+        run: |
+          # mrf.exe has its own PYZ archive and the --smoke-test run drives mrfoundry.exe, so the
+          # CLI modules mrf imports lazily (hot-spots, and the PDF report with PySide6) only run
+          # in the frozen CLI here. The input STEP comes from the dev environment as above; every
+          # command runs with the INSTALLED mrf.exe. Commands and options follow docs/cli.md.
+          # mrf profile is left out: no profile data is bundled.
+          $dir = "$env:RUNNER_TEMP\installed"
+          $work = "$env:RUNNER_TEMP\cli-flow-check"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          uv run --no-sync python -c "import sys; from mrfoundry.cad import make_box_with_cylinder, write_step; write_step(make_box_with_cylinder(), sys.argv[1])" "$work\input.step"
+          if ($LASTEXITCODE -ne 0) { throw "could not generate the input STEP file" }
+          function Invoke-Mrf {
+            $label = "mrf $($args -join ' ')"
+            $out = & "$dir\mrf.exe" @args 2>&1
+            $code = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host "${label}: $_" }
+            Write-Host "installed $label -> exit code $code"
+            if ($code -ne 0) { throw "installed $label exited with $code" }
+          }
+          $project = "$work\flow.mrcast"
+          Invoke-Mrf import "$work\input.step" -o $project
+          Invoke-Mrf analyze $project
+          Invoke-Mrf run $project
+          Invoke-Mrf info $project
+          Invoke-Mrf set-mold $project --top +z --parting-height 20
+          Invoke-Mrf hot-spots $project
+          Invoke-Mrf report $project -o "$work\flow.html"
+          $html = Get-Content "$work\flow.html" -Raw
+          Write-Host "HTML report: $((Get-Item "$work\flow.html").Length) bytes"
+          if (-not $html -or $html -notmatch '<html') { throw "the HTML report has no <html element" }
+          Invoke-Mrf report $project -o "$work\flow.pdf"
+          $pdf = "$work\flow.pdf"
+          if (-not (Test-Path $pdf)) { throw "the PDF report was not written" }
+          $bytes = [IO.File]::ReadAllBytes($pdf)
+          $head = [Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(5, $bytes.Length))
+          Write-Host "PDF report: $($bytes.Length) bytes, header '$head'"
+          if ($head -ne '%PDF-') { throw "the PDF report does not start with %PDF-" }
+          Write-Host "installed main CLI flow check passed (analyze, run, info, set-mold, hot-spots, report HTML and PDF)"
 
       - name: "[installer checks] upgrade removes stale files from _internal and licenses"
         run: |

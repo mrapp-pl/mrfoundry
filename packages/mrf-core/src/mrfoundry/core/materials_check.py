@@ -7,6 +7,7 @@ it checks a user/foundry directory on the user's own computer, layered on top of
 The check fails (exit code 1) when:
 
 - the directory or the BibTeX file is missing,
+- an entry of the BibTeX file is never closed (it hides every entry after it),
 - a file is not valid TOML or fails the schema in :mod:`mrfoundry.core.materials` (unknown
   property, non-SI or wrong unit, missing qualifier, value outside its validity range, table
   temperatures not strictly increasing, both thermal models, missing provenance metadata,
@@ -18,8 +19,9 @@ The check fails (exit code 1) when:
   without its enthalpy table, ...), or an interface names an alloy or mold that is not loaded,
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
-- in the public layer: an entry has no source, is a foundry or laboratory measurement, or
-  declares a data license. Measurements belong to a foundry and stay in its user layer (rule 7).
+- in the public layer: an entry has no source, is a foundry or laboratory measurement or comes
+  from a vendor document, or declares a data license. Measurements and vendor documents belong
+  to a foundry and stay in its user layer or foundry profile (rule 7).
   Values derived from licensed databases (for example ODbL) stay out of the public repo until
   the license question is settled (ADR 0002, ADR 0010).
 
@@ -33,7 +35,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from mrfoundry.core.bibtex import load_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_problem_error,
+    bibtex_read_error,
+    load_bibtex,
+)
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import (
     UNLOADED_PATH_MESSAGE,
@@ -51,6 +58,7 @@ __all__ = [
     "PUBLIC_LAYER_ORIGINS",
     "CheckReport",
     "check_materials",
+    "check_materials_with_keys",
     "main",
 ]
 
@@ -63,7 +71,12 @@ PUBLIC_LAYER_LICENSES: frozenset[str] = frozenset()
 PUBLIC_LAYER_ORIGINS: frozenset[Origin] = frozenset(
     {Origin.CALPHAD, Origin.LITERATURE, Origin.DEFAULT}
 )
-"""Origins accepted in the public layer: measurements belong to a foundry's user layer."""
+"""Origins accepted in the public layer: measurements and vendor documents belong to a foundry's
+user layer."""
+
+_MEASUREMENT_ORIGINS: frozenset[Origin] = frozenset(
+    {Origin.FOUNDRY_MEASUREMENT, Origin.LAB_MEASUREMENT}
+)
 
 
 @dataclass
@@ -89,6 +102,7 @@ def check_materials(
     allow_todo: bool = False,
     public_layer: bool = True,
     public_dir: Path | None = None,
+    extra_bibtex_keys: frozenset[str] = frozenset(),
 ) -> CheckReport:
     """Check every ``*.toml`` file in ``materials_dir``; all files are checked, all errors listed.
 
@@ -100,17 +114,61 @@ def check_materials(
             no data license).
         public_dir: for a user layer, the public layer it is merged with when checking
             the layering and the interface pairs. Without it, a user layer is checked alone.
+        extra_bibtex_keys: further keys a source may cite, e.g. those of a foundry profile's
+            own ``refs.bib`` (ADR 0017).
     """
-    report = CheckReport()
     if not materials_dir.is_dir():
-        report.errors.append(f"{materials_dir}: materials directory does not exist")
-        return report
+        return _missing_directory_report(materials_dir)
+    errors: list[str] = []
     bibtex_keys: frozenset[str] | None = None
     try:
-        bibtex_keys = load_bibtex_keys(bibtex_path)
-    except OSError as error:
-        report.errors.append(f"{bibtex_path}: cannot read BibTeX file: {error}")
+        bibtex = load_bibtex(bibtex_path)
+    except BIBTEX_READ_ERRORS as error:
+        errors.append(bibtex_read_error(bibtex_path, error))
+    else:
+        bibtex_keys = bibtex.keys
+        errors.extend(bibtex_problem_error(bibtex_path, p) for p in bibtex.problems)
+    report = check_materials_with_keys(
+        materials_dir,
+        bibtex_path,
+        bibtex_keys,
+        allow_todo=allow_todo,
+        public_layer=public_layer,
+        public_dir=public_dir,
+        extra_bibtex_keys=extra_bibtex_keys,
+    )
+    report.errors[:0] = errors
+    return report
 
+
+def check_materials_with_keys(
+    materials_dir: Path,
+    bibtex_path: Path,
+    bibtex_keys: frozenset[str] | None,
+    *,
+    allow_todo: bool = False,
+    public_layer: bool = True,
+    public_dir: Path | None = None,
+    extra_bibtex_keys: frozenset[str] = frozenset(),
+) -> CheckReport:
+    """:func:`check_materials` with the keys of ``bibtex_path`` already read by the caller.
+
+    A caller that checks more than the materials against the same BibTeX file (the foundry
+    profile checker) reads the file once and reports a read error once.
+
+    Args:
+        materials_dir: directory with one material per file.
+        bibtex_path: the BibTeX file ``bibtex_keys`` were read from, named in the errors.
+        bibtex_keys: its keys, or ``None`` when the caller could not read it and has reported
+            that; the source keys are then not checked against it.
+        allow_todo: as in :func:`check_materials`.
+        public_layer: as in :func:`check_materials`.
+        public_dir: as in :func:`check_materials`.
+        extra_bibtex_keys: as in :func:`check_materials`.
+    """
+    if not materials_dir.is_dir():
+        return _missing_directory_report(materials_dir)
+    report = CheckReport()
     for path in unloaded_layer_paths(materials_dir):
         report.errors.append(f"{path}: {UNLOADED_PATH_MESSAGE}")
     origins: dict[str, Path] = {}
@@ -142,13 +200,14 @@ def check_materials(
             elif entry.source is None and public_layer:
                 report.errors.append(f"{where}: the public layer needs a source on every entry")
             if public_layer and entry.origin not in PUBLIC_LAYER_ORIGINS:
+                what = "a measurement" if entry.origin in _MEASUREMENT_ORIGINS else "foundry data"
                 report.errors.append(
-                    f"{where}: origin {entry.origin.value!r} is a measurement; it belongs in a "
+                    f"{where}: origin {entry.origin.value!r} is {what}; it belongs in a "
                     "user layer, not the public layer"
                 )
             if bibtex_keys is not None:
                 for key in entry.source_keys:
-                    if key not in bibtex_keys:
+                    if key not in bibtex_keys and key not in extra_bibtex_keys:
                         report.errors.append(f"{where}: bibtex_key {key!r} is not in {bibtex_path}")
             if (
                 public_layer
@@ -159,9 +218,13 @@ def check_materials(
                     f"{where}: data license {entry.license!r} is not accepted in the public "
                     "layer until the license question is settled; keep it in a user layer"
                 )
-    if report.ok:
+    if report.ok and bibtex_keys is not None:
         _check_layering(report, materials_dir, public_layer=public_layer, public_dir=public_dir)
     return report
+
+
+def _missing_directory_report(materials_dir: Path) -> CheckReport:
+    return CheckReport(errors=[f"{materials_dir}: materials directory does not exist"])
 
 
 def _check_layering(

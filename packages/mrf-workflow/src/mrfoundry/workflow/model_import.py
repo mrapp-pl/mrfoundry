@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
+from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.project import (
@@ -29,6 +30,7 @@ from mrfoundry.project import (
     ProvenanceStep,
     save_project,
 )
+from mrfoundry.project.build_identity import build_versions
 from mrfoundry.project.paths import INPUT_DIR, is_reserved_device_name
 
 __all__ = [
@@ -196,7 +198,10 @@ def import_casting_model_from_project(
 ) -> ImportResult:
     """Import the casting model stored in a loaded project again.
 
-    Formats without units are read in the project's recorded ``original_units``.
+    The model is read in the project's recorded ``original_units`` when that is one of
+    :data:`mrfoundry.core.units.LENGTH_UNITS`: formats without units need it, and a STEP
+    file that declares no length unit was read in it (the unit requested at import, or
+    millimeters). A STEP file that declares a unit ignores it.
 
     Args:
         loaded: The project.
@@ -213,7 +218,8 @@ def import_casting_model_from_project(
         raise ValueError(f"project {loaded.project.name!r} has no casting model")
     file_name = reference.path.removeprefix(INPUT_DIR).rsplit("/", 1)[-1]
     reader = registry.reader_for(file_name)
-    unit = None if reader.declares_units else reference.original_units
+    known = reference.original_units in LENGTH_UNITS
+    unit = reference.original_units if known or not reader.declares_units else None
     with tempfile.TemporaryDirectory(prefix="mrfoundry-model-") as directory:
         model_path = Path(directory) / file_name
         model_path.write_bytes(loaded.files[reference.path])
@@ -246,11 +252,18 @@ def _safe_file_name(name: str) -> str:
 
 
 def tool_versions(distributions: Iterable[str]) -> dict[str, str]:
-    """Installed versions of ``distributions``, by name; missing ones are left out."""
+    """Installed versions of ``distributions``, by name, and the build identity.
+
+    A missing distribution is left out. The build identity (the git commit with its modified
+    flag, and the app version) is always added, under the keys of
+    :func:`mrfoundry.project.build_identity.build_versions`; an unknown commit is recorded as
+    ``unknown``, never guessed.
+    """
     versions: dict[str, str] = {}
     for distribution in distributions:
         try:
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:
             continue
+    versions.update(build_versions())
     return versions

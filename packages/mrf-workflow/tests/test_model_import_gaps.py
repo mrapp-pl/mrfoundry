@@ -1,6 +1,9 @@
 """Further tests for model import: units, errors, overwrite semantics and provenance."""
 
 import hashlib
+import json
+import shutil
+import subprocess
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -11,7 +14,8 @@ import trimesh
 
 from mrfoundry.core.units import length_unit_scale_to_m
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry, StlReader
-from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.project import Project, build_identity, load_project, save_project
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, UNKNOWN
 from mrfoundry.workflow import (
     IMPORT_STEP_NAME,
     ImportResult,
@@ -144,8 +148,58 @@ def test_saved_provenance_has_tool_versions_and_step(tmp_path: Path) -> None:
 
 def test_tool_versions_skips_missing_distributions() -> None:
     versions = tool_versions(["trimesh", "mrf-no-such-distribution"])
-    assert set(versions) == {"trimesh"}
-    assert tool_versions([]) == {}
+    assert set(versions) == {"trimesh", BUILD_COMMIT_KEY, APP_VERSION_KEY}
+    assert set(tool_versions([])) == {BUILD_COMMIT_KEY, APP_VERSION_KEY}
+
+
+STAMPED_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+def _saved_versions(tmp_path: Path) -> dict[str, str]:
+    project_path = tmp_path / "p.mrcast"
+    create_project_from_import(_import(tmp_path, "mm"), project_path, now=NOW)
+    return load_project(project_path).provenance.tool_versions
+
+
+def test_a_dev_checkout_records_the_git_commit_and_the_modified_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(__file__).resolve().parents[3]
+    if shutil.which("git") is None or not (root / ".git").exists():
+        pytest.skip("not a git checkout with git installed")
+    if build_identity.read_git_identity(root).commit is None:
+        pytest.skip("git cannot read this checkout (e.g. dubious ownership)")
+    monkeypatch.setattr(build_identity, "BUILD_STAMP_PATH", tmp_path / "no_stamp.json")
+    head = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    status = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    versions = _saved_versions(tmp_path)
+    assert versions[BUILD_COMMIT_KEY] == (f"{head} (modified)" if status else head)
+    assert versions[APP_VERSION_KEY] == metadata.version("mrf-app")
+
+
+def test_a_bundle_records_the_commit_of_its_build_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stamp = tmp_path / "build_stamp.json"
+    stamp.write_text(json.dumps({"commit": STAMPED_COMMIT, "modified": False}), encoding="utf-8")
+    monkeypatch.setattr(build_identity, "BUILD_STAMP_PATH", stamp)
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    assert _saved_versions(tmp_path)[BUILD_COMMIT_KEY] == STAMPED_COMMIT
+
+
+def test_a_build_without_git_or_stamp_records_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build_identity, "BUILD_STAMP_PATH", tmp_path / "no_stamp.json")
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    assert _saved_versions(tmp_path)[BUILD_COMMIT_KEY] == UNKNOWN
 
 
 @pytest.mark.parametrize(

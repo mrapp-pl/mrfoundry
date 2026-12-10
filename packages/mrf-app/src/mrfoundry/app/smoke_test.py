@@ -18,6 +18,10 @@ its computation stack works there, and how long that takes.
   statically inside the check; the contract "Only mrfoundry.cad imports OCP" names this
   module as an allowed exception (``ignore_imports`` in ``pyproject.toml``, ADR 0008).
   The STEP reader is required: the run fails when ``mrfoundry.cad`` cannot be loaded.
+* User guide: ``docs/user/README.md`` must be in the bundle, load as Markdown, and every
+  link of it to another page of the guide must lead to a bundled page
+  (:mod:`mrfoundry.app.help_viewer`). A missing guide fails the run. The log line starts
+  with ``user guide:``.
 * Report: a project is created from the same kind of STEP solid and its HTML report and PDF
   report are rendered with ``mrfoundry.app.report_export``, the way ``mrf report`` does. The
   PDF goes through ``QTextDocument``, ``QPdfWriter`` and Qt's fonts, so a bundle without them
@@ -25,6 +29,12 @@ its computation stack works there, and how long that takes.
   is a Qt platform without native windows (``offscreen``, ``minimal``), which may have no
   fonts at all: there the PDF is skipped, the log says so in one line and the HTML report is
   still checked. The log has the sizes of both files and the PDF header.
+
+* Versions: the project of the report step goes through the distance analysis (the app's own
+  analysis path, which also records its tools), then ``provenance.tool_versions`` must hold
+  every distribution the workflow tracks for that import. A missing one (a bundle without its
+  ``*.dist-info``) fails the run. The log line starts with ``versions:``. The recorded build
+  identity (commit and app version) must be there too; its log line starts with ``build:``.
 
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
@@ -81,6 +91,16 @@ _PDF_MAGIC = b"%PDF-"
 _STEP_VOLUME_REL_TOL = 1e-6
 """Accepted relative volume change of the STEP round trip (numerical tolerance)."""
 
+_STEP_READER_NAME = "step"
+"""Name of the STEP reader in ``ImportResult.reader``."""
+
+_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ()
+"""Distributions recorded only when the model was imported from a STEP file (none yet).
+
+:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`; the
+STEP reader change (PR #365) extends this tuple (``mrf-cad``, ``cadquery-ocp-novtk``).
+"""
+
 
 class _DemoAnalysis(NamedTuple):
     """The analysis of the demo solid and the surface mesh it was computed from."""
@@ -123,6 +143,7 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         _check_hot_spots(demo, log)
         _check_step(log)
         _check_refs_bib(log)
+        _check_user_guide(log)
         _check_report(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
@@ -304,6 +325,41 @@ def _check_refs_bib(log: _Log) -> None:
     log(f"refs.bib: {len(keys)} keys")
 
 
+def _check_user_guide(log: _Log) -> None:
+    """Check that the user guide is in the bundle and its index loads; raise on failure.
+
+    Every link of the index to another page of the guide must lead to a bundled page.
+    """
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.help_viewer import (
+        LinkKind,
+        classify_link,
+        markdown_links,
+        user_guide_dir,
+        user_guide_index,
+    )
+
+    index = user_guide_index()
+    if not index.is_file():
+        raise RuntimeError(f"user guide missing from the bundle: {index}")
+    links = markdown_links(index.read_text(encoding="utf-8"))
+    if not links:
+        raise RuntimeError(f"the user guide index has no links: {index}")
+    guide_dir = user_guide_dir()
+    index_url = QUrl.fromLocalFile(str(index))
+    pages: set[Path] = set()
+    for link in links:
+        kind, resolved = classify_link(index_url, QUrl(link), guide_dir)
+        if kind is LinkKind.MISSING:
+            raise RuntimeError(f"user guide page missing from the bundle: {link}")
+        if kind is LinkKind.PAGE:
+            pages.add(Path(resolved.toLocalFile()))
+    if not pages:
+        raise RuntimeError(f"the user guide index links to no page of the guide: {index}")
+    log(f"user guide: index loaded, {len(pages)} linked page(s), {len(links)} link(s)")
+
+
 def _check_step(log: _Log) -> None:
     """Write a STEP solid with ``mrfoundry.cad`` and import it back; raise on failure."""
     from mrfoundry.app.model_readers import build_reader_registry
@@ -346,6 +402,51 @@ def _qt_platform_name() -> str:
     return os.environ.get("QT_QPA_PLATFORM", "")
 
 
+def _expected_distributions(reader: str) -> tuple[str, ...]:
+    """Return the distributions a project made by ``reader`` and then analyzed must record.
+
+    The names come from the workflow modules that record them, so the list cannot drift from
+    the code (the frozen bundle has no ``tools/`` folder, but it has these modules); the
+    STEP-only names count only when the model was read by the STEP reader.
+    """
+    from mrfoundry.workflow import distance_analysis, model_import
+
+    names = [*model_import._TRACKED_DISTRIBUTIONS, *distance_analysis._TRACKED_DISTRIBUTIONS]
+    if reader == _STEP_READER_NAME:
+        names.extend(_STEP_ONLY_DISTRIBUTIONS)
+    return tuple(dict.fromkeys(names))
+
+
+def _check_tool_versions(project: Path, reader: str, log: _Log) -> None:
+    """Check the project's recorded tool versions have every expected name; log them."""
+    from mrfoundry.project import load_project
+
+    recorded = load_project(project).provenance.tool_versions
+    expected = _expected_distributions(reader)
+    missing = [name for name in expected if name not in recorded]
+    if missing:
+        raise RuntimeError(
+            f"provenance.tool_versions lacks {', '.join(missing)} "
+            "(no *.dist-info for them in the bundle?)"
+        )
+    log("versions: " + ", ".join(f"{name}={recorded[name]}" for name in expected))
+    _check_build_identity(recorded, log)
+
+
+def _check_build_identity(recorded: dict[str, str], log: _Log) -> None:
+    """Check the recorded build identity is there and log it.
+
+    The Windows CI compares the logged commit with the commit it built: the bundle has no
+    ``.git``, so the commit must come from the build stamp.
+    """
+    from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
+
+    missing = [key for key in (BUILD_COMMIT_KEY, APP_VERSION_KEY) if key not in recorded]
+    if missing:
+        raise RuntimeError(f"provenance.tool_versions lacks {', '.join(missing)}")
+    log(f"build: commit {recorded[BUILD_COMMIT_KEY]}, app version {recorded[APP_VERSION_KEY]}")
+
+
 def _check_report(log: _Log) -> None:
     """Create a project from a STEP solid and render its HTML and PDF report; raise on failure.
 
@@ -359,7 +460,11 @@ def _check_report(log: _Log) -> None:
 
     # Allowed edge to mrfoundry.cad (ignore_imports in pyproject.toml, ADR 0008).
     from mrfoundry.cad import make_box_with_cylinder, write_step
-    from mrfoundry.workflow import create_project_from_import, import_casting_model
+    from mrfoundry.workflow import (
+        create_project_from_import,
+        import_casting_model,
+        run_distance_analysis,
+    )
 
     start_s = time.perf_counter()
     with tempfile.TemporaryDirectory() as report_dir:
@@ -369,6 +474,8 @@ def _check_report(log: _Log) -> None:
         imported = import_casting_model(model, registry=build_reader_registry())
         project = folder / "smoke-test.mrcast"
         create_project_from_import(imported, project)
+        run_distance_analysis(project, store_field=False, registry=build_reader_registry())
+        _check_tool_versions(project, imported.reader, log)
         html_path, pdf_path = folder / "report.html", folder / "report.pdf"
         write_project_report(project, html_path, overwrite=False)
         html_bytes = html_path.read_bytes()
