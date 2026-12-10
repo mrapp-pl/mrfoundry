@@ -11,12 +11,15 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    FeedingZonesRecord,
+    HotSpotRecord,
     ModulusRecord,
     MoldOrientation,
     PartingPlane,
     Project,
     Provenance,
     ProvenanceStep,
+    ZoneConnectionRecord,
 )
 
 DOC = Path(__file__).resolve().parents[3] / "docs" / "mrcast-format.md"
@@ -29,6 +32,9 @@ MODELS: list[type[BaseModel]] = [
     AnalysisInputRef,
     AnalysisWarning,
     ModulusRecord,
+    FeedingZonesRecord,
+    HotSpotRecord,
+    ZoneConnectionRecord,
     Provenance,
     ProvenanceStep,
 ]

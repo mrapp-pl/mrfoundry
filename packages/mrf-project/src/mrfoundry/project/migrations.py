@@ -7,7 +7,8 @@ the documents reach the target version.
 
 Version 1 is the first released schema. Version 2 adds the ``analyses`` list to
 ``project.json`` (:func:`migrate_v1_to_v2`). Version 3 adds the ``mold_orientation`` of
-the casting model and its ``parting_plane`` (:func:`migrate_v2_to_v3`). Add a migration
+the casting model and its ``parting_plane`` (:func:`migrate_v2_to_v3`). Version 4 adds the
+``feeding_zones`` of every analysis (:func:`migrate_v3_to_v4`). Add a migration
 here whenever ``CURRENT_SCHEMA_VERSION`` is raised.
 """
 
@@ -113,4 +114,24 @@ def migrate_v2_to_v3(documents: RawDocuments) -> RawDocuments:
         model.setdefault("mold_orientation", None)
         model.setdefault("parting_plane", None)
         project["casting_model"] = model
+    return RawDocuments(project=project, provenance=documents.provenance)
+
+
+@DEFAULT_MIGRATIONS.register(3)
+def migrate_v3_to_v4(documents: RawDocuments) -> RawDocuments:
+    """Schema 3 -> 4: add ``feeding_zones`` (``null``) to every stored analysis.
+
+    Version 3 stored no hot spots or feeding zones, so every analysis has none. A value that
+    is already there is kept. Nothing else changes.
+    """
+    project = dict(documents.project)
+    analyses = project.get("analyses")
+    if isinstance(analyses, list):
+        upgraded: list[Any] = []
+        for analysis in analyses:
+            if isinstance(analysis, dict):
+                analysis = dict(analysis)
+                analysis.setdefault("feeding_zones", None)
+            upgraded.append(analysis)
+        project["analyses"] = upgraded
     return RawDocuments(project=project, provenance=documents.provenance)

@@ -6,7 +6,8 @@ A ``.mrcast`` file is a ZIP archive with this layout::
     provenance.json   Provenance model (see :class:`~mrfoundry.project.models.Provenance`)
     input/...         The imported casting model file
     cad/...           Exported solids
-    results/...       Analysis results, e.g. a distance field (written by mrf-workflow)
+    results/...       Analysis results, e.g. a distance field (written by mrf-workflow) or
+                      the voxel labels of the feeding zones (see feeding_zones.py)
 
 The archive is read fully into memory and never extracted to disk by this
 module. Entry names are still checked against zip slip, so a caller that writes
@@ -274,11 +275,14 @@ def _check_entry_count(archive: zipfile.ZipFile, source: Path) -> None:
 
 
 def _missing_results_files(project: Project, files: Mapping[str, bytes]) -> list[str]:
-    return [
-        analysis.results_file
-        for analysis in project.analyses
-        if analysis.results_file is not None and analysis.results_file not in files
-    ]
+    referenced: list[str] = []
+    for analysis in project.analyses:
+        if analysis.results_file is not None:
+            referenced.append(analysis.results_file)
+        zones = analysis.feeding_zones
+        if zones is not None and zones.results_file is not None:
+            referenced.append(zones.results_file)
+    return [name for name in referenced if name not in files]
 
 
 def _to_json_bytes(model: Project | Provenance) -> bytes:

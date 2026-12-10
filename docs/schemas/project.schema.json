@@ -47,6 +47,18 @@
           "title": "Created At",
           "type": "string"
         },
+        "feeding_zones": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeedingZonesRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Hot spots and feeding zones found in the distance field; None if not computed and in analyses stored before schema version 4."
+        },
         "grid": {
           "additionalProperties": {
             "$ref": "#/$defs/JsonValue"
@@ -360,6 +372,251 @@
       "title": "CastingModelRef",
       "type": "object"
     },
+    "FeedingZonesRecord": {
+      "additionalProperties": false,
+      "description": "Hot spots, feeding zones and necks of one analysis (ADR 0011, proposed; schema 4).\n\nThe voxel labels of the zones are stored in a separate file under ``results/``\n(``results_file``, written by :mod:`mrfoundry.project.feeding_zones`): an array of the\ngrid shape of the analysis, 0 outside the solid, otherwise the ``zone`` of the voxel.",
+      "properties": {
+        "connections": {
+          "description": "Necks between touching zones, sorted by their labels.",
+          "items": {
+            "$ref": "#/$defs/ZoneConnectionRecord"
+          },
+          "title": "Connections",
+          "type": "array"
+        },
+        "hot_spots": {
+          "description": "One entry per zone, in the order of the zone labels.",
+          "items": {
+            "$ref": "#/$defs/HotSpotRecord"
+          },
+          "title": "Hot Spots",
+          "type": "array"
+        },
+        "method": {
+          "description": "Name of the hot spot method.",
+          "minLength": 1,
+          "title": "Method",
+          "type": "string"
+        },
+        "min_prominence_m": {
+          "description": "Prominence threshold the hot spots were selected with.",
+          "minimum": 0.0,
+          "title": "Min Prominence M",
+          "type": "number"
+        },
+        "results_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Archive path of the zone label file under 'results/', if stored.",
+          "title": "Results File"
+        },
+        "version": {
+          "description": "Version of the hot spot method.",
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        },
+        "warnings": {
+          "description": "All warnings of the hot spots and zones (rule 11).",
+          "items": {
+            "$ref": "#/$defs/AnalysisWarning"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "method",
+        "version",
+        "min_prominence_m"
+      ],
+      "title": "FeedingZonesRecord",
+      "type": "object"
+    },
+    "HotSpotRecord": {
+      "additionalProperties": false,
+      "description": "One hot spot and its feeding zone (``mrfoundry.workflow.hot_spots.FeedingZone``).\n\nThe field names follow ``FeedingZone`` of ``mrfoundry.workflow`` and, for\n``peak_index`` and ``core_centroid_m``, ``HotSpot`` of ``mrfoundry.analysis.hot_spots``.\nVoxel indices refer to the grid of the analysis (``AnalysisRecord.grid``).",
+      "properties": {
+        "contact_area_m2": {
+          "default": 0.0,
+          "description": "Area of the sections shared with neighboring zones (not cooling).",
+          "minimum": 0.0,
+          "title": "Contact Area M2",
+          "type": "number"
+        },
+        "cooling_area_m2": {
+          "description": "Casting surface attributed to the zone.",
+          "minimum": 0.0,
+          "title": "Cooling Area M2",
+          "type": "number"
+        },
+        "core_centroid_m": {
+          "description": "Centroid of the core voxel centers, in meters (it can lie outside the core when the core is curved).",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Core Centroid M",
+          "type": "array"
+        },
+        "index": {
+          "description": "Voxel index of position_m.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "title": "Index",
+          "type": "array"
+        },
+        "inscribed_radius_m": {
+          "description": "Distance field at the peak: radius of the largest inscribed sphere.",
+          "exclusiveMinimum": 0.0,
+          "title": "Inscribed Radius M",
+          "type": "number"
+        },
+        "modulus_m": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Modulus V/A of the zone; None when it is undefined (a warning says why).",
+          "title": "Modulus M"
+        },
+        "peak_index": {
+          "description": "Voxel index of the highest voxel of the zone.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "title": "Peak Index",
+          "type": "array"
+        },
+        "position_m": {
+          "description": "Reported position of the hot spot: center of the core voxel nearest to the core centroid, in model coordinates in meters.",
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position M",
+          "type": "array"
+        },
+        "prominence_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Prominence of the hot spot; None for the highest hot spot of a body.",
+          "title": "Prominence M"
+        },
+        "shape_factor": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "inscribed_radius_m / modulus_m, a descriptor for comparison only (not a classification); None without a modulus.",
+          "title": "Shape Factor"
+        },
+        "volume_m3": {
+          "description": "Voxel volume of the feeding zone.",
+          "minimum": 0.0,
+          "title": "Volume M3",
+          "type": "number"
+        },
+        "warnings": {
+          "description": "Warnings of the hot spot, of the zone modulus and of the voxel volume.",
+          "items": {
+            "$ref": "#/$defs/AnalysisWarning"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "zone": {
+          "description": "Label of the feeding zone (1, 2, ... in the order of decreasing inscribed radius); the value of its voxels in the zone label file.",
+          "minimum": 1,
+          "title": "Zone",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "zone",
+        "position_m",
+        "index",
+        "peak_index",
+        "core_centroid_m",
+        "inscribed_radius_m",
+        "volume_m3",
+        "cooling_area_m2"
+      ],
+      "title": "HotSpotRecord",
+      "type": "object"
+    },
     "JsonValue": {},
     "ModulusRecord": {
       "additionalProperties": false,
@@ -492,6 +749,37 @@
       ],
       "title": "PartingPlane",
       "type": "object"
+    },
+    "ZoneConnectionRecord": {
+      "additionalProperties": false,
+      "description": "A neck between two touching feeding zones (``mrfoundry.analysis.hot_spots``).",
+      "properties": {
+        "neck_radius_m": {
+          "description": "Highest pass between the zones: largest min(d_u, d_v).",
+          "minimum": 0.0,
+          "title": "Neck Radius M",
+          "type": "number"
+        },
+        "zone_a": {
+          "description": "The zone with the smaller label.",
+          "minimum": 1,
+          "title": "Zone A",
+          "type": "integer"
+        },
+        "zone_b": {
+          "description": "The zone with the larger label.",
+          "minimum": 1,
+          "title": "Zone B",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "zone_a",
+        "zone_b",
+        "neck_radius_m"
+      ],
+      "title": "ZoneConnectionRecord",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -550,8 +838,8 @@
       "type": "string"
     },
     "schema_version": {
-      "description": "Version of the project schema. Required: load_project refuses a file without it. Allowed: 1 to 3. Files older than 3 are migrated in memory when loaded; this schema describes the current layout (version 3). A newer version is refused as unsupported.",
-      "maximum": 3,
+      "description": "Version of the project schema. Required: load_project refuses a file without it. Allowed: 1 to 4. Files older than 4 are migrated in memory when loaded; this schema describes the current layout (version 4). A newer version is refused as unsupported.",
+      "maximum": 4,
       "minimum": 1,
       "title": "Schema Version",
       "type": "integer"
@@ -572,5 +860,5 @@
   ],
   "title": "Project",
   "type": "object",
-  "x-mrcast-schema-version": 3
+  "x-mrcast-schema-version": 4
 }
