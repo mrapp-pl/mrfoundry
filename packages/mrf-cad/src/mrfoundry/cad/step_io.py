@@ -41,8 +41,6 @@ from OCP.StepGeom import (
 from OCP.StepRepr import StepRepr_RepresentationContext
 from OCP.StepShape import StepShape_ShapeRepresentation
 from OCP.TCollection import TCollection_HAsciiString
-from OCP.TopAbs import TopAbs_VERTEX
-from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
@@ -446,8 +444,8 @@ def write_step(
         raise ValueError("cannot write an empty shape")
     if not _has_geometry(shape):
         raise ValueError(
-            "cannot write a shape with no geometry: it contains no solid, shell, face, edge "
-            "or vertex (for example an empty compound)"
+            "cannot write a shape with no geometry (its bounding box is void), for example "
+            "an empty compound or a compound with only empty shells or solids"
         )
     if not is_valid(shape):
         raise InvalidShapeError(
@@ -470,14 +468,16 @@ def write_step(
 
 
 def _has_geometry(shape: TopoDS_Shape) -> bool:
-    """Whether ``shape`` contains at least one vertex, i.e. any geometry at all.
+    """Whether ``shape`` has any geometry, i.e. a bounding box that is not void.
 
-    Every solid, shell, face and edge has vertices, so a shape without one is an empty
-    compound (possibly nested). OCCT writes such a shape as a STEP file without geometry,
-    and its bounding box is void (``Standard_ConstructionError: Bnd_Box is void`` in the
-    read-back check of ``verify=True``).
+    The box is void for an empty compound (also a nested one) and for an empty shell or
+    solid. OCCT writes such a shape as a STEP file without geometry, and the read-back check
+    of ``verify=True`` fails on it with ``Standard_ConstructionError: Bnd_Box is void``. An
+    unbounded face or edge has an open, not a void, box and is not rejected here.
     """
-    return bool(TopExp_Explorer(shape, TopAbs_VERTEX).More())
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box)
+    return not box.IsVoid()
 
 
 def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
