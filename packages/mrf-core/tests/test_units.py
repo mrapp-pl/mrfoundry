@@ -356,6 +356,8 @@ def test_constants_readme_lists_every_symbol_suffix() -> None:
     rows = re.findall(r"^\| `([^`]+)` \| (?:`_([a-z0-9_]+)`|none) \|", text, flags=re.MULTILINE)
     assert ("1", "") in rows
     assert ("s/kg^0.5", "s_per_sqrt_kg") in rows
+    for symbol in units.SI_UNIT_SYMBOLS - set(units.SI_SYMBOL_ID_SUFFIXES):
+        assert f"- `{symbol}` (" in text, symbol
     for unit, suffix in rows:
         assert units.si_unit_id_suffix(unit) == suffix, unit
 

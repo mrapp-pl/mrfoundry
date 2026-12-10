@@ -371,11 +371,26 @@ def is_si_unit(unit: str) -> bool:
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
 
 
+_AMBIGUOUS_ID_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "S": "'S' (siemens) would read as 's' (second)",
+        "C": "'C' (coulomb) would read as 'c' (degree Celsius)",
+        "F": "'F' (farad) would read as 'f' (degree Fahrenheit)",
+        "H": "'H' (henry) would read as 'h' (hour, as in s_to_h)",
+    }
+)
+"""SI symbols without an identifier suffix word, and why: their lowercase already reads as
+another unit in names (``time_h``, ``s_to_h``) or as a non-SI temperature."""
+
 SI_SYMBOL_ID_SUFFIXES: Final[Mapping[str, str]] = MappingProxyType(
-    {symbol: symbol.lower() for symbol in sorted(SI_UNIT_SYMBOLS - {"S"})}
+    {
+        symbol: symbol.lower()
+        for symbol in sorted(SI_UNIT_SYMBOLS - frozenset(_AMBIGUOUS_ID_SYMBOLS))
+    }
 )
 """Identifier suffix word of each SI symbol: the symbol in lowercase (``K`` -> ``k``,
-``Pa`` -> ``pa``). ``S`` (siemens) has none, because its lowercase is ``s``, the second."""
+``Pa`` -> ``pa``). ``S``, ``C``, ``F`` and ``H`` (siemens, coulomb, farad, henry) have none,
+because their lowercase reads as the second, degree Celsius, degree Fahrenheit and hour."""
 
 _HALF_EXPONENT: Final = "0.5"
 """The only fractional exponent with a suffix word: ``kg^0.5`` -> ``sqrt_kg``."""
@@ -390,7 +405,7 @@ def _product_id_suffix(unit: str, text: str) -> str:
         word = SI_SYMBOL_ID_SUFFIXES.get(symbol)
         if word is None:
             raise ValueError(
-                f"unit {unit!r} has no identifier suffix: 'S' (siemens) would read as 's' (second)"
+                f"unit {unit!r} has no identifier suffix: {_AMBIGUOUS_ID_SYMBOLS[symbol]}"
             )
         if (exponent or half or "").startswith("-"):
             raise ValueError(
@@ -426,7 +441,8 @@ def si_unit_id_suffix(unit: str) -> str:
 
     Raises:
         ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`), or it has no
-            suffix: it uses ``S`` (siemens), a negative exponent (write ``1/m``, not
+            suffix: it uses ``S``, ``C``, ``F`` or ``H`` (siemens, coulomb, farad, henry,
+            whose lowercase reads as another unit), a negative exponent (write ``1/m``, not
             ``m^-1``) or a fractional exponent other than ``^0.5``. The message names the
             unit and the reason.
     """

@@ -33,7 +33,7 @@ No other fields are allowed.
 
 ## Unit suffix of the id
 
-The id ends with `_` and the suffix of its `unit`, so `id = "pour_time_s"` with `unit = "m"` fails the check. The checker builds the suffix from the unit string (`mrfoundry.core.units.si_unit_id_suffix`), term by term, in the order of the unit string:
+The id ends with `_` and the suffix of its `unit`, so `id = "pour_time_s"` with `unit = "m"` fails the check. The whole suffix must match, not only its last words: the word before the suffix must not be a unit word itself (a word of the table of symbols below, with or without an exponent), `per` or `sqrt`. So `density_kg_per_m3` with `unit = "m3"`, `expansion_per_k` with `unit = "K"` and `viscosity_pa_s` with `unit = "s"` fail too. The stem of an id therefore must not end with such a word: write `conductivity_w_per_m_k`, not `conductivity_k_w_per_m_k`. The checker builds the suffix from the unit string (`mrfoundry.core.units.si_unit_id_suffix`), term by term, in the order of the unit string:
 
 - each symbol becomes its word from the table of symbols below, its lowercase;
 - an integer exponent other than 1 follows the word: `m2` and `m^2` give `m2`;
@@ -85,13 +85,10 @@ The word of each SI symbol:
 | `Pa` | `_pa` | pascal |
 | `J` | `_j` | joule |
 | `W` | `_w` | watt |
-| `C` | `_c` | coulomb |
 | `V` | `_v` | volt |
-| `F` | `_f` | farad |
 | `ohm` | `_ohm` | ohm |
 | `Wb` | `_wb` | weber |
 | `T` | `_t` | tesla |
-| `H` | `_h` | henry |
 | `lm` | `_lm` | lumen |
 | `lx` | `_lx` | lux |
 | `Bq` | `_bq` | becquerel |
@@ -102,10 +99,15 @@ The word of each SI symbol:
 A unit the mapping cannot handle is an error that names the id and the unit, never a pass:
 
 - `S` (siemens), because its lowercase `s` is the second;
+- `C` (coulomb), because `_c` reads as degree Celsius;
+- `F` (farad), because `_f` reads as degree Fahrenheit;
+- `H` (henry), because `_h` is the hour in the code (`time_h`, `s_to_h`);
 - a negative exponent (`m^-1`, `m-1`): write the term after `/` instead (`1/m`, suffix `_per_m`);
 - a fractional exponent other than `^0.5` (`m^1.5`).
 
-The suffix also closes a gap in the unit check: `C` is the coulomb, an SI unit, so a Celsius temperature written with `unit = "C"` passes the unit check, but its id would have to end in `_c` (not `_degc`). Temperatures are in kelvins (`unit = "K"`, suffix `_k`).
+This also closes a gap in the unit check: `C` is the coulomb and `F` the farad, both SI units, so a Celsius or Fahrenheit temperature written with `unit = "C"` or `unit = "F"` passes the unit check. The suffix check reports it whatever the id is (`liquidus_temperature_c`, `liquidus_temperature_degc`, `pouring_temperature_f`). Temperatures are in kelvins (`unit = "K"`, suffix `_k`).
+
+A dimensionless constant (`unit = "1"`) is not checked for a unit-looking last word, because dimensionless symbols such as the exponent `n` or a factor `k` are natural ids (`chvorinov_exponent_n`).
 
 ## Missing sources
 
