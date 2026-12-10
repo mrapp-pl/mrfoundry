@@ -35,3 +35,17 @@ def test_no_submodule_shares_a_name_with_a_public_name() -> None:
     submodules = {info.name for info in pkgutil.iter_modules(mrfoundry.mesh.__path__)}
     assert submodules
     assert submodules.isdisjoint(mrfoundry.mesh.__all__)
+
+
+def test_every_submodule_attribute_is_the_submodule() -> None:
+    """No package attribute outside ``__all__`` shadows a submodule either (issue #639).
+
+    The attribute is read before the import, which would rebind an attribute only for a
+    submodule that was not imported yet.
+    """
+    submodules = sorted(info.name for info in pkgutil.iter_modules(mrfoundry.mesh.__path__))
+    assert submodules
+    for name in submodules:
+        attribute = getattr(mrfoundry.mesh, name, None)
+        module = importlib.import_module(f"mrfoundry.mesh.{name}")
+        assert attribute is None or attribute is module, name
