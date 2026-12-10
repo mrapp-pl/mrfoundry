@@ -42,7 +42,8 @@ class BibtexProblem:
     """An entry that is never closed: it runs to the end of the text and hides what follows."""
 
     line: int
-    """1-based line of the ``@`` that starts the entry."""
+    """1-based line of the ``@`` that starts the entry, counting ``\\n`` (also in ``\\r\\n``).
+    :func:`load_bibtex` reads with universal newlines, so a file's lone ``\\r`` counts too."""
     entry_type: str
     """The entry type as written, e.g. ``book`` or ``comment``."""
     key: str | None
@@ -215,5 +216,5 @@ def bibtex_problem_message(problem: BibtexProblem) -> str:
         what = f"BibTeX entry @{problem.entry_type}{opening}{problem.key}"
     return (
         f"line {problem.line}: {what} is never closed (add its closing {problem.closing!r}), "
-        "so every entry after it is ignored"
+        "so any entry after it is ignored"
     )

@@ -609,7 +609,7 @@ def unclosed_line(path: Path) -> str:
     """The one error line the checker reports for ``path`` starting with ``UNCLOSED_ENTRY``."""
     return (
         f"{path}: line 2: BibTeX entry @manual{{Unclosed1999 is never closed (add its closing "
-        "'}'), so every entry after it is ignored"
+        "'}'), so any entry after it is ignored"
     )
 
 

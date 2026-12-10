@@ -394,13 +394,22 @@ def test_an_unclosed_entry_gives_one_checker_error_line(tmp_path: Path) -> None:
     message = bibtex_problem_error(path, problem)
     assert message == (
         f"{path}: line 3: BibTeX entry @book{{Unclosed2002 is never closed (add its closing "
-        "'}'), so every entry after it is ignored"
+        "'}'), so any entry after it is ignored"
     )
     assert message == f"{path}: {bibtex_problem_message(problem)}"
     comment = BibtexProblem(line=7, entry_type="comment", key=None, closing=")")
     assert bibtex_problem_message(comment) == (
         "line 7: BibTeX @comment is never closed (add its closing ')'), "
-        "so every entry after it is ignored"
+        "so any entry after it is ignored"
+    )
+
+
+@pytest.mark.parametrize("newline", [b"\r", b"\r\n"], ids=["cr", "crlf"])
+def test_load_bibtex_counts_lines_of_any_line_ending(tmp_path: Path, newline: bytes) -> None:
+    path = tmp_path / "refs.bib"
+    path.write_bytes(newline.join([b"@book{A, t = {x}}", b"", b"@book{B,", b" t = {y},", b""]))
+    assert load_bibtex(path).problems == (
+        BibtexProblem(line=3, entry_type="book", key="B", closing="}"),
     )
 
 

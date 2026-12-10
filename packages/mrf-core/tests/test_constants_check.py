@@ -180,7 +180,7 @@ def test_main_prints_an_unreadable_bib_once(
 UNCLOSED_BIB = "% fixture bibliography\n@book{Unclosed1999,\n  title = {x},\n" + BIB
 UNCLOSED_LINE = (
     "line 2: BibTeX entry @book{Unclosed1999 is never closed (add its closing '}'), "
-    "so every entry after it is ignored"
+    "so any entry after it is ignored"
 )
 
 
