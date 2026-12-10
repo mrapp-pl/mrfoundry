@@ -104,9 +104,7 @@ def format_length_mm(length_m: float) -> str:
 def _decimals(uncertainty_mm: float) -> int:
     """Decimal places of the rounded uncertainty (may be negative: tens, hundreds)."""
     exponent = math.floor(math.log10(uncertainty_mm))
-    # In decimal arithmetic: the float power of ten underflows to a subnormal or zero for a
-    # tiny uncertainty (1e-300 mm), which would give wrong digits or a division by zero.
-    leading = int(Decimal(repr(uncertainty_mm)).scaleb(2 - exponent) + Decimal("1e-9"))
+    leading = int(uncertainty_mm / 10.0 ** (exponent - 2) + 1e-9)
     if leading >= _ROUND_UP_FROM:
         # 950 to 999 become 1000: two significant digits of the next power of ten.
         return -exponent
