@@ -936,6 +936,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Czytaj podręcznik użytkownika (działa offline)</translation>
     </message>
     <message>
+        <source>&amp;Keyboard shortcuts</source>
+        <translation>&amp;Skróty klawiszowe</translation>
+    </message>
+    <message>
+        <source>List the keyboard shortcuts of the window</source>
+        <translation>Pokaż listę skrótów klawiszowych okna</translation>
+    </message>
+    <message>
         <source>&amp;Third-party licenses</source>
         <translation>Licencje &amp;innych firm</translation>
     </message>
@@ -1653,6 +1661,25 @@ wall [mm]</source>
     <message>
         <source>Solidification modulus of the whole casting, V/A: V = {volume} cm³, A = {area} cm²</source>
         <translation>Moduł krzepnięcia całego odlewu, V/A: V = {volume} cm³, A = {area} cm²</translation>
+    </message>
+</context>
+<context>
+    <name>ShortcutsDialog</name>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Skróty klawiszowe</translation>
+    </message>
+    <message>
+        <source>Action</source>
+        <translation>Polecenie</translation>
+    </message>
+    <message>
+        <source>Keys</source>
+        <translation>Klawisze</translation>
+    </message>
+    <message>
+        <source>No key on this system</source>
+        <translation>Brak skrótu w tym systemie</translation>
     </message>
 </context>
 <context>

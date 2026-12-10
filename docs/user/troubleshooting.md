@@ -101,7 +101,7 @@ itself after `error:`. The reason is one of:
 - **Cause:** holes, or edges that are not shared by exactly two triangles.
 - **What to do:** repair the model in CAD. The analysis cannot run on an open surface; it fails
   with "voxelization needs a watertight surface mesh; repair the model in CAD first"
-  (`mrf-mesh/src/mrfoundry/mesh/voxelize.py`, `require_watertight`).
+  (`mrf-mesh/src/mrfoundry/mesh/voxelization.py`, `require_watertight`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
@@ -223,7 +223,7 @@ method. The stored result is not changed until you do.
 
 | Reason (from the code) | Cause and what to do | Code |
 | --- | --- | --- |
-| `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelize.py` |
+| `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` |
 | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`) |
 | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` |
 
