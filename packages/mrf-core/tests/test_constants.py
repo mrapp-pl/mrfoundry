@@ -447,3 +447,46 @@ def test_repository_refs_bib_parses() -> None:
     refs = Path(__file__).resolve().parents[3] / "docs" / "theory" / "refs.bib"
     assert isinstance(load_bibtex_keys(refs), frozenset)
     assert load_bibtex(refs).problems == ()
+
+
+def test_constants_fingerprint_none_without_toml_files(tmp_path: Path) -> None:
+    from mrfoundry.core.constants import constants_fingerprint
+
+    (tmp_path / "README.md").write_text("x")
+    assert constants_fingerprint(tmp_path) is None
+
+
+def test_constants_fingerprint_changes_with_content_and_ignores_line_endings(
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.core.constants import constants_fingerprint
+
+    file = tmp_path / "a.toml"
+    file.write_bytes(b"x = 1\n")
+    lf = constants_fingerprint(tmp_path)
+    file.write_bytes(b"x = 1\r\n")
+    assert constants_fingerprint(tmp_path) == lf
+    file.write_bytes(b"x = 2\n")
+    changed = constants_fingerprint(tmp_path)
+    assert lf is not None
+    assert changed is not None
+    assert changed.sha256 != lf.sha256
+    assert changed.file_names == ("a.toml",)
+
+
+def test_constants_fingerprint_missing_directory(tmp_path: Path) -> None:
+    from mrfoundry.core.constants import ConstantsLoadError, constants_fingerprint
+
+    with pytest.raises(ConstantsLoadError):
+        constants_fingerprint(tmp_path / "nope")
+
+
+def test_constants_fingerprint_matches_suffix_case_sensitively(tmp_path: Path) -> None:
+    from mrfoundry.core.constants import constants_fingerprint
+
+    (tmp_path / "A.TOML").write_text("# upper\n")
+    assert constants_fingerprint(tmp_path) is None
+    (tmp_path / "b.toml").write_text("# lower\n")
+    fingerprint = constants_fingerprint(tmp_path)
+    assert fingerprint is not None
+    assert fingerprint.file_names == ("b.toml",)

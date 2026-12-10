@@ -23,6 +23,7 @@ from contextvars import ContextVar
 from importlib import metadata
 from pathlib import Path
 
+from mrfoundry.core.constants import ConstantsLoadError, constants_fingerprint
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     VECTOR_COMPONENT_ZERO_BELOW,
@@ -78,15 +79,38 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
 )
 
 
+def default_constants_dir(module_file: str | os.PathLike[str] | None = None) -> Path | None:
+    """Return ``data/constants`` of the source checkout this package runs from, else ``None``.
+
+    Never raises. The directory is accepted only when the checkout root (five levels above this
+    file) also holds the workspace ``pyproject.toml`` with ``[tool.uv.workspace]``, so an
+    installed app never picks up an unrelated ``data/constants`` directory.
+    """
+    parents = Path(module_file or __file__).resolve().parents
+    if len(parents) <= 5:
+        return None
+    root = parents[5]
+    try:
+        if "[tool.uv.workspace]" not in (root / "pyproject.toml").read_text(encoding="utf-8"):
+            return None
+        candidate = root / "data" / "constants"
+        return candidate if candidate.is_dir() else None
+    except (OSError, ValueError):
+        return None
+
+
 def render_project_file(
     path: str | os.PathLike[str],
     *,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    constants_dir: Path | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
     ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
+    ``constants_dir`` is the constants directory to fingerprint for the Integrity section;
+    ``None`` means :func:`default_constants_dir`.
 
     Raises:
         FileNotFoundError: ``path`` does not exist.
@@ -95,11 +119,14 @@ def render_project_file(
     """
     source = Path(path)
     project_sha256 = _sha256_file(source)
+    if constants_dir is None:
+        constants_dir = default_constants_dir()
     return render_html(
         load_project(source),
         project_sha256=project_sha256,
         for_print=for_print,
         current_modulus_version=current_modulus_version,
+        constants_dir=constants_dir,
     )
 
 
@@ -109,11 +136,13 @@ def render_html(
     project_sha256: str,
     for_print: bool = False,
     current_modulus_version: str | None = None,
+    constants_dir: Path | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
     ``project_sha256`` is the SHA-256 (hex) of the ``.mrcast`` file as it is on disk; a
-    loaded project does not know the bytes of its own file.
+    loaded project does not know the bytes of its own file. ``constants_dir`` is the
+    directory whose ``*.toml`` files are fingerprinted (``None``: not checked).
 
     ``for_print`` selects a variant for renderers without tooltips, ``data-si`` or
     ``<details>`` (a PDF): the exact SI value is printed inline after every converted
@@ -128,13 +157,13 @@ def render_html(
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     try:
-        return _render(loaded, project_sha256)
+        return _render(loaded, project_sha256, constants_dir)
     finally:
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
 
-def _render(loaded: LoadedProject, project_sha256: str) -> str:
+def _render(loaded: LoadedProject, project_sha256: str, constants_dir: Path | None) -> str:
     project = loaded.project
     parts = [
         "<!DOCTYPE html>",
@@ -159,7 +188,7 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
             _assumptions_section(loaded),
             _sources_section(project.analyses),
             _versions_section(loaded),
-            _hash_section(loaded, project_sha256),
+            _integrity_section(loaded, project_sha256, constants_dir),
         ]
     )
     parts.append("</body></html>\n")
@@ -597,19 +626,39 @@ def _versions_section(loaded: LoadedProject) -> str:
     return "<h2>Software and schema versions</h2>" + _table(rows)
 
 
-def _hash_section(loaded: LoadedProject, project_sha256: str) -> str:
-    constants = loaded.provenance.constants_hash
+def _constants_row(constants_dir: Path | None) -> str:
+    if constants_dir is None:
+        return "not checked (no constants directory given)"
+    try:
+        fingerprint = constants_fingerprint(constants_dir)
+    except ConstantsLoadError:
+        return "not checked (constants directory not found)"
+    except OSError as error:
+        return f"not checked (constants directory unreadable: {_e(type(error).__name__)})"
+    if fingerprint is None:
+        return (
+            "no constants: this installation has no <code>*.toml</code> constants files, "
+            "so there is nothing to hash (this says nothing about the constants used "
+            "for the results)"
+        )
+    count = len(fingerprint.file_names)
+    return f"<code>{_e(fingerprint.sha256)}</code> ({count} file{'s' if count != 1 else ''})"
+
+
+def _integrity_section(
+    loaded: LoadedProject, project_sha256: str, constants_dir: Path | None
+) -> str:
+    recorded = loaded.provenance.constants_hash
     rows = [
         ("Project file (.mrcast) SHA-256", f"<code>{_e(project_sha256)}</code>"),
+        ("Constants SHA-256 (this installation)", _constants_row(constants_dir)),
         (
-            "Constants hash",
-            f"<code>{_e(constants)}</code>"
-            if constants
-            else "not recorded (no constants registry yet)",
+            "Constants hash recorded in the project",
+            f"<code>{_e(recorded)}</code>" if recorded else "not recorded",
         ),
     ]
     rows.extend((f"File {name} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files))
-    return "<h2>Hashes</h2>" + _table(rows)
+    return "<h2>Integrity</h2>" + _table(rows)
 
 
 # --- helpers ----------------------------------------------------------------------------

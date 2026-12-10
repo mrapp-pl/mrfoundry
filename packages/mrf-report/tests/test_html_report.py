@@ -21,6 +21,7 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.report import render_html, render_project_file
+from mrfoundry.report.html import default_constants_dir
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_BYTES = b"solid fake\nendsolid fake\n"
@@ -306,7 +307,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # the wall, the voxels required, the timings and the grid provenance cells as the only change.
 # Re-taken after the Assumptions row "Voxels required across the wall" got a data-si span
 # (#550): a diff of the rendered fixture against main showed that cell as the only change.
-_DEFAULT_REPORT_SHA256 = "b726ab37a897b5c9d7615d1a28e533325aa64b989c887d569f599689505875f7"
+# Re-taken when the closing "Hashes" section became "Integrity" with the constants rows (#143):
+# a diff against main showed the heading and the constants rows as the only change.
+_DEFAULT_REPORT_SHA256 = "758f7a685956101f3e7c78f1edee33a800cfde5c0463bc9d79f5b85bed69747b"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -332,7 +335,7 @@ def test_cad_files_are_listed_and_hashed_from_the_stored_bytes(tmp_path: Path) -
     sha = hashlib.sha256(cad).hexdigest()
     assert f"<code>cad/part.step</code><br>SHA-256 <code>{sha}</code>" in report
     assert "File cad/part.step SHA-256" in report
-    assert report.count(sha) == 2  # the import section and the Hashes section
+    assert report.count(sha) == 2  # the import section and the Integrity section
 
 
 def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
@@ -340,6 +343,83 @@ def test_report_without_cad_files_has_no_cad_rows(tmp_path: Path) -> None:
     report = render_project_file(path)
     assert "CAD solid" not in report
     assert "cad/" not in report
+
+
+def test_integrity_section_is_last_and_has_project_and_file_hashes(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    report = render_project_file(path, constants_dir=tmp_path)
+    assert report.rindex("<h2>") == report.index("<h2>Integrity</h2>")
+    expected = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert f".mrcast) SHA-256</th><td><code>{expected}</code>" in report
+
+
+def test_integrity_says_so_when_there_are_no_constants(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    empty = tmp_path / "constants"
+    empty.mkdir()
+    (empty / "README.md").write_text("not a constants file")
+    report = render_project_file(path, constants_dir=empty)
+    assert "no constants: this installation has no" in report
+    assert "no constant was used" not in report
+    assert "Constants SHA-256 (this installation)</th><td><code>" not in report
+
+
+def test_integrity_constants_hash_follows_the_documented_definition(tmp_path: Path) -> None:
+    path, _ = _save(tmp_path, [])
+    constants = tmp_path / "constants"
+    constants.mkdir()
+    (constants / "b.toml").write_bytes(b"# b\r\n")
+    (constants / "a.toml").write_bytes(b"# a\n")
+    digest = hashlib.sha256()
+    for name, content in (("a.toml", b"# a\n"), ("b.toml", b"# b\n")):  # sorted, CRLF as LF
+        digest.update(name.encode() + b"\x00" + str(len(content)).encode() + b"\x00" + content)
+    report = render_project_file(path, constants_dir=constants)
+    assert f"<code>{digest.hexdigest()}</code> (2 files)" in report
+
+
+def test_integrity_constants_directory_missing_or_not_given(tmp_path: Path) -> None:
+    path, sha = _save(tmp_path, [])
+    loaded = load_project(path)
+    assert "not checked (no constants directory given)" in render_html(loaded, project_sha256=sha)
+    missing = render_html(loaded, project_sha256=sha, constants_dir=tmp_path / "nope")
+    assert "not checked (constants directory not found)" in missing
+
+
+def _module_file(root: Path) -> Path:
+    return root / "packages" / "mrf-report" / "src" / "mrfoundry" / "report" / "html.py"
+
+
+def test_default_constants_dir_found_in_a_source_checkout(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[tool.uv.workspace]\nmembers = []\n")
+    (tmp_path / "data" / "constants").mkdir(parents=True)
+    assert default_constants_dir(_module_file(tmp_path)) == (tmp_path / "data" / "constants")
+
+
+def test_default_constants_dir_none_for_a_shallow_install_path() -> None:
+    anchor = Path(Path.cwd().anchor)
+    assert default_constants_dir(anchor / "html.py") is None
+    assert default_constants_dir(anchor / "app" / "_internal" / "html.py") is None
+
+
+def test_default_constants_dir_none_without_the_workspace_marker(tmp_path: Path) -> None:
+    (tmp_path / "data" / "constants").mkdir(parents=True)
+    assert default_constants_dir(_module_file(tmp_path)) is None
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "other"\n')
+    assert default_constants_dir(_module_file(tmp_path)) is None
+
+
+def test_default_constants_dir_of_this_repository_is_the_checkout() -> None:
+    found = default_constants_dir()
+    assert found is not None
+    assert found.parts[-2:] == ("data", "constants")
+
+
+def test_unreadable_constants_directory_is_reported_not_raised(tmp_path: Path) -> None:
+    path, sha = _save(tmp_path, [])
+    constants = tmp_path / "constants"
+    (constants / "sub.toml").mkdir(parents=True)  # a directory named like a constants file
+    report = render_html(load_project(path), project_sha256=sha, constants_dir=constants)
+    assert "not checked (constants directory unreadable:" in report
 
 
 def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:

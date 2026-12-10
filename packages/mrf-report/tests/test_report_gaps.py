@@ -195,10 +195,14 @@ def test_output_is_byte_identical_for_the_same_project(tmp_path: Path) -> None:
         [_record(warnings=(warning,)), _record(spacing_m=0.002, wall_m=None)],
         provenance=provenance,
     )
-    first = render_project_file(path).encode()
-    assert render_project_file(path).encode() == first
+    constants = tmp_path / "constants"  # fixed directory: the default one may change with the repo
+    constants.mkdir()
+    (constants / "a.toml").write_text("# test\n")
+    first = render_project_file(path, constants_dir=constants).encode()
+    assert render_project_file(path, constants_dir=constants).encode() == first
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    assert render_html(load_project(path), project_sha256=sha).encode() == first
+    rendered = render_html(load_project(path), project_sha256=sha, constants_dir=constants)
+    assert rendered.encode() == first
     # Tool versions are listed in sorted order, whatever the stored order.
     text = first.decode()
     assert text.index("Tool: numpy") < text.index("Tool: zlib")
@@ -214,7 +218,7 @@ def test_project_without_casting_model(tmp_path: Path) -> None:
     assert "Alloy</th><td>not set</td>" in report
     assert "Stored analyses</th><td>" + _count(0) in report
     assert "Warnings in all analyses</th><td>" + _count(0) in report
-    assert "not recorded (no constants registry yet)" in report
+    assert "Constants hash recorded in the project</th><td>not recorded</td>" in report
 
 
 def test_several_analyses_with_and_without_warnings(tmp_path: Path) -> None:

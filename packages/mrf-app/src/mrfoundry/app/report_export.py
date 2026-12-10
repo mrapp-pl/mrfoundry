@@ -15,6 +15,7 @@ from mrfoundry.app.modulus_text import current_modulus_version
 from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.report import render_html, render_project_file
+from mrfoundry.report.html import default_constants_dir
 
 __all__ = [
     "REPORT_FORMATS",
@@ -128,6 +129,7 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
         project_sha256=project_sha256,
         for_print=fmt == "pdf",
         current_modulus_version=current_modulus_version(),
+        constants_dir=default_constants_dir(),
     )
 
 

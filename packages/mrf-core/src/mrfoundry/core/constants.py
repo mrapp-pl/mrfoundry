@@ -17,9 +17,11 @@ File format (one or more ``[[constants]]`` tables per file)::
     valid_range = { min = 0.0, max = 1.0, unit = "m" }
 """
 
+import hashlib
 import math
 import tomllib
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final, Literal, Self
@@ -35,9 +37,11 @@ __all__ = [
     "Confidence",
     "Constant",
     "ConstantsFile",
+    "ConstantsFingerprint",
     "ConstantsLoadError",
     "ConstantsRegistry",
     "SourceRef",
+    "constants_fingerprint",
     "load_constants",
     "load_constants_file",
 ]
@@ -268,3 +272,41 @@ def load_constants(directory: Path) -> ConstantsRegistry:
             constants[constant.id] = constant
             origins[constant.id] = path
     return ConstantsRegistry(constants, origins)
+
+
+@dataclass(frozen=True)
+class ConstantsFingerprint:
+    """SHA-256 of a constants directory (see :func:`constants_fingerprint`)."""
+
+    sha256: str
+    file_names: tuple[str, ...]
+
+
+def constants_fingerprint(directory: Path) -> ConstantsFingerprint | None:
+    """Return the SHA-256 of the ``*.toml`` files in ``directory``, or ``None`` if there are none.
+
+    The hash covers the files themselves, so it also changes when only a source, a validity
+    range or a description changes. The definition (documented in ``docs/report.md``):
+
+    1. Take the ``*.toml`` files directly in ``directory`` (not recursive), sorted by file
+       name (Unicode code point). ``.toml`` is matched case-sensitively, so ``A.TOML`` is
+       ignored on every system.
+    2. For each file, in that order, feed the SHA-256 with ``name`` (UTF-8), a ``0x00`` byte,
+       the decimal byte count of ``content``, a ``0x00`` byte and ``content``. ``content`` is
+       the file with every CRLF replaced by LF, so a checkout with Windows line endings gives
+       the same hash.
+
+    Raises:
+        ConstantsLoadError: if the directory does not exist.
+    """
+    if not directory.is_dir():
+        raise ConstantsLoadError(directory, "constants directory does not exist")
+    paths = sorted(directory.glob("*.toml", case_sensitive=True), key=lambda path: path.name)
+    if not paths:
+        return None
+    digest = hashlib.sha256()
+    for path in paths:
+        content = path.read_bytes().replace(b"\r\n", b"\n")
+        digest.update(path.name.encode("utf-8") + b"\x00" + str(len(content)).encode("ascii"))
+        digest.update(b"\x00" + content)
+    return ConstantsFingerprint(digest.hexdigest(), tuple(path.name for path in paths))
