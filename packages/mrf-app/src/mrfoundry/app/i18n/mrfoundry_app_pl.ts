@@ -154,6 +154,10 @@
         <translation>Model jest zbyt cienki lub zbyt duży dla limitu liczby komórek siatki wokselowej, więc automatyczny dobór rozmiaru woksela nie znalazł użytecznej rozdzielczości. Spróbuj podać jawnie rozmiar woksela.</translation>
     </message>
     <message>
+        <source>The PDF report needs fonts, and this Qt platform has none installed.</source>
+        <translation>Raport PDF wymaga czcionek, a ta platforma Qt nie ma żadnych zainstalowanych czcionek.</translation>
+    </message>
+    <message>
         <source>The output file must differ from the project file.</source>
         <translation>Plik wynikowy musi być inny niż plik projektu.</translation>
     </message>

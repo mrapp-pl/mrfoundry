@@ -13,6 +13,7 @@ import/export boundary:
 from __future__ import annotations
 
 import contextlib
+import datetime
 import math
 import os
 import re
@@ -82,7 +83,7 @@ STEP_DEFAULT_TIMESTAMP = "1970-01-01T00:00:00"
 """FILE_NAME time stamp written by :func:`write_step` unless the caller passes another."""
 
 # STEP Part 21 time stamp: ISO 8601 date and time, no time zone (ISO 10303-21, FILE_NAME).
-_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+_TIMESTAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 
 # OCCT expresses the length unit of a shape as the size of that unit in millimeters; the
 # shapes inside mrFOUNDRY are in meters, so their unit is one meter in millimeters.
@@ -399,8 +400,11 @@ def write_step(
             Standard version of AP242 (OCCT user guide, "Setting the translation
             parameters"). The header does not contain the token ``AP242DIS``.
         timestamp: the FILE_NAME time stamp, ``YYYY-MM-DDThh:mm:ss`` (ISO 8601, no time
-            zone, as STEP Part 21 requires). The default is a fixed value, not the current
-            time, so exporting the same shape twice gives identical bytes.
+            zone, as STEP Part 21 requires). It must be a real date and time: year 0001 to
+            9999, month 01 to 12, a day that exists in that month, hour 00 to 23, minute
+            and second 00 to 59.
+            The default is a fixed value, not the current time, so exporting the same shape
+            twice gives identical bytes.
         verify: read the written file back (before it is moved into place) and compare it
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
             faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
@@ -429,8 +433,9 @@ def write_step(
     after the call; access to them is serialized with a module-level lock.
 
     Raises:
-        ValueError: unsupported schema, malformed time stamp, or a shape that is null or
-            has no geometry at all (for example an empty compound). Nothing is written.
+        ValueError: unsupported schema, a malformed time stamp or one that is not a real
+            date and time, or a shape that is null or has no geometry at all (for example
+            an empty compound). Nothing is written.
         InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
@@ -438,8 +443,7 @@ def write_step(
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
-    if _TIMESTAMP_RE.fullmatch(timestamp) is None:
-        raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
+    _check_timestamp(timestamp)
     if shape.IsNull():
         raise ValueError("cannot write an empty shape")
     if not _has_geometry(shape):
@@ -602,6 +606,21 @@ def _set_writer_parameter(name: str, value: str) -> None:
             f"OCCT did not accept {name}={value!r} (SetCVal_s returned {accepted}, "
             f"current value {actual!r}); nothing was written"
         )
+
+
+def _check_timestamp(timestamp: str) -> None:
+    """Raise ``ValueError`` unless ``timestamp`` is a real ``YYYY-MM-DDThh:mm:ss`` date and time.
+
+    The regular expression checks the shape of the text; :meth:`datetime.datetime.fromisoformat`
+    then rejects values that do not exist, such as year 0000, month 13, February 30, hour 24
+    or second 60.
+    """
+    if _TIMESTAMP_RE.fullmatch(timestamp) is None:
+        raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
+    try:
+        datetime.datetime.fromisoformat(timestamp)
+    except ValueError as exc:
+        raise ValueError(f"timestamp {timestamp!r} is not a valid date and time: {exc}") from None
 
 
 def _set_header(writer: STEPControl_Writer, timestamp: str, file_name: str) -> None:

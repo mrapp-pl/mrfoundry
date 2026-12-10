@@ -61,13 +61,17 @@ def shape_to_step_bytes(shape: TopoDS_Shape, schema: StepSchema = "AP214") -> by
         return path.read_bytes()
 
 
-def shape_from_step_bytes(content: bytes, *, assumed_unit: str | None = None) -> TopoDS_Shape:
+def shape_from_step_bytes(
+    content: bytes, *, assumed_unit: str | None = None, source: str | None = None
+) -> TopoDS_Shape:
     """Read the bytes of a STEP file and return its geometry as one shape in meters.
 
     Args:
         content: the bytes of the STEP file.
         assumed_unit: the length unit the coordinates are taken in when the file declares
             none; ``None`` means millimeters (see :func:`~mrfoundry.cad.read_step_with_unit`).
+        source: the name the error messages give the file, e.g. its archive path
+            ``"cad/casting.step"``; ``None`` keeps the path of the temporary file.
 
     Raises:
         StepError: the content cannot be parsed or contains no transferable shape.
@@ -77,7 +81,14 @@ def shape_from_step_bytes(content: bytes, *, assumed_unit: str | None = None) ->
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / _TEMP_STEP_NAME
         path.write_bytes(content)
-        return read_step_with_unit(path, assumed_unit=assumed_unit)[0]
+        try:
+            return read_step_with_unit(path, assumed_unit=assumed_unit)[0]
+        except StepError as error:
+            if source is None:
+                raise
+            # Same exception type, but naming the archive member instead of the temporary
+            # file, which no longer exists once this function returns.
+            raise type(error)(str(error).replace(str(path), source)) from error
 
 
 def _check_step_name(name: str) -> None:
@@ -127,7 +138,7 @@ def read_cad_solid(files: Mapping[str, bytes], name: str) -> TopoDS_Shape:
     if name not in files:
         msg = f"project has no CAD file {name!r}"
         raise KeyError(msg)
-    return shape_from_step_bytes(files[name])
+    return shape_from_step_bytes(files[name], source=name)
 
 
 def casting_model_to_cad(
@@ -172,7 +183,7 @@ def casting_model_to_cad(
         raise ValueError(msg)
     target = name if name is not None else f"{CAD_DIR}{source.name}"
     assumed = model.original_units if model.original_units in LENGTH_UNITS else None
-    shape = shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed)
+    shape = shape_from_step_bytes(loaded.files[model.path], assumed_unit=assumed, source=model.path)
     if not is_closed_solid(shape):
         raise NotClosedSolidError("the STEP model is not a closed solid")
     return target, add_cad_solid(loaded.files, target, shape, schema)

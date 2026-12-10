@@ -540,9 +540,7 @@ def finite_length(text: str) -> float:
 
 def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
     """Run the distance-field analysis on ``args.project`` and store it in the project."""
-    project = Path(args.project)
-    if not project.is_file():
-        raise FileNotFoundError(f"project file not found: {project}")
+    project = _require_project_file(args.project)
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm
     try:
@@ -557,6 +555,19 @@ def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
     return project, run.record
+
+
+def _require_project_file(project: str | Path) -> Path:
+    """Return ``project`` as a path, or raise the CLI's error for a missing or non-file path.
+
+    The text is the one ``report``, ``hot-spots`` and ``export-step`` use too, so every
+    command reports a missing path and a folder with the same line; main() prints it as
+    ``error:`` with exit code 1.
+    """
+    path = Path(project)
+    if not path.is_file():
+        raise FileNotFoundError(f"project file not found: {path}")
+    return path
 
 
 def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
@@ -750,7 +761,7 @@ def _grid_shape(record: AnalysisRecord) -> str:
 
 
 def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    loaded = load_project(args.project)
+    loaded = load_project(_require_project_file(args.project))
     project = loaded.project
     print(f"project: {project.name}", file=out)
     print(f"schema version: {project.schema_version}", file=out)
@@ -783,7 +794,7 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    path = Path(args.project)
+    path = _require_project_file(args.project)
     axis: MoldUpAxis | None = args.top
     height_mm: float | None = args.parting_height
     if axis is None and height_mm is None and not args.no_parting_plane:
@@ -834,7 +845,7 @@ def _set_mold(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _set_alloy(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    path = Path(args.project)
+    path = _require_project_file(args.project)  # before the materials, which take longer
     public_dir: Path | None = args.public_materials
     if public_dir is None:
         layer = public_layer()

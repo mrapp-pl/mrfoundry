@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from mrfoundry.app.error_texts import describe_error
+from mrfoundry.app.report_export import PdfFontsMissingError
 from mrfoundry.project import ArchiveTooLargeError, ProjectFileError, UnsafeArchiveError
 
 pytestmark = pytest.mark.gui
@@ -22,6 +23,10 @@ pytestmark = pytest.mark.gui
             "The project would be too large when unpacked.",
         ),
         (ProjectFileError("x"), "The project file could not be read or written."),
+        (
+            PdfFontsMissingError("x"),
+            "The PDF report needs fonts, and this Qt platform has none installed.",
+        ),
         (Exception("x"), "An unexpected error occurred."),
     ],
 )
