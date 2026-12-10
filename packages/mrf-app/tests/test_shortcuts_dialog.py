@@ -1,0 +1,182 @@
+"""Help > Keyboard shortcuts and the user guide page list ``WINDOW_SHORTCUTS`` (issue #658)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+REPO = Path(__file__).resolve().parents[3]
+PAGE = REPO / "docs/user/keyboard-shortcuts.md"
+GUIDE_INDEX = REPO / "docs/user/README.md"
+_TABLE_HEADER = "| Menu | Action | Keys on Windows |"
+_FALLBACK_MARK = " (fallback)"
+
+
+def test_without_mnemonic_drops_the_ampersand_as_qt_draws_it() -> None:
+    assert without_mnemonic("&New project from model...") == "New project from model..."
+    assert without_mnemonic("About &Qt") == "About Qt"
+    assert without_mnemonic("Zapi&sz") == "Zapisz"
+    assert without_mnemonic("Drag && drop") == "Drag & drop"
+    assert without_mnemonic("&&&Edit") == "&Edit"
+    assert without_mnemonic("Trailing&") == "Trailing"
+    assert without_mnemonic("") == ""
+
+
+def _page_rows() -> list[tuple[str, str, str]]:
+    """The rows of the table of the page: menu, action and the keys on Windows."""
+    lines = PAGE.read_text(encoding="utf-8").splitlines()
+    start = lines.index(_TABLE_HEADER) + 2  # skip the header and its |---| line
+    rows: list[tuple[str, str, str]] = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        assert len(cells) == 3, line
+        rows.append((cells[0], cells[1], cells[2]))
+    return rows
+
+
+def test_the_user_guide_links_the_page() -> None:
+    assert re.search(r"\]\(keyboard-shortcuts\.md\)", GUIDE_INDEX.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def window(
+    qapp: QApplication,
+    tmp_path: Path,
+    dispose_window: Callable[[QApplication, MainWindow], None],
+) -> Iterator[MainWindow]:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="en", view_3d=False)
+    qapp.processEvents()
+    yield window
+    window.set_language("en")
+    dispose_window(qapp, window)
+
+
+def _labels(window: MainWindow) -> list[str]:
+    return [without_mnemonic(getattr(window, name).text()) for name in WINDOW_SHORTCUTS]
+
+
+def _native(keys: list[QKeySequence]) -> list[str]:
+    from PySide6.QtGui import QKeySequence
+
+    return [key.toString(QKeySequence.SequenceFormat.NativeText) for key in keys]
+
+
+@pytest.mark.gui
+def test_the_page_names_exactly_the_actions_of_the_table(window: MainWindow) -> None:
+    page_actions = [action for _menu, action, _keys in _page_rows()]
+    labels = _labels(window)
+    for label in labels:
+        assert label in page_actions, f"{label!r} is missing from {PAGE.name}"
+    for action in page_actions:
+        assert action in labels, f"{PAGE.name} names {action!r}, which has no shortcut"
+    assert page_actions == labels  # and in table order, as the dialog shows them
+
+
+@pytest.mark.gui
+def test_the_page_gives_the_fallback_keys(window: MainWindow) -> None:
+    rows = {action: keys for _menu, action, keys in _page_rows()}
+    for label, shortcut in zip(_labels(window), WINDOW_SHORTCUTS.values(), strict=True):
+        if shortcut.fallback is None:
+            assert not rows[label].endswith(_FALLBACK_MARK), label
+        else:
+            assert rows[label] == shortcut.fallback + _FALLBACK_MARK, label
+
+
+@pytest.mark.gui
+def test_the_help_menu_opens_the_shortcut_list(window: MainWindow) -> None:
+    from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+
+    help_actions = window.help_menu.actions()
+    user_guide = help_actions.index(window.user_guide_action)
+    assert help_actions[user_guide + 1] is window.keyboard_shortcuts_action
+    assert window.keyboard_shortcuts_action.text() == "&Keyboard shortcuts"
+    # No key is invented for it: it is not in the table and has none.
+    assert "keyboard_shortcuts_action" not in WINDOW_SHORTCUTS
+    assert window.keyboard_shortcuts_action.shortcuts() == []
+    assert window.shortcuts_dialog is None
+
+    window.keyboard_shortcuts_action.trigger()
+    dialog = window.shortcuts_dialog
+    assert isinstance(dialog, ShortcutsDialog)
+    assert dialog.isVisible()
+    assert not dialog.isModal()
+    assert dialog.windowTitle() == "Keyboard shortcuts"
+    window.keyboard_shortcuts_action.trigger()  # a second time shows the same window
+    assert window.shortcuts_dialog is dialog
+
+
+@pytest.mark.gui
+def test_the_rows_are_the_table_with_menu_texts_and_native_keys(window: MainWindow) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    assert dialog.shortcut_list.headerItem().text(0) == "Action"
+    assert dialog.shortcut_list.headerItem().text(1) == "Keys"
+    assert dialog.row_count() == len(WINDOW_SHORTCUTS)
+    for index, (label, shortcut) in enumerate(
+        zip(_labels(window), WINDOW_SHORTCUTS.values(), strict=True)
+    ):
+        keys = _native(key_sequences(shortcut))
+        assert keys, label  # every action of the table has a key on this platform
+        action_text, keys_text = dialog.row_texts(index)
+        assert action_text == label
+        assert "&" not in action_text
+        assert keys_text.split("; ") == keys
+    assert dialog.row_texts(0)[0] == "New project from model..."
+
+
+@pytest.mark.gui
+def test_an_action_without_a_key_says_so(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    last = list(WINDOW_SHORTCUTS.values())[-1]
+    monkeypatch.setattr(
+        "mrfoundry.app.shortcuts_dialog.key_sequences",
+        lambda s: [] if s is last else key_sequences(s),
+    )
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    assert dialog.row_texts(dialog.row_count() - 1)[1] == "No key on this system"
+    assert all(dialog.row_texts(index)[1] for index in range(dialog.row_count()))
+    window.set_language("pl")
+    assert dialog.row_texts(dialog.row_count() - 1)[1] == "Brak skrótu w tym systemie"
+
+
+@pytest.mark.gui
+def test_the_list_follows_a_language_switch(window: MainWindow, qapp: QApplication) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    window.set_language("pl")
+    qapp.processEvents()  # the LanguageChange event that Qt posts too
+    assert window.keyboard_shortcuts_action.text() == "&Skróty klawiszowe"
+    assert dialog.windowTitle() == "Skróty klawiszowe"
+    assert dialog.shortcut_list.headerItem().text(0) == "Polecenie"
+    assert dialog.shortcut_list.headerItem().text(1) == "Klawisze"
+    assert dialog.row_texts(0)[0] == "Nowy projekt z modelu..."
+    assert [dialog.row_texts(i)[0] for i in range(dialog.row_count())] == _labels(window)
+    for index, shortcut in enumerate(WINDOW_SHORTCUTS.values()):
+        assert dialog.row_texts(index)[1].split("; ") == _native(key_sequences(shortcut))
+    window.set_language("en")
+    assert dialog.windowTitle() == "Keyboard shortcuts"
+    assert dialog.row_texts(0)[0] == "New project from model..."
