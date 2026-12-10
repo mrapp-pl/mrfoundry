@@ -26,7 +26,7 @@ carry the voxel-volume error of the grid (:mod:`mrfoundry.analysis.modulus`, "Ac
 A zone has no reference volume of its own, so the step checks the whole casting:
 
 * Every voxel inside the solid has its center inside the mesh (the voxel fill of
-  :mod:`mrfoundry.mesh.voxelize`), so the inside voxel centers lie within the bounding box
+  :mod:`mrfoundry.mesh.voxelization`), so the inside voxel centers lie within the bounding box
   of the mesh. A center more than half a voxel edge outside it (far beyond the sampling
   shift of the fill, a few hundredths of a voxel at most:
   :data:`mrfoundry.mesh.alignment.MAX_COORDINATE_BAND_VOXELS`) means that the mesh is
