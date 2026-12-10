@@ -4,7 +4,11 @@ The check fails (exit code 1) when:
 
 - the constants directory or the BibTeX file is missing,
 - an entry of the BibTeX file is never closed (it hides every entry after it),
-- a file is not valid TOML or an entry fails the schema in :mod:`mrfoundry.core.constants`
+- an entry of the constants directory is neither ``README.md`` nor a regular ``*.toml`` file
+  with a lower-case extension (a subdirectory, ``A.TOML``, ``steel.toml.bak``, a hidden file
+  such as ``.gitkeep``, ...), so it would be skipped silently by the loader,
+- a file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or an
+  entry fails the schema in :mod:`mrfoundry.core.constants`
   (missing source, page, validity range or description, a non-SI unit, a value outside its
   own validity range, ...),
 - a constant id is defined twice,
@@ -34,6 +38,8 @@ __all__ = ["CheckReport", "check_constants", "main"]
 
 CONSTANTS_DIR_RELATIVE = Path("data") / "constants"
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
+README_NAME = "README.md"
+CONSTANTS_SUFFIX = ".toml"
 
 
 @dataclass
@@ -51,12 +57,41 @@ class CheckReport:
         return not self.errors
 
 
+def _entry_problem(constants_dir: Path, path: Path) -> str | None:
+    """Why ``path``, an entry of ``constants_dir`` other than README.md, is not a constants file.
+
+    ``None`` means a regular file whose name ends in ``.toml`` (lower case), which
+    :func:`mrfoundry.core.constants.load_constants` loads on every system. The extension is
+    compared case-sensitively here, so ``A.TOML``, which the loader's ``glob`` matches on a
+    case-insensitive system only, fails the check everywhere.
+    """
+    if path.is_dir():
+        return (
+            f"a directory: constants files must be directly in {constants_dir}; "
+            "subdirectories are not loaded"
+        )
+    if not path.name.endswith(CONSTANTS_SUFFIX):
+        return (
+            f"not a constants file: only {README_NAME} and *{CONSTANTS_SUFFIX} files "
+            f"(lower-case extension) belong in {constants_dir}; this one is not loaded"
+        )
+    if not path.is_file():
+        # A named pipe, a socket or a dangling symbolic link: never opened, so never waited on.
+        return "not a regular file"
+    return None
+
+
 def check_constants(
     constants_dir: Path, bibtex_path: Path, *, allow_todo: bool = False
 ) -> CheckReport:
     """Check every ``*.toml`` file in ``constants_dir`` against the schema and ``bibtex_path``.
 
-    All files are checked even after the first error, so one run lists every problem.
+    All files are checked even after the first error, so one run lists every problem. Every
+    other entry of ``constants_dir`` except ``README.md`` is an error, so no file is skipped
+    silently: a subdirectory, an upper-case ``.TOML`` extension, a near-miss name such as
+    ``steel.tml`` or ``steel.toml.bak``, and hidden files such as ``.gitkeep`` (README.md
+    already keeps the directory in git). A hidden ``*.toml`` file is checked like any other,
+    because the loader loads it.
     """
     report = CheckReport()
     if not constants_dir.is_dir():
@@ -72,7 +107,13 @@ def check_constants(
         report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in bibtex.problems)
 
     origins: dict[str, Path] = {}
-    for path in sorted(constants_dir.glob("*.toml")):
+    for path in sorted(constants_dir.iterdir()):
+        if path.name == README_NAME and path.is_file():
+            continue
+        problem = _entry_problem(constants_dir, path)
+        if problem is not None:
+            report.errors.append(f"{path}: {problem}")
+            continue
         report.file_count += 1
         try:
             constants = load_constants_file(path)
