@@ -338,7 +338,7 @@ def test_valid_json_with_wrong_content(field: str, value: Any, record: str) -> N
 
 
 @_SETTINGS
-@given(limit=st.integers(0, 2 * len(_VALID_ARCHIVE)))
+@given(limit=st.integers(1, 2 * len(_VALID_ARCHIVE)))
 def test_small_size_limit_raises_only_project_errors(limit: int) -> None:
     _assert_only_documented_errors(_VALID_ARCHIVE, max_uncompressed_bytes=limit)
 

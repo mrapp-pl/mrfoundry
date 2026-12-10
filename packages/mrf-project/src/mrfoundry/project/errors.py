@@ -17,9 +17,13 @@ class ArchiveTooLargeError(ProjectFileError):
     """The archive would expand beyond the configured uncompressed size limit.
 
     Attributes:
-        size_bytes: The uncompressed size that would be written (``save_project``), when
-            the check knows it; else ``None``.
-        limit_bytes: The limit that was exceeded, together with ``size_bytes``.
+        size_bytes: The uncompressed size that went over the limit, in bytes:
+            the total content size for ``save_project``; the total size declared in
+            the archive headers for a load; or, when a load finds the limit passed
+            while reading, the bytes read until then (a lower bound of the real size).
+            ``None`` only when raised without it.
+        limit_bytes: The limit that was exceeded, in bytes; ``None`` only when raised
+            without it.
     """
 
     def __init__(
