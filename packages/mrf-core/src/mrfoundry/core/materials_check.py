@@ -7,6 +7,7 @@ it checks a user/foundry directory on the user's own computer, layered on top of
 The check fails (exit code 1) when:
 
 - the directory or the BibTeX file is missing,
+- an entry of the BibTeX file is never closed (it hides every entry after it),
 - a file is not valid TOML or fails the schema in :mod:`mrfoundry.core.materials` (unknown
   property, non-SI or wrong unit, missing qualifier, value outside its validity range, table
   temperatures not strictly increasing, both thermal models, missing provenance metadata,
@@ -34,7 +35,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
-from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
+from mrfoundry.core.bibtex import (
+    BIBTEX_READ_ERRORS,
+    bibtex_problem_error,
+    bibtex_read_error,
+    load_bibtex,
+)
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import (
     UNLOADED_PATH_MESSAGE,
@@ -116,9 +122,12 @@ def check_materials(
     errors: list[str] = []
     bibtex_keys: frozenset[str] | None = None
     try:
-        bibtex_keys = load_bibtex_keys(bibtex_path)
+        bibtex = load_bibtex(bibtex_path)
     except BIBTEX_READ_ERRORS as error:
         errors.append(bibtex_read_error(bibtex_path, error))
+    else:
+        bibtex_keys = bibtex.keys
+        errors.extend(bibtex_problem_error(bibtex_path, p) for p in bibtex.problems)
     report = check_materials_with_keys(
         materials_dir,
         bibtex_path,
