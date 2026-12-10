@@ -11,6 +11,8 @@ dependencies = [
     "vtk>=9.3.1",
     "numpy>=2.2",
     "trimesh>=4.5",
+    # mrfoundry.app.riser_rows catches pydantic.ValidationError from RiserSpec.
+    "pydantic>=2.10",
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
