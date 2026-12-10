@@ -74,6 +74,12 @@ def _section_lines(name: str) -> list[str]:
     active: list[bool] = []
     for raw in _iss_lines():
         stripped = raw.strip()
+        if stripped.startswith("#"):
+            # Fail loudly on #if, #else, #elif, #include and the like rather than read both
+            # branches of a condition as active.
+            assert re.match(r"#(define|ifdef|ifndef|endif)\b", stripped), (
+                f"preprocessor directive not handled by this test: {stripped}"
+            )
         directive = re.match(r"#(ifdef|ifndef|endif)\b\s*(\w*)", stripped)
         if directive:
             kind, symbol = directive.groups()
@@ -315,9 +321,26 @@ def _setup_file_name(version: str) -> str:
 
 
 def _setup_patterns(workflow: Path) -> list[str]:
-    """Every ``*-setup.exe`` glob the workflow uses, with its folder."""
+    """Every glob of an ``.exe`` the workflow uses, with its folder, except the uninstaller
+    (``unins*.exe``, named by Inno Setup, not by the script).
+
+    Any ``*...exe`` glob is taken, whatever comes between ``*`` and ``.exe`` and in any
+    letter case, so a pattern that drifts away from ``*-setup.exe`` is still found and then
+    fails to match the setup file name.
+    """
     text = workflow.read_text(encoding="utf-8")
-    return sorted(set(re.findall(r"[\w$\\/.\"{}-]*\*-setup\.exe", text)))
+    found = re.findall(r"[\w$\\/.\"{}-]*\*[\w.-]*\.exe\b", text, flags=re.IGNORECASE)
+    return sorted({p for p in found if not _glob_name(p).lower().startswith("unins")})
+
+
+def _glob_name(pattern: str) -> str:
+    """The file name part of a workflow glob (``/`` or ``\\`` separators)."""
+    return PureWindowsPath(pattern.replace("/", "\\")).name
+
+
+def _glob_folder(pattern: str) -> str:
+    """The folder part of a workflow glob, with ``/`` separators (``.`` if none)."""
+    return PureWindowsPath(pattern.replace("/", "\\")).parent.as_posix()
 
 
 def test_release_workflow_still_looks_for_setup_exe() -> None:
@@ -327,7 +350,7 @@ def test_release_workflow_still_looks_for_setup_exe() -> None:
 def test_setup_file_name_matches_the_release_workflow() -> None:
     name = _setup_file_name(SAMPLE_VERSION)
     for pattern in _setup_patterns(RELEASE_WORKFLOW):
-        assert fnmatch.fnmatchcase(name, PureWindowsPath(pattern.replace("/", "\\")).name), (
+        assert fnmatch.fnmatchcase(name, _glob_name(pattern)), (
             f"{name} does not match {pattern} in {RELEASE_WORKFLOW.name}"
         )
 
@@ -338,18 +361,19 @@ def test_setup_file_name_matches_the_build_workflow_artifact() -> None:
     patterns = _setup_patterns(BUILD_WORKFLOW)
     assert patterns, f"no *-setup.exe in {BUILD_WORKFLOW.name}"
     for pattern in patterns:
-        assert fnmatch.fnmatchcase(name, PureWindowsPath(pattern.replace("/", "\\")).name)
+        assert fnmatch.fnmatchcase(name, _glob_name(pattern)), (
+            f"{name} does not match {pattern} in {BUILD_WORKFLOW.name}"
+        )
 
 
 def test_output_dir_is_the_folder_the_build_workflow_uploads() -> None:
     output_dir = PureWindowsPath(_setup_directives()["OutputDir"])
     # Relative to the script, like SetupIconFile; the workflow runs from the repository root.
     from_root = (INSTALLER_DIR / Path(*output_dir.parts)).resolve().relative_to(REPO_ROOT)
-    folders = {
-        str(PureWindowsPath(p.replace("/", "\\")).parent).replace("\\", "/")
-        for p in _setup_patterns(BUILD_WORKFLOW)
-    }
-    assert from_root.as_posix() in folders
+    # Every glob with a folder (the step that finds the setup after ISCC and the upload step)
+    # must use OutputDir; a bare "*-setup.exe" in a description has no folder to compare.
+    folders = {_glob_folder(p) for p in _setup_patterns(BUILD_WORKFLOW)} - {"."}
+    assert folders == {from_root.as_posix()}
 
 
 # --- .mrcast file association -------------------------------------------------------------
