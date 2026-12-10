@@ -340,9 +340,17 @@ def _read_entries(
     entries: dict[str, bytes] = {}
     budget = max_uncompressed_bytes
     for info in infos:
-        if info.is_dir():
-            continue
+        # Directory entries are read too: the declared size cannot be trusted, and data
+        # stored under a directory name would otherwise be dropped without an error.
         content, budget = _read_entry(archive, info, source, budget, max_uncompressed_bytes)
+        if info.is_dir():
+            if content:
+                msg = (
+                    f"{source} is damaged: directory entry {info.filename!r} "
+                    f"holds {len(content)} bytes of data"
+                )
+                raise CorruptedProjectError(msg)
+            continue
         entries[info.filename] = content
     return entries
 
