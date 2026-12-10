@@ -3,6 +3,7 @@
 import math
 from collections.abc import Callable
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 from hypothesis import given
@@ -257,6 +258,93 @@ def test_si_units_accepted(unit: str) -> None:
 )
 def test_non_si_units_rejected(unit: str) -> None:
     assert not units.is_si_unit(unit)
+
+
+# ---------------------------------------------------------------------------
+# Identifier suffixes of SI unit strings (finding 4 of #247, issue #638)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unit", "suffix"),
+    [
+        ("1", ""),
+        ("m", "m"),
+        ("m1", "m"),
+        ("m^1", "m"),
+        ("m2", "m2"),
+        ("m^2", "m2"),
+        ("m3", "m3"),
+        ("s", "s"),
+        ("kg", "kg"),
+        ("K", "k"),
+        ("Pa", "pa"),
+        ("rad", "rad"),
+        ("C", "c"),
+        ("kg/m3", "kg_per_m3"),
+        ("kg/m2", "kg_per_m2"),
+        ("kg/s", "kg_per_s"),
+        ("m/s", "m_per_s"),
+        ("m/s2", "m_per_s2"),
+        ("m3/s", "m3_per_s"),
+        ("K/s", "k_per_s"),
+        ("J/kg", "j_per_kg"),
+        ("J/(kg*K)", "j_per_kg_k"),
+        ("W/(m*K)", "w_per_m_k"),
+        ("W/(m2*K)", "w_per_m2_k"),
+        ("W/(m2·K)", "w_per_m2_k"),
+        ("Pa*s", "pa_s"),
+        ("N·m", "n_m"),
+        ("1/K", "per_k"),
+        ("1/s", "per_s"),
+        ("kg^0.5", "sqrt_kg"),
+        ("s/kg^0.5", "s_per_sqrt_kg"),
+        ("1/kg^0.5", "per_sqrt_kg"),
+    ],
+)
+def test_si_unit_id_suffix(unit: str, suffix: str) -> None:
+    """The suffixes match the names the code already uses, e.g. ``density_kg_per_m3``."""
+    assert units.si_unit_id_suffix(unit) == suffix
+
+
+@pytest.mark.parametrize(
+    ("unit", "reason"),
+    [
+        ("m^-1", "negative exponent"),
+        ("m-1", "negative exponent"),
+        ("s*kg^-0.5", "negative exponent"),
+        ("m^1.5", "only ^0.5"),
+        ("m^-1.5", "negative exponent"),
+        ("S", "'S' (siemens)"),
+        ("S/m", "'S' (siemens)"),
+        ("mm", "not an SI unit"),
+        ("degC", "not an SI unit"),
+        ("", "not an SI unit"),
+    ],
+)
+def test_si_unit_id_suffix_rejects_what_it_cannot_map(unit: str, reason: str) -> None:
+    with pytest.raises(ValueError, match="no identifier suffix") as info:
+        units.si_unit_id_suffix(unit)
+    assert repr(unit) in str(info.value)
+    assert reason in str(info.value)
+
+
+def test_every_si_symbol_but_siemens_has_a_distinct_id_suffix() -> None:
+    """Siemens is left out: its lowercase ``s`` is already the second."""
+    assert set(units.SI_SYMBOL_ID_SUFFIXES) == units.SI_UNIT_SYMBOLS - {"S"}
+    suffixes = list(units.SI_SYMBOL_ID_SUFFIXES.values())
+    assert len(set(suffixes)) == len(suffixes)
+    for symbol, suffix in units.SI_SYMBOL_ID_SUFFIXES.items():
+        assert suffix == symbol.lower()
+        assert units.si_unit_id_suffix(symbol) == suffix
+
+
+def test_constants_readme_lists_every_symbol_suffix() -> None:
+    """``data/constants/README.md`` documents the mapping the checker uses."""
+    readme = Path(__file__).resolve().parents[3] / "data" / "constants" / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    for symbol, suffix in units.SI_SYMBOL_ID_SUFFIXES.items():
+        assert f"| `{symbol}` | `_{suffix}` |" in text, symbol
 
 
 # ---------------------------------------------------------------------------
