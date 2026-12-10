@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from mrfoundry.app import feeding_zone_view
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
 from mrfoundry.app.hot_spot_markers import HotSpotMarkers, hot_spot_markers, markers_from_zones
 from mrfoundry.geometry import t0
@@ -44,6 +45,7 @@ class _StubPlotter:
         self.meshes: list[tuple[Any, dict[str, Any], _StubActor]] = []
         self.labels: list[tuple[Any, list[str], dict[str, Any], _StubActor]] = []
         self.removed: list[_StubActor] = []
+        self.remove_kwargs: list[dict[str, Any]] = []
         self.render_count = 0
 
     def add_mesh(self, mesh: Any, **kwargs: Any) -> _StubActor:
@@ -58,6 +60,7 @@ class _StubPlotter:
 
     def remove_actor(self, actor: _StubActor, **kwargs: Any) -> bool:
         self.removed.append(actor)
+        self.remove_kwargs.append(kwargs)
         return True
 
     def render(self) -> None:
@@ -173,21 +176,24 @@ def test_show_hidden_adds_hidden_actors(markers: HotSpotMarkers) -> None:
 def test_highlight_makes_the_chosen_zone_opaque_and_the_others_default(
     markers: HotSpotMarkers,
 ) -> None:
-    view, _ = _view()
+    view, plotter = _view()
     view.show(markers)
     default = view.opacity(view.zones[0])
     chosen, *others = view.zones
+    renders = plotter.render_count
 
     view.highlight(chosen)
 
     assert others
-    assert view.opacity(chosen) == 1.0
+    assert plotter.render_count == renders + 1
+    assert default == feeding_zone_view._OPACITY
+    assert view.opacity(chosen) == feeding_zone_view._OPACITY_CHOSEN
     assert view.opacity(chosen) > default
     assert all(view.opacity(zone) == default for zone in others)
 
     view.highlight(others[0])
 
-    assert view.opacity(others[0]) == 1.0
+    assert view.opacity(others[0]) == feeding_zone_view._OPACITY_CHOSEN
     assert view.opacity(chosen) == default
 
 
@@ -197,10 +203,13 @@ def test_highlight_none_resets_every_zone(markers: HotSpotMarkers) -> None:
     default = view.opacity(view.zones[0])
     view.highlight(view.zones[-1])
 
+    renders = plotter.render_count
+
     view.highlight(None)
 
     assert all(view.opacity(zone) == default for zone in view.zones)
     assert all(actor.prop.opacity == default for actor in _spheres(plotter))
+    assert plotter.render_count == renders + 1
 
 
 def test_highlight_of_an_unknown_zone_leaves_every_zone_at_the_default(
@@ -235,6 +244,7 @@ def test_clear_removes_every_actor(markers: HotSpotMarkers) -> None:
     view.clear()
 
     assert plotter.removed == added
+    assert all(kwargs.get("render") is False for kwargs in plotter.remove_kwargs)
     assert plotter.live == []
     assert view.zones == ()
     assert view.actor_count == 0
