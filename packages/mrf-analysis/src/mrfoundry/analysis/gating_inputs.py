@@ -439,7 +439,7 @@ def _nearest_on_surface(
     best_index = -1
     # Ericson's ClosestPtPointTriangle for pairs of triangles (n, 3, 3) and points (n, 3),
     # as implemented by trimesh (which ships it without type annotations).
-    from trimesh.triangles import closest_point  # heavy: keep it off the import path
+    from trimesh.triangles import closest_point  # heavy: keep it off the import path of the GUI
 
     closest_point_on_triangles: Callable[
         [NDArray[np.float64], NDArray[np.float64]], NDArray[np.float64]
