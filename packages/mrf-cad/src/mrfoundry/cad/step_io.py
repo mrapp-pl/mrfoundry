@@ -612,7 +612,8 @@ def _check_timestamp(timestamp: str) -> None:
     """Raise ``ValueError`` unless ``timestamp`` is a real ``YYYY-MM-DDThh:mm:ss`` date and time.
 
     The regular expression checks the shape of the text; :meth:`datetime.datetime.fromisoformat`
-    then rejects values that do not exist, such as year 0000, month 13, February 30, hour 24 or second 60.
+    then rejects values that do not exist, such as year 0000, month 13, February 30, hour 24
+    or second 60.
     """
     if _TIMESTAMP_RE.fullmatch(timestamp) is None:
         raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
