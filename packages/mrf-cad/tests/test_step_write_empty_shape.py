@@ -1,4 +1,4 @@
-"""``write_step`` and ``verify_step_file`` with no geometry or no solid (#577, #586)."""
+"""``write_step`` and ``verify_step_file`` with no geometry or no solid (#577, #586, #826)."""
 
 from __future__ import annotations
 
@@ -6,20 +6,21 @@ from pathlib import Path
 
 import pytest
 from OCP.BRep import BRep_Builder
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+from OCP.gp import gp_Dir, gp_Lin, gp_Pln, gp_Pnt
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Shell
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Face, TopoDS_Shape, TopoDS_Shell
 
 from mrfoundry.cad import StepVerificationError, read_step, write_step
 from mrfoundry.cad.solids import shape_signature
 from mrfoundry.cad.step_io import verify_step_file
 
 EDGE_M = 0.1  # edge of the test box; any positive length works
+FREE_FACE_MESSAGE = "faces that are not in a shell or solid"
 
 
 def _compound(*shapes: TopoDS_Shape) -> TopoDS_Compound:
@@ -74,13 +75,43 @@ def test_write_step_rejecting_an_empty_compound_keeps_the_existing_target(
 
 
 def test_write_step_of_a_face_compound_fails_verification_cleanly(tmp_path: Path) -> None:
-    # A compound of faces has geometry, so it takes the read-back path, not the empty-shape
-    # check: the read-back reports the mismatch (no raw OCCT error) and nothing is written.
-    # This pins today's behavior; if face-only round-trips are ever fixed, change the test.
+    # A compound of faces has geometry, so it passes the empty-shape check. Before #826 the
+    # read-back then failed with a StepVerificationError about shell counts; now the free
+    # face is rejected up front with a message that names it, and nothing is written.
     face = _first(_box(), TopAbs_FACE)
-    with pytest.raises(StepVerificationError, match="shell count"):
+    with pytest.raises(ValueError, match=FREE_FACE_MESSAGE):
         write_step(_compound(face), tmp_path / "face.step", verify=True)
     assert list(tmp_path.iterdir()) == []
+
+
+def _planar_face() -> TopoDS_Face:
+    return BRepBuilderAPI_MakeFace(gp_Pln(), 0.0, EDGE_M, 0.0, EDGE_M).Face()
+
+
+@pytest.mark.parametrize("kind", ["face", "box-and-face"])
+def test_write_step_rejects_a_free_face_with_verify(tmp_path: Path, kind: str) -> None:
+    # #826: before the fix this raised StepVerificationError ("shell count 1, expected 0")
+    # because the STEP reader wraps a free face in a shell.
+    shapes = {"face": _planar_face(), "box-and-face": _compound(_box(), _planar_face())}
+    with pytest.raises(ValueError, match=FREE_FACE_MESSAGE):
+        write_step(shapes[kind], tmp_path / "part.step", verify=True)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_step_rejecting_a_free_face_keeps_the_existing_target(tmp_path: Path) -> None:
+    target = tmp_path / "part.step"
+    target.write_bytes(b"previous contents")
+    with pytest.raises(ValueError, match=FREE_FACE_MESSAGE):
+        write_step(_planar_face(), target, verify=True)
+    assert target.read_bytes() == b"previous contents"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_write_step_writes_a_free_face_without_verify(tmp_path: Path) -> None:
+    target = tmp_path / "face.step"
+    write_step(_planar_face(), target, verify=False)
+    assert list(tmp_path.iterdir()) == [target]
+    assert shape_signature(read_step(target)).faces == 1
 
 
 def test_write_step_does_not_reject_an_unbounded_edge(tmp_path: Path) -> None:
