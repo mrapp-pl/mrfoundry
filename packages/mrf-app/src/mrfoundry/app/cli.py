@@ -2,6 +2,7 @@
 
 Commands::
 
+    mrf --version
     mrf import <model.stl|model.step> [--unit mm|cm|m|in] -o <project.mrcast>
     mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
     mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
@@ -68,6 +69,10 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
 but uses only its materials.
 
+``mrf --version`` prints ``mrf <version>``, the version of the installed ``mrf-app``
+(:func:`mrfoundry.app.version.app_version`, also shown in the About box of the desktop app),
+and exits with code 0 without a command.
+
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. When the reader of
 stdout has gone (``mrf info x.mrcast | head -1``), ``mrf`` exits quietly with code 0, or with
 the command's own code when only the final flush failed.
@@ -127,6 +132,7 @@ from mrfoundry.app.report_export import (
     PdfFontsMissingError,
     write_project_report,
 )
+from mrfoundry.app.version import app_version
 from mrfoundry.app.wall_text import (
     PLUS_MINUS,
     UNRESOLVED_SOLID_QUANTITIES,
@@ -346,6 +352,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="show the traceback of an unexpected error on stderr (give it before the command)",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {app_version()}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     importer = commands.add_parser(
