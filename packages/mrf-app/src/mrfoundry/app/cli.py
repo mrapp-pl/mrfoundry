@@ -68,7 +68,9 @@ one of the source checkout, or the one given with ``--public-materials``.
 ``mrf set-alloy`` is the only other command that takes a profile; it loads the whole profile
 but uses only its materials.
 
-Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line.
+Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. When the reader of
+stdout has gone (``mrf info x.mrcast | head -1``), ``mrf`` exits quietly with code 0, or with
+the command's own code when only the final flush failed.
 
 An error is one line on stderr. The traceback of an unexpected error is logged, and shown on
 stderr only with the global ``--verbose`` flag (``mrf --verbose analyze ...``).
@@ -86,15 +88,19 @@ shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import errno
 import hashlib
+import io
 import logging
 import math
 import os
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Final, TextIO, cast
 
 import numpy as np
 
@@ -186,6 +192,8 @@ _log = logging.getLogger(__name__)
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
+EXIT_INTERRUPTED: Final = 130
+"""Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
 
 
 def build_registry() -> ReaderRegistry:
@@ -199,33 +207,138 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     configure_cli_logging(verbose=args.verbose)
+    out = _StdoutGuard(sys.stdout) if sys.stdout is not None else None
+    code = EXIT_OK
     try:
-        if args.command == "import":
-            return _import(args, sys.stdout, sys.stderr)
-        if args.command == "analyze":
-            return _analyze(args, sys.stdout, sys.stderr)
-        if args.command == "run":
-            return _run(args, sys.stdout, sys.stderr)
-        if args.command == "set-mold":
-            return _set_mold(args, sys.stdout, sys.stderr)
-        if args.command == "set-alloy":
-            return _set_alloy(args, sys.stdout, sys.stderr)
-        if args.command == "report":
-            return _report(args, sys.stdout)
-        if args.command == "hot-spots":
-            return run_hot_spots(args, sys.stdout, sys.stderr)
-        if args.command == "export-step":
-            return _export_step(args, sys.stdout)
-        if args.command == "profile":
-            return run_profile(args, sys.stdout, sys.stderr)
-        return _info(args, sys.stdout, sys.stderr)
+        code = _dispatch(args, cast(TextIO, out))
+        if out is not None:  # None when started without a console (pythonw)
+            out.flush()  # a closed stdout fails here, not at interpreter shutdown
+    except BrokenPipeError:
+        if out is None or not out.reader_gone:  # another pipe (stderr) broke: a real error
+            return EXIT_ERROR
+        # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
+        # The command's own exit code stands when only the final flush failed.
+        _discard_stdout()
+        return code
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
+        print("error: interrupted", file=sys.stderr)
+        if argv is None:  # started as the program, not called from Python with arguments
+            _exit_by_sigint()
+        return EXIT_INTERRUPTED
     except Exception as exc:
         _log.exception("unexpected error in 'mrf %s'", args.command)
         print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    return code
+
+
+def _exit_by_sigint() -> None:
+    """End the process by SIGINT on POSIX, so that its parent sees a Ctrl-C, not an exit code.
+
+    A shell stops a loop or script on Ctrl-C only when the command it waited for died of SIGINT;
+    a command that exits normally, even with code 130, is taken as having handled the signal,
+    and the loop goes on. The shell itself still reports the exit status as 130. Python does
+    the same for an uncaught ``KeyboardInterrupt``. On Windows this returns, and ``main``
+    returns ``EXIT_INTERRUPTED``.
+    """
+    if os.name != "posix":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        with contextlib.suppress(OSError, ValueError):  # a closed or broken stream: nothing lost
+            stream.flush()  # the default action of SIGINT does not flush Python's buffers
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGINT)
+
+
+class _StdoutGuard(io.TextIOBase):
+    """Pass writes through to stdout and remember whether its reader has gone.
+
+    A ``BrokenPipeError`` can also come from stderr; only one raised by stdout means that the
+    output has no reader and ``mrf`` may exit quietly. On Windows a write to a pipe whose
+    reader has gone raises ``OSError`` with ``EINVAL`` instead; the guard raises it as a
+    ``BrokenPipeError``, so the commands and ``main`` see one kind of error on every platform.
+    """
+
+    def __init__(self, stream: TextIO) -> None:
+        super().__init__()
+        self._stream = stream
+        self.reader_gone = False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        try:
+            return self._stream.write(s)
+        except OSError as exc:
+            raise self._closed_reader_error(exc) from None
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError as exc:
+            raise self._closed_reader_error(exc) from None
+
+    def _closed_reader_error(self, exc: OSError) -> OSError:
+        """Return the error to raise for ``exc``, noting a reader that has gone."""
+        if isinstance(exc, BrokenPipeError):
+            self.reader_gone = True
+            return exc
+        if sys.platform == "win32" and exc.errno == errno.EINVAL:
+            self.reader_gone = True
+            return BrokenPipeError(errno.EPIPE, os.strerror(errno.EPIPE))
+        return exc
+
+    def close(self) -> None:
+        """Leave the real stdout open; Python closes it at shutdown."""
+
+
+def _discard_stdout() -> None:
+    """Point stdout at the null device after its reader closed the pipe.
+
+    Python flushes ``sys.stdout`` again at shutdown; output still in its buffer would raise
+    ``BrokenPipeError`` once more and print "Exception ignored ..." on stderr. Redirecting the
+    file descriptor to :data:`os.devnull` makes that last flush succeed, as the Python
+    documentation recommends for SIGPIPE. A stdout without a file descriptor (a test double)
+    is left alone.
+    """
+    try:
+        fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    try:
+        os.dup2(devnull, fd)
+    finally:
+        os.close(devnull)
+
+
+def _dispatch(args: argparse.Namespace, out: TextIO) -> int:
+    """Run the chosen command, writing its output to ``out``, and return its exit code."""
+    if args.command == "import":
+        return _import(args, out, sys.stderr)
+    if args.command == "analyze":
+        return _analyze(args, out, sys.stderr)
+    if args.command == "run":
+        return _run(args, out, sys.stderr)
+    if args.command == "set-mold":
+        return _set_mold(args, out, sys.stderr)
+    if args.command == "set-alloy":
+        return _set_alloy(args, out, sys.stderr)
+    if args.command == "report":
+        return _report(args, out)
+    if args.command == "hot-spots":
+        return run_hot_spots(args, out, sys.stderr)
+    if args.command == "export-step":
+        return _export_step(args, out)
+    if args.command == "profile":
+        return run_profile(args, out, sys.stderr)
+    return _info(args, out, sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:

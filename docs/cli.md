@@ -505,7 +505,7 @@ speed; the analysis run before it warned that only about 2 voxels cross the thin
 use a finer `--spacing-mm` for real work.
 
 Exit codes are the ones of the other commands: 0 success (warnings allowed), 1 error, 2 invalid
-command line.
+command line, 130 interrupted with Ctrl-C.
 
 ```text
 $ mrf hot-spots dumbbell.mrcast --analysis 5
@@ -750,6 +750,23 @@ console keeps its own encoding.
 | 0 | Success (warnings allowed) |
 | 1 | Error |
 | 2 | Invalid command line (printed by the argument parser) |
+| 130 | Interrupted with Ctrl-C (prints `error: interrupted`) |
+
+When the reader of stdout goes away before `mrf` has written everything (for example
+`mrf info block.mrcast | head -1`, or a pipe whose reading end is closed early), `mrf` stops
+writing and exits quietly: no `error:` line and no message from Python on stderr, and exit
+code 0. When only the last write of a finished command fails, the command's own exit code is
+kept. The output that had no reader is lost. `mrf` normally keeps its short output in a buffer
+until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
+the write that failed, so what it would have done after that write (for example storing the
+solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
+not treated this way: the command stops with exit code 1.
+
+When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
+stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
+convention of POSIX shells). On Linux and macOS `mrf` ends itself by SIGINT after that line, as
+an interrupted program does, so a shell loop or script that runs `mrf` stops at the same Ctrl-C
+instead of going on with the next command; the shell reports the exit status as 130.
 
 An error is one line on stderr, starting with `error:`. Examples with their exit codes:
 
