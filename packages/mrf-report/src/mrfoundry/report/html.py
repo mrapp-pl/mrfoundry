@@ -868,7 +868,9 @@ def _wall(record: AnalysisRecord) -> str:
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
         value = f"{value} ± {_mm(uncertainty)}"
-    return f"{value} ({_e(record.thinnest_wall_source)}{across})"
+    source = record.thinnest_wall_source
+    shown = _NOT_RECORDED if source is None else _e(source)
+    return f"{value} ({shown}{across})"
 
 
 def _volume(volume_m3: float) -> str:

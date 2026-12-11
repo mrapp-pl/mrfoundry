@@ -386,6 +386,15 @@ def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
     assert "not determined" not in row
 
 
+def test_a_wall_without_a_stored_source_reads_not_recorded(tmp_path: Path) -> None:
+    record = _record(wall_m=0.004).model_copy(update={"thinnest_wall_source": None})
+    report = render_project_file(_save(tmp_path, [record])[0])
+    row = _wall_row(report)
+    assert "(not recorded, " in row
+    assert "voxels across)" in row
+    assert re.search(r"\bNone\b", report) is None
+
+
 BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
 
