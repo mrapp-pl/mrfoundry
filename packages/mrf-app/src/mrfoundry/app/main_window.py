@@ -133,6 +133,8 @@ from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
+from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.recent_projects import (
     add_recent_project,
@@ -176,9 +178,6 @@ The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). 
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
 
-PROJECT_SUFFIX: Final = ".mrcast"
-"""File name suffix of a project."""
-
 """Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
 """File > Open model: import a casting model without a project."""
@@ -208,6 +207,17 @@ def format_elapsed(elapsed_s: float) -> str:
     if hours:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
     return f"{minutes:02d}:{seconds:02d}"
+
+
+def bring_to_front(window: QWidget) -> None:
+    """Show ``window`` un-minimized, raise it and give it the focus.
+
+    Only the minimized bit is cleared, so a maximized window comes back maximized.
+    """
+    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+    window.show()
+    window.raise_()
+    window.activateWindow()
 
 
 class MainWindow(QMainWindow):
@@ -812,18 +822,14 @@ class MainWindow(QMainWindow):
                 self.help_viewer.deleteLater()
             self.help_viewer = HelpViewer(guide_dir, self)
             self.help_viewer.show_index()
-        self.help_viewer.show()
-        self.help_viewer.raise_()
-        self.help_viewer.activateWindow()
+        bring_to_front(self.help_viewer)
 
     def show_keyboard_shortcuts(self) -> None:
         """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
         if self.shortcuts_dialog is None:
             actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
             self.shortcuts_dialog = ShortcutsDialog(actions, self)
-        self.shortcuts_dialog.show()
-        self.shortcuts_dialog.raise_()
-        self.shortcuts_dialog.activateWindow()
+        bring_to_front(self.shortcuts_dialog)
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
@@ -928,10 +934,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def project_output_path(target: Path) -> Path:
-        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
-        if target.suffix.lower() == PROJECT_SUFFIX:
-            return target
-        return target.with_name(target.name + PROJECT_SUFFIX)
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix.
+
+        The rule is :func:`mrfoundry.app.project_file_name.project_output_path`, shared with
+        ``mrf import -o``.
+        """
+        return project_output_path(target)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -1117,9 +1125,9 @@ class MainWindow(QMainWindow):
         """
         if self.is_busy:
             return False
-        if project.suffix.lower() != PROJECT_SUFFIX:
-            project = project.with_name(project.name + PROJECT_SUFFIX)
-            overwrite = False
+        target = project_output_path(project)
+        if target != project:
+            project, overwrite = target, False
         return self._start_job(
             JOB_CREATE_PROJECT,
             partial(

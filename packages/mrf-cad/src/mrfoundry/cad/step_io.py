@@ -58,6 +58,8 @@ from OCP.StepShape import (
     StepShape_VertexPoint,
 )
 from OCP.TCollection import TCollection_HAsciiString
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
@@ -264,7 +266,8 @@ class StepLengthUnit:
             ``scale_to_m`` describe the first one.
         partly_declared: ``True`` when some shape representations reference a context
             with a usable length unit and others reference one without. OCCT then scales
-            only the former; the latter keep their coordinates, read as millimeters.
+            only the former; the latter are not converted, so their numbers are taken as
+            meters (a part drawn in millimeters comes out 1000 times too large).
             ``name`` and ``scale_to_m`` describe the declared unit.
     """
 
@@ -283,6 +286,8 @@ def read_step(path: str | Path) -> TopoDS_Shape:
 
     Raises:
         FileNotFoundError: the file does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape.
@@ -304,6 +309,8 @@ def read_step_with_unit(
 
     Raises:
         FileNotFoundError: the file does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape.
@@ -311,6 +318,10 @@ def read_step_with_unit(
             length unit.
     """
     file_path = Path(path)
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "cannot read a STEP file: the path is a directory", str(file_path)
+        )
     if not file_path.is_file():
         raise FileNotFoundError(f"STEP file not found: {file_path}")
 
@@ -692,7 +703,9 @@ def write_step(
             faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
             mass and inertia matrix (position and orientation) within the tolerances described at
             :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
-            :class:`StepVerificationError` is raised and the target is left untouched.
+            :class:`StepVerificationError` is raised and the target is left untouched. A
+            shape with a face outside any shell is rejected with :class:`ValueError` before
+            anything is written, because the read-back wraps that face in a shell.
         header_file_name: the file name written to the FILE_NAME header; ``None`` means
             the final name of ``path``. Use it when ``path`` is a temporary file and the
             bytes are stored under another name, e.g. a member of a ``.mrcast`` archive.
@@ -720,8 +733,10 @@ def write_step(
 
     Raises:
         ValueError: unsupported schema, a malformed time stamp or one that is not a real
-            date and time, or a shape that is null or has no geometry at all (for example
-            an empty compound). Nothing is written.
+            date and time, a shape that is null or has no geometry at all (for example
+            an empty compound), or, with ``verify``, a shape with a face that is not in a
+            shell (a free face, alone or next to a solid; the read-back could never match).
+            Nothing is written.
         InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
@@ -748,6 +763,12 @@ def write_step(
         raise InvalidShapeError(
             "refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); "
             "repair the geometry first"
+        )
+    if verify and _has_free_face(shape):
+        raise ValueError(
+            "cannot verify a STEP export of a shape with faces that are not in a shell or "
+            "solid: the STEP reader wraps such faces in a shell, so the read-back cannot "
+            "match; put the faces in a shell or write with verify=False"
         )
 
     file_path = Path(path)
@@ -796,6 +817,15 @@ def _check_target_path(file_path: Path) -> None:
             f"cannot write a STEP file: its parent {str(parent)!r} is not a directory",
             str(file_path),
         )
+
+
+def _has_free_face(shape: TopoDS_Shape) -> bool:
+    """Whether ``shape`` has a face that is not inside a shell (a free face).
+
+    OCCT reads such a face back from STEP wrapped in a shell, so the shell and face counts of
+    the read-back never match ``shape``. A face inside a shell or solid is not free.
+    """
+    return bool(TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SHELL).More())
 
 
 def _has_geometry(shape: TopoDS_Shape) -> bool:
@@ -868,6 +898,8 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         ValueError: ``shape`` is null or has no geometry at all (for example an empty
             compound), so there is nothing to compare the file with. The file is not read.
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
+            either).
         StepVerificationError: the file cannot be read back, the shape read back has no
             geometry (the message names the file), or the file differs from ``shape`` (the
             message lists every difference).

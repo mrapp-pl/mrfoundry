@@ -72,13 +72,20 @@ options:
   -h, --help           show this help message and exit
   --unit {mm,cm,m,in}  length unit of an STL file, or of a STEP file that
                        declares none (default: mm)
-  -o, --output OUTPUT  the .mrcast project file to create
+  -o, --output OUTPUT  the .mrcast project file to create (.mrcast is added
+                       when missing)
   --name NAME          project name (default: the model file name)
   --force              overwrite the project file if it exists
 ```
 
 `--name` must be a non-blank, single-line text (a usage error otherwise). The `-o` file must differ
 from the model file; `mrf import` stops with `error:` and leaves the model untouched otherwise.
+
+The `-o` file name gets the suffix `.mrcast` when it does not end in it, as the desktop app's
+Save as does: `-o project` writes `project.mrcast`, and `-o project.zip` writes
+`project.zip.mrcast` (another suffix is kept, and `.mrcast` is added after it). A name that already
+ends in `.mrcast`, in any letter case, is used as given. The `created` line prints the name of the
+file actually written, and `--force` and the check for an existing file apply to that name.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored

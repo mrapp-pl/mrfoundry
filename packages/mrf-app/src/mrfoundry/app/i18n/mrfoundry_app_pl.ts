@@ -711,16 +711,16 @@
         <translation>Podręcznik użytkownika</translation>
     </message>
     <message>
-        <source>Back</source>
-        <translation>Wstecz</translation>
+        <source>&amp;Back</source>
+        <translation>&amp;Wstecz</translation>
     </message>
     <message>
-        <source>Forward</source>
-        <translation>Dalej</translation>
+        <source>&amp;Forward</source>
+        <translation>&amp;Dalej</translation>
     </message>
     <message>
-        <source>Contents</source>
-        <translation>Spis treści</translation>
+        <source>&amp;Contents</source>
+        <translation>&amp;Spis treści</translation>
     </message>
 </context>
 <context>
@@ -1526,8 +1526,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Płaszczyzna podziału</translation>
     </message>
     <message>
-        <source>Flat parting plane</source>
-        <translation>Płaska płaszczyzna podziału</translation>
+        <source>Flat &amp;parting plane</source>
+        <translation>Płaska płaszczyzna podz&amp;iału</translation>
     </message>
     <message>
         <source>A flat parting plane perpendicular to the mold-top direction</source>
