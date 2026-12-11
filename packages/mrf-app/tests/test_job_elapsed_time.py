@@ -125,8 +125,10 @@ def test_the_status_bar_shows_the_elapsed_time_of_a_running_job(
         return None
 
     def on_success(_result: object) -> None:
-        # The result has arrived: a tick leaves the status bar to the handler.
+        # The result has arrived: the time is gone (a handler may keep a dialog open), and
+        # a tick leaves the status bar to the handler.
         before = _message(window)
+        in_handler.append(before == window.job_text(_JOB_KIND))
         clock.now_s += 1.0
         _tick(window)
         in_handler.append(before == _message(window))
@@ -153,7 +155,7 @@ def test_the_status_bar_shows_the_elapsed_time_of_a_running_job(
         release.set()
     assert _wait_until(lambda: not window.is_busy)
     assert outcome == ["succeeded"]
-    assert in_handler == [True]
+    assert in_handler == [True, True]
 
     # After the job: no elapsed time, the timer is stopped, and a late tick changes nothing.
     assert not window._elapsed_timer.isActive()
@@ -248,3 +250,53 @@ def test_a_tick_keeps_another_message_shown_during_the_job(
     finally:
         release.set()
     assert _wait_until(lambda: not window.is_busy)
+
+
+@pytest.mark.gui
+def test_the_job_message_comes_back_after_a_status_tip_is_cleared(
+    window: "MainWindow", clock: _FakeClock
+) -> None:
+    from PySide6.QtGui import QStatusTipEvent
+    from PySide6.QtWidgets import QApplication
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def job(_report_stage: StageReporter) -> object:
+        started.set()
+        assert release.wait(_BLOCK_TIMEOUT_S)
+        return None
+
+    assert window._start_job(
+        _JOB_KIND, job, on_success=lambda _result: None, on_failure=lambda _error: None
+    )
+    try:
+        assert started.wait(_BLOCK_TIMEOUT_S)
+        # Hovering an action shows its tip; leaving it clears the bar.
+        QApplication.sendEvent(window, QStatusTipEvent("Save the open project"))
+        QApplication.sendEvent(window, QStatusTipEvent(""))
+        assert _message(window) == ""
+        clock.now_s = _START_S + 65.0
+        _tick(window)
+        assert _message(window) == f"{window.job_text(_JOB_KIND)} Elapsed time: 01:05"
+    finally:
+        release.set()
+    assert _wait_until(lambda: not window.is_busy)
+
+
+@pytest.mark.gui
+def test_a_failed_job_shows_no_elapsed_time_in_its_handler(window: "MainWindow") -> None:
+    in_handler: list[str] = []
+
+    def job(_report_stage: StageReporter) -> object:
+        raise OSError("disk full")
+
+    assert window._start_job(
+        _JOB_KIND,
+        job,
+        on_success=lambda _result: None,
+        on_failure=lambda _error: in_handler.append(_message(window)),
+    )
+    assert _wait_until(lambda: not window.is_busy)
+    assert in_handler == [window.job_text(_JOB_KIND)]
+    assert _ELAPSED_LABEL not in _message(window)

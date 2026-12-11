@@ -279,6 +279,8 @@ class MainWindow(QMainWindow):
         self._clock = clock
         self._job_started_s: float | None = None
         self._elapsed_timer = QTimer(self)
+        # Precise: a coarse timer may fire a little early and show the same second twice.
+        self._elapsed_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._elapsed_timer.setInterval(_ELAPSED_TICK_MS)
         self._elapsed_timer.timeout.connect(self._on_elapsed_tick)
         self._closed = False
@@ -1646,10 +1648,22 @@ class MainWindow(QMainWindow):
         job_message = self._job_message()
         if job_message is None:
             return
-        # Another message (a refused drop or close) stays until the job's next stage.
-        if not self.statusBar().currentMessage().startswith(job_message):
+        # Another message (a refused drop or close) stays until the job's next stage; an
+        # empty bar (a status tip was cleared) shows the job's message again.
+        shown = self.statusBar().currentMessage()
+        if shown and not shown.startswith(job_message):
             return
         self.statusBar().showMessage(self.status_text())
+
+    def _drop_elapsed_time(self) -> None:
+        """Show the job's message without its elapsed time: the job's result has arrived.
+
+        Its handler may keep the status bar as it is while a dialog is open; the time must
+        not stay there frozen. Another message shown during the job is left alone.
+        """
+        job_message = self._job_message()
+        if job_message is not None and self.statusBar().currentMessage().startswith(job_message):
+            self.statusBar().showMessage(job_message)
 
     def _on_job_progress(self, done: int, total: int) -> None:
         """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
@@ -1667,6 +1681,7 @@ class MainWindow(QMainWindow):
     def _on_job_succeeded(self, result: object) -> None:
         if not self._job_is_current():
             return
+        self._drop_elapsed_time()
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
@@ -1681,6 +1696,7 @@ class MainWindow(QMainWindow):
     def _on_job_failed(self, error: BaseException) -> None:
         if not self._job_is_current():
             return
+        self._drop_elapsed_time()
         self._job_status_kind = None
         self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None

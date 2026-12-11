@@ -53,7 +53,8 @@ driver).
   once a second as minutes and seconds, with hours from one hour on (for example "Analyzing:
   computing the distance field... Elapsed time: 01:05"); the time is gone when the job ends. A
   message shown meanwhile, such as a refused drop, is not replaced by these updates; it stays
-  until the next step starts. The right corner always shows the foundry profile in use (see
+  until the next step starts. When a menu tip clears the bar, the job's message comes back
+  with the next update. The right corner always shows the foundry profile in use (see
   [Foundry profile](#foundry-profile)).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.

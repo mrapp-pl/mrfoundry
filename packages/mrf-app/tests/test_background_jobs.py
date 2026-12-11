@@ -257,7 +257,9 @@ def test_the_event_loop_runs_while_the_job_blocks(
     ]
     assert window.project_panel.analyses_list.isEnabled()
     assert window.progress_bar.isHidden()
-    assert window.statusBar().currentMessage() != operation.status
+    message = window.statusBar().currentMessage()
+    assert not message.startswith(operation.status), message
+    assert "Elapsed time" not in message, message
 
 
 @pytest.mark.parametrize("name", list(_OPERATIONS))
