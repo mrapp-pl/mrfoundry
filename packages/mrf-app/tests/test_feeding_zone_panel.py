@@ -603,9 +603,16 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     assert [table.tabKeyNavigation() for table in tables] == [False, False, False]
     assert panel.zone_table.rowCount() == 2
     assert panel.neck_table.isVisibleTo(panel)
-    analyzed.show()
-    analyzed.activateWindow()
+
+    # The arrow keys still move inside a table.
     panel.zone_table.setCurrentCell(0, 0)
+    QTest.keyClick(panel.zone_table, Qt.Key.Key_Down)
+    assert panel.zone_table.currentRow() == 1
+
+    if sys.platform == "win32":
+        return  # the window is not shown there (see the fixture), so it has no focus
+    panel.zone_table.setCurrentCell(0, 0)
+    analyzed.activateWindow()
     panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
     assert panel.zone_table.hasFocus()
@@ -616,7 +623,3 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     # Focus moves on to the neck table instead of to the next cell of the zone table.
     assert QApplication.focusWidget() is panel.neck_table
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
-    # The arrow keys still move inside a table.
-    panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
-    QTest.keyClick(panel.zone_table, Qt.Key.Key_Down)
-    assert panel.zone_table.currentRow() == 1
