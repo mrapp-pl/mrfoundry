@@ -82,3 +82,45 @@ def test_analyze_rejects_a_subnormal_spacing_as_a_usage_error(
         main(["analyze", str(tmp_path / "p.mrcast"), "--spacing-mm", "1e-320"])
     assert raised.value.code == EXIT_USAGE
     assert "too small" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("given", "written"),
+    [
+        pytest.param("project", "project.mrcast", id="no-suffix"),
+        pytest.param("project.zip", "project.zip.mrcast", id="other-suffix"),
+        pytest.param("project.mrcast", "project.mrcast", id="mrcast"),
+        pytest.param("project.MRCAST", "project.MRCAST", id="mrcast-upper-case"),
+    ],
+)
+def test_import_adds_the_project_suffix_as_save_as_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], given: str, written: str
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    assert main(["import", str(model), "--unit", "m", "-o", str(tmp_path / given)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["model.stl", written])
+    assert capsys.readouterr().out.startswith(f"created {tmp_path / written}\n")
+
+
+def test_import_refuses_an_existing_project_under_the_name_with_the_suffix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    existing = tmp_path / "project.mrcast"
+    existing.write_bytes(b"keep")
+    code = main(["import", str(model), "--unit", "m", "-o", str(tmp_path / "project")])
+    assert code == EXIT_ERROR
+    assert capsys.readouterr().err == (
+        f"error: project file already exists: {existing} (use --force)\n"
+    )
+    assert existing.read_bytes() == b"keep"
+
+
+def test_import_refuses_a_folder_named_like_the_project_with_the_suffix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    (tmp_path / "project.mrcast").mkdir()
+    code = main(["import", str(model), "--unit", "m", "-o", str(tmp_path / "project")])
+    assert code == EXIT_ERROR
+    assert "output path is a folder" in capsys.readouterr().err
