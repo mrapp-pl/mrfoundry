@@ -564,12 +564,16 @@ def run_case(case: Case, repeat: int, limit_bytes: int, poll_s: float) -> CaseRe
                     break  # the ``finally`` below stops the child
             time.sleep(poll_s)
     finally:
-        if proc.poll() is None:
-            stop_tree(proc)
-        proc.wait()
-        reader.join(timeout=5)
-        if child_reader is not None:
-            child_reader.close()
+        try:
+            if proc.poll() is None:
+                stop_tree(proc)
+        finally:
+            proc.wait()
+            reader.join(timeout=5)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if child_reader is not None:
+                child_reader.close()
     results = state["results"]
     if results:
         info = results[0].get("info", {})
@@ -669,11 +673,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.out is not None:
         folder = args.out.parent
         if not folder.exists():
-            parser.error(f"argument --out: folder {str(folder)!r} does not exist")
+            parser.error(f"argument --out: folder '{folder}' does not exist")
         if not folder.is_dir():
-            parser.error(f"argument --out: {str(folder)!r} is not a directory")
+            parser.error(f"argument --out: '{folder}' is not a directory")
         if args.out.is_dir():
-            parser.error(f"argument --out: {str(args.out)!r} is a directory, not a file")
+            parser.error(f"argument --out: '{args.out}' is a directory, not a file")
     return args
 
 
