@@ -442,3 +442,103 @@ def test_cli_wrong_kind_prints_no_traceback(tmp_path: Path) -> None:
     assert "Traceback" not in proc.stderr
     assert proc.stderr.strip().count("\n") == 0
     assert "--kind edt does not match" in proc.stderr
+
+
+def test_read_run_and_failures_lists_failed_edt_cases(tmp_path: Path) -> None:
+    tool = _load_tool()
+    run = _write_run(
+        tmp_path / "r.json",
+        [_row("cube", 1.0), _row("bad", 1.0, error="ModelImportError:\n too short")],
+    )
+    times, failures = tool.read_run_and_failures(run)
+    assert times == {"cube/fixed/2mm": 1.0}
+    assert failures == {"bad/fixed/2mm": "ModelImportError: too short"}
+
+
+def test_main_edt_warns_when_a_baseline_case_is_not_ok_now(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #731: a crashed EDT case used to vanish without a warning.
+    tool = _load_tool()
+    base = tmp_path / "base.json"
+    base.write_text(
+        json.dumps(tool.summarize([{"cube/fixed/2mm": 1.0, "tee/fixed/2mm": 2.0}])),
+        encoding="utf-8",
+    )
+    run = _write_run(
+        tmp_path / "r.json", [_row("cube", 1.0), _row("tee", 0.0, error="child process died")]
+    )
+    md = tmp_path / "r.md"
+    args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]
+    assert tool.main([*args, "--markdown", str(md)]) == 0
+    out = capsys.readouterr().out
+    assert "::warning title=EDT benchmark case missing::tee/fixed/2mm" in out
+    assert (
+        "::warning title=EDT benchmark case failed::tee/fixed/2mm failed in 1 of 1 runs "
+        "(child process died)"
+    ) in out
+    assert "cube/fixed/2mm failed" not in out
+    report = md.read_text(encoding="utf-8")
+    assert "tee/fixed/2mm (1 of 1 runs: child process died)" in report
+    assert "tee/fixed/2mm" in report.split("not ok (or absent) now")[-1]
+
+
+def test_main_edt_warns_about_a_failed_case_without_a_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    run1 = _write_run(tmp_path / "1.json", [_row("cube", 1.0), _row("tee", 0.0, error="boom")])
+    run2 = _write_run(tmp_path / "2.json", [_row("cube", 1.0), _row("tee", 0.0, error="bang")])
+    assert tool.main([str(run1), str(run2), "--out", str(tmp_path / "s.json")]) == 0
+    out = capsys.readouterr().out
+    assert "case failed::tee/fixed/2mm failed in 2 of 2 runs (boom)" in out
+    assert "has no ok case" not in out
+
+
+def test_main_failure_annotation_escapes_percent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    run = _write_run(tmp_path / "r.json", [_row("cube", 1.0), _row("t", 0.0, error="at 100%")])
+    assert tool.main([str(run), "--out", str(tmp_path / "s.json")]) == 0
+    assert "(at 100%25)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["edt", "hot-spots"])
+def test_main_with_no_ok_case_warns_and_exits_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    # Issue #731: every case failed, the job stayed green and the empty summary became the
+    # next night's baseline.
+    tool = _load_tool()
+    base = tmp_path / "base.json"
+    if kind == "edt":
+        key = "bad.stl/fixed/5mm"
+        run = _write_run(tmp_path / "r.json", [_row("bad.stl", 0.0, 0.005, error="too short")])
+    else:
+        key = "block/1000000vox"
+        run = _write_hs(tmp_path / "r.json", [_hs_entry("block", 1e6, 0.0, status="aborted")])
+    base.write_text(json.dumps(tool.summarize([{key: 1.0}])), encoding="utf-8")
+    out_json = tmp_path / "s.json"
+    md = tmp_path / "r.md"
+    args = [str(run), "--out", str(out_json), "--baseline", str(base), "--markdown", str(md)]
+    assert tool.main(args) == 1
+    out = capsys.readouterr().out
+    title = tool.KIND_TITLES[kind]
+    assert f"::warning title={title} benchmark has no ok case::no case ended ok in any of" in out
+    assert f"::warning title={title} benchmark case missing::{key}" in out
+    assert json.loads(out_json.read_text(encoding="utf-8"))["cases"] == {}
+    assert "No case ended ok in any of the 1 runs" in md.read_text(encoding="utf-8")
+
+
+def test_cli_with_no_ok_case_exits_1(tmp_path: Path) -> None:
+    run = _write_run(tmp_path / "r.json", [_row("bad", 0.0, error="boom")])
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), str(run), "--out", str(tmp_path / "s.json")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "has no ok case" in proc.stdout
+    assert "Traceback" not in proc.stderr

@@ -11,11 +11,16 @@ name: Nightly
 # is known before a threshold is trusted. When a previous successful nightly on the default
 # branch left such an artifact, a median time more than 20 % above it (PLAN section 5, see
 # REGRESSION_THRESHOLD in tools/bench_compare.py) is reported as a warning annotation; it
-# never fails the job, and no baseline number is stored in the repository.
+# never fails the job, and no baseline number is stored in the repository. A case that failed
+# (crashed, out of memory) or a baseline case that is missing now is a warning too. A set of
+# runs in which no case ended ok fails the step (tools/bench_compare.py exits with 1), so that
+# the broken run is not taken as the next night's baseline (only successful runs are). The
+# report is still appended to the job summary before the step fails.
 #
 # The hot-spot step benchmark (tools/bench_hot_spots.py, step zones) is run and compared the same
 # way, with the same threshold and the same noise rule (the growth must also exceed the spread
-# of the repetitions). Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside
+# of the repetitions); a baseline case that is not ok now is a warning, and runs with no ok
+# case fail the step, as for EDT. Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside
 # voxels. docs/measurements/hot-spots.md measured them at 0.9 to 8.6 s and under 0.7 GiB per
 # case on a loaded laptop, so three runs of three repetitions of the six cases take a few
 # minutes and stay far below the memory of the ubuntu runner; 5e6 and 1e7 were left out (up
@@ -44,6 +49,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/nightly.yml
+      - .github/actions/setup-uv-qt/**
       - tools/bench_edt.py
       - tools/bench_hot_spots.py
       - tools/bench_compare.py
@@ -82,22 +88,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Qt runtime libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
-            libdbus-1-3 libfontconfig1 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 \
-            libxcb-xinerama0 libxcb-xkb1
-          echo "QT_QPA_PLATFORM=offscreen" >> "$GITHUB_ENV"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Set up uv and the Qt runtime libraries
+        uses: ./.github/actions/setup-uv-qt
         with:
-          version: "0.13.13"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+          qt-libraries: "true"
 
       - name: Install the workspace
         run: uv sync --all-packages --locked
@@ -209,10 +203,13 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_edt.py --t0\` x ${EDT_BENCH_REPETITIONS}."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+          # Exit status 1 (no case ended ok) fails the step after the report is in the summary.
+          status=0
           uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" \
             --out "$RUNNER_TEMP/edt-bench/summary.json" \
-            --markdown "$RUNNER_TEMP/edt-bench/report.md"
+            --markdown "$RUNNER_TEMP/edt-bench/report.md" || status=$?
           cat "$RUNNER_TEMP/edt-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload the EDT benchmark
         if: always()
@@ -267,8 +264,10 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_edt.py\` x ${EDT_PLACEHOLDER_REPETITIONS}."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+          # Exit status 1 (no case ended ok) fails the step after the report is in the summary.
+          status=0
           uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" \
-            --out "$bench/summary.json" --markdown "$bench/report.md"
+            --out "$bench/summary.json" --markdown "$bench/report.md" || status=$?
           cat "$bench/report.md" >> "$GITHUB_STEP_SUMMARY"
           {
             echo
@@ -278,6 +277,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # The same lines in the log.
           cat "$bench/report.md" "$bench/table-$EDT_PLACEHOLDER_REPETITIONS.md"
+          exit "$status"
 
       - name: Upload the PLACEHOLDER EDT benchmark
         if: always()
@@ -329,10 +329,13 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_hot_spots.py\` (step zones), ${HOT_SPOTS_BENCH_RUNS} runs of ${HOT_SPOTS_BENCH_REPEAT} repetitions."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+          # Exit status 1 (no case ended ok) fails the step after the report is in the summary.
+          status=0
           uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" --kind hot-spots \
             --out "$RUNNER_TEMP/hot-spots-bench/summary.json" \
-            --markdown "$RUNNER_TEMP/hot-spots-bench/report.md"
+            --markdown "$RUNNER_TEMP/hot-spots-bench/report.md" || status=$?
           cat "$RUNNER_TEMP/hot-spots-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload the hot-spot benchmark
         if: always()

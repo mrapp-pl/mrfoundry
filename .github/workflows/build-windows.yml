@@ -28,6 +28,7 @@ on:
       - "tools/notices_*.py"
       - "tools/third_party_licenses.py"
       - ".github/workflows/build-windows.yml"
+      - ".github/actions/setup-uv-qt/**"
   pull_request:
   workflow_dispatch:
   # Reused by release.yml. The artifacts below are what the caller downloads.
@@ -148,13 +149,11 @@ jobs:
           Write-Host "Code signing is configured: executables and the setup will be signed."
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: ./.github/actions/setup-uv-qt
         with:
-          version: "0.13.13"
           # No uv cache in a release build (signed run or tag): a poisoned cache entry must not
           # reach the shipped bundle.
           enable-cache: ${{ inputs.sign != true && !startsWith(github.ref, 'refs/tags/') }}
-          cache-dependency-glob: uv.lock
 
       # Runtime dependencies and the installer group only. uv adds the default group `dev` to
       # every `uv sync` and `uv run` unless told otherwise

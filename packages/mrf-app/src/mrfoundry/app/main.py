@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication
 from mrfoundry.app.app_icon import app_icon
 from mrfoundry.app.languages import LanguageSwitcher, load_language
 from mrfoundry.app.logging_setup import configure_file_logging, install_excepthooks
-from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow, app_version
+from mrfoundry.app.main_window import APP_NAME, PROJECT_SUFFIX, MainWindow
 from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
@@ -34,6 +34,7 @@ from mrfoundry.app.main_window_drop import (
 from mrfoundry.app.model_readers import model_format_for
 from mrfoundry.app.opengl import probe_opengl
 from mrfoundry.app.smoke_test import run_smoke_test
+from mrfoundry.app.version import app_version
 from mrfoundry.geometry.model_readers import UnsupportedFormatError
 
 ORGANIZATION_NAME = "mrapp"
