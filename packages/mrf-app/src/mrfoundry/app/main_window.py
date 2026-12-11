@@ -1125,9 +1125,9 @@ class MainWindow(QMainWindow):
         """
         if self.is_busy:
             return False
-        if project.suffix.lower() != PROJECT_SUFFIX:
-            project = project.with_name(project.name + PROJECT_SUFFIX)
-            overwrite = False
+        target = project_output_path(project)
+        if target != project:
+            project, overwrite = target, False
         return self._start_job(
             JOB_CREATE_PROJECT,
             partial(
