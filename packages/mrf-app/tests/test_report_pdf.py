@@ -334,3 +334,33 @@ def test_missing_fonts_give_a_clean_cli_error_and_no_file(
     assert "unexpected" not in error
     assert "Traceback" not in error
     assert not output.exists()
+
+
+def _gap_between(document: QPdfDocument, first: str, second: str) -> float:
+    """Horizontal gap (PDF points) between the last glyph of ``first`` and the first glyph of
+    ``second`` where ``second`` follows ``first`` with only whitespace between them."""
+    pattern = re.compile(re.escape(first) + r"\s*" + re.escape(second))
+    for page in range(document.pageCount()):
+        match = pattern.search(document.getAllText(page).text())
+        if match is None:
+            continue
+        last = match.start() + len(first) - 1
+        left = document.getSelectionAtIndex(page, last, 1).boundingRectangle()
+        right = document.getSelectionAtIndex(page, match.end() - len(second), 1)
+        return right.boundingRectangle().left() - left.right()
+    raise AssertionError(f"{first!r} followed by {second!r} is not in the PDF")
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_table_cells_keep_their_padding(project: Path, tmp_path: Path) -> None:
+    # Qt's QTextDocument reads a ``rem`` padding as zero: the columns of a table whose label
+    # column has no fixed width then run together ("Applies toAssumption").
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    document, buffer = _open_pdf(output)
+    assert document.status() == QPdfDocument.Status.Ready
+    # Two header cells of the Assumptions table. The cell padding (.6em on each side) puts
+    # about 14 points between them; without it the gap is 0.
+    gap = _gap_between(document, "Applies to", "Assumption")
+    assert gap >= 6, gap
+    buffer.close()

@@ -231,6 +231,42 @@ def test_tables_of_one_id_share_their_axes(tmp_path: Path) -> None:
     assert any("every chart table 'mass_time_chart' must be" in error for error in errors), errors
 
 
+SECOND_CHART_METHOD = """
+[[records]]
+kind = "pour_time_method"
+id = "a_chart_stopper_to_full"
+method = "chart"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: the mold is full"
+mass_basis = "{basis}"
+table = "mass_time_chart"
+description = "FICTITIOUS second chart method of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+@pytest.mark.parametrize(("basis", "fails"), [("gross_poured", True), ("casting", False)])
+def test_methods_of_one_chart_share_their_mass_basis(
+    tmp_path: Path, basis: str, fails: bool
+) -> None:
+    # A chart is valid for one mass basis; the resolver enforces it (ADR 0016, ADR 0017).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "process" / "pour_time.toml"
+    text = path.read_text(encoding="utf-8") + SECOND_CHART_METHOD.format(basis=basis)
+    path.write_text(text, encoding="utf-8")
+    errors = check(profile)
+    expected = (
+        f"{path}: a_chart_stopper_to_full: chart table 'mass_time_chart' is also named by "
+        "a_chart_stopper_to_riser with mass_basis 'casting', but this method has "
+        "mass_basis 'gross_poured'; the methods of one chart need one mass_basis"
+    )
+    assert errors == ([expected] if fails else []), errors
+
+
 def test_vendor_documents_in_materials_cite_the_profile_refs(tmp_path: Path) -> None:
     bib = tmp_path / "public.bib"
     bib.write_text(FIXTURE_BIB, encoding="utf-8")

@@ -28,6 +28,8 @@ The check fails (exit code 1) when:
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
   tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
   their canonical hash and at least ``sample_count`` pours,
+- pour time methods that name one chart table state different ``mass_basis`` (a chart is
+  valid for one mass basis),
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
@@ -473,6 +475,7 @@ def _check_references(context: _Context) -> None:
         for table in parsed.tables
         if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
+    chart_methods: dict[str, PourTimeMethodRecord] = {}
     for path, parsed in context.files:
         for entry in parsed.entries:
             where = context.where(path, entry.entry_key)
@@ -500,6 +503,13 @@ def _check_references(context: _Context) -> None:
                     context.report.errors.append(
                         f"{where}: every chart table {entry.table!r} must be a table over "
                         f"mass_kg in {POUR_TIME_UNIT!r}"
+                    )
+                first = chart_methods.setdefault(entry.table, entry)
+                if first.mass_basis != entry.mass_basis:
+                    context.report.errors.append(
+                        f"{where}: chart table {entry.table!r} is also named by {first.id} "
+                        f"with mass_basis {first.mass_basis!r}, but this method has mass_basis "
+                        f"{entry.mass_basis!r}; the methods of one chart need one mass_basis"
                     )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)

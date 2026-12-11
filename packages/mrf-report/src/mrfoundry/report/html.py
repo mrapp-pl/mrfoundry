@@ -72,6 +72,11 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 
+# Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
+# ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
+# ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
+_PRINT_CSS = "th,td{padding:.25em .6em}\n"
+
 _HASH_CHUNK_BYTES = 1024**2
 
 # True while a print rendering (``render_html(for_print=True)``) is being built; read by the
@@ -147,7 +152,7 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}{'' if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
+        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",

@@ -28,6 +28,7 @@ import pyvista as pv
 from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication
 
+from mrfoundry.app.parting_range import model_range_along_m
 from mrfoundry.project import CastingModelRef, MoldOrientation, MoldUpAxis, PartingPlane
 
 if TYPE_CHECKING:
@@ -142,8 +143,7 @@ def parting_plane_range_m(window: "MainWindow") -> tuple[float, float] | None:
     orientation, surface = window.mold_orientation, window._surface_mesh
     if orientation is None or surface is None:
         return None
-    heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
-    return float(heights.min()), float(heights.max())
+    return model_range_along_m(surface.vertices_m, orientation.up)
 
 
 def set_parting_plane(window: "MainWindow", offset_m: float | None) -> bool:
