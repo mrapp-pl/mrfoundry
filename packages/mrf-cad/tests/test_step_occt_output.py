@@ -11,7 +11,7 @@ from OCP.Message import Message
 from OCP.STEPControl import STEPControl_Reader
 
 from mrfoundry.cad import StepError, read_step, write_step
-from mrfoundry.cad.step_io import _part21_ascii
+from mrfoundry.cad.step_io import _occt_messages_silenced, _part21_ascii
 
 BS = "\\"
 
@@ -45,6 +45,77 @@ def test_a_failed_read_prints_nothing(tmp_path: Path, capfd: pytest.CaptureFixtu
     with pytest.raises(StepError):
         read_step(broken)
     assert capfd.readouterr().out == ""
+
+
+# Files the OCCT STEP parser rejects with a syntax error of gravity ``Message_Fail`` (#634):
+# an empty file and a header cut off in the middle.
+UNPARSABLE = {
+    "empty": "",
+    "truncated_header": "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('a'),'2;1');\nFILE_NA",
+}
+
+
+@pytest.mark.parametrize("content", UNPARSABLE.values(), ids=UNPARSABLE.keys())
+def test_an_unparsable_file_prints_nothing(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str], content: str
+) -> None:
+    broken = tmp_path / "broken.step"
+    broken.write_text(content)
+    with pytest.raises(StepError, match=r"^cannot parse STEP file: "):
+        read_step(broken)
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+_UNPARSABLE_SCRIPT = """
+import sys
+from mrfoundry.cad import StepError, read_step
+try:
+    read_step(sys.argv[1])
+except StepError as error:
+    sys.exit(0 if str(error) == "cannot parse STEP file: " + sys.argv[1] else 2)
+sys.exit(3)
+"""
+
+
+@pytest.mark.parametrize("content", UNPARSABLE.values(), ids=UNPARSABLE.keys())
+def test_an_unparsable_file_prints_nothing_in_a_separate_process(
+    tmp_path: Path, content: str
+) -> None:
+    # The parser writes through the C++ stream; a child process collects all of it.
+    broken = tmp_path / "broken.step"
+    broken.write_text(content)
+    result = subprocess.run(
+        [sys.executable, "-c", _UNPARSABLE_SCRIPT, str(broken)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == ""
+
+
+def test_printers_are_attached_again_after_a_failed_read(tmp_path: Path) -> None:
+    messenger = Message.DefaultMessenger_s()
+    before = list(messenger.Printers())
+    assert before  # OCCT attaches a stream printer by default
+    broken = tmp_path / "broken.step"
+    broken.write_text("")
+    with pytest.raises(StepError):
+        read_step(broken)
+    assert list(messenger.Printers()) == before
+
+
+def test_nested_blocks_attach_the_printers_only_at_the_end() -> None:
+    messenger = Message.DefaultMessenger_s()
+    before = list(messenger.Printers())
+    with _occt_messages_silenced():
+        with _occt_messages_silenced():
+            assert list(messenger.Printers()) == []
+        assert list(messenger.Printers()) == []
+    assert list(messenger.Printers()) == before
 
 
 def test_trace_levels_are_restored(tmp_path: Path) -> None:

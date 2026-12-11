@@ -137,10 +137,10 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `grid` | object (str to JSON value) | n/a | Provenance of the voxel grid (`mrfoundry.mesh` `to_provenance()`). Its inner structure is defined outside `mrf-project`. |
 | `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
 | `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
-| `thinnest_wall_m` | float or null | m | Thinnest-wall thickness used for the resolution check. |
+| `thinnest_wall_m` | float, > 0, or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
 | `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall, for an estimate of fewer than four voxels (no uncertainty is stated), and in analyses stored before it was recorded. |
-| `voxels_across_thinnest_wall` | float or null | voxels | Thinnest wall over the largest voxel edge. |
+| `voxels_across_thinnest_wall` | float, > 0, or null | voxels | Thinnest wall over the largest voxel edge. |
 | `min_voxels_across_wall` | float, > 0 | voxels | Voxels required across the thinnest wall. |
 | `timings_s` | object (str to float >= 0) | s | Wall-clock time of each stage. Default empty. |
 | `warnings` | list of `AnalysisWarning` | n/a | Warnings of the analysis (AGENTS.md rule 11). Default empty. |
@@ -191,6 +191,8 @@ A warning of an analysis, with the values it refers to. An open end of the valid
 | `valid_min` | float or null | SI, see `unit` | Lower end of the valid range. |
 | `valid_max` | float or null | SI, see `unit` | Upper end of the valid range. |
 | `unit` | str or null | n/a | SI unit of the value and the range. |
+
+When both `valid_min` and `valid_max` are set, `valid_min` must not be greater than `valid_max`; either end alone may be null.
 
 ## 4. `provenance.json`: `Provenance`
 

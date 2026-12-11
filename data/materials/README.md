@@ -53,7 +53,7 @@ The numbers above are not real data.
 | `designation`, `standard` | no | Free text. |
 | `alloy_id`, `mold_id` | interfaces only | The metal-mold pair: ids of an `alloy` and a `mold` material in the loaded layers. |
 | `binder` | no, molds only | Binder type, free text. Its mass fraction is the property `binder_mass_fraction`. |
-| `thermal_model` | alloys with thermal data | `cp_latent`: `specific_heat_j_per_kg_k`, `latent_heat_j_per_kg` and `solid_fraction`. `enthalpy`: `enthalpy_j_per_kg`. Never both, so latent heat is counted only once. |
+| `thermal_model` | alloys with thermal data | `cp_latent`: `specific_heat_j_per_kg_k`, `latent_heat_j_per_kg` and `solid_fraction`. `enthalpy`: `enthalpy_j_per_kg`. Never both, so latent heat is counted only once. Only an alloy takes it: a `mold` material gives its `specific_heat_j_per_kg_k` table (sensible heat only, no latent heat) without a `thermal_model`. |
 | `reference_temperature_k` | with `enthalpy` | The temperature where H = 0 in the `enthalpy_j_per_kg` table. It must be one of the table's `temperature_k` points, with the value 0 there; add that point if needed (a point on the line between two others does not change the interpolated table). |
 
 ### Properties
@@ -90,7 +90,7 @@ A property with the same qualifiers may appear only once in a material. Riser an
 
 Every `[[properties]]` and `[[tables]]` entry has `property`, `unit`, `description`, `confidence`, `origin` and, where its origin needs one, `source`. Scalars also have `value` and `valid_range` (as in [data/constants](../constants/README.md)).
 
-Tables have `temperature_k` and `values` instead: at least two points, temperatures finite, above 0 K and strictly increasing, values finite. The values of `enthalpy_j_per_kg` must also increase strictly, since the slope of H(T) is the specific heat. Between points the value is interpolated linearly. Outside the table **nothing is extrapolated**: the result has no value and an `out_of_range` warning (rule 11). A table's validity range is its temperature span.
+Tables have `temperature_k` and `values` instead: at least two points, temperatures finite, above 0 K and strictly increasing, values finite. The values of `enthalpy_j_per_kg` must also increase strictly, since the slope of H(T) is the specific heat. Between points the value is interpolated linearly. Outside the table **nothing is extrapolated**: the result has no value and an `out_of_range` warning (rule 11). A table's validity range is its temperature span. The heat transfer coefficient may also be a scalar, which does not depend on temperature; asked at a temperature that is not finite or not above 0 K, it too gives no value and a `non_finite` or `out_of_range` warning.
 
 Every number (`value`, `valid_range` bounds, table points, `at_temperature_k`, `reference_temperature_k`) must be a TOML integer or float: `true` or `"500"` is rejected, never converted.
 
@@ -121,7 +121,7 @@ A user layer may add materials and override public ones. For a material in both 
 - `kind`, `family`, `alloy_id` and `mold_id` must be the same in both layers.
 - `description`, `designation` and `standard` are taken from the user layer when it gives them; otherwise the public values stay.
 - `binder` may be left out in the user layer (the public value stays) or added, but not changed: a mold with another binder is another material with its own id.
-- `thermal_model` works the same way. Leave it out when the user layer gives no thermal entries (the public value stays); add it to give thermal data for a public alloy that has none. Changing it is an error: an alloy described by the other model is another material with its own id.
+- `thermal_model` works the same way (alloys only; a mold's specific heat table needs no `thermal_model`). Leave it out when the user layer gives no thermal entries (the public value stays); add it to give thermal data for a public alloy that has none. Changing it is an error: an alloy described by the other model is another material with its own id.
 - `reference_temperature_k` belongs to the enthalpy table. The user layer may change it only together with its own `enthalpy_j_per_kg` table; a different value next to the public table is an error.
 - The merged material must pass every check of a single file (for example, the solidus may not end up above the liquidus).
 

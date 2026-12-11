@@ -33,13 +33,14 @@ Contents: [Largest sizes reached](#largest-sizes-reached),
 
 | What | Largest size measured | Memory seen | Source |
 | --- | --- | --- | --- |
-| Mesh, in the desktop app | 196 608 triangles (49 152 triangles stayed within the 1.5 GB budget of that test) | peak of the whole test process 2.1 GiB at 196 608 triangles, 1.2 GiB at 49 152 | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
+| Mesh, in the desktop app | 786 432 triangles (second run; the first run stopped at 196 608 triangles, and 49 152 triangles stayed within the 1.5 GB budget of that run) | peak of the whole test process 3899 MiB at 786 432 triangles; in the first run 2.1 GiB at 196 608, 1.2 GiB at 49 152 | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
 | Distance field, in the desktop app | 6 080 760 cells (spacing 0.8 mm) | peak of the test process 1500 MiB | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
 | Distance field, `mrf analyze` and project save | 17 173 512 voxels (grid 258 x 258 x 258, spacing 0.781 mm, sphere in a 200 mm box) | 1282 MiB peak of `mrf analyze` | [project-io.md](../measurements/project-io.md#measured-sphere-200-mm-box) |
 | Hot spot step | 1.0 x 10^7 inside voxels (plain block); 5.0 x 10^6 for tilted shapes | 700 MiB added by the step for the block | [hot-spots.md](../measurements/hot-spots.md#result) |
 
-The 10^7 cells of the target range were **not** reached in the desktop app test, and the mesh and
-the field were never combined at their largest sizes
+The 10^7 cells of the target range were **not** reached in the desktop app test. The largest
+combination of mesh and field that was run is 196 608 triangles with 6 080 760 cells (peak
+2.2 GiB); 786 432 triangles with 6.08 M cells was not run (memory)
 ([gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached)). The target
 casting of the plan (1000 x 800 x 600 mm at 1 mm, 4.8 x 10^8 voxels) is far above everything
 measured: see the extrapolation under
@@ -49,10 +50,12 @@ measured: see the extrapolation under
 
 The test measures the longest stretch in which the window processed no events during one action
 (`blocked_s`). The work that runs in the background thread is not counted. Median of 3 runs, in
-seconds; none of the values reached 1 s
+seconds. In the first run (2026-12-07, the first two tables) none of the values reached 1 s. The
+second run (2026-12-08, the third table) does reach and exceed 1 s: importing a model and opening
+a project at 786 432 triangles, and at 196 608 triangles with a 6 080 760-cell field
 ([gui-interactions.md](../measurements/gui-interactions.md#how-to-read-it)).
 
-Triangles grow, field fixed (spacing 3 mm, 129 168 cells)
+First run. Triangles grow, field fixed (spacing 3 mm, 129 168 cells)
 ([gui-interactions.md](../measurements/gui-interactions.md#result-1-triangles-grow-field-fixed-spacing-3-mm-129-168-cells)):
 
 | Triangles | Import STL | Open project | Start analysis | Peak MiB |
@@ -77,10 +80,32 @@ The analysis itself runs in the background, so the window stays usable. Its tota
 0.4 to 0.5 s at 129 k cells, 0.8 to 0.9 s at 957 k, 1.8 to 2.0 s at 3.1 M and 2.9 to 3.2 s at
 6.1 M cells ([gui-interactions.md](../measurements/gui-interactions.md#result-2-field-grows-mesh-fixed-192-triangles)).
 The median blocked time of saving was 0.016 to 0.020 s and of exporting a report 0.011 to 0.018 s
-in every row of both tables.
+in every row of both tables of the first run.
 
-Not measured: rotating or zooming the 3D view, real castings, and the 3D view in offscreen mode
-([gui-interactions.md](../measurements/gui-interactions.md#not-measured)).
+Second run: 786 k triangles, and mesh and field together. Same tool and conditions, but the machine
+was busier (total CPU 100 % and 22 `python.exe` processes at the start), so the times are
+indicative and probably pessimistic
+([gui-interactions.md](../measurements/gui-interactions.md#result-3-786-k-triangles-and-mesh-and-field-together-g11-2026-12-08)):
+
+| Triangles | Cells | Import STL | Open project | Start analysis | Show stored field | Peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 196 608 | 129 168 | 0.753 | 0.874 | 0.139 | 0.046 | 2017 |
+| 786 432 | 129 168 | **3.842** | **3.473** | 0.521 | 0.068 | 3899 |
+| 192 | 6 080 760 | 0.096 | 0.069 | 0.231 | 0.159 | 1751 |
+| 196 608 | 6 080 760 | **1.076** | **1.028** | 0.246 | 0.165 | 2278 |
+
+Bold: median above 1 s. The 196 608-triangle row with 129 168 cells differs from the first run (0.727 / 0.711 s)
+because the machine was busier. The median blocked time of saving was 0.020 to 0.031 s and of
+exporting a report 0.016 to 0.022 s in every row. Wall time of the whole interaction (background
+work included), 786 432 triangles: import 12.2 to 13.9 s, open project 11.8 to 13.3 s,
+analysis 17 to 19.6 s. At 6.08 M cells with 196 608 triangles: analysis 8.6 to 9.1 s. The measurement page
+profiles where the blocked time goes
+([gui-interactions.md](../measurements/gui-interactions.md#where-the-time-goes-cprofile)).
+
+Not measured: 786 432 triangles together with 6.08 M cells, rotating or zooming the 3D view, real
+castings, and the 3D view in offscreen mode
+([gui-interactions.md](../measurements/gui-interactions.md#result-3-786-k-triangles-and-mesh-and-field-together-g11-2026-12-08),
+[gui-interactions.md](../measurements/gui-interactions.md#not-measured)).
 
 ## Analysis and the project file
 
