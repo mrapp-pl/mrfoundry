@@ -1487,7 +1487,7 @@ def test_polish_parting_plane_texts(
 
     panel = window.parting_plane_panel
     assert panel.windowTitle() == pl("PartingPlanePanel", "Parting plane")
-    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
+    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat &parting plane")
     assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
     panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
         offset="12,5"
@@ -1674,6 +1674,37 @@ def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
     assert len(owners) >= 9  # menu bar titles plus the panel labels were found
     duplicates = {letter: texts for letter, texts in owners.items() if len(texts) > 1}
     assert not duplicates
+
+
+@pytest.mark.parametrize(("language", "letter"), [("en", "p"), ("pl", "i")])
+def test_flat_parting_plane_check_box_has_its_own_mnemonic(
+    window: "MainWindow", language: str, letter: str
+) -> None:
+    """Alt+letter reaches the check box, and no other control of the panel uses the letter."""
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QGroupBox, QLabel
+
+    window.language_actions[language].trigger()
+    panel = window.parting_plane_panel
+    widget = panel.widget()
+    assert widget is not None
+
+    def letters(text: str) -> list[str]:
+        return [match.group(1).casefold() for match in re.finditer(r"&(?!&)(.)", text)]
+
+    assert letters(panel.enabled_check.text()) == [letter]
+    others = [
+        *(label.text() for label in widget.findChildren(QLabel)),
+        *(
+            button.text()
+            for button in widget.findChildren(QAbstractButton)
+            if button is not panel.enabled_check
+        ),
+        *(group.title() for group in widget.findChildren(QGroupBox)),
+    ]
+    assert any(letters(text) for text in others)  # the label and the button were found
+    assert [text for text in others if letter in letters(text)] == []
 
 
 # -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------
