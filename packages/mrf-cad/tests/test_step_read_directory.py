@@ -39,7 +39,8 @@ def test_a_directory_is_reported_as_a_directory(
 
     assert caught.value.errno == errno.EISDIR
     assert caught.value.filename == str(directory)
-    assert str(directory) in str(caught.value)
+    # str() of an OSError shows the filename as its repr (doubled backslashes on Windows).
+    assert repr(str(directory)) in str(caught.value)
 
 
 @pytest.mark.parametrize("reader", READERS, ids=["read_step", "read_step_with_unit"])

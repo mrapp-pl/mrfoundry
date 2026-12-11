@@ -876,6 +876,8 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         ValueError: ``shape`` is null or has no geometry at all (for example an empty
             compound), so there is nothing to compare the file with. The file is not read.
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
+            either).
         StepVerificationError: the file cannot be read back, the shape read back has no
             geometry (the message names the file), or the file differs from ``shape`` (the
             message lists every difference).

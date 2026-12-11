@@ -41,8 +41,10 @@ def _imported(tmp_path: Path) -> ImportResult:
 def _assert_names(error: IsADirectoryError, path: Path) -> None:
     assert error.errno == errno.EISDIR
     assert error.filename == str(path)
-    assert str(path) in str(error)
-    assert "directory" in str(error)
+    # str() of an OSError shows the filename as its repr (doubled backslashes on Windows).
+    assert repr(str(path)) in str(error)
+    assert error.strerror is not None
+    assert "directory" in error.strerror
 
 
 def test_a_directory_model_is_reported_as_a_directory(tmp_path: Path) -> None:
