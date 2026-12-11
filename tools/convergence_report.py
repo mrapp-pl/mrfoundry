@@ -32,6 +32,11 @@ Inputs:
   maximum is compared with the finer grid (no analytic value). The grids use the default
   bounding-box alignment.
 
+The tool exits with a one-line error and prints no table when the grid at h/2 is not
+finer than the one at h (for example a voxel spacing larger than the casting, where the grid
+generator shortens both spacings to the same value): a study on one grid says nothing about
+convergence.
+
 ``--check`` exits with status 1 when an error against a given reference did not decrease
 from h to h/2. An error within the rounding error of its grid counts as zero, so a result
 that is exact on both grids (for example an even number of voxels across a flat wall, where
@@ -144,6 +149,28 @@ def mesh_case(path: Path, unit: str) -> Case:
         reference_max_distance_m=None,
         reference_volume_m3=volume,
         reference_label="surface mesh" if volume is not None else "h/2",
+    )
+
+
+def refinement_error(
+    label: str,
+    coarse_spacing_m: Sequence[float],
+    fine_spacing_m: Sequence[float],
+) -> str | None:
+    """A one-line error when the grid at h/2 is not finer than the grid at h, else ``None``.
+
+    Finer means no longer voxel edge on any axis and a shorter one on at least one axis,
+    the condition of ``mrfoundry.analysis.hot_spot_convergence.compare_hot_spots``.
+    """
+    pairs = list(zip(fine_spacing_m, coarse_spacing_m, strict=True))
+    if not any(f > c for f, c in pairs) and any(f < c for f, c in pairs):
+        return None
+    coarse_mm = " x ".join(f"{m_to_mm(c):.4g}" for c in coarse_spacing_m)
+    fine_mm = " x ".join(f"{m_to_mm(f):.4g}" for f in fine_spacing_m)
+    return (
+        f"{label}: the grid at h/2 (spacing {fine_mm} mm) is not finer than the grid at h "
+        f"(spacing {coarse_mm} mm), so there is no convergence study; "
+        "use a smaller --voxel-mm"
     )
 
 
@@ -291,6 +318,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             reference_volume_m3=case.reference_volume_m3,
             parallel=args.threads,
         )
+        not_finer = refinement_error(
+            case.label, study.coarse.grid.spacing_m, study.fine.grid.spacing_m
+        )
+        if not_finer is not None:
+            raise SystemExit(not_finer)
         results.append((case, study))
 
     print(f"## Convergence h vs h/2 (h = {args.voxel_mm:g} mm requested)\n")

@@ -1040,6 +1040,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
     </message>
     <message>
+        <source>{message} Elapsed time: {elapsed}</source>
+        <translation>{message} Czas trwania: {elapsed}</translation>
+    </message>
+    <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
     </message>
@@ -1761,6 +1765,10 @@ wall [mm]</source>
         <translation>Nieśledzone</translation>
     </message>
     <message>
+        <source>The parting plane needs the mold top of step 2 first.</source>
+        <translation>Płaszczyzna podziału wymaga najpierw góry formy z kroku 2.</translation>
+    </message>
+    <message>
         <source>No alloy is set in the project.</source>
         <translation>W projekcie nie ustawiono stopu.</translation>
     </message>
@@ -1775,6 +1783,14 @@ wall [mm]</source>
     <message>
         <source>The yield needs the risers and the gating system.</source>
         <translation>Uzysk wymaga nadlewów i układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The model is not a STEP file, so the project has no solid to export.</source>
+        <translation>Model nie jest plikiem STEP, więc projekt nie ma bryły do eksportu.</translation>
+    </message>
+    <message>
+        <source>The solid of the STEP model was not stored when the project was made.</source>
+        <translation>Bryła modelu STEP nie została zapisana przy tworzeniu projektu.</translation>
     </message>
     <message>
         <source>A report is not saved in the project file, so its state is unknown.</source>

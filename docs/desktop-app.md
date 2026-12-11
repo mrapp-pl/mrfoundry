@@ -43,13 +43,18 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Five panels (docks): **Project** and **Parting plane** (left), **Casting model** and
-  **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
-  to show; the Parting plane panel appears with a project open, and the Feeding zones panel
-  after Analysis > Find hot spots.
+- Six panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model** and **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has
+  something to show; the Parting plane and Workflow steps panels appear with a project open, and
+  the Feeding zones panel after Analysis > Find hot spots.
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
-  step starts. The right corner always shows the foundry profile in use (see
+  step starts. While a job runs, its message is followed by the time since it started, updated
+  once a second as minutes and seconds, with hours from one hour on (for example "Analyzing:
+  computing the distance field... Elapsed time: 01:05"); the time is gone when the job ends. A
+  message shown meanwhile, such as a refused drop, is not replaced by these updates; it stays
+  until the next step starts. When a menu tip clears the bar, the job's message comes back
+  with the next update. The right corner always shows the foundry profile in use (see
   [Foundry profile](#foundry-profile)).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
@@ -398,6 +403,12 @@ Selecting an analysis shows its stored distance field and numbers without recomp
 the status bar then says "Stored analysis of <date>. ...". If an entry was stored without its
 field, a dialog "No distance field" says so; if the field cannot be read, "Cannot show
 analysis". The list is disabled while the app works.
+
+### Workflow steps
+
+Appears when a project is open. It lists the ten workflow steps of the project with the columns
+"Step", "State" and "Reason", read only. What each state means is described in
+[user/workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel).
 
 ### Feeding zones
 

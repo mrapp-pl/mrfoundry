@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.app.workflow_status import StepState, WorkflowStep
+from mrfoundry.project import CastingModelRef, LoadedProject, Project, Provenance
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -25,10 +27,14 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
+_REASON_COLUMN = 2
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_M = np.array([0.12, 0.08, 0.04])
 
+_MOLD_TOP_NOT_SET = "The parting plane needs the mold top of step 2 first."
+_MODEL_NOT_STEP = "The model is not a STEP file, so the project has no solid to export."
+_STEP_SOLID_NOT_STORED = "The solid of the STEP model was not stored when the project was made."
 _REASONS = {
     WorkflowStep.ALLOY_AND_MOLD: "No alloy is set in the project.",
     WorkflowStep.RISERS: "The program does not size risers yet.",
@@ -151,8 +157,8 @@ def test_stored_model_orientation_and_analysis_are_done(
     ]
     for step in (WorkflowStep.RISERS, WorkflowStep.GATING, WorkflowStep.YIELD):
         assert panel.row_texts(step)[1:] == ["Not available yet", _REASONS[step]]
-    # An STL project holds no STEP solid.
-    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", ""]
+    # An STL project holds no STEP solid, and never will.
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", _MODEL_NOT_STEP]
     assert panel.row_texts(WorkflowStep.REPORT)[1:] == [
         "Not tracked",
         _REASONS[WorkflowStep.REPORT],
@@ -166,11 +172,14 @@ def test_panel_follows_changes_without_reopening(window: "MainWindow", tmp_path:
     project = _block_project(tmp_path)
     panel = _open(window, project)
     assert _done(panel) == {1}
+    assert panel.row_texts(WorkflowStep.PARTING)[1:] == ["Not set", _MOLD_TOP_NOT_SET]
 
     window.mold_top_actions["+z"].trigger()
     assert window.is_modified
     assert _done(panel) == {1, 2}
     assert panel.row_texts(WorkflowStep.ORIENTATION)[1] == "Done"
+    # With a mold top, the parting plane can be set: no reason any more.
+    assert panel.row_texts(WorkflowStep.PARTING)[1:] == ["Not set", ""]
 
     assert window.set_parting_plane(0.02)
     assert _done(panel) == {1, 2, 3}
@@ -264,3 +273,47 @@ def test_polish_texts_after_switching(window: "MainWindow", tmp_path: Path) -> N
 
     window.set_language("en")
     assert panel.row_texts(WorkflowStep.ORIENTATION) == ["2. Orientation", "Done", ""]
+
+
+def _step_model_without_solid() -> LoadedProject:
+    """A project made from a STEP model whose solid was not stored under ``cad/``."""
+    model = CastingModelRef(path="input/part.step", original_units="mm", scale_to_m=1.0e-3)
+    now = datetime(2026, 12, 11, tzinfo=UTC)
+    project = Project(name="p", casting_model=model, created_at=now, modified_at=now)
+    return LoadedProject(project=project, provenance=Provenance())
+
+
+def test_a_step_model_without_a_solid_shows_why_step_9_is_not_set(
+    window: "MainWindow",
+) -> None:
+    panel = window.workflow_steps_panel
+    panel.set_project(_step_model_without_solid())
+
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == ["Not set", _STEP_SOLID_NOT_STORED]
+    assert panel.row_texts(WorkflowStep.PARTING)[1:] == ["Not set", _MOLD_TOP_NOT_SET]
+    item = panel.steps_list.topLevelItem(int(WorkflowStep.STEP_EXPORT) - 1)
+    assert item is not None
+    assert item.toolTip(_REASON_COLUMN) == _STEP_SOLID_NOT_STORED
+
+
+def test_polish_texts_of_the_step_3_and_step_9_reasons(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    panel = _open(window, _block_project(tmp_path))
+    window.set_language("pl")
+
+    assert panel.row_texts(WorkflowStep.PARTING) == [
+        "3. Podział formy",
+        "Nie ustawiono",
+        "Płaszczyzna podziału wymaga najpierw góry formy z kroku 2.",
+    ]
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == [
+        "Nie ustawiono",
+        "Model nie jest plikiem STEP, więc projekt nie ma bryły do eksportu.",
+    ]
+
+    panel.set_project(_step_model_without_solid())
+    assert panel.row_texts(WorkflowStep.STEP_EXPORT)[1:] == [
+        "Nie ustawiono",
+        "Bryła modelu STEP nie została zapisana przy tworzeniu projektu.",
+    ]

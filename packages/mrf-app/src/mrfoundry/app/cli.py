@@ -102,8 +102,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO, cast
 
-import numpy as np
-
 from mrfoundry.app.alloy_choice import (
     AlloyChoice,
     UnknownAlloyError,
@@ -123,7 +121,7 @@ from mrfoundry.app.modulus_text import (
     modulus_texts,
     outdated_modulus_version,
 )
-from mrfoundry.app.parting_range import parting_height_in_range
+from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
 from mrfoundry.app.report_export import (
     REPORT_FORMATS,
     PdfFontsMissingError,
@@ -1026,8 +1024,7 @@ def _check_parting_range(
     ``err`` says so when the stored height differs from the given one as displayed.
     """
     surface = import_casting_model_from_project(loaded, build_registry()).mesh
-    heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
-    low_m, high_m = float(heights.min()), float(heights.max())
+    low_m, high_m = model_range_along_m(surface.vertices_m, orientation.up)
     if not parting_height_in_range(offset_m, low_m, high_m):
         low = format_significant(m_to_mm(display_zero(low_m, LENGTH_ZERO_BELOW_M)))
         high = format_significant(m_to_mm(display_zero(high_m, LENGTH_ZERO_BELOW_M)))
