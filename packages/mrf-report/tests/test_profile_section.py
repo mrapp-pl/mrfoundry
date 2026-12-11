@@ -193,3 +193,55 @@ def test_profile_text_is_escaped(tmp_path: Path) -> None:
     out = render_profile_section(load(directory), [])
     assert "<script>" not in out
     assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; co" in out
+
+
+RLO = "\u202e"  # RIGHT-TO-LEFT OVERRIDE
+RLI = "\u2067"  # RIGHT-TO-LEFT ISOLATE
+PDF = "\u202c"  # POP DIRECTIONAL FORMATTING
+PDI = "\u2069"  # POP DIRECTIONAL ISOLATE
+
+
+def test_profile_text_closes_open_bidi_scopes(tmp_path: Path) -> None:
+    # An open override or isolate in stored profile text would reorder the report text after
+    # the field; the section closes it right after the field, as the rest of the report does.
+    directory = tmp_path / "profile"
+    shutil.copytree(PROFILE_B, directory)  # a draft: its name is not under a released hash
+    manifest = directory / "profile.toml"
+    text = manifest.read_text(encoding="utf-8")
+    old = 'name = "Fictitious Foundry B (test fixture)"'
+    assert old in text
+    manifest.write_text(text.replace(old, f'name = "Foundry {RLO}B"'), encoding="utf-8")
+    profile = load(directory)
+    override = ProjectOverride(
+        parameter_id="loss_coefficient",
+        value=0.15,
+        unit="1",
+        reason="test",
+        author="test",
+        date="2026-12-08",
+        confidence=Confidence.MEDIUM,
+    )
+    resolver = ProfileResolver(profile, overrides=[override])
+    value = resolver.parameter("loss_coefficient", ProfileQuery(alloy_id=STEEL_B), unit="1")
+    assert value is not None
+    assert value.result.warnings
+    first = value.result.warnings[0]
+    warned = Resolved(
+        id=value.id,
+        result=value.result.model_copy(
+            update={"warnings": (first.model_copy(update={"message": f"note {RLI}x"}),)}
+        ),
+        layer=value.layer,
+        confidence=value.confidence,
+        entry=value.entry,
+    )
+    out = render_profile_section(profile, [warned])
+    assert f"<th>Label</th><td>Foundry {RLO}B{PDF}</td>" in out
+    assert f"<code>{first.code.value}</code>: note {RLI}x{PDI}</li>" in out
+
+
+def test_text_without_bidi_controls_is_unchanged(profile_a: Profile) -> None:
+    out = render_profile_section(profile_a, [calibrated_a(profile_a)])
+    assert PDF not in out
+    assert PDI not in out
+    assert f"<th>Label</th><td>{profile_a.manifest.name}</td>" in out
