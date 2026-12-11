@@ -11,7 +11,10 @@ name: Nightly
 # is known before a threshold is trusted. When a previous successful nightly on the default
 # branch left such an artifact, a median time more than 20 % above it (PLAN section 5, see
 # REGRESSION_THRESHOLD in tools/bench_compare.py) is reported as a warning annotation; it
-# never fails the job, and no baseline number is stored in the repository.
+# never fails the job, and no baseline number is stored in the repository. A case that failed
+# (crashed, out of memory) or a baseline case that is missing now is a warning too. A set of
+# runs in which no case ended ok fails the step (tools/bench_compare.py exits with 1), so that
+# the broken run is not taken as the next night's baseline (only successful runs are).
 #
 # The hot-spot step benchmark (tools/bench_hot_spots.py, step zones) is run and compared the same
 # way, with the same threshold and the same noise rule (the growth must also exceed the spread

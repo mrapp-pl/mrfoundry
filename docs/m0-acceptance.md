@@ -41,6 +41,10 @@ The summary is compared with the `edt-benchmark` artifact of the previous succes
 on the default branch. A median more than 20 % above it (`REGRESSION_THRESHOLD` in
 `tools/bench_compare.py`) is reported as a `::warning::` annotation and in the report. The
 job never fails because of a regression, and no baseline number is stored in the repository.
+A case that failed in a run (crashed, killed at the memory limit) and a case of the previous
+summary that is missing or not ok now are reported as `::warning::` annotations and in the
+report too. When no case ended ok in any run, `tools/bench_compare.py` exits with status 1 and
+the job fails, so that the empty summary is not used as the next night's baseline.
 
 ## What is checked
 

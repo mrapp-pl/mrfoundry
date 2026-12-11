@@ -12,11 +12,18 @@ runs are repetitions of the same benchmark; the tool reduces every case to the m
 total time and records the spread across the repetitions, so that the noise of the runner is
 measured before any threshold is trusted. An EDT case is identified by label, grid path and
 voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count (time = the
-median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped,
-and a baseline case that is then missing from the
-current run is reported as a ``::warning::``). A case that is ok in only some of the runs is
-compared from fewer samples and is reported as a ``::warning::`` too (both kinds). The step
-(``--step``) is part of a hot-spots key unless it is the default ``zones``.
+median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped).
+The step (``--step``) is part of a hot-spots key unless it is the default ``zones``.
+
+Cases that did not end ok never reach the summary, so they are reported instead of being
+dropped silently, for both kinds, as ``::warning::`` annotations and in the Markdown report:
+an EDT case with an ``error`` (crashed, killed at the memory limit, unreadable model) in any
+run; a case that is ok in only some of the runs (it is compared from fewer samples); and a
+baseline case that is missing or not ok in the current runs. A set of runs in which no case
+ended ok at all is reported the same way and is the one condition that makes the tool exit
+with status 1 (after writing the summary and the report): it means the benchmark itself is
+broken, and a failed nightly is not used as the next night's baseline, so the empty summary
+does not replace the last good one.
 
 Comparison with a baseline (the summary of a previous nightly) is informational: a case
 whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a GitHub
@@ -88,7 +95,12 @@ def detect_kind(data: Any, source: str = "benchmark JSON") -> str:
 
 
 def _one_line(exc: BaseException) -> str:
-    return " ".join(str(exc).split()) or type(exc).__name__
+    return _flat(str(exc)) or type(exc).__name__
+
+
+def _flat(text: str) -> str:
+    """``text`` with every run of whitespace (newlines included) turned into one space."""
+    return " ".join(text.split())
 
 
 def seconds(value: Any) -> float:
@@ -154,12 +166,14 @@ def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
     return times
 
 
-def _read_edt(data: dict[str, Any]) -> dict[str, float]:
+def _read_edt(data: dict[str, Any], failures: dict[str, str] | None = None) -> dict[str, float]:
     times: dict[str, float] = {}
     for row in data.get("cases", []):
         if not isinstance(row, dict):
             raise TypeError(f"case {row!r} is not an object")
         if "error" in row or "total_s" not in row:
+            if failures is not None:
+                failures[case_key(row)] = _flat(str(row.get("error") or "")) or "no total time"
             continue
         times[case_key(row)] = seconds(row["total_s"])
     return times
@@ -171,14 +185,29 @@ def read_run(path: Path, kind: str = "auto") -> dict[str, float]:
     A file that cannot be parsed, is not of ``kind`` or has malformed cases stops the tool
     with a one-line error naming the file.
     """
+    return read_run_and_failures(path, kind)[0]
+
+
+def read_run_and_failures(
+    path: Path, kind: str = "auto"
+) -> tuple[dict[str, float], dict[str, str]]:
+    """:func:`read_run` and the failed cases of the file: case key to its one-line error.
+
+    Only ``edt`` files record why a case failed (the ``error`` of a ``bench_edt.py`` row,
+    or ``no total time``); a ``hot-spots`` file gives no failures here (its non-ok cases are
+    still reported as partial or missing).
+    """
     data = load_json(path)
     actual = detect_kind(data, str(path))
     if kind == "auto":
         kind = actual
     elif actual != kind:
         raise SystemExit(f"{path}: --kind {kind} does not match this {actual} benchmark file")
+    failures: dict[str, str] = {}
     try:
-        return _read_hot_spots(data) if kind == "hot-spots" else _read_edt(data)
+        if kind == "hot-spots":
+            return _read_hot_spots(data), failures
+        return _read_edt(data, failures), failures
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise SystemExit(
             f"{path}: malformed {kind} benchmark file: {type(exc).__name__}: {_one_line(exc)}"
@@ -264,12 +293,32 @@ def partial_cases(summary: dict[str, Any]) -> list[tuple[str, int, int]]:
     ]
 
 
+def failed_cases(failures: Sequence[dict[str, str]]) -> list[tuple[str, int, str]]:
+    """Cases that failed in any run: ``(key, number of runs it failed in, first error)``.
+
+    ``failures`` holds one mapping per run, as :func:`read_run_and_failures` returns it.
+    """
+    counts: dict[str, int] = {}
+    first: dict[str, str] = {}
+    for run in failures:
+        for key, error in run.items():
+            counts[key] = counts.get(key, 0) + 1
+            first.setdefault(key, error)
+    return [(key, counts[key], first[key]) for key in sorted(counts)]
+
+
+def _annotation(text: str) -> str:
+    """``text`` on one line, with ``%`` escaped for a GitHub workflow command."""
+    return _flat(text).replace("%", "%25")
+
+
 def markdown(
     summary: dict[str, Any],
     comparison: list[dict[str, Any]] | None,
     kind: str = "edt",
     missing: Sequence[str] = (),
     baseline_unreadable: bool = False,
+    failed: Sequence[tuple[str, int, str]] = (),
 ) -> str:
     what = "(total time = grid + EDT)" if kind == "edt" else "(median total time per run)"
     lines = [
@@ -283,7 +332,24 @@ def markdown(
             f"| {key} | {c['median_s']:.3f} | {c['min_s']:.3f} | {c['max_s']:.3f} "
             f"| {c['spread'] * 100:.1f} % |"
         )
+    if not summary["cases"]:
+        lines.append("| (no case ended ok) | | | | |")
     lines.append("")
+    if not summary["cases"]:
+        lines += [
+            f"No case ended ok in any of the {summary['runs']} runs: the benchmark is broken "
+            "(see the failed cases and the benchmark log).",
+            "",
+        ]
+    if failed:
+        lines += [
+            "Failed cases (not ok, left out of the summary): "
+            + ", ".join(
+                f"{key} ({n} of {summary['runs']} runs: {error})" for key, n, error in failed
+            )
+            + ".",
+            "",
+        ]
     partial = partial_cases(summary)
     if partial:
         lines += [
@@ -346,8 +412,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         if len(kinds) != 1:
             raise SystemExit("run files mix benchmark kinds; pass --kind or separate them")
         kind = kinds.pop()
-    summary = summarize([read_run(p, kind) for p in args.runs])
+    read = [read_run_and_failures(p, kind) for p in args.runs]
+    summary = summarize([times for times, _ in read])
+    failed = failed_cases([failures for _, failures in read])
     args.out.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    title = KIND_TITLES[kind]
+    for key, n, error in failed:
+        print(
+            f"::warning title={title} benchmark case failed::{_annotation(key)} failed in {n} of "
+            f"{summary['runs']} runs ({_annotation(error)}); it is left out of the summary"
+        )
+    no_ok_case = not summary["cases"]
+    if no_ok_case:
+        print(
+            f"::warning title={title} benchmark has no ok case::no case ended ok in any of the "
+            f"{summary['runs']} runs; the benchmark is broken and the tool exits with status 1"
+        )
 
     for key, n, total in partial_cases(summary):
         print(
@@ -375,19 +456,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"{r['current_s']:.3f} s against {r['baseline_s']:.3f} s "
                     f"({r['change'] * 100:+.1f} %, threshold {REGRESSION_THRESHOLD:.0%})"
                 )
-        if kind == "hot-spots":
-            absent = missing_cases(summary, baseline)
-            for key in absent:
-                print(
-                    f"::warning title={KIND_TITLES[kind]} benchmark case missing::{key} ended ok "
-                    "in the previous nightly but is missing or not ok in this run (killed at "
-                    "the memory limit, crashed or skipped); it is not compared"
-                )
-    report = markdown(summary, comparison, kind, absent, baseline_unreadable)
+        absent = missing_cases(summary, baseline)
+        for key in absent:
+            print(
+                f"::warning title={KIND_TITLES[kind]} benchmark case missing::{key} ended ok "
+                "in the previous nightly but is missing or not ok in this run (killed at "
+                "the memory limit, crashed or skipped); it is not compared"
+            )
+    report = markdown(summary, comparison, kind, absent, baseline_unreadable, failed)
     print(report)
     if args.markdown is not None:
         args.markdown.write_text(report, encoding="utf-8")
-    return 0
+    return 1 if no_ok_case else 0
 
 
 if __name__ == "__main__":
