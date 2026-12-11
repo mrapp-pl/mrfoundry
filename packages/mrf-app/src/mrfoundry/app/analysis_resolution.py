@@ -28,7 +28,7 @@ import logging
 from dataclasses import dataclass
 from typing import Final
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 from mrfoundry.app.cli import positive_length
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
+from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import Provenance
 from mrfoundry.workflow import ANALYSIS_STEP_NAME
@@ -173,6 +174,13 @@ class AnalysisResolutionDialog(QDialog):
                 check.setChecked(True)
                 edit.setText(text)
         self._sync_inputs()
+        # ``clicked``, not ``toggled``: only a tick by the user moves focus, not the prefill.
+        # Qt emits it after ``toggled``, so the field is already enabled and can take focus.
+        for check, edit in (
+            (self.wall_check, self.wall_edit),
+            (self.spacing_check, self.spacing_edit),
+        ):
+            check.clicked.connect(lambda checked, edit=edit: self._focus_enabled(edit, checked))
         self.retranslate_ui()
 
     @staticmethod
@@ -201,15 +209,33 @@ class AnalysisResolutionDialog(QDialog):
         self.wall_edit.setEnabled(self.wall_check.isChecked())
         self.spacing_edit.setEnabled(self.spacing_check.isChecked())
 
+    @staticmethod
+    def _focus_enabled(edit: QLineEdit, checked: bool) -> None:
+        """Move focus to ``edit`` when the user ticked its checkbox; unticking leaves it."""
+        if checked:
+            edit.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _length_or_none(self, check: QCheckBox, edit: QLineEdit) -> float | None:
+        """Return the length in ``edit`` when ``check`` is ticked, else ``None``.
+
+        Raises:
+            ValueError: the ticked field's text is not a valid length. Focus then moves to
+                that field and its text is selected, so the user can retype it at once.
+        """
+        if not check.isChecked():
+            return None
+        try:
+            return parse_length_mm(edit.text())
+        except ValueError:
+            edit.setFocus(Qt.FocusReason.OtherFocusReason)
+            edit.selectAll()
+            raise
+
     def accept(self) -> None:
         """Validate the input; accept only a valid choice, else show the reason."""
         try:
-            wall = parse_length_mm(self.wall_edit.text()) if self.wall_check.isChecked() else None
-            spacing = (
-                parse_length_mm(self.spacing_edit.text())
-                if self.spacing_check.isChecked()
-                else None
-            )
+            wall = self._length_or_none(self.wall_check, self.wall_edit)
+            spacing = self._length_or_none(self.spacing_check, self.spacing_edit)
         except ValueError as error:
             # The reason is the CLI's English text: it goes to the log, not to the dialog.
             _log.info("invalid analysis resolution input: %s", error)
@@ -238,3 +264,9 @@ class AnalysisResolutionDialog(QDialog):
         )
         self.wall_check.setText(self.tr("Given &thinnest wall thickness (mm):"))
         self.spacing_check.setText(self.tr("Explicit &voxel spacing (mm):"))
+        # A screen reader names each field after its checkbox, in the same language.
+        for check, edit in (
+            (self.wall_check, self.wall_edit),
+            (self.spacing_check, self.spacing_edit),
+        ):
+            edit.setAccessibleName(without_mnemonic(check.text()))
