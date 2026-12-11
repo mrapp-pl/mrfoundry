@@ -167,6 +167,8 @@ def test_reader_that_returns_a_null_shape_is_reported(
     path = tmp_path / "null.step"
     path.write_text("ISO-10303-21;\n", encoding="ascii")
     monkeypatch.setattr(step_io_module, "STEPControl_Reader", NullShapeReader)
+    # The fake reader has no work session for the check of damaged files (#705).
+    monkeypatch.setattr(step_io_module, "_reject_damaged_files", lambda _reader, _path: None)
     monkeypatch.setattr(step_io_module, "_declared_length_unit", lambda _reader: MM_UNIT)
     with pytest.raises(StepError, match="empty shape"):
         read_step_with_unit(path)
