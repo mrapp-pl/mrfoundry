@@ -73,8 +73,18 @@ window says the page is not available offline. A link to a network address is ne
 window shows the address instead. The entry stays available while an analysis or another job
 runs.
 
+**Help > Keyboard shortcuts** ("List the keyboard shortcuts of the window") opens a window,
+"Keyboard shortcuts", that lists the shortcut table of the app: one row per action in the
+table, with the columns "Action" (the menu text of the action) and "Keys" (its keys on the
+system in use). An action without a key on this system shows "No key on this system". The
+window is not modal, so it can stay open next to the main window, and it follows the chosen
+language. The same table is described in [Keyboard shortcuts](user/keyboard-shortcuts.md).
+The entry itself has no key, and it stays available while an analysis or another job runs.
+
 **Help > About** shows the version and, when the app could write one, the path of its log file.
 **Help > Third-party licenses** opens the license notices installed with the app.
+**Help > About Qt** shows the standard About Qt dialog of Qt, the GUI toolkit of the app, with
+the Qt version the app runs on.
 
 ## Language
 
