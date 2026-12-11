@@ -15,13 +15,14 @@ voxel size (time = grid + EDT); a hot-spots case by shape and target voxel count
 median ``total_s`` of the run's repetitions; cases whose status is not ``ok`` are skipped).
 The step (``--step``) is part of a hot-spots key unless it is the default ``zones``.
 
-Cases that did not end ok never reach the summary, so they are reported instead of being
-dropped silently, for both kinds, as ``::warning::`` annotations and in the Markdown report:
-an EDT case with an ``error`` (crashed, killed at the memory limit, unreadable model) in any
-run; a case that is ok in only some of the runs (it is compared from fewer samples); and a
-baseline case that is missing or not ok in the current runs. A set of runs in which no case
+Cases that did not end ok never reach the summary, so they are reported as ``::warning::``
+annotations and in the Markdown report: an EDT case with an ``error`` (crashed, killed at the
+memory limit, unreadable model) in any run (``edt`` kind only: a hot-spots file records no
+error); and, for both kinds, a case that is ok in only some of the runs (it is compared from
+fewer samples) and a baseline case that is missing or not ok in the current runs. A set of runs in which no case
 ended ok at all is reported the same way and is the one condition that makes the tool exit
-with status 1 (after writing the summary and the report): it means the benchmark itself is
+with status 1 (after writing the summary and the report; the nightly appends the report to
+the job summary before it fails the step): it means the benchmark itself is
 broken, and a failed nightly is not used as the next night's baseline, so the empty summary
 does not replace the last good one.
 

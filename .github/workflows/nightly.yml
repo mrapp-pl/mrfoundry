@@ -14,11 +14,13 @@ name: Nightly
 # never fails the job, and no baseline number is stored in the repository. A case that failed
 # (crashed, out of memory) or a baseline case that is missing now is a warning too. A set of
 # runs in which no case ended ok fails the step (tools/bench_compare.py exits with 1), so that
-# the broken run is not taken as the next night's baseline (only successful runs are).
+# the broken run is not taken as the next night's baseline (only successful runs are). The
+# report is still appended to the job summary before the step fails.
 #
 # The hot-spot step benchmark (tools/bench_hot_spots.py, step zones) is run and compared the same
 # way, with the same threshold and the same noise rule (the growth must also exceed the spread
-# of the repetitions). Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside
+# of the repetitions); a baseline case that is not ok now is a warning, and runs with no ok
+# case fail the step, as for EDT. Sizes: block, tilted_plate and tilted_cylinder at 1e6 and 3e6 inside
 # voxels. docs/measurements/hot-spots.md measured them at 0.9 to 8.6 s and under 0.7 GiB per
 # case on a loaded laptop, so three runs of three repetitions of the six cases take a few
 # minutes and stay far below the memory of the ubuntu runner; 5e6 and 1e7 were left out (up
@@ -212,10 +214,13 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_edt.py --t0\` x ${EDT_BENCH_REPETITIONS}."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+          # Exit status 1 (no case ended ok) fails the step after the report is in the summary.
+          status=0
           uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" \
             --out "$RUNNER_TEMP/edt-bench/summary.json" \
-            --markdown "$RUNNER_TEMP/edt-bench/report.md"
+            --markdown "$RUNNER_TEMP/edt-bench/report.md" || status=$?
           cat "$RUNNER_TEMP/edt-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload the EDT benchmark
         if: always()
@@ -270,8 +275,10 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_edt.py\` x ${EDT_PLACEHOLDER_REPETITIONS}."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+          # Exit status 1 (no case ended ok) fails the step after the report is in the summary.
+          status=0
           uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" \
-            --out "$bench/summary.json" --markdown "$bench/report.md"
+            --out "$bench/summary.json" --markdown "$bench/report.md" || status=$?
           cat "$bench/report.md" >> "$GITHUB_STEP_SUMMARY"
           {
             echo
@@ -281,6 +288,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # The same lines in the log.
           cat "$bench/report.md" "$bench/table-$EDT_PLACEHOLDER_REPETITIONS.md"
+          exit "$status"
 
       - name: Upload the PLACEHOLDER EDT benchmark
         if: always()
@@ -332,10 +340,13 @@ jobs:
             echo "Commit ${GITHUB_SHA}, \`tools/bench_hot_spots.py\` (step zones), ${HOT_SPOTS_BENCH_RUNS} runs of ${HOT_SPOTS_BENCH_REPEAT} repetitions."
             echo
           } >> "$GITHUB_STEP_SUMMARY"
+          # Exit status 1 (no case ended ok) fails the step after the report is in the summary.
+          status=0
           uv run python tools/bench_compare.py "${runs[@]}" "${baseline_args[@]}" --kind hot-spots \
             --out "$RUNNER_TEMP/hot-spots-bench/summary.json" \
-            --markdown "$RUNNER_TEMP/hot-spots-bench/report.md"
+            --markdown "$RUNNER_TEMP/hot-spots-bench/report.md" || status=$?
           cat "$RUNNER_TEMP/hot-spots-bench/report.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
 
       - name: Upload the hot-spot benchmark
         if: always()
