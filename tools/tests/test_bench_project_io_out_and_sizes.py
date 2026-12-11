@@ -132,6 +132,22 @@ def test_bad_sizes_are_rejected_before_any_run(
     assert not out.exists()
 
 
+def test_out_in_a_missing_directory_is_rejected_before_any_run(
+    tool: ModuleType,
+    no_runs: list[str],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "missing" / "res.json"
+    for mode in (["--edge-voxels", "4", "--repeat", "1"], ["--limit-demo"], ["--blob-mib", "1"]):
+        with pytest.raises(SystemExit) as raised:
+            tool.main([*mode, "--out", str(out)])
+        assert raised.value.code == 2
+        assert "--out: directory" in capsys.readouterr().err
+    assert no_runs == []
+    assert not out.parent.exists()
+
+
 def test_valid_sizes_parse(tool: ModuleType) -> None:
     args = tool._parser().parse_args(
         [

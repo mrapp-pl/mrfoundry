@@ -45,7 +45,8 @@ and runs ``mrf analyze`` on a small project.
 sizes. ``--out`` writes the raw JSON of whichever mode ran.
 
 Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
-``--blob-mib`` must be at least 1, and the ``--estimate-*`` values positive and finite.
+``--blob-mib`` must be at least 1, the ``--estimate-*`` values positive and finite, and the
+directory of ``--out`` must exist.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
@@ -533,7 +534,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the tool and return its exit code."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.out is not None and not args.out.parent.is_dir():
+        # Checked before any run, so a long benchmark is not lost to a bad path at the end.
+        parser.error(f"--out: directory {str(args.out.parent)!r} does not exist")
     if args.worker is not None:
         result = _worker(
             args.worker, args.worker_project, args.worker_scratch, args.worker_spacing_mm
