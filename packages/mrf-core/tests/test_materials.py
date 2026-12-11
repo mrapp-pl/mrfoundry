@@ -1063,3 +1063,91 @@ def test_new_origins_have_their_ceilings_and_metadata() -> None:
         }
         == MATERIAL_ORIGINS
     )
+
+
+# ---------------------------------------------------------------------------
+# Mold specific heat (ADR 0010 section 1) and scalar IHTC temperatures (#717)
+# ---------------------------------------------------------------------------
+
+MOLD_SPECIFIC_HEAT = """
+[[tables]]
+property = "specific_heat_j_per_kg_k"
+unit = "J/(kg*K)"
+temperature_k = [300.0, 1000.0]
+values = [{low}, {high}]
+description = "Fictitious."
+confidence = "low"
+origin = "default"
+reason = "fictitious"
+source = {{ bibtex_key = "Fixture2000", page = "9" }}
+"""
+
+
+def mold_with_specific_heat(*, low: float = 800.0, high: float = 1100.0) -> str:
+    return mold(description="Fictitious.", binder=None) + MOLD_SPECIFIC_HEAT.format(
+        low=low, high=high
+    )
+
+
+def test_mold_may_have_a_specific_heat_table(tmp_path: Path) -> None:
+    sand = load_material_file(write(tmp_path, MOLD_FILE, mold_with_specific_heat()))
+    assert sand.thermal_model is None
+    assert [table.prop for table in sand.tables] == ["specific_heat_j_per_kg_k"]
+    resolved = load_materials(tmp_path)["example_fictitious_sand"]
+    assert resolved.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 950.0
+
+
+def test_mold_takes_no_thermal_model_or_reference_temperature(tmp_path: Path) -> None:
+    text = mold_with_specific_heat()
+    for field in ('thermal_model = "cp_latent"', "reference_temperature_k = 300.0"):
+        with_field = replace(text, 'kind = "mold"', f'kind = "mold"\n{field}')
+        with pytest.raises(MaterialLoadError, match="only"):
+            load_material_file(write(tmp_path, MOLD_FILE, with_field))
+
+
+def test_alloy_specific_heat_still_needs_a_thermal_model(tmp_path: Path) -> None:
+    text = replace(USER_SPECIFIC_HEAT, 'thermal_model = "cp_latent"\n', "")
+    with pytest.raises(MaterialLoadError, match="need thermal_model"):
+        load_material_file(write(tmp_path, ALLOY_FILE, text))
+
+
+def test_user_layer_may_override_a_public_mold_specific_heat(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, MOLD_FILE, mold_with_specific_heat())
+    write(user, MOLD_FILE, mold_with_specific_heat(low=900.0, high=1200.0))
+    sand = load_materials(public, user)["example_fictitious_sand"]
+    entry = sand.find("specific_heat_j_per_kg_k")
+    assert entry is not None
+    assert entry.layer is Layer.USER
+    assert entry.overridden is not None
+    assert sand.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 1050.0
+
+
+@pytest.mark.parametrize(
+    ("temperature_k", "code"),
+    [
+        (float("nan"), WarningCode.NON_FINITE),
+        (float("inf"), WarningCode.NON_FINITE),
+        (float("-inf"), WarningCode.NON_FINITE),
+        (0.0, WarningCode.OUT_OF_RANGE),
+        (-5.0, WarningCode.OUT_OF_RANGE),
+    ],
+)
+def test_scalar_of_either_form_rejects_an_impossible_temperature(
+    tmp_path: Path, temperature_k: float, code: WarningCode
+) -> None:
+    write(tmp_path, ALLOY_FILE, ALLOY)
+    write(tmp_path, MOLD_FILE, mold(description="Fictitious.", binder=None))
+    write(tmp_path, INTERFACE_FILE, interface())
+    pair = load_materials(tmp_path)["example_fictitious_interface"]
+    prop = "heat_transfer_coefficient_w_per_m2_k"
+    result = pair.at_temperature(prop, temperature_k)
+    assert result.value is None
+    assert result.unit == "W/(m2*K)"
+    codes = [w.code for w in result.warnings]
+    assert codes[0] is code
+    assert WarningCode.LOW_CONFIDENCE in codes  # the entry's provenance warnings stay
+    assert result.warnings[0].quantity == f"example_fictitious_interface.{prop}"
+    assert "above 0 K" in result.warnings[0].message
+    assert result.source_keys == ("Fixture2000",)
