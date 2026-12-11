@@ -27,9 +27,11 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-# The union of _TRACKED_DISTRIBUTIONS in mrfoundry.workflow.model_import and
-# mrfoundry.workflow.distance_analysis (tools/tests/test_check_bundle_tool_versions.py checks
-# that no name of those two is missing here).
+# The union of _TRACKED_DISTRIBUTIONS and _STEP_DISTRIBUTIONS in mrfoundry.workflow.model_import
+# and _TRACKED_DISTRIBUTIONS in mrfoundry.workflow.distance_analysis
+# (tools/tests/test_check_bundle_tool_versions.py checks that no name of those is missing here).
+# The STEP names are recorded only for a model read by the STEP reader, but the bundle has
+# that reader, so it needs their metadata too.
 TRACKED_DISTRIBUTIONS: tuple[str, ...] = (
     "mrf-core",
     "mrf-geometry",
@@ -41,6 +43,8 @@ TRACKED_DISTRIBUTIONS: tuple[str, ...] = (
     "edt",
     "numpy",
     "scipy",
+    "mrf-cad",
+    "cadquery-ocp-novtk",
 )
 
 _DIST_INFO = re.compile(r"^(.+?)-[^-]+\.dist-info$", re.IGNORECASE)
