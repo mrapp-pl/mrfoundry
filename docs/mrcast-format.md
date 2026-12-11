@@ -50,7 +50,7 @@ Properties of `save_project` (`archive.py`):
 
 - Entries are written in a fixed order: `project.json`, `provenance.json`, then the data files sorted by path.
 - Every entry has the timestamp 1980-01-01 00:00:00 and permission bits `0o644`, so the output is byte-for-byte reproducible for the same input.
-- **Atomic save:** the archive is written to a temporary file `.<name>.*.tmp` in the target directory and then moved with `os.replace`. An existing project is not left half-written; on any error the temporary file is removed.
+- **Atomic save:** the archive is written to a temporary file `.<name>.*.tmp` in the target directory and then moved with `os.replace`. An existing project is not left half-written; on any error the temporary file is removed. When the path is a symbolic link, the save follows it: the file the link points to is replaced (or created, for a dangling link whose target directory exists), the temporary file goes in that file's directory, and the link stays in place. A path that is itself a link loop raises `OSError` (`ELOOP`) naming the path.
 - Data files may be present in `files` without being referenced from `project.json`; the code does not reject them.
 
 ## 2. Conventions

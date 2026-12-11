@@ -95,9 +95,10 @@ def save_project(
 
     ``files`` maps archive paths under ``input/``, ``cad/`` or ``results/`` to their
     content.
-    The file is written to a temporary file next to ``path`` and then moved into
-    place, so an existing project is never left half-written. The output is
-    byte-for-byte reproducible for the same input.
+    The file is written to a temporary file next to ``path`` (next to the file it
+    points to, if ``path`` is a symbolic link) and then moved into place, so an
+    existing project is never left half-written. The output is byte-for-byte
+    reproducible for the same input.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
@@ -109,9 +110,14 @@ def save_project(
             trailing dots or spaces.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
-        IsADirectoryError: ``path`` is an existing directory. Raised before any
-            temporary file is created; its ``filename`` is ``path``.
-        OSError: The temporary file cannot be written or moved into place.
+        IsADirectoryError: ``path`` is an existing directory, or a symbolic link to
+            one. Raised before any temporary file is created; its ``filename`` is
+            ``path``.
+        OSError: The temporary file cannot be written or moved into place, or
+            ``path`` itself is a symbolic link that loops (``errno.ELOOP``, raised
+            before any temporary file is created; its ``filename`` is ``path``). A
+            loop in a parent directory, or a missing parent directory, fails when the
+            temporary file is created and names that file.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -143,8 +149,8 @@ def save_project(
         )
         raise ArchiveTooLargeError(msg, size_bytes=total_bytes, limit_bytes=max_uncompressed_bytes)
 
-    target = Path(path)
-    _reject_directory(target)
+    _reject_directory(Path(path))
+    target = _resolve_save_target(path)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -215,6 +221,25 @@ def _reject_directory(path: Path) -> None:
     """
     if path.is_dir():
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+
+
+def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
+    """Return the file a save to ``path`` must replace, following symbolic links.
+
+    ``os.replace`` replaces a symbolic link itself, so a save through a link would turn
+    the link into a regular file and leave the linked project unchanged. Saving to the
+    link's target instead keeps the link and updates the project it points to; a
+    dangling link gets its target created. The temporary file then goes in the target's
+    directory, so the rename stays on one file system and atomic.
+
+    Raises:
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``).
+    """
+    target = Path(os.path.realpath(path))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
+    return target
 
 
 def _check_size_limit(max_uncompressed_bytes: int) -> None:
