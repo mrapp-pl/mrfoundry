@@ -2,10 +2,12 @@
 
 By default pyvista and the VTK interactor style bind single keys in the render window
 (``w`` wireframe, ``3`` stereo, ``v`` isometric view, the arrows zoom, and more). The
-window's 3D view must leave every key to the app's own shortcuts. These tests need a real
-VTK OpenGL context, so they are skipped where OpenGL is not available.
+window's 3D view must leave every key to the app's own shortcuts. These tests need a shown
+3D view with a VTK OpenGL context (as test_app_drop.py, they run under offscreen Qt on Linux),
+so they are skipped on the Windows CI runners, which cannot create one.
 """
 
+import os
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -22,15 +24,16 @@ pytestmark = [
     pytest.mark.gui,
     # As in test_legend_labels.py: the Windows CI runners cannot create the VTK OpenGL
     # context, and these tests need it (key and mouse events reach VTK only in a shown view).
+    # A Windows machine with a screen runs them.
     pytest.mark.skipif(
-        sys.platform == "win32",
+        sys.platform == "win32" and "CI" in os.environ,
         reason="the Windows CI runners cannot create a VTK OpenGL context",
     ),
 ]
 
 # The default keys of pyvista and of the VTK interactor style, as measured on Windows in
 # #766, plus "i" (VTK's key that toggles interactor widgets) and "C" (pyvista's cell
-# picking). Each is pressed with the 3D view focused.
+# picking, sent with Shift). Each is pressed with the 3D view focused.
 _DEFAULT_VIEW_KEYS = (
     "Key_W",
     "Key_S",
@@ -67,11 +70,7 @@ def window(
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
-    from mrfoundry.app.opengl import probe_opengl
 
-    status = probe_opengl()
-    if not status.available:
-        pytest.skip(f"the 3D view needs OpenGL: {status.reason}")
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     shown = create_main_window(qapp, settings, language="en", view_3d=True)
     shown.show()
@@ -80,12 +79,20 @@ def window(
     dispose_window(qapp, shown)
 
 
-def _camera(window: "MainWindow") -> tuple[tuple[float, float, float], ...]:
-    """Position, focal point and view-up of the 3D view's camera."""
+def _camera(window: "MainWindow") -> tuple[tuple[float, ...], ...]:
+    """Position, focal point, view-up and view angle of the 3D view's camera.
+
+    The view angle is what pyvista's Up and Down keys change (``zoom_camera``).
+    """
     plotter = window.plotter
     assert plotter is not None
     camera = plotter.camera
-    return (camera.GetPosition(), camera.GetFocalPoint(), camera.GetViewUp())
+    return (
+        camera.GetPosition(),
+        camera.GetFocalPoint(),
+        camera.GetViewUp(),
+        (camera.GetViewAngle(),),
+    )
 
 
 def _view_state(window: "MainWindow") -> tuple[object, ...]:
@@ -132,7 +139,12 @@ def test_no_default_key_changes_the_3d_view(qapp: "QApplication", window: "MainW
     before = _view_state(window)
     try:
         for key_name in _DEFAULT_VIEW_KEYS:
-            QTest.keyClick(plotter, getattr(Qt.Key, key_name))
+            modifier = (
+                Qt.KeyboardModifier.ShiftModifier
+                if key_name == "Key_C"
+                else Qt.KeyboardModifier.NoModifier
+            )
+            QTest.keyClick(plotter, getattr(Qt.Key, key_name), modifier)
             qapp.processEvents()
             assert _view_state(window) == before, key_name
     finally:
