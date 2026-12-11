@@ -126,14 +126,15 @@ def test_import_refuses_a_folder_named_like_the_project_with_the_suffix(
     assert "output path is a folder" in capsys.readouterr().err
 
 
-def test_import_next_to_a_folder_with_the_given_name_writes_the_project_file(
+def test_import_refuses_a_folder_with_the_given_name(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     model = _stl(tmp_path / "model.stl")
-    (tmp_path / "block").mkdir()
-    assert main(["import", str(model), "--unit", "m", "-o", str(tmp_path / "block")]) == 0
-    assert (tmp_path / "block.mrcast").is_file()
-    assert capsys.readouterr().out.startswith(f"created {tmp_path / 'block.mrcast'}\n")
+    folder = tmp_path / "block"
+    folder.mkdir()
+    assert main(["import", str(model), "--unit", "m", "-o", str(folder)]) == EXIT_ERROR
+    assert capsys.readouterr().err == f"error: output path is a folder: {folder}\n"
+    assert not (tmp_path / "block.mrcast").exists()
 
 
 @pytest.mark.parametrize("given", ["", "."])

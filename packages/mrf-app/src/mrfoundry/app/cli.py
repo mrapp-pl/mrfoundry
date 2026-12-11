@@ -570,10 +570,10 @@ def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     model, given = Path(args.model), Path(args.output)
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
-    if given == Path("."):  # before the suffix: Path(".") has no name to add it to
-        raise ValueError("no output file given")
-    # "-o model.stl" names the model itself, a mistake better refused than turned into
-    # "model.stl.mrcast".
+    # The given name is checked as well: "-o outdir" naming a folder is refused (not turned
+    # into "outdir.mrcast"), and "-o model.stl" naming the model itself is refused (not
+    # turned into "model.stl.mrcast").
+    _require_output_folder(given)
     _require_not_the_model(given, model)
     # As Save as in the desktop app: ".mrcast" is added unless the name has it.
     output = project_output_path(given)
