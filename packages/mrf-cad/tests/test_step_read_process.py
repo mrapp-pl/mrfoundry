@@ -6,6 +6,7 @@ messages, a read past the time limit is stopped, and a crash of the process is r
 
 from __future__ import annotations
 
+import gc
 import re
 from pathlib import Path
 
@@ -146,6 +147,39 @@ def test_a_relative_path_is_read_from_the_current_working_directory(
     Path("broken.step").write_text("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1 = X(;\n")
     with pytest.raises(StepError, match=r": broken\.step$"):
         read_step(Path("broken.step"))
+
+
+def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    assert not read_step(path).IsNull()  # leaves an idle reader
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    assert not read_step(path).IsNull()
+
+
+def test_a_crash_report_prints_nothing_later(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # The error is kept and collected later, as a caller would do with it.
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    reader = _StepReader()
+    try:
+        reader._process.kill()
+        reader._process.join()
+        with pytest.raises(StepReadCrashError) as caught:
+            reader.read(path, None, STEP_READ_TIMEOUT_S)
+        assert caught.value.__context__ is None
+    finally:
+        reader.close()
+    del caught
+    gc.collect()
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
 
 
 def test_a_missing_file_is_reported_as_before(tmp_path: Path) -> None:

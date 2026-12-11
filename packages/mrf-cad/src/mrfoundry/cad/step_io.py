@@ -352,7 +352,7 @@ def read_step_with_unit(
     shape comes back in OCCT's binary BRep format (``BinTools``), which keeps the geometry,
     tolerances and embedded triangulations. One reader process is kept running for the next
     read; the first read in a program, and a read after a stopped one, also starts a new
-    process (about 2.5 s to import OCP), which counts towards ``timeout_s``.
+    process (about 1.3 s measured in a cloud container), which counts towards ``timeout_s``.
 
     The reader process is started with :mod:`multiprocessing` (``spawn``). A script that
     calls this function at module level must therefore guard its main code with
@@ -495,8 +495,9 @@ def _serve_step_reads(connection: Connection) -> None:
     """Main loop of a reader process: read the STEP files the parent sends, one at a time.
 
     Each request is ``(path, assumed_unit, working directory)``: the process changes to the
-    caller's working directory first, so a relative path names the same file as in the caller
-    and the messages name it the same way. The answer is ``(BRep bytes, unit)`` or the
+    caller's working directory first (``None``: the caller's no longer exists), so a relative
+    path names the same file as in the caller and the messages name it the same way. The
+    answer is ``(BRep bytes, unit)`` or the
     exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
     pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
     """
@@ -510,7 +511,8 @@ def _serve_step_reads(connection: Connection) -> None:
             return
         reply: tuple[bytes, StepLengthUnit] | BaseException
         try:
-            os.chdir(working_directory)
+            if working_directory is not None:
+                os.chdir(working_directory)
             shape, unit = _read_step_in_process(path, assumed_unit)
             reply = (_brep_bytes(shape), unit)
         except Exception as error:
@@ -550,7 +552,11 @@ class _StepReader:
             StepReadCrashError: the process ended without answering.
         """
         try:
-            self._connection.send((str(file_path), assumed_unit, os.getcwd()))
+            working_directory: str | None = os.getcwd()
+        except OSError:  # deleted; an absolute path still names the file
+            working_directory = None
+        try:
+            self._connection.send((str(file_path), assumed_unit, working_directory))
             if not self._connection.poll(timeout_s):
                 raise StepReadTimeoutError(
                     f"STEP file could not be read within {format_significant(timeout_s)} s; "
@@ -558,13 +564,19 @@ class _StepReader:
                     f"{file_path}"
                 )
             reply: tuple[bytes, StepLengthUnit] | BaseException = self._connection.recv()
-        except (EOFError, OSError) as exc:
-            self._process.join(_STEP_READER_EXIT_WAIT_S)
-            raise StepReadCrashError(
-                f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
-                f"OCCT cannot read the file: {file_path}"
-            ) from exc
-        return reply
+        except (EOFError, OSError):
+            crashed = True
+        else:
+            return reply
+        # Raised outside the handler, without the pipe error as its context: that traceback
+        # holds a buffer of the pickler, and freeing it later printed "Exception ignored ...
+        # BufferError" on stderr.
+        assert crashed
+        self._process.join(_STEP_READER_EXIT_WAIT_S)
+        raise StepReadCrashError(
+            f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
+            f"OCCT cannot read the file: {file_path}"
+        )
 
     def close(self) -> None:
         """Close the pipe and stop the process if it still runs."""
