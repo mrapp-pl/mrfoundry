@@ -38,7 +38,6 @@ import logging
 import time
 from collections.abc import Callable
 from functools import partial
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Final
 
@@ -143,6 +142,7 @@ from mrfoundry.app.recent_projects import (
 )
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
@@ -208,14 +208,6 @@ def format_elapsed(elapsed_s: float) -> str:
     if hours:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
     return f"{minutes:02d}:{seconds:02d}"
-
-
-def app_version() -> str:
-    """Return the installed version of the ``mrf-app`` distribution."""
-    try:
-        return version("mrf-app")
-    except PackageNotFoundError:
-        return "0.0.0"
 
 
 class MainWindow(QMainWindow):
