@@ -2,9 +2,10 @@
 
 :data:`WINDOW_SHORTCUTS` maps the attribute name of each window action that has a shortcut
 to the platform's standard key (a ``QKeySequence.StandardKey`` member, named as text) and,
-where Qt defines no such key on some platform, a fallback. The window sets every shortcut
-from this table (:func:`key_sequences`), so a later list of the shortcuts and new shortcuts
-have one place to look at.
+where Qt defines no such key on some platform, a fallback. An action that has no standard
+key at all gets a custom key: an entry with only a fallback, bound on every platform. The
+window sets every shortcut from this table (:func:`key_sequences`), so a later list of the
+shortcuts and new shortcuts have one place to look at.
 
 Help > Keyboard shortcuts lists the table (:mod:`mrfoundry.app.shortcuts_dialog`) with each
 action's menu text without its keyboard mnemonic (:func:`without_mnemonic`).
@@ -33,11 +34,29 @@ class Shortcut:
     ``all_bindings`` says whether the action gets every key the platform binds to the
     standard key (as ``QAction.setShortcuts``) or only the first one (as
     ``QAction.setShortcut`` with a standard key does).
+
+    Without a standard key (``standard_key=None``) the action has a custom key: the
+    ``fallback``, on every platform. An entry with neither, with an empty fallback, or with
+    ``all_bindings`` but no standard key is rejected (``ValueError``).
     """
 
-    standard_key: str
+    standard_key: str | None = None
     fallback: str | None = None
     all_bindings: bool = False
+
+    def __post_init__(self) -> None:
+        if self.standard_key is None and self.fallback is None:
+            raise ValueError("a shortcut needs a standard key, a fallback key or both")
+        if self.fallback == "":
+            raise ValueError("a fallback key must not be empty")
+        if self.standard_key is None and self.all_bindings:
+            raise ValueError("all_bindings needs a standard key")
+
+    @property
+    def custom_key(self) -> str | None:
+        """Return the key that is bound on every platform: the fallback of an entry without
+        a standard key, else ``None``."""
+        return self.fallback if self.standard_key is None else None
 
 
 WINDOW_SHORTCUTS: Final[Mapping[str, Shortcut]] = MappingProxyType(
@@ -60,10 +79,13 @@ def key_sequences(shortcut: Shortcut) -> list[QKeySequence]:
     """Return the keys of ``shortcut`` on this platform; needs a ``QGuiApplication``.
 
     The standard key's bindings (all of them or the first, see :class:`Shortcut`), or the
-    fallback where the platform has none, or no key at all.
+    fallback where the platform has none, or no key at all. An entry without a standard key
+    gets its custom key (the fallback) on every platform.
     """
     from PySide6.QtGui import QKeySequence
 
+    if shortcut.standard_key is None:
+        return [QKeySequence(shortcut.fallback)] if shortcut.fallback is not None else []
     standard = getattr(QKeySequence.StandardKey, shortcut.standard_key)
     if shortcut.all_bindings:
         keys = QKeySequence.keyBindings(standard)
