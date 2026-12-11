@@ -174,12 +174,14 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
             original_units=draw(_text),
             scale_to_m=draw(_positive),
         )
+    # modified_at is never earlier than created_at (#827).
+    created_at, modified_at = sorted((draw(_minute_tz_times), draw(_minute_tz_times)))
     project = Project(
         name=draw(_text),
         casting_model=casting_model,
         alloy_id=draw(st.none() | _text),
-        created_at=draw(_minute_tz_times),
-        modified_at=draw(_minute_tz_times),
+        created_at=created_at,
+        modified_at=modified_at,
         analyses=draw(st.lists(_analysis(files), max_size=2)),
     )
     provenance = Provenance(
@@ -403,7 +405,7 @@ def test_timestamps_are_rejected_or_round_trip_exactly(stamp: datetime) -> None:
             save_project(project, path, {})
             loaded = load_project(path).project
         assert loaded.created_at == stamp
-        assert loaded.created_at.utcoffset() == offset
+        assert loaded.created_at.utcoffset() == timedelta(0)  # stored in UTC (#827)
     try:
         step = ProvenanceStep(name="s", timestamp=stamp)
     except ValidationError:

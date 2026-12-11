@@ -59,7 +59,7 @@ Properties of `save_project` (`archive.py`):
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
-- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
+- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC. `Project.created_at` and `Project.modified_at` accept any whole-minute offset and convert it to the same instant in UTC, so they are saved in UTC.
 - `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
 - Archive entry names (`paths.py`). `validate_member_name` rejects a name that:
   - is empty;
@@ -86,11 +86,11 @@ Properties of `save_project` (`archive.py`):
 | `units` | `"SI"` | `"SI"` | Internal unit system. Only `"SI"` is accepted. |
 | `casting_model` | `CastingModelRef` or null | null | The imported casting model, if any. |
 | `alloy_id` | str or null | null | Alloy identifier (placeholder until the alloy catalog, per the field description). |
-| `created_at` | datetime with timezone | required | When the project was created. |
-| `modified_at` | datetime with timezone | required | When the project was last modified. |
+| `created_at` | datetime with timezone, converted to UTC | required | When the project was created. |
+| `modified_at` | datetime with timezone, converted to UTC, not earlier than `created_at` | required | When the project was last modified. |
 | `analyses` | list of `AnalysisRecord` | `[]` | Analyses run on the project, oldest first. |
 
-The code does not check that `modified_at` is not earlier than `created_at`, nor that the analyses are in fact ordered by `created_at`.
+The code refuses a project whose `modified_at` is earlier than its `created_at` (compared as instants). It does not check that the analyses are in fact ordered by `created_at`.
 
 ### 3.1 `CastingModelRef`
 
@@ -265,4 +265,4 @@ The archive is read fully into memory and never extracted to disk by this module
 
 - File formats under `input/`, `cad/` and `results/` are not checked by `mrf-project`; the writers' formats are in section 1.1 and the `cad/` list above (`results/` holds only the distance-field `.npz` of `mrf-workflow`; other result kinds are not defined in the code).
 - Content of `AnalysisRecord.grid` (defined by `mrfoundry.mesh`) and valid values of `name`, `alloy_id`, `original_units`, `source_unit`.
-- Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.
+- Cross-checks the code does not perform: hash against file, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.
