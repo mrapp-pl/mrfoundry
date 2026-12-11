@@ -38,15 +38,15 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a
-  tool bar with the **Analyze** button.
+- Menus **File**, **Analysis**, **Orientation**, **Material**, **View**, **Language** and
+  **Help**, and a tool bar with the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Five panels (docks): **Project** and **Parting plane** (left), **Casting model** and
-  **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
-  to show; the Parting plane panel appears with a project open, and the Feeding zones panel
-  after Analysis > Find hot spots.
+- Six panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model** and **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has
+  something to show; the Parting plane and Workflow steps panels appear with a project open, and
+  the Feeding zones panel after Analysis > Find hot spots.
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -332,6 +332,20 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 ## The panels
 
+### View menu
+
+Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
+Polish) brings it back: it lists the panels "Project", "Parting plane", "Workflow steps",
+"Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
+shown. Choosing a panel shows it, or closes it if it is shown.
+
+The panels still appear and hide by themselves as described below. An entry is disabled while
+its panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps
+entries without an open project, Casting model before a model is opened, Distance field
+without a shown analysis, and Feeding zones until Analysis > Find hot spots has run for the
+shown analysis. A shown panel can always be closed from the menu. The same entries are in the
+menu that opens with a right click on a panel title bar or on the tool bar.
+
 ### Casting model
 
 Describes the imported file, one item per line:
@@ -404,6 +418,12 @@ numbers without recomputing anything; the status bar then says "Stored analysis 
 The arrow keys only move the selection, so moving through the list reads no field. If an entry
 was stored without its field, a dialog "No distance field" says so when you choose it; if the
 field cannot be read, "Cannot show analysis". The list is disabled while the app works.
+
+### Workflow steps
+
+Appears when a project is open. It lists the ten workflow steps of the project with the columns
+"Step", "State" and "Reason", read only. What each state means is described in
+[user/workflow-steps.md](user/workflow-steps.md#the-workflow-steps-panel).
 
 ### Feeding zones
 
