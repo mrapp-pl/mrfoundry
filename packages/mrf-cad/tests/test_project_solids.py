@@ -1,6 +1,7 @@
 """Tests for STEP solids in the ``cad/`` folder of a ``.mrcast`` project."""
 
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -50,6 +51,13 @@ def _project(casting_model: CastingModelRef | None = None) -> Project:
         created_at=CREATED_AT,
         modified_at=CREATED_AT,
     )
+
+
+def _step_file_name(content: bytes) -> str:
+    """Return the file name of the FILE_NAME header of STEP ``content``."""
+    found = re.search(r"FILE_NAME\('([^']*)'", content.decode("latin-1"))
+    assert found is not None
+    return found.group(1)
 
 
 def _assert_same_solid(actual: TopoDS_Shape, expected: TopoDS_Shape) -> None:
@@ -166,6 +174,7 @@ def test_casting_model_solid_is_exported_into_cad(tmp_path: Path) -> None:
 
     assert name == "cad/part.stp"
     assert list(loaded.cad_files) == [name]
+    assert _step_file_name(loaded.files[name]) == "part.stp"
     _assert_same_solid(read_cad_solid(loaded.files, name), solid)
 
 
@@ -190,6 +199,33 @@ def test_step_suffix_is_case_insensitive() -> None:
 def test_step_export_is_reproducible() -> None:
     solid = make_box_with_cylinder()
     assert shape_to_step_bytes(solid) == shape_to_step_bytes(solid)
+
+
+@pytest.mark.parametrize(
+    ("name", "file_name"),
+    [("cad/casting.step", "casting.step"), ("cad/sub/Riser 1.STP", "Riser 1.STP")],
+)
+def test_stored_cad_solid_header_names_the_member(
+    tmp_path: Path, name: str, file_name: str
+) -> None:
+    path = tmp_path / "header.mrcast"
+    save_project(_project(), path, add_cad_solid({}, name, make_box_with_cylinder()))
+
+    assert _step_file_name(load_project(path).files[name]) == file_name
+
+
+def test_step_bytes_header_names_the_given_file() -> None:
+    solid = make_box_with_cylinder()
+    content = shape_to_step_bytes(solid, file_name="casting.step")
+    assert _step_file_name(content) == "casting.step"
+    assert content == shape_to_step_bytes(solid, file_name="casting.step")
+    assert content != shape_to_step_bytes(solid, file_name="riser.step")
+
+
+@pytest.mark.parametrize("file_name", ["", ".", "..", "cad/a.step", "cad\\a.step"])
+def test_step_bytes_file_name_must_be_a_plain_name(file_name: str) -> None:
+    with pytest.raises(ValueError, match="plain file name"):
+        shape_to_step_bytes(make_box_with_cylinder(), file_name=file_name)
 
 
 def test_saving_a_project_with_a_cad_solid_twice_gives_identical_files(tmp_path: Path) -> None:
