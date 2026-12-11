@@ -96,6 +96,8 @@ def test_known_tricky_names_pass_the_archive_name_check(name: str) -> None:
         ("CON." + "a" * 247 + ".stl", ".stl"),
         ("é" * 200 + ".step", ".step"),
         ("a." + "b" * 300, None),
+        ("_." + "a" * 300, None),
+        ("_." + "a" * 250, "." + "a" * 250),
     ],
 )
 def test_a_long_name_is_shortened_to_one_path_component(name: str, suffix: str | None) -> None:
@@ -105,6 +107,22 @@ def test_a_long_name_is_shortened_to_one_path_component(name: str, suffix: str |
     assert len(safe.encode("utf-8")) <= MAX_PATH_COMPONENT_BYTES
     if suffix is not None:
         assert safe.endswith(suffix)
+
+
+@_SETTINGS
+@given(
+    stem=st.text(alphabet="._/\\:<>|?*\x00 ", max_size=8),
+    # Safe characters, so the sanitized suffix keeps its length (a run of unsafe ones
+    # collapses to one underscore).
+    suffix=st.text(alphabet="abcXYZ0189_-", min_size=240, max_size=400),
+)
+def test_a_name_with_no_usable_stem_and_a_long_suffix_fits_one_path_component(
+    stem: str, suffix: str
+) -> None:
+    safe = _safe_file_name(stem + "." + suffix)
+
+    validate_data_file_name(INPUT_DIR + safe)
+    assert len(safe.encode("utf-8")) <= MAX_PATH_COMPONENT_BYTES
 
 
 @_SETTINGS

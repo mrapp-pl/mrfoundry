@@ -304,8 +304,11 @@ def _safe_file_name(name: str) -> str:
     max_length = MAX_PATH_COMPONENT_BYTES - 1
     # The suffix selects the reader on re-import, so it must survive sanitizing.
     suffix = _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)[: max_length - 1].rstrip(".")
-    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._")
-    stem = stem[: max_length - len(suffix)].rstrip("._") or "casting_model"
+    # The fallback comes before the cut, so the length budget also holds for the fallback.
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The stem starts with a character other than "." or "_" and keeps at least one
+    # character, so it is never empty after the cut.
+    stem = stem[: max_length - len(suffix)].rstrip("._")
     safe = stem + suffix
     if is_reserved_device_name(safe):
         head, dot, rest = safe.partition(".")
