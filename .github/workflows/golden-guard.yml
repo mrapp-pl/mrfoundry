@@ -31,5 +31,7 @@ jobs:
       - name: Golden files only in their own PR
         run: |
           set -euo pipefail
-          git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" \
-            | python3 tools/check_golden_pr.py
+          # core.quotepath=off and -z: a path with non-ASCII characters, a tab, a quote or a
+          # backslash would otherwise be printed C-quoted and miss the tests/golden/ prefix.
+          git -c core.quotepath=off diff -z --name-only --no-renames "$BASE_SHA...$HEAD_SHA" \
+            | python3 tools/check_golden_pr.py -z
