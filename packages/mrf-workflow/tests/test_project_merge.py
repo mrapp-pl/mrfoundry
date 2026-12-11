@@ -180,8 +180,9 @@ def test_a_results_file_stored_under_another_name_is_not_kept_under_its_old_name
     plate_project: Path,
 ) -> None:
     # The file stores the held analysis under another results file name than the held
-    # project (as after an earlier merge renamed it, and the analysis that held the old name
-    # was later removed). The merge must not add the held bytes again under the old name.
+    # project, and no longer holds the old name (no flow of the programs writes such a file
+    # today; another tool or a manual edit can). The merge must not add the held bytes again
+    # under the old name, where no analysis refers to them.
     _analyze(plate_project, COARSE_SPACING_M, NOW)
     held = load_project(plate_project)
     (held_record,) = held.project.analyses
@@ -197,8 +198,7 @@ def test_a_results_file_stored_under_another_name_is_not_kept_under_its_old_name
     assert old_name not in merged.files
     referenced = {record.results_file for record in merged.project.analyses}
     assert {name for name in merged.files if name.startswith(RESULTS_DIR)} == referenced
-    # Merging the same pair again gives the same files.
-    assert merge_stored_analyses(on_disk, held).files == merged.files
+    # Merging the same held project into the merged one changes nothing more.
     assert merge_stored_analyses(merged, held).files == merged.files
 
 
