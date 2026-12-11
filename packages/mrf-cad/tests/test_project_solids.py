@@ -54,10 +54,14 @@ def _project(casting_model: CastingModelRef | None = None) -> Project:
 
 
 def _step_file_name(content: bytes) -> str:
-    """Return the file name of the FILE_NAME header of STEP ``content``."""
-    found = re.search(r"FILE_NAME\('([^']*)'", content.decode("latin-1"))
+    """Return the file name of the FILE_NAME header of STEP ``content``.
+
+    OCCT wraps long strings over several lines (Part 21 ignores the line breaks) and writes
+    an apostrophe as ``''``; names with characters outside ASCII are not decoded.
+    """
+    found = re.search(r"FILE_NAME\(\s*'((?:[^']|'')*)'", content.decode("latin-1"))
     assert found is not None
-    return found.group(1)
+    return found.group(1).replace("\r", "").replace("\n", "").replace("''", "'")
 
 
 def _assert_same_solid(actual: TopoDS_Shape, expected: TopoDS_Shape) -> None:
@@ -203,7 +207,11 @@ def test_step_export_is_reproducible() -> None:
 
 @pytest.mark.parametrize(
     ("name", "file_name"),
-    [("cad/casting.step", "casting.step"), ("cad/sub/Riser 1.STP", "Riser 1.STP")],
+    [
+        ("cad/casting.step", "casting.step"),
+        ("cad/sub/Riser 1.STP", "Riser 1.STP"),
+        ("cad/a'b.step", "a'b.step"),
+    ],
 )
 def test_stored_cad_solid_header_names_the_member(
     tmp_path: Path, name: str, file_name: str
@@ -220,6 +228,15 @@ def test_step_bytes_header_names_the_given_file() -> None:
     assert _step_file_name(content) == "casting.step"
     assert content == shape_to_step_bytes(solid, file_name="casting.step")
     assert content != shape_to_step_bytes(solid, file_name="riser.step")
+
+
+@pytest.mark.parametrize("length", [250, 1000])
+def test_a_long_member_name_is_stored_with_its_header(length: int) -> None:
+    # The name only goes into the header: a member name longer than a file name may be
+    # on disk (255 bytes on most file systems) must still be stored.
+    file_name = "x" * (length - len(".step")) + ".step"
+    files = add_cad_solid({}, f"cad/{file_name}", make_box_with_cylinder())
+    assert _step_file_name(files[f"cad/{file_name}"]) == file_name
 
 
 @pytest.mark.parametrize("file_name", ["", ".", "..", "cad/a.step", "cad\\a.step"])

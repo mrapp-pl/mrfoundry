@@ -43,7 +43,11 @@ STEP_SUFFIXES = frozenset({".step", ".stp"})
 """File suffixes accepted for STEP files, the same as :class:`~mrfoundry.cad.StepReader`."""
 
 _TEMP_STEP_NAME = "solid.step"
-"""Temporary file name for reading STEP bytes, and the default FILE_NAME of written bytes."""
+"""Name of the temporary file on disk, and the default FILE_NAME of written bytes.
+
+The name given to :func:`shape_to_step_bytes` goes only into the header, never onto the
+disk, so a long or unusual archive member name cannot fail as a file name.
+"""
 
 
 class NotClosedSolidError(StepError):
@@ -71,8 +75,8 @@ def shape_to_step_bytes(
         msg = f"STEP file name {file_name!r} must be a plain file name without a directory"
         raise ValueError(msg)
     with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / file_name
-        write_step(shape, path, schema, verify=True)
+        path = Path(directory) / _TEMP_STEP_NAME
+        write_step(shape, path, schema, verify=True, header_file_name=file_name)
         return path.read_bytes()
 
 
