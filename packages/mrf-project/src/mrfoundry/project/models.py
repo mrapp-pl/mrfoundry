@@ -21,8 +21,9 @@ along it.
 """
 
 import math
+import sys
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
@@ -67,6 +68,60 @@ def _safe_member_name(value: str) -> str:
 
 _ArchivePath = Annotated[str, AfterValidator(_safe_member_name)]
 """Archive entry name checked with :func:`~mrfoundry.project.paths.validate_member_name`."""
+
+
+def _whole_minute_offset(value: datetime) -> datetime:
+    # JSON stores the UTC offset as +HH:MM: the seconds and microseconds of an offset
+    # would be dropped on save and move the stored instant without an error.
+    offset = value.utcoffset()
+    if offset is not None and offset % timedelta(minutes=1):
+        msg = (
+            f"the UTC offset of a timestamp must be a whole number of minutes, got {offset} "
+            f"in {value.isoformat()}"
+        )
+        raise ValueError(msg)
+    return value
+
+
+_Timestamp = Annotated[AwareDatetime, AfterValidator(_whole_minute_offset)]
+"""Aware datetime whose UTC offset is a whole number of minutes, so it round-trips."""
+
+
+_MAX_INT_DIGITS: Final = sys.int_info.default_max_str_digits
+"""Most decimal digits of an integer that ``json.loads`` reads with Python's default limit.
+
+Python's default of ``sys.get_int_max_str_digits()``, not a physical quantity. The fixed
+default is used instead of the current process's setting, so a file written by a process
+that raised or disabled the limit can still be opened with the default."""
+
+_INT_DIGITS_BOUND: Final = 10**_MAX_INT_DIGITS
+"""The smallest integer with more than :data:`_MAX_INT_DIGITS` decimal digits."""
+
+
+def _check_int_digits(value: object) -> None:
+    # ``int(str)``, and so ``json.loads``, refuses integers with more digits than the
+    # limit. Pydantic would write such an integer, and the saved file could then not be
+    # loaded.
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= _INT_DIGITS_BOUND:
+        msg = (
+            "an integer has too many digits to be read back from JSON "
+            f"(the limit is {_MAX_INT_DIGITS} digits)"
+        )
+        raise ValueError(msg)
+
+
+def _readable_ints[J](value: J) -> J:
+    """Return ``value`` if every integer in it can be read back by ``json.loads``."""
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        else:
+            _check_int_digits(item)
+    return value
 
 
 def _file_under(value: str, directory: str, what: str) -> str:
@@ -300,7 +355,7 @@ class AnalysisRecord(_FiniteFrozenModel):
     version: str = Field(min_length=1, description="Version of the analysis.")
     created_at: AwareDatetime = Field(description="When the analysis ran, in UTC.")
     input_model: AnalysisInputRef = Field(description="The casting model analyzed.")
-    grid: dict[str, JsonValue] = Field(
+    grid: Annotated[dict[str, JsonValue], AfterValidator(_readable_ints)] = Field(
         description="Provenance of the voxel grid (mrfoundry.mesh to_provenance())."
     )
     spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
@@ -375,8 +430,8 @@ class Project(_FiniteFrozenModel):
     alloy_id: str | None = Field(
         default=None, description="Alloy identifier (placeholder until the alloy catalog)."
     )
-    created_at: AwareDatetime = Field(description="When the project was created.")
-    modified_at: AwareDatetime = Field(description="When the project was last modified.")
+    created_at: _Timestamp = Field(description="When the project was created.")
+    modified_at: _Timestamp = Field(description="When the project was last modified.")
     analyses: list[AnalysisRecord] = Field(
         default_factory=list, description="Analyses run on the project, oldest first."
     )
@@ -386,8 +441,8 @@ class ProvenanceStep(_FiniteFrozenModel):
     """One recorded step of the workflow that produced the project content."""
 
     name: str = Field(min_length=1, description="Step name, e.g. 'import'.")
-    timestamp: AwareDatetime = Field(description="When the step ran.")
-    parameters: dict[str, JsonScalar] = Field(
+    timestamp: _Timestamp = Field(description="When the step ran.")
+    parameters: Annotated[dict[str, JsonScalar], AfterValidator(_readable_ints)] = Field(
         default_factory=dict, description="Scalar parameters the step was called with."
     )
     outputs: list[_ArchivePath] = Field(
