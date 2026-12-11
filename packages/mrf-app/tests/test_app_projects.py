@@ -1487,7 +1487,7 @@ def test_polish_parting_plane_texts(
 
     panel = window.parting_plane_panel
     assert panel.windowTitle() == pl("PartingPlanePanel", "Parting plane")
-    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
+    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat &parting plane")
     assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
     panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
         offset="12,5"
@@ -1496,6 +1496,38 @@ def test_polish_parting_plane_texts(
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
     _finish_job(window)
+
+
+# Polish "k" would clash with the View menu ("Wido&k"), which shares the Alt+letter scope
+@pytest.mark.parametrize(("language", "expected"), [("en", "p"), ("pl", "y")])
+def test_flat_parting_plane_check_box_has_its_own_mnemonic(
+    window: "MainWindow", language: str, expected: str
+) -> None:
+    """Alt plus a letter reaches the check box, and no other control of the panel has it.
+
+    The menu bar and the other docked panels are checked by
+    ``test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels``.
+    """
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    window.language_actions[language].trigger()
+    panel = window.parting_plane_panel
+
+    def keys(text: str) -> list[str]:
+        return [match.group(1).casefold() for match in re.finditer(r"&(?!&)(.)", text)]
+
+    assert keys(panel.enabled_check.text()) == [expected]
+    others = [label.text() for label in panel.findChildren(QLabel)]
+    others += [
+        button.text()
+        for button in panel.findChildren(QAbstractButton)
+        if button is not panel.enabled_check
+    ]
+    assert panel.mid_height_button.text() in others
+    assert panel.offset_label.text() in others
+    assert [text for text in others if expected in keys(text)] == []
 
 
 def test_save_then_open_opens_the_chosen_project_after_the_save(
