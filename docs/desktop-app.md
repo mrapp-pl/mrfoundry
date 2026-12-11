@@ -38,8 +38,8 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a
-  tool bar with the **Analyze** button.
+- Menus **File**, **Analysis**, **Orientation**, **Material**, **View**, **Language** and
+  **Help**, and a tool bar with the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
@@ -332,6 +332,20 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 ## The panels
 
+### View menu
+
+Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
+Polish) brings it back: it lists the panels "Project", "Parting plane", "Workflow steps",
+"Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
+shown. Choosing a panel shows it, or closes it if it is shown.
+
+The panels still appear and hide by themselves as described below. An entry is disabled while
+its panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps
+entries without an open project, Casting model before a model is opened, Distance field
+without a shown analysis, and Feeding zones until Analysis > Find hot spots has run for the
+shown analysis. A shown panel can always be closed from the menu. The same entries are in the
+menu that opens with a right click on a panel title bar or on the tool bar.
+
 ### Casting model
 
 Describes the imported file, one item per line:
@@ -399,10 +413,11 @@ analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, *
 and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
 
-Selecting an analysis shows its stored distance field and numbers without recomputing anything;
-the status bar then says "Stored analysis of <date>. ...". If an entry was stored without its
-field, a dialog "No distance field" says so; if the field cannot be read, "Cannot show
-analysis". The list is disabled while the app works.
+Clicking an analysis, or pressing Enter on the selected one, shows its stored distance field and
+numbers without recomputing anything; the status bar then says "Stored analysis of <date>. ...".
+The arrow keys only move the selection, so moving through the list reads no field. If an entry
+was stored without its field, a dialog "No distance field" says so when you choose it; if the
+field cannot be read, "Cannot show analysis". The list is disabled while the app works.
 
 ### Workflow steps
 

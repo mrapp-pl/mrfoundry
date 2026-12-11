@@ -9,6 +9,7 @@ reader of ``mrfoundry.geometry`` and the STEP reader of ``mrfoundry.cad``.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import math
 import os
@@ -99,7 +100,9 @@ def import_casting_model(
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
     Raises:
-        FileNotFoundError: ``path`` is not a file.
+        FileNotFoundError: ``path`` does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader in ``registry``
             handles the suffix; the message names the supported suffixes.
         mrfoundry.geometry.model_readers.ModelImportError: The file cannot be imported,
@@ -110,6 +113,10 @@ def import_casting_model(
     # The reader API takes a path, so the file is hashed before and after the read: the
     # recorded hash is then the hash of the bytes the reader imported, or the import fails.
     registry.reader_for(file_path)  # an unsupported suffix fails before the file is hashed
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "casting model path is a directory, not a file", str(file_path)
+        )
     if not file_path.is_file():
         raise FileNotFoundError(f"casting model file not found: {file_path}")
     digest = _sha256(file_path)
@@ -177,10 +184,16 @@ def create_project_from_import(
         The saved project.
 
     Raises:
+        IsADirectoryError: ``project_path`` is a directory, or a symbolic link to one,
+            whether or not ``overwrite`` is true; its ``filename`` is ``project_path``.
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
         ValueError: The model file changed since it was imported.
     """
     target = Path(project_path)
+    if target.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "project path is a directory, not a file", str(target)
+        )
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
     content = result.source_path.read_bytes()
