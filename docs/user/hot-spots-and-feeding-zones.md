@@ -39,7 +39,7 @@ still **proposed**.
 
 The hot spots are found from the geometry alone. The analysis does **not** model overheated
 corners, cores or chills, and it does not simulate heat flow or solidification. A hot spot
-here means "thickest place in the geometric sense". Whatever you decide from it, keep that
+here means *thickest place in the geometric sense*. Whatever you decide from it, keep that
 label in mind; the report will have to carry it too (see [Not yet](#not-yet)). The panel of the app
 carries it already (see below).
 
@@ -108,8 +108,8 @@ from the volume enclosed by the surface by more than 8 %, the moduli and `k` are
 "The solidification modulus is unreliable: the voxel volume differs from the volume of the
 model by N % (at most 8 % allowed), and the modulus carries this error. Give a finer voxel
 spacing." If the surface is open or inverted, the volume cannot be checked at all: "The moduli
-of the feeding zones cannot be checked: the surface mesh is open or inverted ... Repair the
-model."
+of the feeding zones cannot be checked: the surface mesh is open or inverted, so it gives no
+reference volume for the voxel volume of the zones. Repair the model."
 
 **Surface without a zone.** "The solidification modulus may be too large: N % of the casting
 surface has no voxel of the casting nearby, so its cooling area is not counted. Give a finer
@@ -276,8 +276,9 @@ app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No
 default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
 5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
 times 8, the cube of the refinement factor of the check."; the time range, "The whole check
-took about L to H s on the measurement computer for grids of this size." (4.4 to 20.4 s, the
-rows from 1 x 10^6 inside voxels at h: block 4.41 s, tilted cylinder 18.39 s, tilted plate
+took about L to H s on the measurement computer for 1 million voxels at h and more; fewer
+voxels took less." (4.4 to 20.4 s, the rows from 1 x 10^6 inside voxels at h: block 4.41 s,
+tilted cylinder 18.39 s, tilted plate
 20.37 s, block at 3 x 10^6 14.82 s); the memory estimate, "The memory estimate for the whole
 check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
 more)." (977 bytes per inside voxel
@@ -335,7 +336,7 @@ to a user yet:
   spots or zones, so a result lives only in memory and is lost when the analysis changes or the
   project is closed. Storing
   them needs a schema change.
-- **Not in the report.** [report.md](../report.md) has no section for them, so the "geometric
+- **Not in the report.** [report.md](../report.md) has no section for them, so the "Geometric
   method" label has not been added to a report yet.
 - **No risers.** A function for sizing a cylindrical riser from a zone modulus exists in
   `mrf-rules`, but it is not connected to the zones or to the app, and riser placement is not
