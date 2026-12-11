@@ -283,6 +283,8 @@ def read_step(path: str | Path) -> TopoDS_Shape:
 
     Raises:
         FileNotFoundError: the file does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape.
@@ -304,6 +306,8 @@ def read_step_with_unit(
 
     Raises:
         FileNotFoundError: the file does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape.
@@ -311,6 +315,10 @@ def read_step_with_unit(
             length unit.
     """
     file_path = Path(path)
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "cannot read a STEP file: the path is a directory", str(file_path)
+        )
     if not file_path.is_file():
         raise FileNotFoundError(f"STEP file not found: {file_path}")
 
@@ -868,6 +876,8 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         ValueError: ``shape`` is null or has no geometry at all (for example an empty
             compound), so there is nothing to compare the file with. The file is not read.
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
+            either).
         StepVerificationError: the file cannot be read back, the shape read back has no
             geometry (the message names the file), or the file differs from ``shape`` (the
             message lists every difference).
