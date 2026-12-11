@@ -420,7 +420,11 @@ def _shifted_open_shell() -> TopoDS_Shape:
 
 
 def _unverified_step_bytes(shape: TopoDS_Shape, tmp_path: Path) -> bytes:
-    """STEP bytes of ``shape``; not read back, since the loose faces fail that check."""
+    """STEP bytes of ``shape``, written without the read-back check.
+
+    The in-memory compound fails that check (shell count 2, expected 1), although the file
+    itself is fine: read back, the loose face or shell no longer changes the shell count.
+    """
     path = tmp_path / "model.step"
     write_step(shape, path, verify=False)
     return path.read_bytes()
