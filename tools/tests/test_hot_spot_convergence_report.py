@@ -128,3 +128,15 @@ def test_format_report_without_matches_shows_dashes() -> None:
     tool = _load_tool()
     text = tool.format_report([("T0 z", _Result([], None))])
     assert "| - | - | - | 0 of 0 |" in text
+
+
+def test_refuses_an_h_half_grid_that_is_not_finer(capsys: pytest.CaptureFixture[str]) -> None:
+    # A spacing larger than the cube: both grids end up with the same spacing (issue #733).
+    tool = _load_tool()
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main(["--t0-solids", "cube", "--voxel-mm", "500"])
+    message = str(excinfo.value.code)
+    assert message.startswith("T0 cube: the fine grid")
+    assert "must be finer than the coarse grid" in message
+    assert "\n" not in message
+    assert capsys.readouterr().out == ""

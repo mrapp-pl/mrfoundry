@@ -29,9 +29,19 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   stored (5), a STEP solid is stored (9). The app stores a STEP solid only in a project made
   from a STEP model whose solid could be stored.
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 5 and 9
-  show it until they are done. Step 4 is "Not set" with the reason "No alloy is set in the
-  project." until an alloy is chosen (row 4 above). Step 9 stays "Not set" for
-  good in a project made from an STL file, or when the STEP solid could not be stored (row 9).
+  show it until they are done. Some of them also give a reason:
+  - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
+    top is chosen: the parting plane is measured along the mold top, so the app and `mrf set-mold`
+    refuse a parting plane without one. Once a mold top is chosen, step 3 is "Not set" with no
+    reason until a parting plane is set.
+  - Step 4 has the reason "No alloy is set in the project." until an alloy is chosen (row 4
+    above).
+  - Step 9 stays "Not set" for good when the project has no STEP solid, and the reason says why
+    (row 9 above): "The model is not a STEP file, so the project has no solid to export." in a
+    project made from an STL file, and "The solid of the STEP model was not stored when the
+    project was made." in a project made from a STEP model whose solid could not be stored (or
+    made by an app version that did not store one yet). The program stores the solid only when
+    it makes the project, so neither reason goes away later.
 - "Not available yet": steps 6, 7 and 8, whatever the project holds, with the reasons "The
   program does not size risers yet.", "The program does not design the gating system yet." and
   "The yield needs the risers and the gating system."

@@ -6,7 +6,8 @@ arithmetic is the unit conversion of lengths from meters (the stored SI unit) to
 millimeters (the display unit of the app and the CLI). The exact SI value of every
 converted length is kept in a ``data-si`` attribute.
 
-All text that comes from the project file goes through :func:`html.escape`.
+All text that comes from the project file goes through :func:`escape_bidi_closed`, which
+escapes it for HTML and closes every bidi scope it leaves open.
 
 This first version covers what exists today: the project, the import provenance and the
 distance analyses. The plan also asks for the source key and validity range of every
@@ -42,7 +43,7 @@ from mrfoundry.project import (
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 
-__all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
+__all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_file"]
 
 # Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
 # ``(quantity, method id)``. The method id is the stable identifier of the method and its
@@ -71,6 +72,11 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+
+# Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
+# ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
+# ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
+_PRINT_CSS = "th,td{padding:.25em .6em}\n"
 
 _HASH_CHUNK_BYTES = 1024**2
 
@@ -147,7 +153,7 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}{'' if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
+        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
@@ -632,14 +638,18 @@ _PDF = "\u202c"
 _PDI = "\u2069"
 
 
-def _e(value: object) -> str:
+def escape_bidi_closed(value: object) -> str:
     """Escape ``value`` for HTML and close any bidi scope it leaves open.
 
-    Stored text (project and analysis names, units, step parameters, ...) may hold an
-    unterminated override, embedding or isolate. Left open, it would reorder the report
-    text after the field. The text itself is kept; only the missing closers are appended.
+    Stored text (project and analysis names, units, step parameters, profile fields, ...)
+    may hold an unterminated override, embedding or isolate. Left open, it would reorder the
+    report text after the field. The text itself is kept; only the missing closers are
+    appended. Every report section escapes stored text with this function.
     """
     return html.escape(_closed(value), quote=True)
+
+
+_e = escape_bidi_closed
 
 
 def _closed(value: object) -> str:
@@ -863,7 +873,9 @@ def _wall(record: AnalysisRecord) -> str:
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
         value = f"{value} ± {_mm(uncertainty)}"
-    return f"{value} ({_e(record.thinnest_wall_source)}{across})"
+    source = record.thinnest_wall_source
+    shown = _NOT_RECORDED if source is None else _e(source)
+    return f"{value} ({shown}{across})"
 
 
 def _volume(volume_m3: float) -> str:
@@ -916,7 +928,8 @@ def _timings(record: AnalysisRecord) -> str:
 
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if not isinstance(shape, list):
+    # An empty list passes the element check below but has no count to show.
+    if not isinstance(shape, list) or not shape:
         return "unknown"
     counts = [n for n in shape if isinstance(n, int) and not isinstance(n, bool)]
     if len(counts) != len(shape):
