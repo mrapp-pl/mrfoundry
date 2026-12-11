@@ -47,6 +47,7 @@ from mrfoundry.project.paths import (
     validate_data_file_name,
     validate_member_name,
     validate_member_names_distinct_case,
+    validate_member_names_file_or_folder,
 )
 
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 2 * 1024**3
@@ -108,7 +109,8 @@ def save_project(
             ``files``, or ``max_uncompressed_bytes`` is zero or negative.
         UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
             two file paths differ only in letter case, in Unicode normalization or in
-            trailing dots or spaces.
+            trailing dots or spaces, or a file path is also a folder of another file
+            path (``input/a.stl`` and ``input/a.stl/b.stl``), compared the same way.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
         IsADirectoryError: ``path`` is an existing directory, or a symbolic link to
@@ -136,6 +138,7 @@ def save_project(
     for name in files:
         validate_data_file_name(name)
     validate_member_names_distinct_case(files)
+    validate_member_names_file_or_folder(files)
     if project.casting_model is not None and project.casting_model.path not in files:
         msg = f"casting model file {project.casting_model.path!r} is missing from files"
         raise ValueError(msg)
@@ -192,7 +195,9 @@ def load_project(
         IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
         CorruptedProjectError: The file is not a ZIP archive, an entry is
             damaged, a required entry is missing, or the JSON is invalid.
-        UnsafeArchiveError: An entry name could escape the project (zip slip).
+        UnsafeArchiveError: An entry name could escape the project (zip slip), or
+            an entry name is unsafe in another way, such as a file that another entry
+            uses as a folder (``input/a.stl`` and ``input/a.stl/b.stl``).
         ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
         UnsupportedSchemaVersionError: The schema version has no migration path, or
             (as its subclass ``NewerSchemaVersionError``) is newer than this version of
@@ -405,6 +410,7 @@ def _read_entries(
             raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
     validate_member_names_distinct_case(info.filename for info in infos)
+    validate_member_names_file_or_folder(info.filename for info in infos)
     if declared_bytes > max_uncompressed_bytes:
         msg = (
             f"{source} expands to {declared_bytes} bytes, "
