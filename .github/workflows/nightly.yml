@@ -37,8 +37,8 @@ name: Nightly
 # and the summary heading say PLACEHOLDER. The summary also gets the time and peak memory table
 # of the last repetition. Without a previous artifact the first run has nothing to compare with.
 #
-# It also runs on a pull request that changes this file, so that a change to the job is
-# tested before it lands (scheduled runs use the default branch only). That run also
+# It also runs on a pull request that changes this file or a tool it runs, so that a change to
+# the job is tested before it lands (scheduled runs use the default branch only). That run also
 # registers the workflow with GitHub, which a manual dispatch from a branch needs before
 # the workflow is on the default branch.
 
@@ -55,6 +55,8 @@ on:
       - tools/bench_compare.py
       - tools/make_placeholder_models.py
       - tools/hot_spot_convergence_report.py
+      - tools/m0_acceptance_report.py
+      - tools/convergence_report.py
 
 permissions:
   contents: read

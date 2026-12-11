@@ -10,12 +10,13 @@ at the same relative path under its resource root (``installer/mrfoundry.spec``,
 
 import re
 import sys
+from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QTextCharFormat, QTextCursor, QTextDocument
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -254,6 +255,15 @@ class HelpViewer(QWidget):
         self.browser.forwardAvailable.connect(self.forward_button.setEnabled)
         self.browser.anchorClicked.connect(self.open_link)
         self.browser.sourceChanged.connect(self._page_shown)
+        # Window-wide keys: they work whichever widget of the window has the focus (a button,
+        # the notice), not only the text browser. Backspace is deliberately not bound.
+        self.close_shortcut = self._window_shortcut(QKeySequence(Qt.Key.Key_Escape), self.close)
+        self.back_shortcut = self._window_shortcut(
+            QKeySequence(Qt.KeyboardModifier.AltModifier | Qt.Key.Key_Left), self._go_back
+        )
+        self.forward_shortcut = self._window_shortcut(
+            QKeySequence(Qt.KeyboardModifier.AltModifier | Qt.Key.Key_Right), self._go_forward
+        )
         self._notice: tuple[LinkKind, QUrl] | None = None
 
         buttons = QHBoxLayout()
@@ -267,6 +277,22 @@ class HelpViewer(QWidget):
         layout.addWidget(self.link_notice)
         self.resize(*_DEFAULT_SIZE_PX)
         self.retranslate_ui()
+
+    def _window_shortcut(self, keys: QKeySequence, slot: Callable[[], object]) -> QShortcut:
+        shortcut = QShortcut(keys, self)
+        shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        shortcut.activated.connect(slot)
+        return shortcut
+
+    def _go_back(self) -> None:
+        """Show the previous page; do nothing on the first page of the history."""
+        if self.browser.isBackwardAvailable():
+            self.browser.backward()
+
+    def _go_forward(self) -> None:
+        """Show the next page; do nothing on the last page of the history."""
+        if self.browser.isForwardAvailable():
+            self.browser.forward()
 
     @property
     def index_path(self) -> Path:
@@ -327,9 +353,10 @@ class HelpViewer(QWidget):
     def retranslate_ui(self) -> None:
         """Set every visible text in the current language."""
         self.setWindowTitle(self.tr("User guide"))
-        self.back_button.setText(self.tr("Back"))
-        self.forward_button.setText(self.tr("Forward"))
-        self.home_button.setText(self.tr("Contents"))
+        # The mnemonics must not repeat a letter within this window in any language.
+        self.back_button.setText(self.tr("&Back"))
+        self.forward_button.setText(self.tr("&Forward"))
+        self.home_button.setText(self.tr("&Contents"))
         self._show_notice()
 
     def changeEvent(self, event: QEvent) -> None:
