@@ -7,8 +7,9 @@ name: Release
 # attestation.
 #
 # This workflow never creates a tag and never publishes a GitHub release. A pull request that
-# changes this file or build-windows.yml runs the "package" job as a dry run: it uploads the
-# files as a run artifact and skips the attestation (attestations are permanent public records).
+# changes this file, build-windows.yml, tools/sbom_native.py or a notices module that it imports
+# runs the "package" job as a dry run: it uploads the files as a run artifact and skips the
+# attestation (attestations are permanent public records).
 
 on:
   push:
@@ -19,6 +20,10 @@ on:
       - '.github/actions/setup-uv-qt/**'
       - '.github/workflows/build-windows.yml'
       - 'tools/sbom_native.py'
+      # Imported by tools/sbom_native.py (tools/tests/test_workflow_tool_paths.py checks this).
+      - 'tools/notices_ocp.py'
+      - 'tools/notices_qt.py'
+      - 'tools/notices_vtk.py'
 
 permissions: {}
 
