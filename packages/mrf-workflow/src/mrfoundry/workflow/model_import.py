@@ -103,11 +103,21 @@ def import_casting_model(
         mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader in ``registry``
             handles the suffix; the message names the supported suffixes.
         mrfoundry.geometry.model_readers.ModelImportError: The file cannot be imported,
-            for example an STL file without ``source_unit``.
+            for example an STL file without ``source_unit``, or a file whose content
+            changed while it was read.
     """
     file_path = Path(path)
-    read = registry.read(file_path, source_unit)
+    # The reader API takes a path, so the file is hashed before and after the read: the
+    # recorded hash is then the hash of the bytes the reader imported, or the import fails.
+    registry.reader_for(file_path)  # an unsupported suffix fails before the file is hashed
+    if not file_path.is_file():
+        raise FileNotFoundError(f"casting model file not found: {file_path}")
     digest = _sha256(file_path)
+    read = registry.read(file_path, source_unit)
+    if _sha256(file_path) != digest:
+        raise ModelImportError(
+            f"{file_path} changed while it was imported; save it completely and import it again"
+        )
     mesh = read.mesh
     extent_m = mesh.extent_m
     parameters: dict[str, str | int | float | bool | None] = {

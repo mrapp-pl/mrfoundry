@@ -1,9 +1,9 @@
 """Material and thermophysical data: the schema of ``data/materials/*.toml`` and a layered loader.
 
-The format follows the proposed ADR 0010 and is described for users in
-``data/materials/README.md``. In short, one file holds one material (an alloy, a mold material or
-a metal-mold interface). Each property is either a scalar (``[[properties]]``) or a table over
-temperature in K (``[[tables]]``), and each entry records its origin, confidence and source.
+The format follows ADR 0010 and is described for users in ``data/materials/README.md``. In
+short, one file holds one material (an alloy, a mold material or a metal-mold interface). Each
+property is either a scalar (``[[properties]]``) or a table over temperature in K
+(``[[tables]]``), and each entry records its origin, confidence and source.
 
 Two layers are loaded: the public layer (``data/materials``, only fully referenced values) and an
 optional user/foundry layer passed explicitly by the caller. The user layer may add materials and
@@ -712,6 +712,25 @@ class Material(BaseModel):
             seen.add(entry.key)
 
     def _check_thermal_model(self) -> None:
+        # Only an alloy releases latent heat, so only an alloy declares a thermal model. A mold
+        # material's c_p(T) is sensible heat alone (ADR 0010 section 1): it takes no model and
+        # cannot count latent heat twice.
+        if self.kind is MaterialKind.ALLOY:
+            self._check_alloy_thermal_entries()
+        needs_reference = self.thermal_model is ThermalModel.ENTHALPY
+        if needs_reference != (self.reference_temperature_k is not None):
+            raise ValueError(
+                "reference_temperature_k is required for, and only for, thermal_model 'enthalpy'"
+            )
+        if self.reference_temperature_k is not None and not (
+            math.isfinite(self.reference_temperature_k) and self.reference_temperature_k > 0.0
+        ):
+            raise ValueError("reference_temperature_k must be a finite temperature above 0 K")
+        enthalpy = next((table for table in self.tables if table.prop in _THERMAL_ENTHALPY), None)
+        if enthalpy is not None and self.reference_temperature_k is not None:
+            _check_enthalpy_table(enthalpy, self.reference_temperature_k)
+
+    def _check_alloy_thermal_entries(self) -> None:
         names = {entry.prop for entry in self.entries}
         uses_cp = bool(names & _THERMAL_CP_LATENT)
         uses_enthalpy = bool(names & _THERMAL_ENTHALPY)
@@ -726,18 +745,6 @@ class Material(BaseModel):
             raise ValueError("thermal_model 'cp_latent' does not take an enthalpy table")
         if self.thermal_model is ThermalModel.ENTHALPY and uses_cp:
             raise ValueError("thermal_model 'enthalpy' does not take cp, latent heat or fs tables")
-        needs_reference = self.thermal_model is ThermalModel.ENTHALPY
-        if needs_reference != (self.reference_temperature_k is not None):
-            raise ValueError(
-                "reference_temperature_k is required for, and only for, thermal_model 'enthalpy'"
-            )
-        if self.reference_temperature_k is not None and not (
-            math.isfinite(self.reference_temperature_k) and self.reference_temperature_k > 0.0
-        ):
-            raise ValueError("reference_temperature_k must be a finite temperature above 0 K")
-        enthalpy = next((table for table in self.tables if table.prop in _THERMAL_ENTHALPY), None)
-        if enthalpy is not None and self.reference_temperature_k is not None:
-            _check_enthalpy_table(enthalpy, self.reference_temperature_k)
 
     @property
     def entries(self) -> tuple[ScalarProperty | TableProperty, ...]:
@@ -874,10 +881,11 @@ class ResolvedMaterial:
         Outside the table the result has no value and an ``out_of_range`` warning.
 
         A property of the ``either`` form may be stored as a scalar (a value that does not depend
-        on temperature). Such a scalar is returned as it is and ``temperature_k`` is **not**
-        checked against anything: its ``valid_range`` bounds the value itself, not the
-        temperature, and was checked when the file was loaded. The result carries the entry's
-        provenance warnings only.
+        on temperature). Such a scalar is returned as it is for any finite ``temperature_k``
+        above 0 K: its ``valid_range`` bounds the value itself, not the temperature, and was
+        checked when the file was loaded, so the result carries the entry's provenance warnings
+        only. A temperature that is not finite or not above 0 K is a bad input, as it is for a
+        table: the result has no value and a ``non_finite`` or ``out_of_range`` warning.
 
         Raises:
             KeyError: if the material has no such property, or the property is always a scalar
@@ -894,8 +902,23 @@ class ResolvedMaterial:
         quantity = f"{self.id}.{prop}"
         if isinstance(entry, TableProperty):
             result = entry.table().evaluate_result(temperature_k, quantity=quantity)
-        else:
+        elif math.isfinite(temperature_k) and temperature_k > 0.0:
             result = Result[float | None](value=entry.value, unit=entry.unit)
+        else:
+            # Not a temperature at all. The table branch answers these inputs with no value and
+            # a warning, so the scalar does too: the form in the data file must not decide
+            # whether a bad input is reported (rule 11).
+            finite = math.isfinite(temperature_k)
+            warning = RuleWarning(
+                code=WarningCode.OUT_OF_RANGE if finite else WarningCode.NON_FINITE,
+                quantity=quantity,
+                value=temperature_k,
+                message=(
+                    f"{quantity} was asked at {temperature_k} K, which is not a finite "
+                    "temperature above 0 K; no value is returned"
+                ),
+            )
+            result = Result[float | None](value=None, unit=entry.unit, warnings=(warning,))
         return result.with_warnings(*warnings).with_source_keys(*entry.source_keys)
 
     def confidence(self) -> Confidence:
