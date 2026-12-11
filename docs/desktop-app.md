@@ -399,10 +399,11 @@ analyses" with the columns **Date**, **Spacing [mm]**, **Thinnest wall [mm]**, *
 and **Warnings** (the number of warnings). In the wall column "not determined" or "not found" can
 appear, and "undefined" in the modulus column. Hovering a modulus cell shows V and A.
 
-Selecting an analysis shows its stored distance field and numbers without recomputing anything;
-the status bar then says "Stored analysis of <date>. ...". If an entry was stored without its
-field, a dialog "No distance field" says so; if the field cannot be read, "Cannot show
-analysis". The list is disabled while the app works.
+Clicking an analysis, or pressing Enter on the selected one, shows its stored distance field and
+numbers without recomputing anything; the status bar then says "Stored analysis of <date>. ...".
+The arrow keys only move the selection, so moving through the list reads no field. If an entry
+was stored without its field, a dialog "No distance field" says so when you choose it; if the
+field cannot be read, "Cannot show analysis". The list is disabled while the app works.
 
 ### Feeding zones
 

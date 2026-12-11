@@ -1595,8 +1595,8 @@ wall [mm]</source>
         <translation>Ostrzeżenia</translation>
     </message>
     <message>
-        <source>Select an analysis to show its stored distance field</source>
-        <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+        <source>Click an analysis or press Enter to show its stored distance field</source>
+        <translation>Kliknij analizę lub naciśnij Enter, aby wyświetlić jej zapisane pole odległości</translation>
     </message>
     <message>
         <source>Voxel spacing: {spacing} mm</source>

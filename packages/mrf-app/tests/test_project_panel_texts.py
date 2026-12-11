@@ -154,6 +154,28 @@ def test_select_emits_only_when_asked_and_none_clears(panel: ProjectPanel) -> No
     assert panel.selected_index is None
 
 
+def test_arrow_keys_emit_nothing_and_enter_emits_the_selected_row(panel: ProjectPanel) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    panel.set_project(_project(_record(), _record(), _record()), None)
+    panel.select(0, notify=False)
+    seen: list[int] = []
+    panel.analysis_selected.connect(seen.append)
+
+    QTest.keyClick(panel.analyses_list, Qt.Key.Key_Down)
+    QTest.keyClick(panel.analyses_list, Qt.Key.Key_Down)
+    QTest.keyClick(panel.analyses_list, Qt.Key.Key_Up)
+
+    assert (panel.selected_index, seen) == (1, [])
+
+    QTest.keyClick(panel.analyses_list, Qt.Key.Key_Return)
+    QTest.keyClick(panel.analyses_list, Qt.Key.Key_Down)
+    QTest.keyClick(panel.analyses_list, Qt.Key.Key_Enter)
+
+    assert (panel.selected_index, seen) == (2, [1, 2])
+
+
 def test_info_label_shows_tag_like_names_as_plain_text(panel: ProjectPanel) -> None:
     from PySide6.QtGui import Qt
 
