@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -65,10 +66,19 @@ _file_part = st.text(alphabet="abcdefghij0123456789_-.", min_size=1, max_size=8)
 _utc_times = st.datetimes(
     min_value=datetime(2000, 1, 1), max_value=datetime(2100, 1, 1), timezones=st.just(UTC)
 )
-_any_tz_times = st.datetimes(
+_minute_tz_times = st.datetimes(
     min_value=datetime(2000, 1, 1),
     max_value=datetime(2100, 1, 1),
     timezones=st.integers(-12 * 60, 14 * 60).map(lambda m: timezone(timedelta(minutes=m))),
+)
+# Whole-second offsets, about half of them not a whole number of minutes: the models must
+# reject those (JSON drops the seconds of an offset) and round-trip the rest exactly.
+_any_tz_times = st.datetimes(
+    min_value=datetime(2000, 1, 1),
+    max_value=datetime(2100, 1, 1),
+    timezones=(
+        st.integers(-12 * 60, 14 * 60).map(lambda m: m * 60) | st.integers(-12 * 3600, 14 * 3600)
+    ).map(lambda s: timezone(timedelta(seconds=s))),
 )
 
 
@@ -168,8 +178,8 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
         name=draw(_text),
         casting_model=casting_model,
         alloy_id=draw(st.none() | _text),
-        created_at=draw(_any_tz_times),
-        modified_at=draw(_any_tz_times),
+        created_at=draw(_minute_tz_times),
+        modified_at=draw(_minute_tz_times),
         analyses=draw(st.lists(_analysis(files), max_size=2)),
     )
     provenance = Provenance(
@@ -180,7 +190,7 @@ def _valid_projects(draw: st.DrawFn) -> tuple[Project, Provenance, dict[str, byt
                 st.builds(
                     ProvenanceStep,
                     name=_text,
-                    timestamp=_any_tz_times,
+                    timestamp=_minute_tz_times,
                     parameters=st.dictionaries(
                         _text,
                         st.none() | st.booleans() | st.integers() | _finite | _text,
@@ -374,6 +384,33 @@ def test_save_load_save_is_byte_identical(
         assert dict(loaded.files) == files
         save_project(loaded.project, second, loaded.files, provenance=loaded.provenance)
         assert first.read_bytes() == second.read_bytes()
+
+
+@_SETTINGS
+@given(stamp=_any_tz_times)
+def test_timestamps_are_rejected_or_round_trip_exactly(stamp: datetime) -> None:
+    offset = stamp.utcoffset()
+    assert offset is not None
+    whole_minutes = offset % timedelta(minutes=1) == timedelta(0)
+    try:
+        project = Project(name="p", created_at=stamp, modified_at=stamp)
+    except ValidationError:
+        assert not whole_minutes
+    else:
+        assert whole_minutes
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "p.mrcast"
+            save_project(project, path, {})
+            loaded = load_project(path).project
+        assert loaded.created_at == stamp
+        assert loaded.created_at.utcoffset() == offset
+    try:
+        step = ProvenanceStep(name="s", timestamp=stamp)
+    except ValidationError:
+        assert not whole_minutes
+    else:
+        assert whole_minutes
+        assert ProvenanceStep.model_validate_json(step.model_dump_json()) == step
 
 
 # --- regressions found by the properties above ---------------------------------------------

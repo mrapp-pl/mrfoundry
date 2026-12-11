@@ -51,7 +51,8 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
     twice gives the same project as merging it once. Analyses and steps stay
     ordered by time, oldest first. All other project fields, including the casting model
     reference with any settings the user changed, come from ``held``; files only ``held``
-    has are added, and files of ``on_disk`` are kept.
+    has are added, except a results file the merge stores under another name, and files of
+    ``on_disk`` are kept.
 
     Raises:
         ProjectMismatchError: The casting model of the two differs (another project was
@@ -78,6 +79,10 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
             files[record.results_file or name] = content
         added.append(record)
     for name, content in held.files.items():
+        if name in renamed:
+            # ``files`` holds this content under ``renamed[name]``; keeping it under its old
+            # name too would leave a results file no analysis refers to.
+            continue
         files.setdefault(name, content)
 
     analyses = sorted([*disk_analyses, *added], key=lambda record: record.created_at)
