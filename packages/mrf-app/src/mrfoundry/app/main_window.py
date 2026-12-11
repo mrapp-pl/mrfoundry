@@ -133,6 +133,8 @@ from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
+from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.recent_projects import (
     add_recent_project,
@@ -175,9 +177,6 @@ STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
-
-PROJECT_SUFFIX: Final = ".mrcast"
-"""File name suffix of a project."""
 
 """Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
@@ -935,10 +934,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def project_output_path(target: Path) -> Path:
-        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
-        if target.suffix.lower() == PROJECT_SUFFIX:
-            return target
-        return target.with_name(target.name + PROJECT_SUFFIX)
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix.
+
+        The rule is :func:`mrfoundry.app.project_file_name.project_output_path`, shared with
+        ``mrf import -o``.
+        """
+        return project_output_path(target)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
