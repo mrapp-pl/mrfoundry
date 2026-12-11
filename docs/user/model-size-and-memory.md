@@ -35,7 +35,8 @@ Contents: [Largest sizes reached](#largest-sizes-reached),
 | --- | --- | --- | --- |
 | Mesh, in the desktop app | 786 432 triangles (second run; the first run stopped at 196 608 triangles, and 49 152 triangles stayed within the 1.5 GB budget of that run) | peak of the whole test process 3899 MiB at 786 432 triangles; in the first run 2.1 GiB at 196 608, 1.2 GiB at 49 152 | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
 | Distance field, in the desktop app | 6 080 760 cells (spacing 0.8 mm) | peak of the test process 1500 MiB | [gui-interactions.md](../measurements/gui-interactions.md#largest-sizes-reached) |
-| Distance field, `mrf analyze` and project save | 17 173 512 voxels (grid 258 x 258 x 258, spacing 0.781 mm, sphere in a 200 mm box) | 1282 MiB peak of `mrf analyze` | [project-io.md](../measurements/project-io.md#measured-sphere-200-mm-box) |
+| Distance field, `mrf analyze` | 57 512 456 voxels (grid 386 x 386 x 386, spacing 0.521 mm, sphere in a 200 mm box; 2026-12-11, Linux) | 1378 MiB peak of `mrf analyze` | [project-io.md](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux) |
+| Distance field, project save | 17 173 512 voxels (grid 258 x 258 x 258, spacing 0.781 mm, sphere in a 200 mm box) | 126 MiB peak of the save | [project-io.md](../measurements/project-io.md#measured-sphere-200-mm-box) |
 | Hot spot step | 1.0 x 10^7 inside voxels (plain block); 5.0 x 10^6 for tilted shapes | 700 MiB added by the step for the block | [hot-spots.md](../measurements/hot-spots.md#result) |
 
 The 10^7 cells of the target range were **not** reached in the desktop app test. The largest
@@ -118,6 +119,10 @@ the whole process in MiB ([project-io.md](../measurements/project-io.md#measured
 | 192 | 7 301 384 | 3.72 s / 771 | 0.208 s / 105 | 0.036 s / 103 | 0.091 s / 102 |
 | 256 | 17 173 512 | 6.13 s / 1282 | 0.496 s / 126 | 0.067 s / 117 | 0.136 s / 118 |
 
+These were measured on 2026-12-07 on Windows, before #378. The `mrf analyze` peaks are history:
+on `main` of 2026-12-11 (Linux) they were 413, 495 and 668 MiB at 128, 192 and 256 edge voxels
+([project-io.md](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux)).
+
 Size of the stored distance field (`.npz`) for the same spheres: below 0.1 MiB at 32 edge voxels,
 1.0 MiB at 128, 4.4 MiB at 192 and 12.1 MiB at 256 (0.74 bytes per voxel at 256). **A sphere
 compresses better than a real casting will, so do not read these file sizes as a forecast.** The
@@ -148,11 +153,16 @@ The limit is not raised by the app.
 ### Memory for very large grids is an extrapolation
 
 The measurement page states that memory, not file size, is the harder limit. These figures are
-**linear extrapolations** from the largest measured sizes on a 15.4 GB machine that could not run
-them ([project-io.md](../measurements/project-io.md#does-a-field-of-the-target-size-reach-the-limit)):
+**linear extrapolations** from the largest measured sizes; the target size was not run (it is above
+the grid limit below) ([project-io.md](../measurements/project-io.md#does-a-field-of-the-target-size-reach-the-limit)):
 
-- `mrf analyze`: about 54 bytes of peak memory per voxel between 7.3 and 17.2 million voxels, so
-  roughly 27 GB at 4.84 x 10^8 voxels.
+- `mrf analyze`: measured on 2026-12-11 on `main` (Linux, sphere model; see
+  [the measurement](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux)),
+  the peak memory grows by about 18.4 bytes per voxel between 7.3 and 17.2 million voxels and by
+  about 18.5 bytes per voxel between 33.4 and 57.5 million voxels (1378 MiB peak at 57.5 million).
+  Extrapolated linearly from the two largest sizes, that is roughly 9.3 GB (8.7 GiB) at 4.84 x 10^8 voxels.
+  Earlier figure, kept as history: about 54 bytes per voxel (roughly 27 GB at 4.84 x 10^8 voxels),
+  measured on 2026-12-07, before #378 changed the memory use of the analysis.
 - Showing a stored field: about 14 bytes per voxel on top of the loaded project, so roughly
   6.9 GB at 4.84 x 10^8 voxels.
 
