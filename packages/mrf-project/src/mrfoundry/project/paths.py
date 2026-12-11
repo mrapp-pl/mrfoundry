@@ -170,6 +170,43 @@ def validate_member_names_distinct_case(names: Iterable[str]) -> None:
         )
 
 
+def validate_member_names_file_or_folder(names: Iterable[str]) -> None:
+    """Reject an archive entry name that is a file and also a folder of another entry.
+
+    ``input/a.stl`` and ``input/a.stl/b.stl`` are two entries in a ZIP archive, but no
+    file system can extract both: ``input/a.stl`` would have to be a file and a folder
+    at once. The same holds for a file entry and a directory entry of the same name
+    (``input/a.stl`` and ``input/a.stl/``). Names are compared as
+    :func:`validate_member_names_distinct_case` compares them: after Unicode
+    normalization to NFC, case folding and removing trailing dots and spaces from each
+    path component, so ``cad/a`` and ``cad/A/x.step`` are rejected as well.
+
+    Raises:
+        UnsafeArchiveError: A file entry name (one without a trailing ``/``) is equal,
+            after that normalization, to a folder of another entry: one of its leading
+            path components, or a directory entry. The message names both entries.
+    """
+    files: dict[str, str] = {}
+    folders: dict[str, str] = {}
+    for name in names:
+        is_directory = name.endswith("/")
+        parts = _windows_file_key(name.removesuffix("/")).split("/")
+        for depth in range(1, len(parts)):
+            folders.setdefault("/".join(parts[:depth]), name)
+        key = "/".join(parts)
+        if is_directory:
+            folders.setdefault(key, name)
+        else:
+            files.setdefault(key, name)
+    for key, name in files.items():
+        other = folders.get(key)
+        if other is not None:
+            raise UnsafeArchiveError(
+                f"archive entry {name!r} is a file, but archive entry {other!r} uses it "
+                "as a folder, so no file system could hold both"
+            )
+
+
 def validate_data_file_name(name: str) -> None:
     """Check that ``name`` is a safe file path under ``input/``, ``cad/`` or ``results/``.
 
