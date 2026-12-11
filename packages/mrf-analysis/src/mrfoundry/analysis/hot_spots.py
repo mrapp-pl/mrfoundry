@@ -83,7 +83,8 @@ the zone, whose distance is within ``min_prominence_m`` of the peak: the voxels 
 be told from the peak on this grid. When the zone holds an unresolved maximum (see
 "Warnings") whose saddle lies in that range, the core keeps only the voxels above the
 saddle, so it does not reach across the neck to that maximum. Its voxel count and centroid
-are reported.
+are reported, and so is the highest saddle of an unresolved maximum of the zone
+(:attr:`HotSpot.unresolved_saddle_m`), so that other analyses can stop at it as well.
 
 The core is not a good place to look for the position. Next to a junction of plates the
 true distance over the mid-planes of the plates is lower than at the junction by much less
@@ -316,6 +317,11 @@ class HotSpot:
             follows the mid-planes of plates that meet at a junction).
         zone_voxel_count: Number of voxels in the feeding zone.
         zone_volume_m3: Voxel volume of the feeding zone.
+        unresolved_saddle_m: Highest saddle of an unresolved maximum of the zone (module
+            docstring, "Warnings"): the core keeps only the voxels above it (module
+            docstring, "Core and position"), which changes the core only when it lies
+            within ``min_prominence_m`` of the peak. ``None`` when the zone holds no
+            unresolved maximum.
         warnings: Warnings (rule 11).
     """
 
@@ -329,6 +335,7 @@ class HotSpot:
     core_centroid_m: tuple[float, float, float]
     zone_voxel_count: int
     zone_volume_m3: float
+    unresolved_saddle_m: float | None = None
     warnings: tuple[RuleWarning, ...] = ()
 
     def to_provenance(self) -> dict[str, Any]:
@@ -344,6 +351,7 @@ class HotSpot:
             "core_centroid_m": list(self.core_centroid_m),
             "zone_voxel_count": self.zone_voxel_count,
             "zone_volume_m3": self.zone_volume_m3,
+            "unresolved_saddle_m": self.unresolved_saddle_m,
             "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
 
@@ -956,6 +964,7 @@ def find_hot_spots(
                 ),
                 zone_voxel_count=int(zone_count_voxels[z]),
                 zone_volume_m3=float(zone_count_voxels[z]) * voxel_volume,
+                unresolved_saddle_m=float(cut[z]) if math.isfinite(cut[z]) else None,
                 warnings=tuple(warnings),
             )
         )

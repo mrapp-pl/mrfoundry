@@ -3,7 +3,10 @@
 A pure function of the number of inside voxels of the shown analysis
 (``ShownAnalysis.inside_count``, known from the grid before the step runs). No Qt, no
 user-visible text: the window decides how to word a warning (rule 1: units are SI here,
-bytes and seconds; conversion to GiB is for the text only).
+bytes and seconds; conversion to GiB is for the text only). The two factors the texts
+share are defined here once: :data:`BYTES_PER_GIB` for that conversion and
+:data:`REFINEMENT_VOXEL_FACTOR` (the cube of
+:data:`mrfoundry.analysis.convergence.REFINEMENT_FACTOR`) for the voxel count at h/2.
 
 Every number comes from ``docs/measurements/hot-spots.md``: the time and memory figures
 from the table "Windows, step (find_hot_spots + zone_moduli)" of the section "Re-measured
@@ -58,8 +61,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+
 __all__ = [
     "BLOCK_ONLY_MAX_VOXELS",
+    "BYTES_PER_GIB",
     "CONVERGENCE_BLOCK_ONLY_MAX_VOXELS",
     "CONVERGENCE_MEASURED_VOXELS_RANGE",
     "CONVERGENCE_MEMORY_BYTES_PER_VOXEL",
@@ -68,11 +74,19 @@ __all__ = [
     "DEFAULT_MEMORY_BYTES_PER_VOXEL",
     "DEFAULT_TIME_WARNING_VOXELS",
     "MEASURED_VOXELS_RANGE",
+    "REFINEMENT_VOXEL_FACTOR",
     "TIME_RANGE_AT_WARNING_S",
     "HotSpotCost",
     "convergence_check_cost",
     "hot_spot_step_cost",
 ]
+
+# Bytes in one GiB: the divisor that turns ``HotSpotCost.memory_estimate_bytes`` into the
+# GiB of the CLI note and of the window's question (a unit conversion for the text only).
+BYTES_PER_GIB: int = 1024**3
+# Cells of the grid at h/2 per cell at h: the cube of the refinement factor of the
+# convergence check. Turns the inside voxel count at h into the indicative count at h/2.
+REFINEMENT_VOXEL_FACTOR: float = REFINEMENT_FACTOR**3
 
 # docs/measurements/hot-spots.md, "For a GUI warning threshold": warning at 5e6.
 DEFAULT_TIME_WARNING_VOXELS: int = 5_000_000

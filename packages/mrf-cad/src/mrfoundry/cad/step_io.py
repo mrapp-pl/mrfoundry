@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import math
 import os
 import re
@@ -32,7 +33,7 @@ from OCP.gp import gp_Pnt, gp_Trsf
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
-from OCP.Message import Message, Message_Gravity
+from OCP.Message import Message, Message_Printer
 from OCP.STEPConstruct import STEPConstruct_UnitContext
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
 from OCP.StepGeom import (
@@ -129,26 +130,47 @@ each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` time
 diagonal squared. The repository has no separate bound for these quantities."""
 
 
+# Guards the detached printers of the default OCCT messenger, which is process-wide. The
+# printers are detached when the first silenced block starts and attached again when the
+# last one ends, so a block in one thread does not bring them back while another runs.
+_SILENCE_LOCK = threading.Lock()
+_silence_depth = 0
+_detached_printers: list[Message_Printer] = []
+
+
 @contextlib.contextmanager
 def _occt_messages_silenced() -> Iterator[None]:
-    """Keep OCCT's transfer statistics and warnings off stdout while the block runs.
+    """Keep OCCT's messages off stdout while the block runs.
 
     The default OCCT messenger (``Message::DefaultMessenger``) has a stream printer that
     writes to the C++ standard output with its own ANSI colors and the path of the file; the
-    CLI would print it in the middle of its own output. ``Message_Printer.SetTraceLevel``
-    (OCCT "Message" module) sets the lowest gravity a printer prints; ``Message_Fail`` is the
-    highest, so the printers stay quiet and the trace levels are restored afterwards. Errors
-    are reported by the return statuses of the reader and writer, which this module checks.
+    CLI would print it in the middle of its own output. Lowering the printers' trace level
+    is not enough: the STEP file parser reports a syntax error, for example in an empty or
+    truncated file, with the highest gravity ``Message_Fail``, which a printer prints at any
+    trace level. The printers are therefore detached from the messenger
+    (``Message_Messenger::RemovePrinter``) while the block runs and attached again in their
+    original order afterwards. The messenger is process-wide, so OCCT messages from other
+    threads are dropped too while a block runs; nothing else in mrFOUNDRY prints through
+    it. Errors are reported by the return statuses of the reader and
+    writer, which this module checks.
     """
-    printers = list(Message.DefaultMessenger_s().Printers())
-    saved = [printer.GetTraceLevel() for printer in printers]
+    global _silence_depth
+    messenger = Message.DefaultMessenger_s()
+    with _SILENCE_LOCK:
+        if _silence_depth == 0:
+            _detached_printers[:] = list(messenger.Printers())
+            for printer in _detached_printers:
+                messenger.RemovePrinter(printer)
+        _silence_depth += 1
     try:
-        for printer in printers:
-            printer.SetTraceLevel(Message_Gravity.Message_Fail)
         yield
     finally:
-        for printer, level in zip(printers, saved, strict=True):
-            printer.SetTraceLevel(level)
+        with _SILENCE_LOCK:
+            _silence_depth -= 1
+            if _silence_depth == 0:
+                for printer in _detached_printers:
+                    messenger.AddPrinter(printer)
+                _detached_printers.clear()
 
 
 _BS = "\\"  # one backslash, the Part 21 escape character
@@ -394,7 +416,8 @@ def write_step(
 
     Args:
         shape: the shape to export, in meters.
-        path: the output file; its parent directory must exist.
+        path: the output file; its parent directory must exist (otherwise
+            :class:`FileNotFoundError` or :class:`NotADirectoryError`, see Raises).
         schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
             ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
             Standard version of AP242 (OCCT user guide, "Setting the translation
@@ -440,6 +463,13 @@ def write_step(
         StepError: OCCT fails to translate or write the shape.
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
             from ``shape``.
+        IsADirectoryError: ``path`` is an existing directory. Nothing is written.
+        FileNotFoundError: the parent directory of ``path`` does not exist. Nothing is
+            written.
+        NotADirectoryError: the parent of ``path`` exists but is not a directory. Nothing is
+            written.
+        OSError: the temporary file cannot be created or moved into place (for example no
+            permission).
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -458,6 +488,7 @@ def write_step(
         )
 
     file_path = Path(path)
+    _check_target_path(file_path)
     fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     os.close(fd)
     try:
@@ -469,6 +500,38 @@ def write_step(
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def _check_target_path(file_path: Path) -> None:
+    """Reject a STEP target that cannot be written, before any temporary file is created.
+
+    Without this check the error would name the hidden temporary file in the target
+    directory instead of ``file_path``. The check is not atomic: if the file system changes
+    between it and the write, the later OS error may still name the temporary file, which
+    is removed all the same.
+
+    Raises:
+        IsADirectoryError: ``file_path`` is an existing directory.
+        FileNotFoundError: the parent directory of ``file_path`` does not exist.
+        NotADirectoryError: the parent of ``file_path`` exists but is not a directory.
+    """
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "cannot write a STEP file: the target is a directory", str(file_path)
+        )
+    parent = file_path.parent
+    if not parent.exists():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot write a STEP file: its folder {str(parent)!r} does not exist",
+            str(file_path),
+        )
+    if not parent.is_dir():
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write a STEP file: its parent {str(parent)!r} is not a directory",
+            str(file_path),
+        )
 
 
 def _has_geometry(shape: TopoDS_Shape) -> bool:

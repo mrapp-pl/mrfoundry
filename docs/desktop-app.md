@@ -18,7 +18,13 @@ app's English interface.
   command-line tool, is installed in the same folder; it is not added to `PATH`. Details:
   [installer/README.md](../installer/README.md).
 - **From a checkout of the repository:** `uv run mrf-app` (or `uv run python -m mrfoundry.app`),
-  optionally followed by the path of a `.mrcast` file to open.
+  optionally followed by the path of a file to open.
+
+A file given on the command line is opened the same way as dropping that file on the window
+(see [Drag and drop](#drag-and-drop)): a `.mrcast` project is opened, and a casting model in STL
+or STEP format starts **New project from model...** with that file. A model path that is not a
+file is refused with the same status bar message as a drop. Only the first such path is used;
+other arguments go to Qt.
 
 At start the window shows a demo solid (a box with a cylinder on top) and the status bar says
 "Ready. Showing a demo solid." You can press Analyze on the demo solid to try the analysis; its
@@ -41,8 +47,15 @@ driver).
   **Distance field** (right), and **Feeding zones** (bottom). Each appears when it has something
   to show; the Parting plane panel appears with a project open, and the Feeding zones panel
   after Analysis > Find hot spots.
-- The status bar at the bottom, and a progress bar in its corner while the app works. The right
-  corner always shows the foundry profile in use (see [Foundry profile](#foundry-profile)).
+- The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
+  a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
+  step starts. While a job runs, its message is followed by the time since it started, updated
+  once a second as minutes and seconds, with hours from one hour on (for example "Analyzing:
+  computing the distance field... Elapsed time: 01:05"); the time is gone when the job ends. A
+  message shown meanwhile, such as a refused drop, is not replaced by these updates; it stays
+  until the next step starts. When a menu tip clears the bar, the job's message comes back
+  with the next update. The right corner always shows the foundry profile in use (see
+  [Foundry profile](#foundry-profile)).
 - The window title shows the project file name and the product name when a project is open. The
   file name starts with `*` while the project has unsaved changes.
 
