@@ -85,7 +85,9 @@ def pull_request_paths(text: str) -> list[str] | None:
     pull_request = _child(on_block, "pull_request")
     if pull_request is None:
         return None
-    _, _, pr_block = pull_request
+    _, pr_rest, pr_block = pull_request
+    if _strip_value(pr_rest):
+        raise ValueError(f"pull_request is not a block mapping: {pr_rest.strip()!r}")
     paths = _child(pr_block, "paths")
     if paths is None:
         return None
@@ -109,7 +111,14 @@ def tool_calls(text: str) -> set[str]:
 
 
 def _pattern_regex(pattern: str) -> re.Pattern[str]:
-    """Translate a GitHub filter pattern (``*``, ``**``, ``?``) into a regular expression."""
+    """Translate a GitHub filter pattern with ``*`` and ``**`` into a regular expression.
+
+    GitHub also gives ``?``, ``+`` and ``[...]`` a meaning (``?`` and ``+`` repeat the preceding
+    character). No workflow uses them, so they raise instead of being matched wrongly.
+    """
+    unsupported = sorted(set(pattern) & {"?", "+", "[", "]"})
+    if unsupported:
+        raise ValueError(f"unsupported filter pattern characters {unsupported} in {pattern!r}")
     parts: list[str] = []
     i = 0
     while i < len(pattern):
@@ -118,9 +127,6 @@ def _pattern_regex(pattern: str) -> re.Pattern[str]:
             i += 2
         elif pattern[i] == "*":
             parts.append("[^/]*")
-            i += 1
-        elif pattern[i] == "?":
-            parts.append("[^/]")
             i += 1
         else:
             parts.append(re.escape(pattern[i]))
@@ -223,6 +229,17 @@ def test_pull_request_paths_rejects_a_flow_list() -> None:
         pull_request_paths("on:\n  pull_request:\n    paths: [a, b]\n")
 
 
+def test_pull_request_paths_rejects_a_flow_mapping() -> None:
+    with pytest.raises(ValueError, match="block mapping"):
+        pull_request_paths("on:\n  pull_request: {paths: [a]}\n")
+
+
+@pytest.mark.parametrize("pattern", ["tools/?.py", "tools/a+.py", "tools/[ab].py"])
+def test_is_covered_rejects_unsupported_patterns(pattern: str) -> None:
+    with pytest.raises(ValueError, match="unsupported"):
+        is_covered("tools/a.py", [pattern])
+
+
 def test_pull_request_paths_needs_on() -> None:
     with pytest.raises(ValueError, match="no top-level on"):
         pull_request_paths("name: X\njobs: {}\n")
@@ -244,7 +261,6 @@ def test_uncovered_tools_ignores_push_paths() -> None:
         ("tools/notices_qt.py", ["tools/notices_*.py"], True),
         ("tools/sub/a.py", ["tools/*.py"], False),
         ("tools/sub/a.py", ["tools/**"], True),
-        ("tools/a.py", ["tools/?.py"], True),
         ("tools/a.py", ["tools/**", "!tools/a.py"], False),
         ("tools/a.py", ["!tools/a.py", "tools/**"], True),
         ("tools/a_py", ["tools/a.py"], False),
