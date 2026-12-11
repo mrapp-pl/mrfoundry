@@ -22,6 +22,7 @@ Every STEP file is written to a temporary directory; no CAD files are committed.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import queue
@@ -31,13 +32,13 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import event, given, settings
 from hypothesis import strategies as st
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 
@@ -57,25 +58,32 @@ FUZZ_EXAMPLES = 300
 
 # Hypothesis's per-example deadline is off: the first example and every example after a
 # crash include starting a new worker (seconds), which is not a property of the input.
-# Hangs are caught by this timeout on a single read instead. A read of the intact box takes
-# well under a second; 60 s leaves room for a slow CI machine.
-READ_TIMEOUT_S = 60.0
+# Hangs are caught by this timeout on a single read instead. A read of the mutated box takes
+# about 10 ms in a warm worker; 10 s leaves room for a slow CI machine and still lets
+# Hypothesis shrink a hanging input (tens of reads) within the 30-minute limit of the
+# geometry workflow.
+READ_TIMEOUT_S = 10.0
 
 # Outcome of a read whose worker died of a segmentation fault: killed by SIGSEGV on POSIX,
 # exit status STATUS_ACCESS_VIOLATION (0xC0000005) on Windows.
 SEGFAULT = "crash (segmentation fault)"
 _SEGFAULT_STATUSES = frozenset({-signal.SIGSEGV, 0xC0000005})
 
+# Bytes of the worker's stderr quoted in a crash outcome, so a failed start (for example an
+# import error) explains itself.
+_STDERR_TAIL_BYTES = 500
+
 # Protocol marker of the worker: OCCT may write to the same stdout, so result lines carry a
 # prefix that OCCT output does not.
 _MARK = "@@mrf-step-fuzz@@ "
 
 _WORKER_SCRIPT = f"""
+import os
 import sys
 from mrfoundry.cad import StepError, read_step
 
-for line in sys.stdin:
-    path = line.rstrip("\\n")
+for line in sys.stdin.buffer:
+    path = os.fsdecode(line.rstrip(b"\\n"))
     try:
         read_step(path)
         outcome = "shape"
@@ -85,8 +93,8 @@ for line in sys.stdin:
         outcome = "ValueError"
     except BaseException as error:
         outcome = "other " + type(error).__qualname__ + ": " + repr(str(error))[:200]
-    sys.stdout.write("\\n{_MARK}" + outcome + "\\n")
-    sys.stdout.flush()
+    sys.stdout.buffer.write(("\\n{_MARK}" + outcome + "\\n").encode("utf-8", "replace"))
+    sys.stdout.buffer.flush()
 """
 
 
@@ -188,13 +196,15 @@ class _ReadWorker:
     def __init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
         self._lines: queue.Queue[bytes | None] = queue.Queue()
+        self._stderr: IO[bytes] | None = None
 
     def _start(self) -> subprocess.Popen[bytes]:
+        self._stderr = tempfile.TemporaryFile()  # noqa: SIM115 - lives as long as the worker; closed in close()
         process = subprocess.Popen(
             [sys.executable, "-c", _WORKER_SCRIPT],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=self._stderr,
         )
         lines: queue.Queue[bytes | None] = queue.Queue()
         assert process.stdout is not None
@@ -227,16 +237,30 @@ class _ReadWorker:
 
     def _died(self, process: subprocess.Popen[bytes]) -> str:
         status = process.wait(timeout=READ_TIMEOUT_S)
-        self._process = None
+        stderr_tail = b""
+        if self._stderr is not None:
+            self._stderr.seek(0, os.SEEK_END)
+            self._stderr.seek(max(self._stderr.tell() - _STDERR_TAIL_BYTES, 0))
+            stderr_tail = self._stderr.read()
+        self.close()
         if status in _SEGFAULT_STATUSES:
             return SEGFAULT
-        return f"crash (exit status {status})"
+        stderr_text = stderr_tail.decode("utf-8", "replace").strip()
+        return f"crash (exit status {status}, stderr: {stderr_text!r})"
 
     def close(self) -> None:
-        if self._process is not None:
-            self._process.kill()
-            self._process.wait()
-            self._process = None
+        """Stop the worker, if any, and close its pipes and stderr file."""
+        process, self._process = self._process, None
+        if process is not None:
+            process.kill()
+            process.wait()
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+        if self._stderr is not None:
+            self._stderr.close()
+            self._stderr = None
 
 
 @pytest.fixture(scope="module")
@@ -298,34 +322,62 @@ def test_read_step_on_mutated_bytes_returns_a_shape_or_an_allowed_error(
     # TODO(follow-up): drop the segfault tolerance once read_step no longer crashes on the
     # inputs in KNOWN_CRASHES; until then about 1 in 75 random mutations segfaults (measured
     # on Linux, 4 of 300) and the geometry workflow, which runs this test, would stay red.
-    # Any other crash, a hang or another exception type still fails here.
+    # Any other crash, a hang or another exception type still fails here, and
+    # test_the_worker_reads_the_intact_box fails if the worker segfaults on every input. The
+    # event shows the number of segfaults in Hypothesis's statistics
+    # (pytest --hypothesis-show-statistics).
+    event(f"outcome: {outcome}")
     tolerated = ALLOWED_OUTCOMES | {SEGFAULT}
     assert outcome in tolerated, (
         f"read_step on the box mutated by {mutations!r} ({len(data)} bytes): {outcome}"
     )
 
 
-# Inputs the fuzz found that crash the interpreter in read_step (OCCT segfault), kept for the
-# follow-up fix of step_io.py. Observed on Linux only; other platforms were not checked.
-KNOWN_CRASHES: dict[str, list[Mutation]] = {
-    # Turns the first quote of "#23 = CARTESIAN_POINT('',(0.,0.,0.));" into "&".
-    "quote-flipped-in-vertex-point": [Flip(offset=1377, mask=1)],
+def _flip_first_quote_of_vertex_point(data: bytes) -> bytes:
+    """Turn ``#23 = CARTESIAN_POINT('',...`` into ``#23 = CARTESIAN_POINT(&',...``.
+
+    The offset is searched, not fixed, so the input stays the same if the writer's line
+    endings or header length change.
+    """
+    entity = b"#23 = CARTESIAN_POINT('"
+    offset = data.index(entity) + len(entity) - 1
+    return Flip(offset=offset, mask=1).apply(data)
+
+
+# Inputs the fuzz found that crash the interpreter in read_step (OCCT segfault, exit status
+# 139 on Linux), kept for the follow-up fix of step_io.py. The issue asks for an @example of
+# the fuzz test, but the fuzz tolerates segfaults (see its TODO), so the inputs are checked
+# here instead. Observed on Linux; other platforms were not checked, so the xfail is strict
+# only on Linux.
+KNOWN_CRASHES: dict[str, Callable[[bytes], bytes]] = {
+    "quote-flipped-in-vertex-point": _flip_first_quote_of_vertex_point,
 }
 
 
 @pytest.mark.slow
+def test_the_worker_reads_the_intact_box(tmp_path: Path, worker: _ReadWorker) -> None:
+    # Control for the fuzz: a worker that fails on every input would pass it if it segfaults.
+    path = tmp_path / "box.step"
+    path.write_bytes(_box_step_bytes())
+    assert worker.read(path) == "shape"
+
+
+@pytest.mark.slow
 @pytest.mark.xfail(
-    sys.platform == "linux",
     reason="read_step segfaults in OCCT on this input (found by the fuzz, not fixed yet)",
     raises=AssertionError,
-    strict=True,
+    strict=sys.platform == "linux",
 )
-@pytest.mark.parametrize("mutations", KNOWN_CRASHES.values(), ids=KNOWN_CRASHES.keys())
+@pytest.mark.parametrize("mutate", KNOWN_CRASHES.values(), ids=KNOWN_CRASHES.keys())
 def test_a_known_crash_input_returns_a_shape_or_an_allowed_error(
-    tmp_path: Path, worker: _ReadWorker, mutations: list[Mutation]
+    tmp_path: Path, worker: _ReadWorker, mutate: Callable[[bytes], bytes]
 ) -> None:
-    data = _mutated(_box_step_bytes(), mutations)
     path = tmp_path / "mutated.step"
-    path.write_bytes(data)
+    path.write_bytes(mutate(_box_step_bytes()))
     outcome = worker.read(path)
-    assert outcome in ALLOWED_OUTCOMES, f"read_step on the box mutated by {mutations!r}: {outcome}"
+    if outcome in ALLOWED_OUTCOMES:
+        return  # fixed: XPASS, which fails on Linux (strict) so the xfail is removed
+    if outcome != SEGFAULT:
+        # Not the observed error: a real failure, not the expected AssertionError.
+        pytest.fail(f"expected {SEGFAULT!r} (the observed error), got {outcome!r}")
+    raise AssertionError(f"read_step on {path}: {outcome}")
