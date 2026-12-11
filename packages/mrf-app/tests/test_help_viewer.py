@@ -264,3 +264,23 @@ def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) ->
 def test_a_placeholder_in_the_text_is_shown(viewer: "HelpViewer") -> None:
     _click(viewer, "troubleshooting.md")
     assert '"Log file: <path>"' in " ".join(viewer.browser.toPlainText().split())
+
+
+def test_the_notice_can_be_selected_with_the_keyboard(viewer: "HelpViewer") -> None:
+    """A keyboard-only user can reach the notice with Tab and select its address to copy it."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    notice = viewer.link_notice
+    flags = notice.textInteractionFlags()
+    assert flags & Qt.TextInteractionFlag.TextSelectableByMouse
+    assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard
+    assert notice.focusPolicy() == Qt.FocusPolicy.StrongFocus
+
+    _click(viewer, "https://example.com/page")
+    viewer.activateWindow()
+    viewer.browser.setFocus(Qt.FocusReason.OtherFocusReason)
+    assert viewer.focusNextChild()  # the notice is the next stop in the Tab chain
+    assert notice.hasFocus()
+    QTest.keyClick(notice, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    assert notice.selectedText() == notice.text()

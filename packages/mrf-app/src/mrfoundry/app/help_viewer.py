@@ -236,7 +236,14 @@ class HelpViewer(QWidget):
         self.browser.setOpenExternalLinks(False)
         self.link_notice = QLabel()
         self.link_notice.setWordWrap(True)
-        self.link_notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # Selectable by keyboard as well, so that a keyboard-only user can copy the address
+        # the notice asks them to copy. Qt gives such a label click focus only, so Tab focus
+        # is set here: without it the keyboard cannot reach the notice at all.
+        self.link_notice.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         self.back_button.setEnabled(False)
         self.forward_button.setEnabled(False)
