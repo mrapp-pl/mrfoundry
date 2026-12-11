@@ -19,6 +19,7 @@ import json
 import lzma
 import math
 import os
+import stat
 import struct
 import zipfile
 import zlib
@@ -113,11 +114,17 @@ def save_project(
         IsADirectoryError: ``path`` is an existing directory, or a symbolic link to
             one. Raised before any temporary file is created; its ``filename`` is
             ``path``.
+        FileNotFoundError: The folder the saved file goes in (the folder of
+            ``path``, or of its link target) does not exist. Raised before any
+            temporary file is created; its ``filename`` is ``path``.
+        NotADirectoryError: That folder is not a directory, or a part of its path
+            is not. Raised before any temporary file is created; its ``filename``
+            is ``path``.
         OSError: The temporary file cannot be written or moved into place, or
-            ``path`` itself is a symbolic link that loops (``errno.ELOOP``, raised
-            before any temporary file is created; its ``filename`` is ``path``). A
-            loop in a parent directory, or a missing parent directory, fails when the
-            temporary file is created and names that file.
+            ``path`` itself, or that folder, is a symbolic link that loops
+            (``errno.ELOOP``, raised before any temporary file is created; its
+            ``filename`` is ``path``). If the file system changes after these checks,
+            the error may still name the temporary file, which is removed all the same.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -151,6 +158,7 @@ def save_project(
 
     _reject_directory(Path(path))
     target = _resolve_save_target(path)
+    _check_save_folder(target.parent, path)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -240,6 +248,39 @@ def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
         # ``realpath`` stops at a link loop and returns a path that is still a link.
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
     return target
+
+
+def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
+    """Raise an :class:`OSError` naming ``path`` if ``folder`` cannot hold the saved file.
+
+    ``folder`` is the directory the temporary file goes in. Checked before the temporary
+    file is created, so the error names the target instead of that file. The check is not
+    atomic: if the file system changes before the write, the later error may still name
+    the temporary file.
+
+    Raises:
+        FileNotFoundError: ``folder`` does not exist.
+        NotADirectoryError: ``folder``, or a part of its path, is not a directory.
+        OSError: ``folder`` cannot be read for another reason, such as a symbolic link
+            loop; ``errno`` is the one ``os.stat`` reported.
+    """
+    try:
+        info = os.stat(folder)
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            reason = f"its folder {str(folder)!r} does not exist"
+        elif error.errno == errno.ENOTDIR:
+            reason = f"a part of its folder path {str(folder)!r} is not a directory"
+        else:
+            reason = f"its folder {str(folder)!r} cannot be used: {error.strerror}"
+        # ``OSError`` with ``ENOENT`` or ``ENOTDIR`` creates the matching subclass.
+        raise OSError(error.errno, f"cannot save the project: {reason}", os.fspath(path)) from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot save the project: its folder {str(folder)!r} is not a directory",
+            os.fspath(path),
+        )
 
 
 def _check_size_limit(max_uncompressed_bytes: int) -> None:
