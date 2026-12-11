@@ -28,6 +28,7 @@ on:
       - "tools/report_number_audit.py"
       - "tools/make_t0_models.py"
       - ".github/workflows/step-interop.yml"
+      - ".github/actions/setup-uv-qt/**"
   schedule:
     - cron: "47 3 * * 1"  # weekly, Monday 03:47 UTC, an off-peak minute
   workflow_dispatch:
@@ -78,11 +79,7 @@ jobs:
         run: freecadcmd --version
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.13"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+        uses: ./.github/actions/setup-uv-qt
 
       - name: Install the workspace
         id: workspace
