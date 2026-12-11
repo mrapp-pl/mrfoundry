@@ -121,7 +121,7 @@ A user layer may add materials and override public ones. For a material in both 
 - `kind`, `family`, `alloy_id` and `mold_id` must be the same in both layers.
 - `description`, `designation` and `standard` are taken from the user layer when it gives them; otherwise the public values stay.
 - `binder` may be left out in the user layer (the public value stays) or added, but not changed: a mold with another binder is another material with its own id.
-- `thermal_model` works the same way. Leave it out when the user layer gives no thermal entries (the public value stays); add it to give thermal data for a public alloy that has none. Changing it is an error: an alloy described by the other model is another material with its own id.
+- `thermal_model` works the same way (alloys only; a mold's specific heat table needs no `thermal_model`). Leave it out when the user layer gives no thermal entries (the public value stays); add it to give thermal data for a public alloy that has none. Changing it is an error: an alloy described by the other model is another material with its own id.
 - `reference_temperature_k` belongs to the enthalpy table. The user layer may change it only together with its own `enthalpy_j_per_kg` table; a different value next to the public table is an error.
 - The merged material must pass every check of a single file (for example, the solidus may not end up above the liquidus).
 

@@ -693,14 +693,16 @@ def interface(material_id: str = "example_fictitious_interface") -> str:
     return text.replace("example_fictitious_interface", material_id)
 
 
-def test_scalar_of_either_form_ignores_the_temperature(tmp_path: Path) -> None:
+def test_scalar_of_either_form_ignores_any_valid_temperature(tmp_path: Path) -> None:
     write(tmp_path, ALLOY_FILE, ALLOY)
     write(tmp_path, MOLD_FILE, mold(description="Fictitious.", binder=None))
     write(tmp_path, INTERFACE_FILE, interface())
     pair = load_materials(tmp_path)["example_fictitious_interface"]
     prop = "heat_transfer_coefficient_w_per_m2_k"
-    # Documented behavior: the temperature is not checked for a scalar; its valid_range
-    # (50 to 1000 W/(m2*K) here) bounds the value, never the temperature.
+    # Documented behavior: any finite temperature above 0 K returns the scalar unchanged; its
+    # valid_range (50 to 1000 W/(m2*K) here) bounds the value, never the temperature. A
+    # temperature that is not finite or not above 0 K is covered by
+    # test_scalar_of_either_form_rejects_an_impossible_temperature.
     for temperature_k in (1.0, 700.0, 1.0e6):
         result = pair.at_temperature(prop, temperature_k)
         assert result.value == 100.0
@@ -1097,12 +1099,22 @@ def test_mold_may_have_a_specific_heat_table(tmp_path: Path) -> None:
     assert resolved.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 950.0
 
 
-def test_mold_takes_no_thermal_model_or_reference_temperature(tmp_path: Path) -> None:
-    text = mold_with_specific_heat()
-    for field in ('thermal_model = "cp_latent"', "reference_temperature_k = 300.0"):
-        with_field = replace(text, 'kind = "mold"', f'kind = "mold"\n{field}')
-        with pytest.raises(MaterialLoadError, match="only"):
-            load_material_file(write(tmp_path, MOLD_FILE, with_field))
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ('thermal_model = "cp_latent"', "thermal_model applies only to an alloy"),
+        (
+            "reference_temperature_k = 300.0",
+            "required for, and only for, thermal_model 'enthalpy'",
+        ),
+    ],
+)
+def test_mold_takes_no_thermal_model_or_reference_temperature(
+    tmp_path: Path, field: str, message: str
+) -> None:
+    with_field = replace(mold_with_specific_heat(), 'kind = "mold"', f'kind = "mold"\n{field}')
+    with pytest.raises(MaterialLoadError, match=re.escape(message)):
+        load_material_file(write(tmp_path, MOLD_FILE, with_field))
 
 
 def test_alloy_specific_heat_still_needs_a_thermal_model(tmp_path: Path) -> None:
@@ -1122,6 +1134,20 @@ def test_user_layer_may_override_a_public_mold_specific_heat(tmp_path: Path) -> 
     assert entry.layer is Layer.USER
     assert entry.overridden is not None
     assert sand.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 1050.0
+
+
+def test_user_layer_may_add_a_specific_heat_table_to_a_public_mold(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, MOLD_FILE, mold(description="Fictitious.", binder=None))
+    write(user, MOLD_FILE, mold_with_specific_heat())
+    sand = load_materials(public, user)["example_fictitious_sand"]
+    assert sand.material.thermal_model is None
+    entry = sand.find("specific_heat_j_per_kg_k")
+    assert entry is not None
+    assert entry.layer is Layer.USER
+    assert entry.overridden is None
+    assert sand.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 950.0
 
 
 @pytest.mark.parametrize(
