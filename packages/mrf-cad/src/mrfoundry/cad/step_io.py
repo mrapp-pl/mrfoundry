@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import errno
 import math
 import os
 import re
@@ -415,7 +416,8 @@ def write_step(
 
     Args:
         shape: the shape to export, in meters.
-        path: the output file; its parent directory must exist.
+        path: the output file; its parent directory must exist (otherwise
+            :class:`FileNotFoundError` or :class:`NotADirectoryError`, see Raises).
         schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
             ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
             Standard version of AP242 (OCCT user guide, "Setting the translation
@@ -461,6 +463,13 @@ def write_step(
         StepError: OCCT fails to translate or write the shape.
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
             from ``shape``.
+        IsADirectoryError: ``path`` is an existing directory. Nothing is written.
+        FileNotFoundError: the parent directory of ``path`` does not exist. Nothing is
+            written.
+        NotADirectoryError: the parent of ``path`` exists but is not a directory. Nothing is
+            written.
+        OSError: the temporary file cannot be created or moved into place (for example no
+            permission).
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
@@ -479,6 +488,7 @@ def write_step(
         )
 
     file_path = Path(path)
+    _check_target_path(file_path)
     fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     os.close(fd)
     try:
@@ -490,6 +500,38 @@ def write_step(
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def _check_target_path(file_path: Path) -> None:
+    """Reject a STEP target that cannot be written, before any temporary file is created.
+
+    Without this check the error would name the hidden temporary file in the target
+    directory instead of ``file_path``. The check is not atomic: if the file system changes
+    between it and the write, the later OS error may still name the temporary file, which
+    is removed all the same.
+
+    Raises:
+        IsADirectoryError: ``file_path`` is an existing directory.
+        FileNotFoundError: the parent directory of ``file_path`` does not exist.
+        NotADirectoryError: the parent of ``file_path`` exists but is not a directory.
+    """
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "cannot write a STEP file: the target is a directory", str(file_path)
+        )
+    parent = file_path.parent
+    if not parent.exists():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot write a STEP file: its folder {str(parent)!r} does not exist",
+            str(file_path),
+        )
+    if not parent.is_dir():
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write a STEP file: its parent {str(parent)!r} is not a directory",
+            str(file_path),
+        )
 
 
 def _has_geometry(shape: TopoDS_Shape) -> bool:
