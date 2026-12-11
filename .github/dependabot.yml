@@ -1,7 +1,11 @@
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    # "/" covers .github/workflows; the local composite actions under .github/actions
+    # (setup-uv-qt pins astral-sh/setup-uv) must be listed on their own.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
   # No `groups` here: grouped uv updates in a workspace can change a member
