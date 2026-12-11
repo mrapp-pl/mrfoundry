@@ -14,8 +14,10 @@ step is never reported as done when the project has no trace of it.
 
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
+from pathlib import PurePosixPath
 
-from mrfoundry.project import LoadedProject
+from mrfoundry.app.model_readers import STEP_SUFFIXES
+from mrfoundry.project import CastingModelRef, LoadedProject
 
 
 class WorkflowStep(IntEnum):
@@ -47,8 +49,11 @@ class StepState(StrEnum):
 
 
 class StepReason(StrEnum):
-    """Why a step is not done: not set (step 4 only), not available yet or not tracked."""
+    """Why a step is not done: not set (steps 3, 4 and 9), not available yet or not tracked."""
 
+    MOLD_TOP_NOT_SET = "mold_top_not_set"
+    """PLAN section 8, step 3: the parting plane is measured along the mold top of step 2
+    (``CastingModelRef.mold_orientation``), and the project stores no mold top."""
     ALLOY_NOT_SET = "alloy_not_set"
     """PLAN section 8, step 4: the project stores no alloy (``Project.alloy_id``)."""
     NEEDS_RISER_RULES = "needs_riser_rules"
@@ -57,6 +62,12 @@ class StepReason(StrEnum):
     """PLAN section 8, step 7: the gating rules (pour time, choke, gating ratios)."""
     NEEDS_RISERS_AND_GATING = "needs_risers_and_gating"
     """PLAN section 8, step 8: the yield is the balance of casting, risers and gating."""
+    MODEL_NOT_STEP = "model_not_step"
+    """PLAN section 8, step 9: the casting model is not a STEP file (an STL file, for
+    example), so the project holds only a surface mesh and never a solid to export."""
+    STEP_SOLID_NOT_STORED = "step_solid_not_stored"
+    """PLAN section 8, step 9: the casting model is a STEP file, but its solid was not
+    stored under ``cad/`` when the project was made, and the program stores it only then."""
     REPORT_NOT_STORED = "report_not_stored"
     """PLAN section 8, step 10: a report is generated on demand and not written into the
     ``.mrcast`` file, so the project cannot tell whether one was made."""
@@ -69,12 +80,29 @@ class StepStatus:
     step: WorkflowStep
     state: StepState
     reason: StepReason | None = None
-    """Set for ``NOT_AVAILABLE_YET`` and ``NOT_TRACKED``, and for step 4 when it is
-    ``NOT_SET``; ``None`` for the other states."""
+    """Set for ``NOT_AVAILABLE_YET`` and ``NOT_TRACKED``; for step 4 when it is
+    ``NOT_SET``; for step 3 when it is ``NOT_SET`` because no mold top is set; for step 9
+    when it is ``NOT_SET`` and the project has a casting model. ``None`` otherwise."""
 
 
 def _stored(done: bool) -> StepState:
     return StepState.DONE if done else StepState.NOT_SET
+
+
+def _parting_reason(model: CastingModelRef | None) -> StepReason | None:
+    """Why step 3 is not done: the mold top is not set (``None``: it is set)."""
+    if model is None or model.mold_orientation is None:
+        return StepReason.MOLD_TOP_NOT_SET
+    return None
+
+
+def _step_export_reason(model: CastingModelRef | None) -> StepReason | None:
+    """Why step 9 is not done, from the casting model (``None``: there is no model)."""
+    if model is None:
+        return None
+    if PurePosixPath(model.path).suffix.lower() not in STEP_SUFFIXES:
+        return StepReason.MODEL_NOT_STEP
+    return StepReason.STEP_SOLID_NOT_STORED
 
 
 def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
@@ -86,13 +114,19 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
 
     1. Import: a casting model is stored (``Project.casting_model``).
     2. Orientation: the mold top is stored (``CastingModelRef.mold_orientation``).
-    3. Parting: the parting plane is stored (``CastingModelRef.parting_plane``).
+    3. Parting: the parting plane is stored (``CastingModelRef.parting_plane``). While
+       no mold top is stored (also without a casting model), the step is ``NOT_SET`` with
+       the reason ``MOLD_TOP_NOT_SET``: the plane is measured along the mold top.
     4. Alloy and mold: an alloy is stored (``Project.alloy_id``, not blank). Otherwise the
        step is ``NOT_SET`` with the reason ``ALLOY_NOT_SET``. The mold is not stored in
        the project yet, so only the alloy counts.
     5. Modulus analysis: at least one analysis is stored (``Project.analyses``).
     9. STEP: at least one exported solid is stored under ``cad/``
-       (``LoadedProject.cad_files``).
+       (``LoadedProject.cad_files``). Otherwise, with a casting model, the step is
+       ``NOT_SET`` with a reason why the project has no solid: ``MODEL_NOT_STEP`` when
+       the model is not a STEP file, ``STEP_SOLID_NOT_STORED`` when it is one but its
+       solid was not stored. Both stay so for good: the program stores a solid only
+       when a project is made from a STEP model.
 
     Steps 6, 7 and 8 are ``NOT_AVAILABLE_YET`` with a reason, whatever the project
     holds: the program lacks the rules for them. Step 10 is ``NOT_TRACKED``: the report
@@ -103,16 +137,16 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
     cad_files = loaded.cad_files if loaded is not None else {}
     alloy_id = loaded.project.alloy_id if loaded is not None else None
     alloy_set = alloy_id is not None and alloy_id.strip() != ""
+    parting_done = model is not None and model.parting_plane is not None
     return [
         StepStatus(WorkflowStep.IMPORT, _stored(model is not None)),
         StepStatus(
             WorkflowStep.ORIENTATION,
             _stored(model is not None and model.mold_orientation is not None),
         ),
-        StepStatus(
-            WorkflowStep.PARTING,
-            _stored(model is not None and model.parting_plane is not None),
-        ),
+        StepStatus(WorkflowStep.PARTING, StepState.DONE)
+        if parting_done
+        else StepStatus(WorkflowStep.PARTING, StepState.NOT_SET, _parting_reason(model)),
         StepStatus(
             WorkflowStep.ALLOY_AND_MOLD,
             _stored(alloy_set),
@@ -126,6 +160,8 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
             StepState.NOT_AVAILABLE_YET,
             StepReason.NEEDS_RISERS_AND_GATING,
         ),
-        StepStatus(WorkflowStep.STEP_EXPORT, _stored(bool(cad_files))),
+        StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)
+        if cad_files
+        else StepStatus(WorkflowStep.STEP_EXPORT, StepState.NOT_SET, _step_export_reason(model)),
         StepStatus(WorkflowStep.REPORT, StepState.NOT_TRACKED, StepReason.REPORT_NOT_STORED),
     ]

@@ -354,6 +354,15 @@ def test_mold_top_vector_residue_is_shown_as_zero(tmp_path: Path) -> None:
     assert "e-" not in row
 
 
+@pytest.mark.parametrize("shape", [[], [30, "20", 10], [30, True, 10], "30 x 20 x 10"])
+def test_a_grid_shape_the_report_cannot_show_reads_unknown(
+    tmp_path: Path, shape: list[object] | str
+) -> None:
+    record = _record().model_copy(update={"grid": {"shape": shape}})
+    report = render_project_file(_save(tmp_path, [record])[0])
+    assert _row(report, "Grid") == "unknown voxels"
+
+
 def _wall_row(report: str) -> str:
     match = re.search(r"Thinnest wall</th>\s*<td[^>]*>(.*?)</td>", report, re.S)
     assert match, "no thinnest wall row"
@@ -384,6 +393,15 @@ def test_no_wall_without_such_a_warning_reads_not_found(tmp_path: Path) -> None:
     row = _wall_row(render_project_file(_save(tmp_path, [record])[0]))
     assert "not found" in row
     assert "not determined" not in row
+
+
+def test_a_wall_without_a_stored_source_reads_not_recorded(tmp_path: Path) -> None:
+    record = _record(wall_m=0.004).model_copy(update={"thinnest_wall_source": None})
+    report = render_project_file(_save(tmp_path, [record])[0])
+    row = _wall_row(report)
+    assert "(not recorded, " in row
+    assert "voxels across)" in row
+    assert re.search(r"\bNone\b", report) is None
 
 
 BUILD_COMMIT = "0123456789abcdef0123456789abcdef01234567"

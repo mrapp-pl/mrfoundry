@@ -11,11 +11,13 @@ OCCT is C++ and can crash the interpreter on damaged input, so the fuzz reads ev
 separate worker process (see :class:`_ReadWorker`); a crash then fails one example with the
 input named instead of taking pytest down. Starting Python with OCP takes about 2.5 s, so one
 worker serves many examples and is started again only after it dies. The fuzz is marked
-``slow``. The fast suite runs only a few fixed mutations in-process, one of each kind.
+``slow``. The fast suite runs a few fixed mutations in-process, one of each kind, and the
+known crash inputs below in a worker.
 
-The fuzz found that ``read_step`` segfaults on some inputs (:data:`KNOWN_CRASHES`). Until
-that is fixed, the random fuzz tolerates a segmentation fault (and only that) and the known
-inputs are a strict ``xfail`` on Linux; see the TODO in the fuzz test.
+The fuzz found inputs on which ``read_step`` segfaulted in OCCT
+(:data:`KNOWN_CRASHES`, fixed in #705 by checking the file before OCCT reads it). They
+are checked in a worker process like the fuzz, so a regression fails one test instead of
+taking pytest down.
 
 Every STEP file is written to a temporary directory; no CAD files are committed.
 """
@@ -26,6 +28,7 @@ import contextlib
 import functools
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -40,7 +43,7 @@ from typing import IO
 import pytest
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 
 from mrfoundry.cad import StepError, read_step, write_step
 
@@ -319,55 +322,93 @@ def test_read_step_on_mutated_bytes_returns_a_shape_or_an_allowed_error(
     path = tmp_path_factory.mktemp("fuzz") / "mutated.step"
     path.write_bytes(data)
     outcome = worker.read(path)
-    # TODO(follow-up): drop the segfault tolerance once read_step no longer crashes on the
-    # inputs in KNOWN_CRASHES; until then about 1 in 75 random mutations segfaults (measured
-    # on Linux, 4 of 300) and the geometry workflow, which runs this test, would stay red.
-    # Any other crash, a hang or another exception type still fails here, and
-    # test_the_worker_reads_the_intact_box fails if the worker segfaults on every input. The
-    # event shows the number of segfaults in Hypothesis's statistics
+    # The event shows the outcomes in Hypothesis's statistics
     # (pytest --hypothesis-show-statistics).
     event(f"outcome: {outcome}")
-    tolerated = ALLOWED_OUTCOMES | {SEGFAULT}
-    assert outcome in tolerated, (
+    assert outcome in ALLOWED_OUTCOMES, (
         f"read_step on the box mutated by {mutations!r} ({len(data)} bytes): {outcome}"
     )
 
 
-def _flip_first_quote_of_vertex_point(data: bytes) -> bytes:
-    """Turn ``#23 = CARTESIAN_POINT('',...`` into ``#23 = CARTESIAN_POINT(&',...``.
+def _flip_in(entity: bytes, at: int, mask: int) -> Callable[[bytes], bytes]:
+    """A mutation that XORs ``mask`` into byte ``at`` of the first ``entity`` in the file.
 
     The offset is searched, not fixed, so the input stays the same if the writer's line
     endings or header length change.
     """
-    entity = b"#23 = CARTESIAN_POINT('"
-    offset = data.index(entity) + len(entity) - 1
-    return Flip(offset=offset, mask=1).apply(data)
+
+    def mutate(data: bytes) -> bytes:
+        return Flip(offset=data.index(entity) + at, mask=mask).apply(data)
+
+    return mutate
 
 
-# Inputs the fuzz found that crash the interpreter in read_step (OCCT segfault, exit status
-# 139 on Linux), kept for the follow-up fix of step_io.py. The issue asks for an @example of
-# the fuzz test, but the fuzz tolerates segfaults (see its TODO), so the inputs are checked
-# here instead. Observed on Linux; other platforms were not checked, so the xfail is strict
-# only on Linux.
+def _delete_in(entity: bytes, at: int, length: int) -> Callable[[bytes], bytes]:
+    """A mutation that deletes ``length`` bytes from byte ``at`` of the first ``entity``."""
+
+    def mutate(data: bytes) -> bytes:
+        return Delete(offset=data.index(entity) + at, length=length).apply(data)
+
+    return mutate
+
+
+def _replace_in(old: bytes, new: bytes) -> Callable[[bytes], bytes]:
+    """A mutation that replaces the first ``old`` in the file by ``new``."""
+
+    def mutate(data: bytes) -> bytes:
+        assert old in data
+        return data.replace(old, new, 1)
+
+    return mutate
+
+
+def _with_mapped_item_cycle(data: bytes) -> bytes:
+    """Add a MAPPED_ITEM to the box's shape representation #10 that maps #10 into itself."""
+    representation = b"#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15)"
+    data = _replace_in(representation, representation[:-1] + b",#9001)")(data)
+    return _replace_in(
+        b"ENDSEC;\nEND-ISO",
+        b"#9001 = MAPPED_ITEM('',#9002,#11);\n#9002 = REPRESENTATION_MAP(#11,#10);\n"
+        b"ENDSEC;\nEND-ISO",
+    )(data)
+
+
+# Inputs the fuzz found that crashed the interpreter in read_step (OCCT segfault in ReadFile
+# or TransferRoots, exit status 139 on Linux) until #705. Kept as regression tests.
 KNOWN_CRASHES: dict[str, Callable[[bytes], bytes]] = {
-    "quote-flipped-in-vertex-point": _flip_first_quote_of_vertex_point,
+    # #23 = CARTESIAN_POINT(&',...: the string swallows the next entity (#24), so three
+    # edges keep an unresolved reference; the parser reports it in the global check.
+    "quote-flipped-in-vertex-point": _flip_in(b"#23 = CARTESIAN_POINT('", 22, 0x01),
+    # #201 =!DIRECTION(...: an undefined entity; the VECTOR that references it as its
+    # orientation has an entity-level fail only.
+    "space-flipped-in-direction": _flip_in(b"#201 = DIRECTION(", 6, 0x01),
+    # #292 = VECTOR('&,...: the parameter count of the VECTOR is wrong, an entity-level fail.
+    "quote-flipped-in-vector": _flip_in(b"#292 = VECTOR('", 15, 0x01),
+    # #196 = CARTESIAN_POINT('',(200.,300.)): a 2D point under a VERTEX_POINT; no parser
+    # error at all, the transfer segfaulted in StepToTopoDS_TranslateVertex::Init.
+    "coordinate-deleted-in-vertex-point": _delete_in(b"#196 = CARTESIAN_POINT('',(", 27, 5),
+    # #57 = VERTEX('',#58): an edge ends in a VERTEX, not a VERTEX_POINT; ReadFile itself
+    # segfaulted in its semantic check (StepShape_VertexPoint::VertexGeometry).
+    "vertex-point-cut-to-vertex": _delete_in(b"#57 = VERTEX_POINT(", 12, 6),
+    # #20 = ORIENTED_EDGE('',*,*,#20,.F.): the edge is its own edge element; OCCT recursed
+    # until the stack overflowed (StepShape_OrientedEdge::EdgeStart).
+    "oriented-edge-references-itself": _flip_in(b"#20 = ORIENTED_EDGE('',*,*,#21", 29, 0x01),
+    # #264 = SURFACE_CURVE('',#264,...): the curve is its own 3D curve; OCCT recursed until
+    # the stack overflowed (StepToGeom::MakeCurve).
+    "surface-curve-references-itself": _flip_in(b"#264 = SURFACE_CURVE('',#265", 27, 0x01),
+    # Found by the independent review of #705, not by this fuzz: a MAPPED_ITEM in the shape
+    # representation #10 that maps #10 into itself, a cycle through no geometric entity.
+    "mapped-item-maps-its-own-representation": _with_mapped_item_cycle,
 }
 
 
-@pytest.mark.slow
 def test_the_worker_reads_the_intact_box(tmp_path: Path, worker: _ReadWorker) -> None:
-    # Control for the fuzz: a worker that fails on every input would pass it if it segfaults.
+    # Control for the fuzz and the known-crash tests: the worker reads a valid file.
     path = tmp_path / "box.step"
     path.write_bytes(_box_step_bytes())
     assert worker.read(path) == "shape"
 
 
-@pytest.mark.slow
-@pytest.mark.xfail(
-    reason="read_step segfaults in OCCT on this input (found by the fuzz, not fixed yet)",
-    raises=AssertionError,
-    strict=sys.platform == "linux",
-)
 @pytest.mark.parametrize("mutate", KNOWN_CRASHES.values(), ids=KNOWN_CRASHES.keys())
 def test_a_known_crash_input_returns_a_shape_or_an_allowed_error(
     tmp_path: Path, worker: _ReadWorker, mutate: Callable[[bytes], bytes]
@@ -375,9 +416,31 @@ def test_a_known_crash_input_returns_a_shape_or_an_allowed_error(
     path = tmp_path / "mutated.step"
     path.write_bytes(mutate(_box_step_bytes()))
     outcome = worker.read(path)
-    if outcome in ALLOWED_OUTCOMES:
-        return  # fixed: XPASS, which fails on Linux (strict) so the xfail is removed
-    if outcome != SEGFAULT:
-        # Not the observed error: a real failure, not the expected AssertionError.
-        pytest.fail(f"expected {SEGFAULT!r} (the observed error), got {outcome!r}")
-    raise AssertionError(f"read_step on {path}: {outcome}")
+    assert outcome in ALLOWED_OUTCOMES, f"read_step on {path}: {outcome}"
+
+
+@functools.cache
+def _cylinder_step_bytes() -> bytes:
+    """The bytes of a cylinder written by :func:`write_step`; its faces have pcurves."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "cylinder.step"
+        write_step(BRepPrimAPI_MakeCylinder(0.02, 0.1).Shape(), path)
+        return path.read_bytes()
+
+
+def test_a_damaged_pcurve_returns_a_shape_or_an_allowed_error(
+    tmp_path: Path, worker: _ReadWorker
+) -> None:
+    # Found by the independent review of #705 with a fuzz of curved shapes: the 2D LINE of
+    # the first pcurve (inside its DEFINITIONAL_REPRESENTATION) renamed to an unknown type.
+    # The only fail OCCT records is on the DEFINITIONAL_REPRESENTATION, and TransferRoots
+    # segfaulted. The box has no such pcurve that crashes, so a cylinder is used.
+    data = _cylinder_step_bytes()
+    line = re.search(rb"DEFINITIONAL_REPRESENTATION\('',\(#(\d+)\)", data)
+    assert line is not None
+    entity = b"#" + line.group(1) + b" = LINE("
+    assert entity in data
+    path = tmp_path / "damaged_pcurve.step"
+    path.write_bytes(data.replace(entity, b"#" + line.group(1) + b" = LE(", 1))
+    outcome = worker.read(path)
+    assert outcome in ALLOWED_OUTCOMES, f"read_step on {path}: {outcome}"
