@@ -24,7 +24,10 @@ whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a Gi
 measured by the runs themselves: it must also exceed the larger of the two summaries' spreads
 (``(max - min) / median``). The tool never fails because of a
 regression, and without ``--baseline`` it only reports that there is nothing to compare
-with. No baseline value is stored in the repository.
+with. A baseline that cannot be read (corrupt or truncated download, not a summary) is
+reported as a ``::warning::`` and treated as no baseline. A run file that cannot be read, or
+that is not of the kind given by ``--kind``, stops the tool with a one-line error instead of a
+traceback. No baseline value is stored in the repository.
 """
 
 from __future__ import annotations
@@ -72,13 +75,49 @@ def hot_spots_case_key(result: dict[str, Any]) -> str:
     return key if step == "zones" else f"{key}/{step}"
 
 
-def detect_kind(data: Any) -> str:
+def detect_kind(data: Any, source: str = "benchmark JSON") -> str:
     """``edt`` for the ``bench_edt.py`` object, ``hot-spots`` for the list of case results."""
     if isinstance(data, dict) and "cases" in data:
         return "edt"
     if isinstance(data, list):
         return "hot-spots"
-    raise SystemExit("unrecognized benchmark JSON: expected an object with 'cases' or a list")
+    raise SystemExit(
+        f"{source}: unrecognized benchmark JSON: expected an object with 'cases' or a list"
+    )
+
+
+def _one_line(exc: BaseException) -> str:
+    return " ".join(str(exc).split()) or type(exc).__name__
+
+
+def load_json(path: Path) -> Any:
+    """Parsed JSON of ``path``; a file that cannot be read or parsed is a one-line error."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise SystemExit(f"{path}: cannot read benchmark JSON: {_one_line(exc)}") from None
+
+
+def load_baseline(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """The baseline summary at ``path`` and ``""``, or ``None`` and why it cannot be used.
+
+    A usable baseline is an object whose ``cases`` map every case to an object with a numeric
+    ``median_s`` (and a numeric ``spread`` if present), as :func:`summarize` writes it.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return None, _one_line(exc)
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(cases, dict):
+        return None, "not a benchmark summary (no 'cases' object)"
+    for key, case in cases.items():
+        try:
+            float(case["median_s"])
+            float(case.get("spread", 0.0))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None, f"case {key!r} has no numeric 'median_s' or 'spread'"
+    return data, ""
 
 
 def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
@@ -100,19 +139,35 @@ def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
     return times
 
 
-def read_run(path: Path, kind: str = "auto") -> dict[str, float]:
-    """Total time (s) per case of one benchmark JSON file; failed cases are skipped."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if kind == "auto":
-        kind = detect_kind(data)
-    if kind == "hot-spots":
-        return _read_hot_spots(data)
+def _read_edt(data: dict[str, Any]) -> dict[str, float]:
     times: dict[str, float] = {}
     for row in data.get("cases", []):
+        if not isinstance(row, dict):
+            raise TypeError(f"case {row!r} is not an object")
         if "error" in row or "total_s" not in row:
             continue
         times[case_key(row)] = float(row["total_s"])
     return times
+
+
+def read_run(path: Path, kind: str = "auto") -> dict[str, float]:
+    """Total time (s) per case of one benchmark JSON file; failed cases are skipped.
+
+    A file that cannot be parsed, is not of ``kind`` or has malformed cases stops the tool
+    with a one-line error naming the file.
+    """
+    data = load_json(path)
+    actual = detect_kind(data, str(path))
+    if kind == "auto":
+        kind = actual
+    elif actual != kind:
+        raise SystemExit(f"{path}: --kind {kind} does not match this {actual} benchmark file")
+    try:
+        return _read_hot_spots(data) if kind == "hot-spots" else _read_edt(data)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(
+            f"{path}: malformed {kind} benchmark file: {type(exc).__name__}: {_one_line(exc)}"
+        ) from None
 
 
 def summarize(runs: Sequence[dict[str, float]]) -> dict[str, Any]:
@@ -265,7 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(f"run file(s) not found: {', '.join(missing)}")
     kind = args.kind
     if kind == "auto":
-        kinds = {detect_kind(json.loads(p.read_text(encoding="utf-8"))) for p in args.runs}
+        kinds = {detect_kind(load_json(p), str(p)) for p in args.runs}
         if len(kinds) != 1:
             raise SystemExit("run files mix benchmark kinds; pass --kind or separate them")
         kind = kinds.pop()
@@ -279,8 +334,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     comparison: list[dict[str, Any]] | None = None
     absent: list[str] = []
+    baseline: dict[str, Any] | None = None
     if args.baseline is not None and args.baseline.is_file():
-        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        baseline, reason = load_baseline(args.baseline)
+        if baseline is None:
+            print(
+                f"::warning title={KIND_TITLES[kind]} benchmark baseline unreadable::"
+                f"{args.baseline}: {reason}; it is treated as no baseline"
+            )
+    if baseline is not None:
         comparison = compare(summary, baseline)
         for r in comparison:
             if r["regression"]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -332,3 +333,100 @@ def test_main_hot_spots_has_no_missing_warning_when_every_case_is_still_ok(
     args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(base)]
     assert tool.main(args) == 0
     assert "::warning" not in capsys.readouterr().out
+
+
+def _one_line_exit(excinfo: pytest.ExceptionInfo[SystemExit], path: Path) -> str:
+    message = excinfo.value.code
+    assert isinstance(message, str)
+    assert "\n" not in message
+    assert str(path) in message
+    return message
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        '{"version": 1, "cases": {"cube/fixed/2mm": {"median_s": 1.0',  # truncated download
+        "[]",
+        '{"cases": []}',
+        '{"cases": {"cube/fixed/2mm": {"spread": 0.1}}}',
+        '{"cases": {"cube/fixed/2mm": {"median_s": "fast"}}}',
+        '{"cases": {"cube/fixed/2mm": 1.0}}',
+    ],
+)
+def test_main_unreadable_baseline_warns_and_is_treated_as_no_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str
+) -> None:
+    tool = _load_tool()
+    baseline = tmp_path / "base.json"
+    baseline.write_text(content, encoding="utf-8")
+    run = _write_run(tmp_path / "1.json", [_row("cube", 1.5)])
+    md = tmp_path / "r.md"
+    args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(baseline)]
+    assert tool.main([*args, "--markdown", str(md)]) == 0
+    out = capsys.readouterr().out
+    warnings = [line for line in out.splitlines() if line.startswith("::warning")]
+    assert len(warnings) == 1
+    assert warnings[0].startswith("::warning title=EDT benchmark baseline unreadable::")
+    assert str(baseline) in warnings[0]
+    assert "nothing to compare with" in md.read_text(encoding="utf-8")
+
+
+def test_main_baseline_that_is_not_utf8_warns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    baseline = tmp_path / "base.json"
+    baseline.write_bytes(b"\xff\xfe\x00garbage")
+    run = _write_hs(tmp_path / "h.json", [_hs_entry("block", 1e6, 1.0)])
+    args = [str(run), "--out", str(tmp_path / "s.json"), "--baseline", str(baseline)]
+    assert tool.main(args) == 0
+    assert "::warning title=Hot-spots benchmark baseline unreadable::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        '{"cases": [{"label": "cube", "total_s": 1.0',  # truncated
+        '{"x": 1}',
+        '{"cases": ["cube"]}',
+        '{"cases": [{"total_s": 1.0}]}',
+        '{"cases": [{"label": "cube", "total_s": "slow"}]}',
+        '["block"]',
+        '[{"result": {"status": "ok", "reps": [{"total_s": 1.0}]}}]',
+    ],
+)
+def test_main_corrupt_run_file_is_a_one_line_error(tmp_path: Path, content: str) -> None:
+    tool = _load_tool()
+    run = tmp_path / "run.json"
+    run.write_text(content, encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main([str(run), "--out", str(tmp_path / "s.json")])
+    _one_line_exit(excinfo, run)
+
+
+def test_main_kind_that_does_not_match_the_file_is_a_one_line_error(tmp_path: Path) -> None:
+    tool = _load_tool()
+    edt = _write_run(tmp_path / "e.json", [_row("cube", 1.0)])
+    hs = _write_hs(tmp_path / "h.json", [_hs_entry("block", 1e6, 1.0)])
+    for run, kind in ((edt, "hot-spots"), (hs, "edt")):
+        with pytest.raises(SystemExit) as excinfo:
+            tool.main([str(run), "--out", str(tmp_path / "s.json"), "--kind", kind])
+        message = _one_line_exit(excinfo, run)
+        assert f"--kind {kind} does not match" in message
+
+
+def test_cli_wrong_kind_prints_no_traceback(tmp_path: Path) -> None:
+    hs = _write_hs(tmp_path / "h.json", [_hs_entry("block", 1e6, 1.0)])
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), str(hs), "--out", str(tmp_path / "s.json"), "--kind", "edt"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    assert proc.stderr.strip().count("\n") == 0
+    assert "--kind edt does not match" in proc.stderr
