@@ -403,8 +403,9 @@ class ProfileQuery(_Model):
 
     ``mass_basis`` says which mass ``mass_kg`` is (casting or gross poured) and
     ``pour_time_definition`` names the pour time method record the calculation uses. A
-    parameter that states either (the pour time coefficient s, a calibrated value) is checked
-    against them: a mismatch is an error, a missing one an ``out_of_range`` warning.
+    parameter that states either (the pour time coefficient s, a calibrated value) and a
+    mass-time chart (a table named by pour time method records) are checked against them: a
+    mismatch is an error, a missing one an ``out_of_range`` warning.
     """
 
     alloy_id: EntryId | None = None
@@ -1928,39 +1929,122 @@ class ProfileResolver:
 
     @staticmethod
     def _basis_warnings(
-        parameter_id: str, entry: Parameter, query: ProfileQuery
+        quantity: str,
+        entry_key: str,
+        checks: Iterable[tuple[str, Sequence[str], str | None]],
     ) -> tuple[RuleWarning, ...]:
-        """Check the entry's ``mass_basis`` and ``pour_time_definition`` against the query.
+        """Check what an entry states against the query, as ``(name, stated, given)``.
+
+        ``stated`` holds the values the entry is valid with (empty: it states none, so nothing
+        is checked); ``given`` is the query's value. One not given is an ``out_of_range``
+        warning.
 
         Raises:
-            ProfileResolutionError: if the query states another basis or definition (ADR 0016
-                and ADR 0017 section 6: a value is valid only with the ones it was made for).
+            ProfileResolutionError: if the query gives a value the entry does not state (ADR
+                0016 and ADR 0017 section 6: a value is valid only with the mass basis and
+                pour time definition it was made for).
         """
         found: list[RuleWarning] = []
-        checks = (
-            ("mass_basis", entry.mass_basis, query.mass_basis),
-            ("pour_time_definition", entry.pour_time_definition, query.pour_time_definition),
-        )
         for name, stated, given in checks:
-            if stated is None:
+            if not stated:
                 continue
+            allowed = ", ".join(repr(value) for value in stated)
+            if len(stated) > 1:
+                allowed = f"one of {allowed}"
             if given is None:
                 found.append(
                     RuleWarning(
                         code=WarningCode.OUT_OF_RANGE,
-                        quantity=parameter_id,
+                        quantity=quantity,
                         message=(
-                            f"{parameter_id} is valid only with {name} {stated!r}; {name} was "
+                            f"{quantity} is valid only with {name} {allowed}; {name} was "
                             "not given, so this was not checked"
                         ),
                     )
                 )
-            elif given != stated:
+            elif given not in stated:
                 raise ProfileResolutionError(
-                    f"{parameter_id} ({entry.entry_key}) is valid only with {name} "
-                    f"{stated!r}, but the query has {given!r}"
+                    f"{quantity} ({entry_key}) is valid only with {name} {allowed}, but the "
+                    f"query has {given!r}"
                 )
         return tuple(found)
+
+    @classmethod
+    def _parameter_basis_warnings(
+        cls, parameter_id: str, entry: Parameter, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check the parameter's ``mass_basis`` and ``pour_time_definition`` against the query.
+
+        Raises:
+            ProfileResolutionError: if the query states another basis or definition.
+        """
+        basis, definition = entry.mass_basis, entry.pour_time_definition
+        return cls._basis_warnings(
+            parameter_id,
+            entry.entry_key,
+            (
+                ("mass_basis", () if basis is None else (basis,), query.mass_basis),
+                (
+                    "pour_time_definition",
+                    () if definition is None else (definition,),
+                    query.pour_time_definition,
+                ),
+            ),
+        )
+
+    def _chart_basis_warnings(
+        self, table_id: str, chosen: ProfileTable, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check a chart table against the pour time method records that name it.
+
+        A table named by the ``table`` of pour time method records is a mass-time chart: it is
+        valid only with one of those records as ``pour_time_definition`` and with the
+        ``mass_basis`` of that record (of all of them when the query names none). When the
+        query names none and the records state different ``mass_basis`` (a checker error a
+        draft can still load with), the basis is not checked and an ``out_of_range`` warning
+        says so. A table no method names is not checked.
+
+        Raises:
+            ProfileResolutionError: if the query states another definition or basis.
+        """
+        methods = [
+            record
+            for record in self.records("pour_time_method")
+            if isinstance(record, PourTimeMethodRecord) and record.table == table_id
+        ]
+        if not methods:
+            return ()
+        named = next((m for m in methods if m.id == query.pour_time_definition), None)
+        bases = (named,) if named is not None else methods
+        stated_bases = tuple(dict.fromkeys(m.mass_basis for m in bases if m.mass_basis is not None))
+        ambiguous: tuple[RuleWarning, ...] = ()
+        if len(stated_bases) > 1:
+            listed = ", ".join(repr(basis) for basis in stated_bases)
+            ambiguous = (
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=table_id,
+                    message=(
+                        f"{table_id} is named by pour time methods with different mass_basis "
+                        f"({listed}); pour_time_definition was not given, so mass_basis was "
+                        "not checked"
+                    ),
+                ),
+            )
+            stated_bases = ()
+        checked = self._basis_warnings(
+            table_id,
+            chosen.entry_key,
+            (
+                (
+                    "pour_time_definition",
+                    tuple(m.id for m in methods),
+                    query.pour_time_definition,
+                ),
+                ("mass_basis", stated_bases, query.mass_basis),
+            ),
+        )
+        return checked + ambiguous
 
     def _parameter_result(
         self, parameter_id: str, entry: Parameter | Constant | ProjectOverride, query: ProfileQuery
@@ -2000,7 +2084,7 @@ class ProfileResolver:
             *([] if range_warning is None else [range_warning]),
             *entry.provenance_warnings(parameter_id),
             *self._domain_warnings(entry.input_domain, query, parameter_id),
-            *self._basis_warnings(parameter_id, entry, query),
+            *self._parameter_basis_warnings(parameter_id, entry, query),
         ]
         result = Result[float](
             value=entry.value,
@@ -2084,11 +2168,16 @@ class ProfileResolver:
         """Evaluate the most specific matching table at the query input it is defined over.
 
         Returns ``None`` when the profile has no matching table. Outside the table, or when
-        the input is not given, the result has no value and an ``out_of_range`` warning.
+        the input is not given, the result has no value and an ``out_of_range`` warning. A
+        mass-time chart is checked against the pour time method records that name it, like
+        the coefficient s: the query's ``pour_time_definition`` must be one of them and its
+        ``mass_basis`` that of the record (ADR 0016, ADR 0017 section 6); one not given is an
+        ``out_of_range`` warning.
 
         Raises:
             ProfileResolutionError: if a matching table is not in ``unit`` (its ``y_unit``),
-                the query is invalid, or the profile is ambiguous for the query.
+                the query is invalid, the profile is ambiguous for the query, or the query
+                states another ``pour_time_definition`` or ``mass_basis`` than the chart.
         """
         if self._profile is None:
             return None
@@ -2126,7 +2215,9 @@ class ProfileResolver:
         else:
             result = chosen.table().evaluate_result(at, quantity=table_id)
         result = result.with_warnings(
-            *chosen.provenance_warnings(table_id), *self._draft_warnings(table_id)
+            *self._chart_basis_warnings(table_id, chosen, expanded),
+            *chosen.provenance_warnings(table_id),
+            *self._draft_warnings(table_id),
         ).with_source_keys(self._profile.source_key(chosen.entry_key), *chosen.source_keys)
         return Resolved(
             id=table_id,
