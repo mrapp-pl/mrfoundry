@@ -105,6 +105,75 @@ def test_m0_6_analysis_time_is_measured(name: str) -> None:
     )
 
 
+@pytest.mark.parametrize("voxels_across", tool.FINE_EDT_VOXELS_ACROSS_WALL)
+@pytest.mark.parametrize("name", tool.FINE_EDT_SOLIDS)
+def test_m0_2_other_grids_of_the_t_and_x_junctions_are_measured(
+    name: str, voxels_across: int
+) -> None:
+    check = tool.check_edt_max_fine(name, voxels_across)
+    assert check.criterion == tool.fine_edt_criterion(voxels_across)
+    assert check.criterion in tool.CRITERIA
+    assert check.passed is None
+    assert check.status is tool.Status.MEASURED
+    assert not check.is_failure
+    assert check.details["voxels_across"] == pytest.approx(voxels_across)
+    error = check.details["error_voxels"]
+    assert check.details["margin_voxels"] == pytest.approx(tool.EDT_TOLERANCE_VOXELS - abs(error))
+    assert f"{error:+.3f} voxel" in check.measured
+    assert f"margin {check.details['margin_voxels']:+.3f} voxel" in check.measured
+
+
+def test_the_other_grids_are_the_t_and_x_junctions_at_5_and_7_voxels() -> None:
+    assert tool.FINE_EDT_SOLIDS == ("t_junction", "x_junction")
+    assert tool.FINE_EDT_VOXELS_ACROSS_WALL == (5, 7)
+
+
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_m0_2_rows_print_the_margin_to_half_a_voxel(name: str) -> None:
+    check = tool.check_edt_max(name)
+    margin = check.details["margin_voxels"]
+    assert margin == pytest.approx(tool.EDT_TOLERANCE_VOXELS - abs(check.details["error_voxels"]))
+    assert f"margin {margin:+.3f} voxel" in check.measured
+
+
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_m0_3_rows_print_the_margin_to_the_tolerance(name: str) -> None:
+    check = tool.check_modulus(name)
+    d = check.details
+    h = tool.default_analysis(name).analysis.grid.max_spacing_m
+    assert d["tolerance_m"] == pytest.approx(min(tool.MODULUS_RTOL_T0 * d["exact_m"], h))
+    assert d["margin_m"] == pytest.approx(d["tolerance_m"] - abs(d["modulus_m"] - d["exact_m"]))
+    # The margin only reports the criterion: without warnings, a positive margin is a pass.
+    warnings = tool.default_analysis(name).modulus.warnings
+    assert check.passed is (d["margin_m"] >= 0.0 and not warnings)
+    assert "margin " in check.measured
+
+
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_m0_5_modulus_at_half_spacing_is_measured_on_the_default_path(name: str) -> None:
+    check = tool.check_modulus_half_spacing(name)
+    assert check.passed is None
+    assert check.status is tool.Status.MEASURED
+    d = check.details
+    study = tool.default_study(name)
+    assert d["fine_spacing_m"] == study.fine.grid.max_spacing_m
+    assert d["fine_spacing_m"] == pytest.approx(study.coarse.grid.max_spacing_m / 2)
+    assert d["coarse_modulus_m"] == tool.default_analysis(name).modulus.modulus_m
+    assert d["fine_modulus_m"] is not None
+    assert d["fine_modulus_m"] > 0.0
+
+
+def test_m0_5_modulus_at_half_spacing_matches_the_default_path_on_that_grid() -> None:
+    """On an isotropic grid the h/2 modulus equals ``analyze_casting_model`` at h/2."""
+    from mrfoundry.workflow import analyze_casting_model
+
+    name = "l_junction"
+    check = tool.check_modulus_half_spacing(name)
+    direct = analyze_casting_model(tool.t0_case(name).solid.mesh, check.details["fine_spacing_m"])
+    assert direct.analysis.grid.shape == tool.default_study(name).fine.grid.shape
+    assert check.details["fine_modulus_m"] == pytest.approx(direct.modulus.modulus_m)
+
+
 def test_every_pending_decision_names_a_known_check_and_solid() -> None:
     for criterion, name in tool.PENDING_DECISIONS:
         assert criterion in tool.CRITERIA
@@ -184,6 +253,24 @@ def test_report_lists_pending_decisions_and_exits_zero(
     assert "issue #22" in text
     assert "### Analysis time" in text
     assert "FAIL" not in text
+
+
+def test_report_prints_the_measured_rows(capsys: pytest.CaptureFixture[str]) -> None:
+    assert tool.main(["--solids", "x_junction"]) == 0
+    text = capsys.readouterr().out
+    for n in tool.FINE_EDT_VOXELS_ACROSS_WALL:
+        assert f"| 2 EDT max at {n} voxels across the wall | x_junction | measured |" in text
+    assert "| 5 modulus at h/2 (default path) | x_junction | measured |" in text
+    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pass | " in text
+    assert "| 3 modulus = V/A | x_junction | pass | " in text
+    assert "FAIL" not in text
+
+
+def test_other_grid_rows_only_for_the_t_and_x_junctions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert tool.main(["--solids", "cube"]) == 0
+    assert "voxels across the wall |" not in capsys.readouterr().out
 
 
 def test_report_exits_nonzero_on_a_real_failure(
