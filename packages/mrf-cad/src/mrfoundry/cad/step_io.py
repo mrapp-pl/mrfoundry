@@ -43,7 +43,13 @@ from OCP.StepGeom import (
     StepGeom_GeometricRepresentationItem,
     StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
 )
-from OCP.StepRepr import StepRepr_RepresentationContext
+from OCP.StepRepr import (
+    StepRepr_DefinitionalRepresentation,
+    StepRepr_MappedItem,
+    StepRepr_Representation,
+    StepRepr_RepresentationContext,
+    StepRepr_RepresentationMap,
+)
 from OCP.StepShape import (
     StepShape_Edge,
     StepShape_OrientedEdge,
@@ -115,9 +121,34 @@ _UNIT_CONTEXT_TYPES = (
 
 # The OCCT classes of the entities a shape is built from: points, curves, surfaces and solids
 # (``GEOMETRIC_REPRESENTATION_ITEM``), vertices, edges, loops, faces and shells
-# (``TOPOLOGICAL_REPRESENTATION_ITEM``). A syntax error in one of them is rejected before the
-# transfer; see :func:`_reject_damaged_files`.
-_SHAPE_ITEM_TYPES = (StepGeom_GeometricRepresentationItem, StepShape_TopologicalRepresentationItem)
+# (``TOPOLOGICAL_REPRESENTATION_ITEM``), and the ``DEFINITIONAL_REPRESENTATION`` of a pcurve.
+# A syntactic fail of one of them rejects the file before OCCT reads it; see
+# :func:`_reject_damaged_files`. Shape representations are not in this list: OCCT records a
+# fail for a context without a length unit, which the reader handles (undeclared unit).
+_SHAPE_ITEM_TYPES = (
+    StepGeom_GeometricRepresentationItem,
+    StepShape_TopologicalRepresentationItem,
+    StepRepr_DefinitionalRepresentation,
+)
+
+# The entities OCCT follows when it builds a shape: those above, every representation, and the
+# mapped items and representation maps that place one representation in another. A reference
+# cycle through one of them rejects the file.
+_SHAPE_GRAPH_TYPES = (
+    *_SHAPE_ITEM_TYPES,
+    StepRepr_Representation,
+    StepRepr_MappedItem,
+    StepRepr_RepresentationMap,
+)
+
+# A syntactic fail OCCT records for an entity name written as ``$`` (or another non-string)
+# instead of a quoted string. The parser reads the name as an empty string and the geometry
+# is complete, so such a fail does not reject the file (#705).
+_NAME_NOT_A_STRING = re.compile(r"\((?:[a-z_]+\.)?name\) not a quoted String")
+
+# Status of ``IFSelect_WorkLibrary::ReadFile`` for a file that was read ("0 is for
+# Execution OK" in the OCCT documentation of the method).
+_WORK_LIBRARY_READ_OK = 0
 
 
 class StepError(RuntimeError):
@@ -340,7 +371,8 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
       ``VERTEX('',#58)`` damaged from ``VERTEX_POINT('',#58)``.
     - OCCT recurses without end, until the stack overflows, on a reference cycle: an
       ``ORIENTED_EDGE`` that is its own edge element (``StepShape_OrientedEdge::EdgeStart``)
-      or a ``SURFACE_CURVE`` that is its own 3D curve (``StepToGeom::MakeCurve``). Cycles are
+      or a ``SURFACE_CURVE`` that is its own 3D curve (``StepToGeom::MakeCurve``); a
+      ``MAPPED_ITEM`` that maps its own representation crashes ``TransferRoots``. Cycles are
       found in the text of the file (:func:`_reference_cycle`), because the OCP build in
       uv.lock cannot list the entities one entity references.
 
@@ -351,11 +383,16 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     The parser records syntax errors, unresolved references included, as fails in the
     model's global check (``Interface_InterfaceModel::GlobalCheck``), each with the line
     number. Some damage leaves the global check empty and is recorded only as a syntactic
-    fail of one entity (``Interface_InterfaceModel::Check``). Entity-level fails are used
-    only for geometric and topological representation items (:data:`_SHAPE_ITEM_TYPES`),
-    the entities the shape is built from: OCCT also sets them on entities that do not hold
-    geometry, for example a unit context whose unit lacks ``LENGTH_UNIT()``, which the
-    reader handles by reporting the unit as undeclared.
+    fail of one entity (``Interface_InterfaceModel::Check``); a damaged pcurve, for
+    example, leaves only a fail on its ``DEFINITIONAL_REPRESENTATION``. Entity-level fails
+    are used only for the entities the shape is built from (:data:`_SHAPE_ITEM_TYPES`):
+    OCCT also sets them on entities that do not hold geometry, for example a unit context
+    whose unit lacks ``LENGTH_UNIT()``, which the reader handles by reporting the unit as
+    undeclared. A name written as ``$`` is not rejected either (:data:`_NAME_NOT_A_STRING`).
+
+    Every entity of the file is checked, also one no shape uses. OCCT's parser itself can
+    still crash on some damage (for example a cut list of B-spline control points); that
+    happens before any check is possible, here and in ``ReadFile`` alike.
     """
     model = _parsed_model(reader, file_path)
     # A file with no entity at all holds nothing OCCT could crash on; ReadFile and the
@@ -391,7 +428,7 @@ def _parsed_model(reader: STEPControl_Reader, file_path: Path) -> StepData_StepM
     workspace = reader.WS()
     with _occt_messages_silenced():
         status = workspace.WorkLibrary().ReadFile(str(file_path), model, workspace.Protocol())
-    return model if status == 0 else None
+    return model if status == _WORK_LIBRARY_READ_OK else None
 
 
 def _entity_name(index: int, entity: object) -> str:
@@ -404,7 +441,10 @@ def _entity_name(index: int, entity: object) -> str:
 
 
 def _shape_item_fails(model: StepData_StepModel) -> list[str]:
-    """Syntactic fails of the geometric and topological entities of ``model``."""
+    """Syntactic fails of the entities of ``model`` a shape is built from.
+
+    A fail for a name that is not a quoted string (:data:`_NAME_NOT_A_STRING`) is left out.
+    """
     messages: list[str] = []
     for index in range(1, model.NbEntities() + 1):
         if not model.IsErrorEntity(index):
@@ -413,10 +453,10 @@ def _shape_item_fails(model: StepData_StepModel) -> list[str]:
         if not isinstance(entity, _SHAPE_ITEM_TYPES):
             continue
         check = model.Check(index, True)
-        messages.extend(
-            f"{_entity_name(index, entity)}: {check.CFail(number, True)}"
-            for number in range(1, check.NbFails() + 1)
-        )
+        for number in range(1, check.NbFails() + 1):
+            fail = check.CFail(number, True)
+            if _NAME_NOT_A_STRING.search(fail) is None:
+                messages.append(f"{_entity_name(index, entity)}: {fail}")
     return messages
 
 
@@ -516,7 +556,7 @@ def _reference_cycle(
 
 
 def _shape_reference_cycle(file_path: Path, model: StepData_StepModel) -> str | None:
-    """Describe a reference cycle through a geometric or topological entity, if there is one.
+    """Describe a reference cycle through an entity of :data:`_SHAPE_GRAPH_TYPES`, if any.
 
     The k-th entity instance in the file is entity k of ``model``. When the counts differ
     (which the parser would normally report as a syntax error first), every cycle is
@@ -528,7 +568,7 @@ def _shape_reference_cycle(file_path: Path, model: StepData_StepModel) -> str | 
 
     def through_shape_item(cycle: list[int]) -> bool:
         return not typed or any(
-            isinstance(model.Value(position[name]), _SHAPE_ITEM_TYPES) for name in cycle
+            isinstance(model.Value(position[name]), _SHAPE_GRAPH_TYPES) for name in cycle
         )
 
     cycle = _reference_cycle(references, through_shape_item)

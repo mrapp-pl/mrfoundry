@@ -28,6 +28,7 @@ import contextlib
 import functools
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -42,7 +43,7 @@ from typing import IO
 import pytest
 from hypothesis import event, given, settings
 from hypothesis import strategies as st
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 
 from mrfoundry.cad import StepError, read_step, write_step
 
@@ -351,6 +352,27 @@ def _delete_in(entity: bytes, at: int, length: int) -> Callable[[bytes], bytes]:
     return mutate
 
 
+def _replace_in(old: bytes, new: bytes) -> Callable[[bytes], bytes]:
+    """A mutation that replaces the first ``old`` in the file by ``new``."""
+
+    def mutate(data: bytes) -> bytes:
+        assert old in data
+        return data.replace(old, new, 1)
+
+    return mutate
+
+
+def _with_mapped_item_cycle(data: bytes) -> bytes:
+    """Add a MAPPED_ITEM to the box's shape representation #10 that maps #10 into itself."""
+    representation = b"#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15)"
+    data = _replace_in(representation, representation[:-1] + b",#9001)")(data)
+    return _replace_in(
+        b"ENDSEC;\nEND-ISO",
+        b"#9001 = MAPPED_ITEM('',#9002,#11);\n#9002 = REPRESENTATION_MAP(#11,#10);\n"
+        b"ENDSEC;\nEND-ISO",
+    )(data)
+
+
 # Inputs the fuzz found that crashed the interpreter in read_step (OCCT segfault in ReadFile
 # or TransferRoots, exit status 139 on Linux) until #705. Kept as regression tests.
 KNOWN_CRASHES: dict[str, Callable[[bytes], bytes]] = {
@@ -374,6 +396,9 @@ KNOWN_CRASHES: dict[str, Callable[[bytes], bytes]] = {
     # #264 = SURFACE_CURVE('',#264,...): the curve is its own 3D curve; OCCT recursed until
     # the stack overflowed (StepToGeom::MakeCurve).
     "surface-curve-references-itself": _flip_in(b"#264 = SURFACE_CURVE('',#265", 27, 0x01),
+    # Found by the independent review of #705, not by this fuzz: a MAPPED_ITEM in the shape
+    # representation #10 that maps #10 into itself, a cycle through no geometric entity.
+    "mapped-item-maps-its-own-representation": _with_mapped_item_cycle,
 }
 
 
@@ -390,5 +415,32 @@ def test_a_known_crash_input_returns_a_shape_or_an_allowed_error(
 ) -> None:
     path = tmp_path / "mutated.step"
     path.write_bytes(mutate(_box_step_bytes()))
+    outcome = worker.read(path)
+    assert outcome in ALLOWED_OUTCOMES, f"read_step on {path}: {outcome}"
+
+
+@functools.cache
+def _cylinder_step_bytes() -> bytes:
+    """The bytes of a cylinder written by :func:`write_step`; its faces have pcurves."""
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "cylinder.step"
+        write_step(BRepPrimAPI_MakeCylinder(0.02, 0.1).Shape(), path)
+        return path.read_bytes()
+
+
+def test_a_damaged_pcurve_returns_a_shape_or_an_allowed_error(
+    tmp_path: Path, worker: _ReadWorker
+) -> None:
+    # Found by the independent review of #705 with a fuzz of curved shapes: the 2D LINE of
+    # the first pcurve (inside its DEFINITIONAL_REPRESENTATION) renamed to an unknown type.
+    # The only fail OCCT records is on the DEFINITIONAL_REPRESENTATION, and TransferRoots
+    # segfaulted. The box has no such pcurve that crashes, so a cylinder is used.
+    data = _cylinder_step_bytes()
+    line = re.search(rb"DEFINITIONAL_REPRESENTATION\('',\(#(\d+)\)", data)
+    assert line is not None
+    entity = b"#" + line.group(1) + b" = LINE("
+    assert entity in data
+    path = tmp_path / "damaged_pcurve.step"
+    path.write_bytes(data.replace(entity, b"#" + line.group(1) + b" = LE(", 1))
     outcome = worker.read(path)
     assert outcome in ALLOWED_OUTCOMES, f"read_step on {path}: {outcome}"
