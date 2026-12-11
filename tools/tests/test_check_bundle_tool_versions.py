@@ -36,15 +36,36 @@ def _all_dist_infos(tool: ModuleType) -> list[str]:
     return [f"{d.replace('-', '_')}-1.0.dist-info" for d in tool.TRACKED_DISTRIBUTIONS]
 
 
-def test_every_tracked_name_of_the_code_is_listed(tool: ModuleType) -> None:
-    names: set[str] = set()
-    for module in ("model_import.py", "distance_analysis.py"):
-        text = (WORKFLOW_SRC / module).read_text(encoding="utf-8")
-        match = re.search(r"^_TRACKED_DISTRIBUTIONS = \(([^)]*)\)", text, re.MULTILINE)
-        assert match is not None, module
-        names |= set(re.findall(r'"([^"]+)"', match.group(1)))
-    assert names
-    assert names <= set(tool.TRACKED_DISTRIBUTIONS)
+def _names_in_code(module: str, variable: str) -> set[str]:
+    text = (WORKFLOW_SRC / module).read_text(encoding="utf-8")
+    match = re.search(rf"^{variable} = \(([^)]*)\)", text, re.MULTILINE)
+    assert match is not None, (module, variable)
+    names = set(re.findall(r'"([^"]+)"', match.group(1)))
+    assert names, (module, variable)
+    return names
+
+
+@pytest.mark.parametrize(
+    ("module", "variable"),
+    [
+        ("model_import.py", "_TRACKED_DISTRIBUTIONS"),
+        ("model_import.py", "_STEP_DISTRIBUTIONS"),
+        ("distance_analysis.py", "_TRACKED_DISTRIBUTIONS"),
+    ],
+)
+def test_every_tracked_name_of_the_code_is_listed(
+    tool: ModuleType, module: str, variable: str
+) -> None:
+    assert _names_in_code(module, variable) <= set(tool.TRACKED_DISTRIBUTIONS)
+
+
+def test_no_name_is_listed_that_the_code_does_not_record(tool: ModuleType) -> None:
+    names = (
+        _names_in_code("model_import.py", "_TRACKED_DISTRIBUTIONS")
+        | _names_in_code("model_import.py", "_STEP_DISTRIBUTIONS")
+        | _names_in_code("distance_analysis.py", "_TRACKED_DISTRIBUTIONS")
+    )
+    assert set(tool.TRACKED_DISTRIBUTIONS) == names
 
 
 def test_a_bundle_with_every_dist_info_passes(
@@ -53,7 +74,7 @@ def test_a_bundle_with_every_dist_info_passes(
     bundle = _bundle(tmp_path, _all_dist_infos(tool))
     assert tool.main([str(bundle)]) == 0
     out = capsys.readouterr().out
-    assert "10 of 10 tracked distributions have a dist-info, missing: none" in out
+    assert "12 of 12 tracked distributions have a dist-info, missing: none" in out
 
 
 def test_the_bundle_of_run_47970751142_fails(
@@ -72,9 +93,10 @@ def test_the_bundle_of_run_47970751142_fails(
     bundle = _bundle(tmp_path, present)
     assert tool.main([str(bundle)]) == 1
     err = capsys.readouterr().err
-    assert "mrf-analysis, mrf-core, mrf-geometry, mrf-project, mrf-workflow" in err
-    assert "edt" in err
-    assert "scipy" in err
+    assert (
+        "no *.dist-info in _internal for: cadquery-ocp-novtk, edt, mrf-analysis, mrf-cad, "
+        "mrf-core, mrf-geometry, mrf-project, mrf-workflow, scipy"
+    ) in err
 
 
 def test_one_missing_name_is_reported(tool: ModuleType, tmp_path: Path) -> None:

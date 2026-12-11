@@ -8,13 +8,16 @@ The check fails (exit code 1) when:
   that is not valid UTF-8 also leaves the content hash uncompared), an entry of either file
   is never closed (it hides every entry after it: one error each; for the profile's
   ``refs.bib`` its keys are then not checked and the content hash is not compared), or the
-  manifest fails its schema (unknown ``schema_version``, a released profile without
+  manifest is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or
+  fails its schema (unknown ``schema_version``, a released profile without
   ``content_hash``, ...),
 - a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
   not be loaded (rule 11),
-- a data file is not valid TOML, fails the schema of :mod:`mrfoundry.core.profile` (units,
-  ranges, origin metadata and confidence ceilings, preset ratio against its system type, ...)
-  or holds an entry kind that does not belong in its section,
+- a data file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML,
+  fails the schema of :mod:`mrfoundry.core.profile` (units, ranges, origin metadata and
+  confidence ceilings, preset ratio against its system type, ...) or holds an entry kind that
+  does not belong in its section (one error per data file of a section, however many checks
+  read it; a dataset outside the sections is reported by each parameter that points to it),
 - an entry id repeats, one parameter id is given in two units (or in another unit than the
   public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
@@ -25,6 +28,8 @@ The check fails (exit code 1) when:
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
   tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
   their canonical hash and at least ``sample_count`` pours,
+- pour time methods that name one chart table state different ``mass_basis`` (a chart is
+  valid for one mass basis),
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
@@ -435,7 +440,11 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     try:
         actual = canonical_file_hash(path)
     except ProfileLoadError as error:
-        context.report.errors.append(f"{where}: dataset: {error}")
+        # A dataset that is a data file of the measurements section has had the same error
+        # reported by its loader already (a file that is not valid UTF-8, ...): one error per
+        # file. One outside the section is not loaded, so the parameter reports it here.
+        if str(error) not in context.report.errors:
+            context.report.errors.append(f"{where}: dataset: {error}")
         return
     if actual != dataset.hash:
         context.report.errors.append(
@@ -466,6 +475,7 @@ def _check_references(context: _Context) -> None:
         for table in parsed.tables
         if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
+    chart_methods: dict[str, PourTimeMethodRecord] = {}
     for path, parsed in context.files:
         for entry in parsed.entries:
             where = context.where(path, entry.entry_key)
@@ -493,6 +503,13 @@ def _check_references(context: _Context) -> None:
                     context.report.errors.append(
                         f"{where}: every chart table {entry.table!r} must be a table over "
                         f"mass_kg in {POUR_TIME_UNIT!r}"
+                    )
+                first = chart_methods.setdefault(entry.table, entry)
+                if first.mass_basis != entry.mass_basis:
+                    context.report.errors.append(
+                        f"{where}: chart table {entry.table!r} is also named by {first.id} "
+                        f"with mass_basis {first.mass_basis!r}, but this method has mass_basis "
+                        f"{entry.mass_basis!r}; the methods of one chart need one mass_basis"
                     )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)
@@ -534,7 +551,10 @@ def _check_manifest(context: _Context) -> None:
         actual = profile_content_hash(context.directory, omit_refs_not_a_regular_file=True)
     except ProfileLoadError as error:
         if error.path != context.directory / REFS_FILE:
-            context.report.errors.append(str(error))
+            # The hash reads every TOML file again: a file the checks above have already
+            # reported (not valid UTF-8, invalid TOML, ...) is not reported twice.
+            if str(error) not in context.report.errors:
+                context.report.errors.append(str(error))
             return
         # The hash covers refs.bib, which cannot be read or holds an unclosed entry (reported
         # once): not compared.

@@ -207,31 +207,22 @@ def _format_validation_error(error: ValidationError) -> str:
 def load_constants_file(path: Path) -> tuple[Constant, ...]:
     """Load and validate one constants TOML file.
 
-    The file must be UTF-8 without a byte order mark, as TOML requires. A byte order mark is
-    rejected with its own message rather than accepted: ``tomllib``, the other mrFOUNDRY TOML
-    loaders and other TOML tools reject it too, so a file this loader accepted could still
-    fail everywhere else.
+    The file must be UTF-8 without a byte order mark, as TOML requires. It is read by
+    :func:`mrfoundry.core.tomlfile.read_toml_text`, like the materials and foundry profile
+    files, so each problem gets the same message in every loader. A byte order mark is
+    rejected with its own message rather than accepted: ``tomllib`` and other TOML tools
+    reject it too, so a file this loader accepted could still fail everywhere else.
 
     Raises:
         ConstantsLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
             byte order mark, is not valid TOML, an entry fails the schema, or an id repeats
             inside the file.
     """
-    try:
-        data = path.read_bytes()
-    except OSError as error:
-        raise ConstantsLoadError(path, f"cannot read file: {error}") from error
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise ConstantsLoadError(
-            path,
-            f"not valid UTF-8 ({error.reason} at byte {error.start}); save the file as UTF-8",
-        ) from error
-    if text.startswith("\ufeff"):
-        raise ConstantsLoadError(
-            path, "starts with a UTF-8 byte order mark (BOM); save the file as UTF-8 without BOM"
-        )
+    # A local import leaves the module's import block as it is (another open change edits it).
+    # tomlfile imports nothing of mrFOUNDRY, so the import can move to the top later.
+    from mrfoundry.core.tomlfile import read_toml_text
+
+    text = read_toml_text(path, ConstantsLoadError)
     try:
         raw: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
