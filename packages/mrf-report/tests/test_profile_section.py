@@ -195,10 +195,10 @@ def test_profile_text_is_escaped(tmp_path: Path) -> None:
     assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; co" in out
 
 
-RLO = "‮"  # RIGHT-TO-LEFT OVERRIDE
-RLI = "⁧"  # RIGHT-TO-LEFT ISOLATE
-PDF = "‬"  # POP DIRECTIONAL FORMATTING
-PDI = "⁩"  # POP DIRECTIONAL ISOLATE
+RLO = "\u202e"  # RIGHT-TO-LEFT OVERRIDE
+RLI = "\u2067"  # RIGHT-TO-LEFT ISOLATE
+PDF = "\u202c"  # POP DIRECTIONAL FORMATTING
+PDI = "\u2069"  # POP DIRECTIONAL ISOLATE
 
 
 def test_profile_text_closes_open_bidi_scopes(tmp_path: Path) -> None:
