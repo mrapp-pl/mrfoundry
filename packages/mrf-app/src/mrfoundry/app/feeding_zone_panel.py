@@ -207,6 +207,8 @@ class FeedingZonePanel(QDockWidget):
     @staticmethod
     def _set_up_table(table: QTableWidget, rows_shown: int) -> None:
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        # Read-only: Tab moves on to the next widget; the arrow keys still move inside.
+        table.setTabKeyNavigation(False)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.verticalHeader().hide()
