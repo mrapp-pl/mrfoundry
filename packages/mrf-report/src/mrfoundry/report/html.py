@@ -923,7 +923,8 @@ def _timings(record: AnalysisRecord) -> str:
 
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if not isinstance(shape, list):
+    # An empty list passes the element check below but has no count to show.
+    if not isinstance(shape, list) or not shape:
         return "unknown"
     counts = [n for n in shape if isinstance(n, int) and not isinstance(n, bool)]
     if len(counts) != len(shape):
