@@ -27,7 +27,8 @@ from collections.abc import Iterable
 GOLDEN_PREFIX = "tests/golden/"
 NUL_FLAGS = ("-z", "--null")
 
-# Single-character escapes git uses when it C-quotes a path (see core.quotePath in git-config).
+# Single-character escapes in a C-quoted path, as git prints them; any other byte that
+# needs quoting is printed as three octal digits.
 _C_ESCAPES = {
     "a": 0x07,
     "b": 0x08,
@@ -92,7 +93,10 @@ def check(paths: Iterable[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in NUL_FLAGS:
+    if any(a in NUL_FLAGS for a in args):
+        if len(args) != 1:
+            print("-z/--null reads paths from stdin and takes no paths", file=sys.stderr)
+            return 2
         paths = [p for p in sys.stdin.read().split("\0") if p]
     elif args:
         paths = args

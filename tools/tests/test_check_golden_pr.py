@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -112,3 +114,45 @@ def test_workflow_lists_paths_unquoted_and_nul_separated() -> None:
     text = workflow.read_text(encoding="utf-8")
     assert "git -c core.quotepath=off diff -z " in text
     assert "python3 tools/check_golden_pr.py -z" in text
+
+
+def test_null_flag_takes_no_paths() -> None:
+    assert tool.main(["-z", "tests/golden/a.json"]) == 2
+    assert tool.main(["tests/golden/a.json", "--null"]) == 2
+
+
+GIT_DIFF_Z = ["git", "-c", "core.quotepath=off", "diff", "-z", "--name-only", "--no-renames"]
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_workflow_command_catches_non_ascii_golden_path(tmp_path: Path) -> None:
+    # The exact pipeline of golden-guard.yml on a commit that adds a non-ASCII golden
+    # file next to a code file.
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
+    (tmp_path / "tests" / "golden").mkdir(parents=True)
+    (tmp_path / "tests" / "golden" / "zażółć.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "add")
+    diff = subprocess.run(
+        [*GIT_DIFF_Z, "HEAD~1...HEAD"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+    ).stdout
+    result = subprocess.run(
+        [sys.executable, str(TOOL), "-z"], input=diff, capture_output=True, check=False
+    )
+    assert result.returncode == 1
+    assert "golden: tests/golden/zażółć.json" in result.stderr.decode("utf-8")
