@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QApplication, QLabel
 
 from mrfoundry.app.model_panel import ModelPanel
 
+pytestmark = pytest.mark.gui
+
 
 @pytest.fixture
 def model_panel(qapp: QApplication) -> Iterator[ModelPanel]:
