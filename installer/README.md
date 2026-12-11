@@ -77,8 +77,10 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
 - The `mrf-app` package metadata (the About dialog shows its version).
 - OCP (`cadquery-ocp-novtk`, OpenCASCADE) and `mrfoundry.cad`, for reading and writing STEP.
   The app opens STEP files with the reader of `mrfoundry.cad` (ADR 0008);
-  `mrfoundry.app.model_readers` loads that package by name, so the spec lists it in
-  `hiddenimports`, and the smoke test fails when the STEP reader is missing from the bundle.
+  `mrfoundry.app.model_readers` imports that package statically, inside
+  `build_reader_registry`. The spec lists it in `hiddenimports` anyway, as a guard, so the
+  bundle keeps the STEP reader even if that import moves; the smoke test fails when the STEP
+  reader is missing from the bundle.
   The OCP wheel has one extension module and the OpenCASCADE libraries in
   `cadquery_ocp_novtk.libs/`; PyInstaller finds both without a hook and keeps that directory
   name, which the wheel's own loader code expects. No OpenCASCADE data files are needed.
