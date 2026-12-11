@@ -138,8 +138,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
-from scipy import ndimage
-from scipy.optimize import linear_sum_assignment
 
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
 from mrfoundry.analysis.hot_spots import (
@@ -226,6 +224,8 @@ def _position_regions_m(
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     origin = np.asarray(grid.origin_m, dtype=np.float64)
     depth = POSITION_REGION_DEPTH_DIAGONALS * _voxel_diagonal_m(analysis)
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     boxes = ndimage.find_objects(analysis.zones)
     regions: list[np.ndarray[Any, np.dtype[np.float64]]] = []
     for spot in analysis.hot_spots:
@@ -591,6 +591,8 @@ def _match(
     # length would do.
     excluded = math.fsum(distance[admissible].tolist()) + 1.0
     cost = np.where(admissible, distance, excluded)
+    from scipy.optimize import linear_sum_assignment
+
     rows, cols = linear_sum_assignment(cost)
     return sorted((int(i), int(j)) for i, j in zip(rows, cols, strict=True) if admissible[i, j])
 

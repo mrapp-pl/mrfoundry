@@ -221,7 +221,6 @@ from typing import Any, Final
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy import ndimage
 
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.modulus import (
@@ -736,6 +735,8 @@ def find_hot_spots(
     local = tuple(c - lo for c, lo in zip(coords, low, strict=True))
     box = np.zeros([int(c.max()) + 1 for c in local], dtype=bool)
     box[local] = True
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     labels, plateau_count = ndimage.label(box, structure=_STRUCTURE_26, output=np.int32)
     plateau = labels[local]
     del box, labels, coords, local
