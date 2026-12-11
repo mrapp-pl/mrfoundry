@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gc
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -149,6 +150,10 @@ def test_a_relative_path_is_read_from_the_current_working_directory(
         read_step(Path("broken.step"))
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows cannot delete a directory that is the working directory of a process",
+)
 def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -180,6 +185,22 @@ def test_a_crash_report_prints_nothing_later(
     captured = capfd.readouterr()
     assert captured.out == ""
     assert captured.err == ""
+
+
+def test_an_idle_reader_does_not_keep_the_callers_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows refuses to delete a directory that is a process's working directory, so the
+    # idle reader must not stay in the caller's.
+    work = tmp_path / "work"
+    work.mkdir()
+    _written(work, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    monkeypatch.chdir(work)
+    assert not read_step(Path("part.step")).IsNull()  # leaves an idle reader
+    monkeypatch.chdir(tmp_path)
+    (work / "part.step").unlink()
+    work.rmdir()
+    assert not work.exists()
 
 
 def test_a_missing_file_is_reported_as_before(tmp_path: Path) -> None:

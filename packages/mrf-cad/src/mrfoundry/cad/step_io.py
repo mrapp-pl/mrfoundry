@@ -26,10 +26,11 @@ import os
 import pickle
 import re
 import signal
+import sys
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from multiprocessing.connection import Connection
+from multiprocessing.connection import Connection, wait
 from pathlib import Path
 from typing import Literal
 
@@ -517,6 +518,12 @@ def _serve_step_reads(connection: Connection) -> None:
             reply = (_brep_bytes(shape), unit)
         except Exception as error:
             reply = _picklable(error)
+        finally:
+            # Leave the caller's directory while idle: Windows cannot delete a directory that
+            # is a process's working directory. The interpreter's directory stays while the
+            # program runs.
+            with contextlib.suppress(OSError):
+                os.chdir(os.path.dirname(sys.executable))
         connection.send(reply)
 
 
@@ -557,12 +564,17 @@ class _StepReader:
             working_directory = None
         try:
             self._connection.send((str(file_path), assumed_unit, working_directory))
-            if not self._connection.poll(timeout_s):
+            # The process sentinel too: on Windows the pipe does not report a dead reader, so
+            # a crash would otherwise wait out the whole time limit.
+            ready = wait([self._connection, self._process.sentinel], timeout_s)
+            if not ready:
                 raise StepReadTimeoutError(
                     f"STEP file could not be read within {format_significant(timeout_s)} s; "
                     f"the reader was stopped (a large file may need a longer time limit): "
                     f"{file_path}"
                 )
+            if self._connection not in ready and not self._connection.poll():
+                raise EOFError  # the process ended and left no answer
             reply: tuple[bytes, StepLengthUnit] | BaseException = self._connection.recv()
         except (EOFError, OSError):
             crashed = True
