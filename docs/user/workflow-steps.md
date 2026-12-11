@@ -31,8 +31,9 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
 - "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 5 and 9
   show it until they are done. Some of them also give a reason:
   - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
-    top is chosen: the parting plane is measured along the mold top (row 3 above). Once a mold
-    top is chosen, step 3 is "Not set" with no reason until a parting plane is set.
+    top is chosen: the parting plane is measured along the mold top, so the app and `mrf set-mold`
+    refuse a parting plane without one. Once a mold top is chosen, step 3 is "Not set" with no
+    reason until a parting plane is set.
   - Step 4 has the reason "No alloy is set in the project." until an alloy is chosen (row 4
     above).
   - Step 9 stays "Not set" for good when the project has no STEP solid, and the reason says why
