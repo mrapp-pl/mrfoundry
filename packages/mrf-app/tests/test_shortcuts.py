@@ -142,7 +142,7 @@ def test_an_entry_with_neither_a_standard_key_nor_a_fallback_is_rejected() -> No
     with pytest.raises(ValueError, match="standard key, a fallback key or both"):
         Shortcut()
     with pytest.raises(ValueError, match="standard key, a fallback key or both"):
-        Shortcut(None, all_bindings=True)
+        Shortcut(None)
 
 
 def test_only_an_entry_without_a_standard_key_has_a_custom_key() -> None:
@@ -154,10 +154,17 @@ def test_only_an_entry_without_a_standard_key_has_a_custom_key() -> None:
 def test_a_custom_key_is_bound_on_every_platform(qapp: "QApplication") -> None:
     from PySide6.QtGui import QKeySequence
 
-    expected = [QKeySequence(_CUSTOM)]
-    assert key_sequences(Shortcut(fallback=_CUSTOM)) == expected
+    assert key_sequences(Shortcut(fallback=_CUSTOM)) == [QKeySequence(_CUSTOM)]
+
+
+def test_an_empty_fallback_or_all_bindings_without_a_standard_key_is_rejected() -> None:
+    with pytest.raises(ValueError, match="must not be empty"):
+        Shortcut(fallback="")
+    with pytest.raises(ValueError, match="must not be empty"):
+        Shortcut("Quit", fallback="")
     # ``all_bindings`` is about a standard key's bindings; a custom key has one binding.
-    assert key_sequences(Shortcut(fallback=_CUSTOM, all_bindings=True)) == expected
+    with pytest.raises(ValueError, match="all_bindings needs a standard key"):
+        Shortcut(fallback=_CUSTOM, all_bindings=True)
 
 
 def _standard_bindings() -> dict[str, str]:

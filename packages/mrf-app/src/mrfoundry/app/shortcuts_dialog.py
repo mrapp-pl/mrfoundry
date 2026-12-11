@@ -1,9 +1,10 @@
 """Help > Keyboard shortcuts: a window that lists the keyboard shortcuts of the main window.
 
-The list is :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`, in table order: one row per
-action, with the action's menu text without its ``&`` mnemonic and its keys on this platform
-(:func:`~mrfoundry.app.shortcuts.key_sequences`) in the platform's native text. An action
-with no key on this platform says so instead of showing an empty cell.
+The list is :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` (or another table given to
+the dialog), in table order: one row per action, with the action's menu text without its
+``&`` mnemonic and its keys on this platform (:func:`~mrfoundry.app.shortcuts.key_sequences`)
+in the platform's native text. An action with no key on this platform says so instead of
+showing an empty cell.
 
 The dialog is not modal, so it can stay open next to the window. The menu texts are read
 from the window's actions, so they follow the window's language; the window calls

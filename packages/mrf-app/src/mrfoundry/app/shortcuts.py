@@ -36,7 +36,8 @@ class Shortcut:
     ``QAction.setShortcut`` with a standard key does).
 
     Without a standard key (``standard_key=None``) the action has a custom key: the
-    ``fallback``, on every platform. An entry with neither is rejected (``ValueError``).
+    ``fallback``, on every platform. An entry with neither, with an empty fallback, or with
+    ``all_bindings`` but no standard key is rejected (``ValueError``).
     """
 
     standard_key: str | None = None
@@ -46,6 +47,10 @@ class Shortcut:
     def __post_init__(self) -> None:
         if self.standard_key is None and self.fallback is None:
             raise ValueError("a shortcut needs a standard key, a fallback key or both")
+        if self.fallback == "":
+            raise ValueError("a fallback key must not be empty")
+        if self.standard_key is None and self.all_bindings:
+            raise ValueError("all_bindings needs a standard key")
 
     @property
     def custom_key(self) -> str | None:
