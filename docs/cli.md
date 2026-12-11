@@ -84,7 +84,8 @@ from the model file; `mrf import` stops with `error:` and leaves the model untou
 As **Save as** in the desktop app does, `.mrcast` is added to an `-o` name that does not end
 in it (in any letter case): `-o block` writes `block.mrcast`, and `-o block.zip` writes
 `block.zip.mrcast`. The `created` line names the file written. An `-o` that names the model
-file itself (`-o block.stl`) is refused as above, not turned into `block.stl.mrcast`.
+file itself (`-o block.stl`) is refused as above, not turned into `block.stl.mrcast`. With
+`--force`, an existing file under the name with `.mrcast` added is overwritten.
 
 The units are `mm`, `cm`, `m` and `in`. An STL file without `--unit` is read as millimeters,
 and a `note:` on stderr says so. A STEP file declares its own unit, and `--unit` is then ignored

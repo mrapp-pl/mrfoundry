@@ -124,3 +124,22 @@ def test_import_refuses_a_folder_named_like_the_project_with_the_suffix(
     code = main(["import", str(model), "--unit", "m", "-o", str(tmp_path / "project")])
     assert code == EXIT_ERROR
     assert "output path is a folder" in capsys.readouterr().err
+
+
+def test_import_next_to_a_folder_with_the_given_name_writes_the_project_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    (tmp_path / "block").mkdir()
+    assert main(["import", str(model), "--unit", "m", "-o", str(tmp_path / "block")]) == 0
+    assert (tmp_path / "block.mrcast").is_file()
+    assert capsys.readouterr().out.startswith(f"created {tmp_path / 'block.mrcast'}\n")
+
+
+@pytest.mark.parametrize("given", ["", "."])
+def test_import_without_an_output_name_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], given: str
+) -> None:
+    model = _stl(tmp_path / "model.stl")
+    assert main(["import", str(model), "--unit", "m", "-o", given]) == EXIT_ERROR
+    assert capsys.readouterr().err == "error: no output file given\n"
