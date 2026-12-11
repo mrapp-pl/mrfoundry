@@ -88,12 +88,14 @@ shape-factor values ``r/k`` as a comparison only.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import hashlib
 import io
 import logging
 import math
 import os
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -190,6 +192,8 @@ _log = logging.getLogger(__name__)
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
+EXIT_INTERRUPTED: Final = 130
+"""Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
 
 
 def build_registry() -> ReaderRegistry:
@@ -219,11 +223,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
+        print("error: interrupted", file=sys.stderr)
+        if argv is None:  # started as the program, not called from Python with arguments
+            _exit_by_sigint()
+        return EXIT_INTERRUPTED
     except Exception as exc:
         _log.exception("unexpected error in 'mrf %s'", args.command)
         print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
     return code
+
+
+def _exit_by_sigint() -> None:
+    """End the process by SIGINT on POSIX, so that its parent sees a Ctrl-C, not an exit code.
+
+    A shell stops a loop or script on Ctrl-C only when the command it waited for died of SIGINT;
+    a command that exits normally, even with code 130, is taken as having handled the signal,
+    and the loop goes on. The shell itself still reports the exit status as 130. Python does
+    the same for an uncaught ``KeyboardInterrupt``. On Windows this returns, and ``main``
+    returns ``EXIT_INTERRUPTED``.
+    """
+    if os.name != "posix":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        with contextlib.suppress(OSError, ValueError):  # a closed or broken stream: nothing lost
+            stream.flush()  # the default action of SIGINT does not flush Python's buffers
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    os.kill(os.getpid(), signal.SIGINT)
 
 
 class _StdoutGuard(io.TextIOBase):
