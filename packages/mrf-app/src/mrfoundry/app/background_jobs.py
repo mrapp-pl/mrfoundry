@@ -48,6 +48,7 @@ from mrfoundry.workflow import (
 )
 
 __all__ = [
+    "PROGRESS_BAR_STEPS",
     "STAGE_PROJECT_FILE",
     "Job",
     "JobWorker",
@@ -80,6 +81,15 @@ ProgressReporter = Callable[[int, int], None]
 
 _QT_INT_MAX = 2**31 - 1
 """The largest ``int`` a Qt signal and ``QProgressBar`` carry (a C++ ``int``, 32 bits)."""
+
+PROGRESS_BAR_STEPS = 1000
+"""How many steps of a fraction the progress bar tells apart (a UI resolution, not physics).
+
+:class:`JobWorker` forwards a report only when ``done * PROGRESS_BAR_STEPS // total`` changes
+(and always the final one and a change of ``total``), so a job may report every unit of its
+work without queuing one signal per unit to the GUI thread. The bar itself is about 160 px
+wide and shows a whole percent, so finer steps would not be visible.
+"""
 
 
 @dataclass(frozen=True)
@@ -368,6 +378,9 @@ class JobWorker(QThread):
     """A :class:`ProgressJob` finished ``done`` of ``total`` units (arguments ``done``, ``total``).
 
     Emitted only for a fraction (:func:`is_progress_fraction`); other reports are dropped.
+    Reports are coalesced: one is emitted only when its step of :data:`PROGRESS_BAR_STEPS`
+    or its ``total`` differs from the last emitted one, or when it is the final one
+    (``done == total``). A new stage resets this, so the first report after it is emitted.
     """
     succeeded = Signal(object)
     """The job finished; the argument is its result."""
@@ -380,18 +393,31 @@ class JobWorker(QThread):
     def __init__(self, job: Job | ProgressJob) -> None:
         super().__init__()
         self._job = job
+        self._last_progress: tuple[int, int] | None = None
+        """``(step, total)`` of the last emitted report; ``None`` before one and after a stage."""
+
+    def _report_stage(self, stage: str) -> None:
+        # The window shows the busy indicator again on a new stage, so the next fraction must
+        # reach it even if its step equals the last emitted one.
+        self._last_progress = None
+        self.stage_changed.emit(stage)
 
     def _report_progress(self, done: int, total: int) -> None:
-        if is_progress_fraction(done, total):
-            self.progress_changed.emit(done, total)
+        if not is_progress_fraction(done, total):
+            return
+        shown = (done * PROGRESS_BAR_STEPS // total, total)
+        if shown == self._last_progress and done != total:
+            return
+        self._last_progress = shown
+        self.progress_changed.emit(done, total)
 
     def run(self) -> None:
         job = self._job
         try:
             if isinstance(job, ProgressJob):
-                result = job.run(self.stage_changed.emit, self._report_progress)
+                result = job.run(self._report_stage, self._report_progress)
             else:
-                result = job(self.stage_changed.emit)
+                result = job(self._report_stage)
         except (
             OSError,
             ValueError,
