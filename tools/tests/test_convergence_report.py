@@ -101,3 +101,25 @@ def test_check_passes_when_both_grids_are_exact(
     assert "| T0 cube | 5 | 2.5 | analytic | 50 | 50 | 50 |" in captured.out
     assert "| T0 plate | 5 | 2.5 | analytic | 10 | 10 | 10 |" in captured.out
     assert "**no**" not in captured.out
+
+
+def test_refuses_an_h_half_grid_that_is_not_finer(capsys: pytest.CaptureFixture[str]) -> None:
+    # A spacing larger than the cube: the grid generator shortens both spacings to the same
+    # value, so the "study" would compare one grid with itself (issue #733).
+    tool = _load_tool()
+    with pytest.raises(SystemExit) as excinfo:
+        tool.main(["--t0-solids", "cube", "--voxel-mm", "500"])
+    message = str(excinfo.value.code)
+    assert message.startswith("T0 cube: the grid at h/2")
+    assert "is not finer than the grid at h" in message
+    assert "\n" not in message
+    assert capsys.readouterr().out == ""
+
+
+def test_refinement_error_accepts_only_a_finer_grid() -> None:
+    tool = _load_tool()
+    coarse = (0.01, 0.01, 0.01)
+    assert tool.refinement_error("c", coarse, (0.005, 0.005, 0.005)) is None
+    assert tool.refinement_error("c", coarse, (0.005, 0.01, 0.01)) is None
+    assert tool.refinement_error("c", coarse, coarse) is not None
+    assert tool.refinement_error("c", coarse, (0.005, 0.02, 0.005)) is not None

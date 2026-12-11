@@ -873,7 +873,9 @@ def _wall(record: AnalysisRecord) -> str:
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
         value = f"{value} ± {_mm(uncertainty)}"
-    return f"{value} ({_e(record.thinnest_wall_source)}{across})"
+    source = record.thinnest_wall_source
+    shown = _NOT_RECORDED if source is None else _e(source)
+    return f"{value} ({shown}{across})"
 
 
 def _volume(volume_m3: float) -> str:
@@ -926,7 +928,8 @@ def _timings(record: AnalysisRecord) -> str:
 
 def _grid_shape(record: AnalysisRecord) -> str:
     shape = record.grid.get("shape")
-    if not isinstance(shape, list):
+    # An empty list passes the element check below but has no count to show.
+    if not isinstance(shape, list) or not shape:
         return "unknown"
     counts = [n for n in shape if isinstance(n, int) and not isinstance(n, bool)]
     if len(counts) != len(shape):
