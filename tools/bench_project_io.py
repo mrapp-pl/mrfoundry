@@ -4,7 +4,8 @@ Usage::
 
     uv run python tools/bench_project_io.py [--edge-voxels 32 64 128] [--solid sphere]
         [--repeat 3] [--out results.json]
-    uv run python tools/bench_project_io.py --limit-demo
+    uv run python tools/bench_project_io.py --limit-demo [--out demo.json]
+    uv run python tools/bench_project_io.py --blob-mib 64 256 [--out blobs.json]
 
 For every requested size the tool builds a project through the public API and CLI (an
 STL of a T0 solid, ``mrf import``, ``mrf analyze`` with a fixed voxel size, so the
@@ -39,6 +40,13 @@ deflate does not make the data much larger.
 ``--limit-demo`` shows what the CLI prints when the limit is reached: it lowers the default
 limit of ``save_project`` inside one child process only (nothing in the package changes)
 and runs ``mrf analyze`` on a small project.
+
+``--blob-mib`` saves and loads projects that hold an incompressible results blob of the given
+sizes. ``--out`` writes the raw JSON of whichever mode ran.
+
+Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
+``--blob-mib`` must be at least 1, the ``--estimate-*`` values positive and finite, and the
+directory of ``--out`` must exist.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
@@ -462,15 +470,49 @@ def _free_memory_gb() -> float | None:
         return None
 
 
+def _positive_int(text: str) -> int:
+    """Argparse type: an integer of at least 1."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be an integer, got {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {text!r}")
+    return value
+
+
+def _positive(text: str) -> float:
+    """Argparse type: a positive finite number."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be a number, got {text!r}") from None
+    if not (math.isfinite(value) and value > 0.0):
+        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    return value
+
+
+def _write_json(path: Path | None, data: Any) -> None:
+    """Write ``data`` as indented JSON to ``path`` when ``--out`` was given."""
+    if path is not None:
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
-    parser.add_argument("--edge-voxels", type=int, nargs="+", default=[16, 32, 64])
+    parser.add_argument("--edge-voxels", type=_positive_int, nargs="+", default=[16, 32, 64])
     parser.add_argument("--solid", choices=SOLIDS, default="sphere")
-    parser.add_argument("--repeat", type=int, default=3, help="runs per phase (median time)")
+    parser.add_argument(
+        "--repeat", type=_positive_int, default=3, help="runs per phase (median time)"
+    )
     parser.add_argument("--timeout-s", type=float, default=3600.0)
-    parser.add_argument("--out", type=Path, help="write the raw results as JSON")
-    parser.add_argument("--estimate-bbox-mm", type=float, nargs=3, default=list(DEFAULT_BBOX_MM))
-    parser.add_argument("--estimate-voxel-mm", type=float, nargs="+", default=[2.0, 1.5, 1.0, 0.9])
+    parser.add_argument("--out", type=Path, help="write the raw results of any mode as JSON")
+    parser.add_argument(
+        "--estimate-bbox-mm", type=_positive, nargs=3, default=list(DEFAULT_BBOX_MM)
+    )
+    parser.add_argument(
+        "--estimate-voxel-mm", type=_positive, nargs="+", default=[2.0, 1.5, 1.0, 0.9]
+    )
     parser.add_argument("--limit-demo", action="store_true")
     parser.add_argument(
         "--min-free-gb",
@@ -482,7 +524,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--worker-project", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-scratch", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-spacing-mm", type=float, help=argparse.SUPPRESS)
-    parser.add_argument("--blob-mib", type=int, nargs="+", help="measure incompressible blobs")
+    parser.add_argument(
+        "--blob-mib", type=_positive_int, nargs="+", help="measure incompressible blobs"
+    )
     parser.add_argument("--worker-blob", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--worker-limit-demo", type=Path, help=argparse.SUPPRESS)
     return parser
@@ -490,7 +534,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the tool and return its exit code."""
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.out is not None and not args.out.parent.is_dir():
+        # Checked before any run, so a long benchmark is not lost to a bad path at the end.
+        parser.error(f"--out: directory {str(args.out.parent)!r} does not exist")
     if args.worker is not None:
         result = _worker(
             args.worker, args.worker_project, args.worker_scratch, args.worker_spacing_mm
@@ -502,8 +550,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(_blob_worker(Path(tmp), args.worker_blob)))
         return 0
     if args.blob_mib:
+        blobs = []
         for mib in args.blob_mib:
-            print(json.dumps(_spawn(["--worker-blob", str(mib)], args.timeout_s)))
+            blobs.append(_spawn(["--worker-blob", str(mib)], args.timeout_s))
+            print(json.dumps(blobs[-1]))
+        _write_json(args.out, blobs)
         return 0
     if args.worker_limit_demo is not None:
         print(json.dumps(_limit_demo(args.worker_limit_demo, args.edge_voxels[0], args.solid)))
@@ -515,6 +566,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.timeout_s,
             )
         print(json.dumps(demo, indent=2))
+        _write_json(args.out, demo)
         return 0
 
     from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES
@@ -539,8 +591,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"\nFinest voxel size whose raw float32 field fits {DEFAULT_MAX_UNCOMPRESSED_BYTES} "
         f"bytes at {args.estimate_bbox_mm} mm: {finest:.4f} mm"
     )
-    if args.out is not None:
-        args.out.write_text(json.dumps([r.__dict__ for r in results], indent=2), encoding="utf-8")
+    _write_json(args.out, [r.__dict__ for r in results])
     return 0
 
 

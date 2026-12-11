@@ -522,7 +522,9 @@ error: the project has 1 analysis, no analysis 5
 (exit 1)
 
 $ mrf hot-spots dumbbell.mrcast --min-prominence-mm -1
-usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X] project
+usage: mrf hot-spots [-h] [--analysis N] [--min-prominence-mm X]
+                     [--convergence] [--riser-zone N]
+                     project
 mrf hot-spots: error: argument --min-prominence-mm: must be 0 or more and finite, got '-1'
 (exit 2)
 ```
