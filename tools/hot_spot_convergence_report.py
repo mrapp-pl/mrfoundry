@@ -22,6 +22,10 @@ repository defines no criterion for "converged" for the hot-spot set (the functi
 people who own the acceptance criteria (see ``docs/measurements/hot-spots.md``, "Not
 measured"); until then the exit status is 0 whenever the study ran.
 
+The tool exits with a one-line error and prints no table when the study cannot run, for
+example when the grid at h/2 is not finer than the one at h (a voxel spacing larger than
+the solid).
+
 Lengths below one picometer (``LENGTH_ZERO_BELOW_M``) are printed as 0.
 
 The T0 solids and their symmetric grid placement are those of ``tools/convergence_report.py``.
@@ -132,12 +136,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     results = []
     for case in cases:
         print(f"running {case.label} at {args.voxel_mm:g} mm ...", file=sys.stderr)
-        result = hot_spot_convergence(
-            case.mesh,
-            mm_to_m(args.voxel_mm),
-            alignment=case.alignment,
-            parallel=args.threads,
-        )
+        try:
+            result = hot_spot_convergence(
+                case.mesh,
+                mm_to_m(args.voxel_mm),
+                alignment=case.alignment,
+                parallel=args.threads,
+            )
+        except ValueError as error:
+            # Raised before any table is printed, e.g. when the grid at h/2 is not finer
+            # than the grid at h; the message of the library is one line.
+            raise SystemExit(f"{case.label}: {error}") from error
         results.append((case.label, result))
 
     print(f"## Hot-spot convergence h vs h/2 (h = {args.voxel_mm:g} mm requested)\n")
