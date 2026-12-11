@@ -52,6 +52,7 @@ from PySide6.QtGui import (
     QDropEvent,
 )
 from PySide6.QtWidgets import (
+    QDockWidget,
     QFileDialog,
     QInputDialog,
     QLabel,
@@ -207,6 +208,17 @@ def format_elapsed(elapsed_s: float) -> str:
     if hours:
         return f"{hours}:{minutes:02d}:{seconds:02d}"
     return f"{minutes:02d}:{seconds:02d}"
+
+
+def bring_to_front(window: QWidget) -> None:
+    """Show ``window`` un-minimized, raise it and give it the focus.
+
+    Only the minimized bit is cleared, so a maximized window comes back maximized.
+    """
+    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+    window.show()
+    window.raise_()
+    window.activateWindow()
 
 
 class MainWindow(QMainWindow):
@@ -447,6 +459,28 @@ class MainWindow(QMainWindow):
         self.choose_alloy_action.triggered.connect(self.choose_alloy_dialog)
         self.material_menu.addAction(self.choose_alloy_action)
 
+        # A panel closed with its title-bar button comes back through this menu. Each entry is
+        # the panel's own toggle action: its text is the panel title and its check mark follows
+        # whether the panel is shown. The panels still appear and hide by themselves as before.
+        self.view_menu = menu_bar.addMenu("")
+        self.panel_view_actions: dict[QDockWidget, QAction] = {}
+        dock: QDockWidget
+        for dock in (
+            self.project_panel,
+            self.parting_plane_panel,
+            self.workflow_steps_panel,
+            self.model_panel,
+            self.field_panel,
+            self.feeding_zone_panel,
+        ):
+            action = dock.toggleViewAction()
+            self.view_menu.addAction(action)
+            self.panel_view_actions[dock] = action
+            # A panel is emptied just before it hides itself, by code that does not always
+            # call _update_actions: its entry is updated when its visibility changes.
+            dock.visibilityChanged.connect(self._on_panel_visibility_changed)
+        self.view_menu.aboutToShow.connect(self._update_view_actions)
+
         self.language_menu = menu_bar.addMenu("")
         self._language_group = QActionGroup(self)
         self._language_group.setExclusive(True)
@@ -609,6 +643,7 @@ class MainWindow(QMainWindow):
         self.choose_alloy_action.setStatusTip(
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
+        self.view_menu.setTitle(self.tr("&View"))
         self.language_menu.setTitle(self.tr("&Language"))
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
@@ -788,18 +823,14 @@ class MainWindow(QMainWindow):
                 self.help_viewer.deleteLater()
             self.help_viewer = HelpViewer(guide_dir, self)
             self.help_viewer.show_index()
-        self.help_viewer.show()
-        self.help_viewer.raise_()
-        self.help_viewer.activateWindow()
+        bring_to_front(self.help_viewer)
 
     def show_keyboard_shortcuts(self) -> None:
         """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
         if self.shortcuts_dialog is None:
             actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
             self.shortcuts_dialog = ShortcutsDialog(actions, self)
-        self.shortcuts_dialog.show()
-        self.shortcuts_dialog.raise_()
-        self.shortcuts_dialog.activateWindow()
+        bring_to_front(self.shortcuts_dialog)
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
@@ -1797,6 +1828,7 @@ class MainWindow(QMainWindow):
             action.setToolTip(
                 action.text() if has_model else self.tr("Open a project to choose the mold top.")
             )
+        self._update_view_actions()
         plane = self.parting_plane
         self.parting_plane_panel.set_state(
             self.parting_plane_range_m(),
@@ -1804,6 +1836,37 @@ class MainWindow(QMainWindow):
             has_orientation=orientation is not None,
             editable=idle,
         )
+
+    def _panel_has_content(self, panel: QDockWidget) -> bool:
+        """Return whether ``panel`` has something to show (see :meth:`_update_view_actions`)."""
+        if panel is self.model_panel:
+            return self._import_result is not None
+        if panel is self.field_panel:
+            return self._shown is not None
+        if panel is self.feeding_zone_panel:
+            return self.feeding_zone_panel.analysis is not None
+        # The project, parting plane and workflow steps panels.
+        return self._loaded_project is not None
+
+    def _update_view_actions(self) -> None:
+        """Enable a View menu entry only while its panel has something to show.
+
+        The panels hide themselves while they are empty; the menu would otherwise show an
+        empty panel. A shown panel can always be closed from the menu.
+        """
+        for panel, action in self.panel_view_actions.items():
+            action.setEnabled(not panel.isHidden() or self._panel_has_content(panel))
+
+    def _on_panel_visibility_changed(self, _visible: bool) -> None:
+        self._update_view_actions()
+
+    def createPopupMenu(self) -> QMenu | None:
+        """Return the right-click menu of the panels and the tool bar.
+
+        It holds the same panel entries as the View menu, so they are updated first.
+        """
+        self._update_view_actions()
+        return super().createPopupMenu()
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         main_window_analysis.on_slice_changed(self, _axis, _index)

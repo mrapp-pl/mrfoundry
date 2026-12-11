@@ -711,16 +711,16 @@
         <translation>Podręcznik użytkownika</translation>
     </message>
     <message>
-        <source>Back</source>
-        <translation>Wstecz</translation>
+        <source>&amp;Back</source>
+        <translation>&amp;Wstecz</translation>
     </message>
     <message>
-        <source>Forward</source>
-        <translation>Dalej</translation>
+        <source>&amp;Forward</source>
+        <translation>&amp;Dalej</translation>
     </message>
     <message>
-        <source>Contents</source>
-        <translation>Spis treści</translation>
+        <source>&amp;Contents</source>
+        <translation>&amp;Spis treści</translation>
     </message>
 </context>
 <context>
@@ -756,6 +756,10 @@
     <message>
         <source>Tool bar</source>
         <translation>Pasek narzędzi</translation>
+    </message>
+    <message>
+        <source>&amp;View</source>
+        <translation>Wido&amp;k</translation>
     </message>
     <message>
         <source>&amp;Language</source>
@@ -1595,8 +1599,8 @@ wall [mm]</source>
         <translation>Ostrzeżenia</translation>
     </message>
     <message>
-        <source>Select an analysis to show its stored distance field</source>
-        <translation>Wybierz analizę, aby wyświetlić jej zapisane pole odległości</translation>
+        <source>Click an analysis or press Enter to show its stored distance field</source>
+        <translation>Kliknij analizę lub naciśnij Enter, aby wyświetlić jej zapisane pole odległości</translation>
     </message>
     <message>
         <source>Voxel spacing: {spacing} mm</source>
