@@ -90,6 +90,14 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_modulus_version", default=None
 )
 
+# SHA-256 (hex) of each archive member already hashed in the current ``render_html`` call, keyed
+# by member name. Several analyses usually refer to the same (often large) model file, and the
+# summary, each analysis section and the hash table all show its hash; the cache hashes every
+# member at most once per report. ``None`` outside a rendering.
+_MEMBER_DIGESTS: ContextVar[dict[str, str] | None] = ContextVar(
+    "mrf_report_member_digests", default=None
+)
+
 
 def render_project_file(
     path: str | os.PathLike[str],
@@ -140,9 +148,11 @@ def render_html(
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
+    digests_token = _MEMBER_DIGESTS.set({})
     try:
         return _render(loaded, project_sha256)
     finally:
+        _MEMBER_DIGESTS.reset(digests_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
 
@@ -209,7 +219,7 @@ def _import_section(loaded: LoadedProject) -> str:
         return "<h2>Model import</h2><p>No casting model is imported.</p>"
     rows = [
         ("Model file", f"<code>{_e(reference.path)}</code>"),
-        ("Model file SHA-256", _sha(loaded.files.get(reference.path))),
+        ("Model file SHA-256", _sha(loaded, reference.path)),
         ("Original length unit", _e(reference.original_units)),
         (
             "Scale to meters",
@@ -223,7 +233,7 @@ def _import_section(loaded: LoadedProject) -> str:
         ("Mold top direction", _orientation(reference)),
         ("Parting plane", _parting_plane(reference)),
     ]
-    rows.extend(("CAD solid", _cad_file(name, data)) for name, data in loaded.cad_files.items())
+    rows.extend(("CAD solid", _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
     if import_codes := _import_warning_codes(loaded):
         items = [f"<li><strong>{_e(code)}</strong></li>" for code in import_codes]
@@ -354,11 +364,8 @@ def _model_hash_mismatch(record: AnalysisRecord, loaded: LoadedProject) -> tuple
     reference = loaded.project.casting_model
     if reference is None or record.input_model.path != reference.path:
         return None
-    content = loaded.files.get(reference.path)
-    if content is None:
-        return None
-    actual = hashlib.sha256(content).hexdigest()
-    if actual == record.input_model.sha256:
+    actual = _member_sha256(loaded, reference.path)
+    if actual is None or actual == record.input_model.sha256:
         return None
     return record.input_model.sha256, actual
 
@@ -622,7 +629,7 @@ def _hash_section(loaded: LoadedProject, project_sha256: str) -> str:
         ),
     ]
     rows.extend(
-        (f"File {_closed(name)} SHA-256", _sha(loaded.files[name])) for name in sorted(loaded.files)
+        (f"File {_closed(name)} SHA-256", _sha(loaded, name)) for name in sorted(loaded.files)
     )
     return "<h2>Hashes</h2>" + _table(rows)
 
@@ -940,18 +947,36 @@ def _grid_shape(record: AnalysisRecord) -> str:
 def _results_file(record: AnalysisRecord, loaded: LoadedProject) -> str:
     if record.results_file is None:
         return "none"
-    sha = _sha(loaded.files.get(record.results_file))
+    sha = _sha(loaded, record.results_file)
     return f"<code>{_e(record.results_file)}</code><br>SHA-256 {sha}"
 
 
-def _cad_file(name: str, content: bytes) -> str:
-    return f"<code>{_e(name)}</code><br>SHA-256 {_sha(content)}"
+def _cad_file(loaded: LoadedProject, name: str) -> str:
+    return f"<code>{_e(name)}</code><br>SHA-256 {_sha(loaded, name)}"
 
 
-def _sha(content: bytes | None) -> str:
-    if content is None:
+def _sha(loaded: LoadedProject, name: str) -> str:
+    digest = _member_sha256(loaded, name)
+    if digest is None:
         return "not available"
-    return f"<code>{hashlib.sha256(content).hexdigest()}</code>"
+    return f"<code>{digest}</code>"
+
+
+def _member_sha256(loaded: LoadedProject, name: str) -> str | None:
+    """SHA-256 (hex) of the archive member ``name``, or ``None`` when the project lacks it.
+
+    Within a ``render_html`` call each member is hashed at most once (see ``_MEMBER_DIGESTS``).
+    """
+    cache = _MEMBER_DIGESTS.get()
+    if cache is not None and name in cache:
+        return cache[name]
+    content = loaded.files.get(name)
+    if content is None:
+        return None
+    digest = hashlib.sha256(content).hexdigest()
+    if cache is not None:
+        cache[name] = digest
+    return digest
 
 
 def _sha256_file(path: Path) -> str:
