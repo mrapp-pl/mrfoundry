@@ -87,19 +87,27 @@ _Timestamp = Annotated[AwareDatetime, AfterValidator(_whole_minute_offset)]
 """Aware datetime whose UTC offset is a whole number of minutes, so it round-trips."""
 
 
+_MAX_INT_DIGITS: Final = sys.int_info.default_max_str_digits
+"""Most decimal digits of an integer that ``json.loads`` reads with Python's default limit.
+
+Python's default of ``sys.get_int_max_str_digits()``, not a physical quantity. The fixed
+default is used instead of the current process's setting, so a file written by a process
+that raised or disabled the limit can still be opened with the default."""
+
+_INT_DIGITS_BOUND: Final = 10**_MAX_INT_DIGITS
+"""The smallest integer with more than :data:`_MAX_INT_DIGITS` decimal digits."""
+
+
 def _check_int_digits(value: object) -> None:
-    # ``str(int)`` and ``int(str)``, and so ``json.loads``, refuse integers with more
-    # digits than ``sys.get_int_max_str_digits()`` (4300 by default). Pydantic would
-    # write such an integer, and the saved file could then not be loaded.
-    if isinstance(value, int) and not isinstance(value, bool):
-        try:
-            str(value)
-        except ValueError as exc:
-            msg = (
-                "an integer has too many digits to be read back from JSON "
-                f"(the limit is {sys.get_int_max_str_digits()} digits)"
-            )
-            raise ValueError(msg) from exc
+    # ``int(str)``, and so ``json.loads``, refuses integers with more digits than the
+    # limit. Pydantic would write such an integer, and the saved file could then not be
+    # loaded.
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= _INT_DIGITS_BOUND:
+        msg = (
+            "an integer has too many digits to be read back from JSON "
+            f"(the limit is {_MAX_INT_DIGITS} digits)"
+        )
+        raise ValueError(msg)
 
 
 def _readable_ints[J](value: J) -> J:

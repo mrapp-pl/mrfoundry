@@ -71,12 +71,14 @@ _minute_tz_times = st.datetimes(
     max_value=datetime(2100, 1, 1),
     timezones=st.integers(-12 * 60, 14 * 60).map(lambda m: timezone(timedelta(minutes=m))),
 )
-# Whole-second offsets, most of them not a whole number of minutes: the models must
+# Whole-second offsets, about half of them not a whole number of minutes: the models must
 # reject those (JSON drops the seconds of an offset) and round-trip the rest exactly.
 _any_tz_times = st.datetimes(
     min_value=datetime(2000, 1, 1),
     max_value=datetime(2100, 1, 1),
-    timezones=st.integers(-12 * 3600, 14 * 3600).map(lambda s: timezone(timedelta(seconds=s))),
+    timezones=(
+        st.integers(-12 * 60, 14 * 60).map(lambda m: m * 60) | st.integers(-12 * 3600, 14 * 3600)
+    ).map(lambda s: timezone(timedelta(seconds=s))),
 )
 
 
