@@ -87,8 +87,9 @@ PROGRESS_BAR_STEPS = 1000
 
 :class:`JobWorker` forwards a report only when ``done * PROGRESS_BAR_STEPS // total`` changes
 (and always the final one and a change of ``total``), so a job may report every unit of its
-work without queuing one signal per unit to the GUI thread. The bar itself is about 160 px
-wide and shows a whole percent, so finer steps would not be visible.
+work without queuing one signal per unit to the GUI thread. The window sets the bar's range
+to ``total`` (``MainWindow._on_job_progress``); a step of 0.1 % is finer than the narrow
+status bar widget shows.
 """
 
 
