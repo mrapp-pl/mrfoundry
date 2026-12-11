@@ -46,13 +46,15 @@ def tessellate(
 
     Args:
         shape: The shape to triangulate, in meters. OCCT stores the triangulation on the
-            shape's faces, so this changes ``shape``: a face keeps a triangulation that
-            records a linear deflection no larger than ``linear_deflection_m`` and is
-            triangulated again otherwise. A triangulation that records no deflection (one
-            read from a file, such as an AP242 tessellation embedded in a STEP file next to
-            the B-rep) is removed from every face that has a surface and replaced by one at
-            the requested deflection. A face without a surface (a tessellation-only file)
-            cannot be triangulated again and keeps its triangulation as it is.
+            shape's faces, so this changes ``shape``. A triangulation that records a linear
+            deflection is kept if OCCT finds that deflection fine enough for
+            ``linear_deflection_m`` (OCCT allows a small margin), and the face is
+            triangulated again otherwise. A triangulation that records no deflection (for
+            example one read from a file, such as an AP242 tessellation embedded in a STEP
+            file next to the B-rep) is removed from every face that has a surface, even if
+            meshing then fails, and replaced by one at the requested deflection. A face
+            without a surface (a tessellation-only file) cannot be triangulated again and
+            keeps its triangulation as it is.
         linear_deflection_m: Largest distance between a triangle and the exact surface.
         angular_deflection_rad: Largest angle between the normals of neighboring
             triangles on a curved face.
@@ -75,8 +77,8 @@ def tessellate(
     if shape.IsNull():
         raise ValueError("cannot tessellate an empty shape")
 
-    _drop_unmeasured_triangulations(shape)
     try:
+        _drop_unmeasured_triangulations(shape)
         mesher = BRepMesh_IncrementalMesh(
             shape, linear_deflection_m, False, angular_deflection_rad, False
         )
