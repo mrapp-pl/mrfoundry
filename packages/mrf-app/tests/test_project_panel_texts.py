@@ -176,6 +176,28 @@ def test_arrow_keys_emit_nothing_and_enter_emits_the_selected_row(panel: Project
     assert (panel.selected_index, seen) == (2, [1, 2])
 
 
+def test_list_tool_tip_says_how_to_show_an_analysis(panel: ProjectPanel) -> None:
+    assert panel.analyses_list.toolTip() == (
+        "Click an analysis or press Enter to show its stored distance field"
+    )
+
+
+def test_a_click_on_the_shown_row_is_found_again_after_the_list_is_refilled(
+    panel: ProjectPanel,
+) -> None:
+    first, second = _record(), _record(created_at=datetime(2026, 11, 2, 10, 0, tzinfo=UTC))
+    panel.set_project(_project(first, second), None)
+    assert [panel.shown_index] == [None]
+    panel.set_shown(1)
+    assert (panel.shown_index, panel.selected_index) == (1, 1)
+    panel.set_project(_project(second), None)  # the shown entry moved to row 0
+    assert panel.shown_index == 0
+    panel.set_project(_project(first), None)  # and now it is gone
+    assert panel.shown_index is None
+    panel.set_shown(5)  # outside the list: nothing is shown
+    assert panel.shown_index is None
+
+
 def test_info_label_shows_tag_like_names_as_plain_text(panel: ProjectPanel) -> None:
     from PySide6.QtGui import Qt
 

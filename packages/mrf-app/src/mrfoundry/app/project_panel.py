@@ -96,17 +96,19 @@ _WARNING_SIGN = "⚠"
 class _AnalysesList(QTreeWidget):
     """The list of stored analyses: it tells which row the user chose to show.
 
-    :attr:`row_chosen` is emitted for a click on a row that was not selected before the click
-    (a click on the selected row changes nothing, as before) and for an activation (Enter, a
-    double click). A double click whose first click already chose the row emits once, and so
-    does a click in a style that activates on a single click. Moving the selection, with the
-    arrow keys or otherwise, emits nothing.
+    :attr:`row_chosen` is emitted for a left click on a row other than the one the window
+    shows (:attr:`shown_row`; a click on the shown row changes nothing) and for an activation
+    (Enter, a double click). A double click whose first click already chose the row emits
+    once, and so does a click in a style that activates on a single click. Moving the
+    selection, with the arrow keys or otherwise, emits nothing.
     """
 
     row_chosen = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.shown_row: Callable[[], int | None] = lambda: None
+        """Row of the analysis that the window shows, or ``None`` (set by the panel)."""
         self._choose_on_click = False
         self._in_mouse_event = False
         self._row_chosen_by_last_release: int | None = None
@@ -117,7 +119,9 @@ class _AnalysesList(QTreeWidget):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         item = self.itemAt(event.position().toPoint())
-        self._choose_on_click = item is not None and not item.isSelected()
+        self._choose_on_click = (
+            item is not None and self.indexOfTopLevelItem(item) != self.shown_row()
+        )
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -171,6 +175,7 @@ class ProjectPanel(QDockWidget):
         )
         self._project: Project | None = None
         self._path: Path | None = None
+        self._shown_record: AnalysisRecord | None = None
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
 
@@ -186,6 +191,7 @@ class ProjectPanel(QDockWidget):
         self.analyses_label = QLabel(body)
         layout.addWidget(self.analyses_label)
         self.analyses_list = _AnalysesList(body)
+        self.analyses_list.shown_row = lambda: self.shown_index
         self.analyses_list.setColumnCount(_COLUMN_COUNT)
         self.analyses_list.setRootIsDecorated(False)
         self.analyses_list.setUniformRowHeights(True)
@@ -213,6 +219,31 @@ class ProjectPanel(QDockWidget):
         if not items:
             return None
         return self.analyses_list.indexOfTopLevelItem(items[0])
+
+    @property
+    def shown_index(self) -> int | None:
+        """Index of the analysis that the window shows (:meth:`set_shown`), or ``None``.
+
+        It is found again by its entry after :meth:`set_project`, and is ``None`` when the
+        listed project no longer has that entry.
+        """
+        if self._shown_record is None or self._project is None:
+            return None
+        for index, record in enumerate(self._project.analyses):
+            if record == self._shown_record:
+                return index
+        return None
+
+    def set_shown(self, index: int | None) -> None:
+        """Remember that the window shows analysis ``index`` (``None``: none) and select it.
+
+        A click on the shown row does not ask to show it again; :attr:`analysis_selected`
+        is not emitted here.
+        """
+        analyses = self._project.analyses if self._project is not None else []
+        valid = index is not None and 0 <= index < len(analyses)
+        self._shown_record = analyses[index] if valid and index is not None else None
+        self.select(index, notify=False)
 
     def select(self, index: int | None, *, notify: bool = True) -> None:
         """Select the analysis ``index`` (``None`` clears the selection).

@@ -573,9 +573,31 @@ def test_one_click_on_a_stored_analysis_shows_it_once(
 
     QTest.keyClick(analyses, Qt.Key.Key_Down)
     QTest.keyClick(analyses, Qt.Key.Key_Down)
-    _row_click(analyses, 2, double=True)  # the selected row: the double click shows it
+    _row_click(analyses, 2)  # selected by the arrow keys but not shown: one click shows it
 
     assert loads == [1, 1, 1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[2]
+
+    QTest.keyClick(analyses, Qt.Key.Key_Up)
+    QTest.keyClick(analyses, Qt.Key.Key_Up)
+    _row_click(analyses, 0, double=True)  # the double click on such a row loads it once
+
+    assert loads == [1, 1, 1, 1]
+    shown = window.shown_analysis
+    assert shown is not None
+    assert shown.record == records[0]
+
+    viewport = analyses.viewport()
+    item = analyses.topLevelItem(2)
+    assert item is not None
+    center = analyses.visualItemRect(item).center()
+    QTest.mouseClick(viewport, Qt.MouseButton.RightButton, pos=center)  # selects, shows nothing
+    assert (loads, window.project_panel.selected_index) == ([1, 1, 1, 1], 2)
+    _row_click(analyses, 2)  # the left click then shows it
+
+    assert loads == [1, 1, 1, 1, 1]
     shown = window.shown_analysis
     assert shown is not None
     assert shown.record == records[2]
@@ -585,5 +607,5 @@ def test_one_click_on_a_stored_analysis_shows_it_once(
     assert messages.informations == [
         ("No distance field", "This analysis was stored without its distance field.")
     ]
-    assert loads == [1, 1, 1]
+    assert loads == [1, 1, 1, 1, 1]
     assert window.project_panel.selected_index == 2  # back to the shown analysis

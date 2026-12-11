@@ -141,6 +141,9 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
         shown = ShownAnalysis.from_record(result.run.record, result.run.analysis.field)
         window._show_analysis(shown, stored=False)
         window._refresh_project(result.loaded)
+        analyses = result.loaded.project.analyses
+        record = result.run.record
+        window.project_panel.set_shown(analyses.index(record) if record in analyses else None)
     elif isinstance(result, CastingModelAnalysis):
         window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
 
@@ -185,7 +188,7 @@ def show_stored_analysis(window: "MainWindow", index: int) -> bool:
         )
         return False
     window._show_analysis(ShownAnalysis.from_record(record, field), stored=True)
-    window.project_panel.select(index, notify=False)
+    window.project_panel.set_shown(index)
     return True
 
 
@@ -193,7 +196,7 @@ def restore_analysis_selection(window: "MainWindow") -> None:
     """Make the analyses list select the analysis the window shows (none when it shows none).
 
     A click on a row that cannot be shown leaves the list on that row; this puts it back
-    without showing anything (``notify=False``).
+    without showing anything.
     """
     loaded = window._loaded_project
     shown = window._shown
@@ -203,7 +206,7 @@ def restore_analysis_selection(window: "MainWindow") -> None:
             if record == shown.record:
                 index = number
                 break
-    window.project_panel.select(index, notify=False)
+    window.project_panel.set_shown(index)
 
 
 def show_analysis(window: "MainWindow", shown: ShownAnalysis, *, stored: bool) -> None:
@@ -296,7 +299,7 @@ def clear_field(window: "MainWindow") -> None:
     window._clear_feeding_zones()
     window._shown = None
     window._shown_is_stored = False
-    window.project_panel.select(None, notify=False)
+    window.project_panel.set_shown(None)
     window._remove_slice()
     window.field_panel.set_result(None)
     window.field_panel.hide()
