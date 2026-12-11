@@ -50,6 +50,7 @@ from PySide6.QtGui import (
     QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
+    QKeyEvent,
 )
 from PySide6.QtWidgets import (
     QDockWidget,
@@ -221,6 +222,32 @@ def bring_to_front(window: QWidget) -> None:
     window.activateWindow()
 
 
+class View3D(QtInteractor):
+    """The 3D view: a ``QtInteractor`` that passes no keys to pyvista or VTK.
+
+    By default pyvista binds keys in its render window (for example ``v`` for an isometric
+    view, the Up and Down arrows for zoom, ``q`` to close) and the VTK interactor style
+    binds more (``w`` wireframe, ``s`` surface, ``3`` stereo, ``p`` pick, ``f`` fly to,
+    ``r`` reset camera, ``j``/``t`` joystick or trackball). With the view focused they
+    changed the rendering silently, without a menu entry or undo (#766). Here the view
+    ignores key presses and releases, so Qt hands them to the parent widgets and the app's
+    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys; pyvista's key table is
+    emptied as well. Mouse rotate, pan and zoom are unchanged.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.iren.clear_key_event_callbacks()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Ignore the key: VTK never sees it (pyvista's and VTK's default keys are off)."""
+        event.ignore()
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        """Ignore the key release, as :meth:`keyPressEvent` ignores the press."""
+        event.ignore()
+
+
 class MainWindow(QMainWindow):
     """The application's main window.
 
@@ -355,7 +382,7 @@ class MainWindow(QMainWindow):
         self.plotter: QtInteractor | None = None
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
-            self.plotter = QtInteractor(self)
+            self.plotter = View3D(self)
             self.plotter.installEventFilter(self)
             # pyvistaqt's own drop handler would add any dropped mesh file to the scene;
             # drops go to the window instead (see dropEvent).
