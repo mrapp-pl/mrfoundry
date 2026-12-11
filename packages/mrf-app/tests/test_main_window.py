@@ -26,6 +26,7 @@ Translate = Callable[[str, str], str]
 _MENU_TEXTS = [
     ("file_menu", "&File"),
     ("analysis_menu", "A&nalysis"),
+    ("view_menu", "&View"),
     ("language_menu", "&Language"),
     ("help_menu", "&Help"),
 ]

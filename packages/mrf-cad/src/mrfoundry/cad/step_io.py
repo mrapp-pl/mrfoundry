@@ -669,6 +669,7 @@ def write_step(
     timestamp: str = STEP_DEFAULT_TIMESTAMP,
     *,
     verify: bool = False,
+    header_file_name: str | None = None,
 ) -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
@@ -692,9 +693,13 @@ def write_step(
             mass and inertia matrix (position and orientation) within the tolerances described at
             :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
             :class:`StepVerificationError` is raised and the target is left untouched.
+        header_file_name: the file name written to the FILE_NAME header; ``None`` means
+            the final name of ``path``. Use it when ``path`` is a temporary file and the
+            bytes are stored under another name, e.g. a member of a ``.mrcast`` archive.
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
-    in FILE_NAME is the final name of ``path`` (not the temporary file), and the
+    in FILE_NAME is ``header_file_name`` or else the final name of ``path`` (not the
+    temporary file), and the
     process-wide product counter OCCT appends to PRODUCT names is renumbered from 1.
 
     The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
@@ -750,7 +755,8 @@ def write_step(
     fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     os.close(fd)
     try:
-        _write_step_file(shape, Path(temp_name), schema, timestamp, file_path.name)
+        name = file_path.name if header_file_name is None else header_file_name
+        _write_step_file(shape, Path(temp_name), schema, timestamp, name)
         if verify:
             verify_step_file(shape, temp_name)
         os.replace(temp_name, file_path)
