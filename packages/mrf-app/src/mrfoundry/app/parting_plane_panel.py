@@ -215,7 +215,7 @@ class PartingPlanePanel(QDockWidget):
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
         self.setWindowTitle(self.tr("Parting plane"))
-        self.enabled_check.setText(self.tr("Flat parting plane"))
+        self.enabled_check.setText(self.tr("Flat &parting plane"))
         self.enabled_check.setToolTip(
             self.tr("A flat parting plane perpendicular to the mold-top direction")
         )
