@@ -27,7 +27,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
+from mrfoundry.app.shortcuts import (
+    WINDOW_SHORTCUTS,
+    Shortcut,
+    key_sequences,
+    without_mnemonic,
+)
 
 __all__ = ["ShortcutsDialog"]
 
@@ -39,18 +44,24 @@ _LIST_MIN_HEIGHT_PX: Final = 180
 class ShortcutsDialog(QDialog):
     """Non-modal dialog that lists the actions of ``actions`` with their keys.
 
-    ``actions`` maps each name of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` to the
-    window's action of that name. Every user-visible string is set in :meth:`retranslate_ui`.
+    ``actions`` maps each name of ``shortcuts`` (by default
+    :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`) to the window's action of that name.
+    Every user-visible string is set in :meth:`retranslate_ui`.
     """
 
-    def __init__(self, actions: Mapping[str, QAction], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        actions: Mapping[str, QAction],
+        parent: QWidget | None = None,
+        shortcuts: Mapping[str, Shortcut] = WINDOW_SHORTCUTS,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("shortcutsDialog")
-        missing = [name for name in WINDOW_SHORTCUTS if name not in actions]
+        missing = [name for name in shortcuts if name not in actions]
         if missing:
             raise ValueError(f"no action for the shortcuts of {missing}")
-        self._actions = [actions[name] for name in WINDOW_SHORTCUTS]
-        self._keys = [key_sequences(shortcut) for shortcut in WINDOW_SHORTCUTS.values()]
+        self._actions = [actions[name] for name in shortcuts]
+        self._keys = [key_sequences(shortcut) for shortcut in shortcuts.values()]
 
         layout = QVBoxLayout(self)
         self.shortcut_list = QTreeWidget(self)
