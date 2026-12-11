@@ -56,6 +56,28 @@ wall of 20 mm.
 | 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the analytic inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
 | 6 | Analysis time | Wall-clock time of the import and of each analysis stage (grid generation, distance field, modulus) on the default path. M0 sets no limit, so this row is only measured. |
 
+### Measured rows and margins
+
+Some rows only add measurements to the criteria above. Their status is `measured`, they
+never fail, and they change neither a criterion nor its tolerance:
+
+- **2 EDT max at 5 and 7 voxels across the wall** (T and X junctions): the distance field
+  maximum against the inscribed radius on a grid with the wall thickness over 5 and over 7
+  as spacing, with the default alignment (`analyze_casting_model` with that spacing). They
+  show whether the criterion 2 result of the default grid (5.6 voxels across the wall)
+  holds on a slightly coarser (5) and a finer (7) grid.
+- **5 modulus at h/2 (default path)**: the whole-casting modulus on the h/2 grid of the
+  criterion 5 study on the default path, computed as on the default path (the volume
+  enclosed by the surface mesh as reference), printed next to the modulus at h and V/A.
+
+Every criterion 2 row, measured or not, prints its **margin**: ½ voxel minus
+`|max - r|`, in voxels. Every criterion 3 row prints its margin in millimeters: the
+tolerance `min(8 % of V/A, h)` minus `|M - V/A|`. A positive margin lies inside the
+tolerance, a negative one outside. The pass/fail decision of criterion 2 adds the
+single-precision allowance of the distance transform to the ½ voxel, so a row can pass
+with a margin printed as `-0.000` voxel (a few 1e-8 voxel outside ½ voxel, inside the
+allowance).
+
 ## Statuses
 
 - `pass`: the criterion holds.
@@ -64,7 +86,7 @@ wall of 20 mm.
   are listed in `PENDING_DECISIONS` in the tool, with the reason, and are strict xfails in
   the test suite. The tool lists them under "Pending decisions" and does not fail on them.
 - `FAIL (unexpected pass)`: a listed gap now passes; remove it from `PENDING_DECISIONS`.
-- `measured`: the analysis time.
+- `measured`: the analysis time and the measured rows above; never a failure.
 
 The known gaps at the time of writing:
 
