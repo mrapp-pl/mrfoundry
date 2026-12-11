@@ -236,7 +236,14 @@ class HelpViewer(QWidget):
         self.browser.setOpenExternalLinks(False)
         self.link_notice = QLabel()
         self.link_notice.setWordWrap(True)
-        self.link_notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # Selectable by keyboard as well, so that a keyboard-only user can copy the address
+        # the notice asks them to copy. Qt gives such a label click focus only, so the notice
+        # takes Tab focus while it shows something (see _show_notice) and none while empty.
+        self.link_notice.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         self.back_button.setEnabled(False)
         self.forward_button.setEnabled(False)
@@ -289,6 +296,7 @@ class HelpViewer(QWidget):
         """Anchor the headings of the new page, go to the place in ``url``, drop the notice."""
         self._notice = None
         self.link_notice.clear()
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._scroll_to_fragment(url)
 
     def _scroll_to_fragment(self, url: QUrl) -> None:
@@ -314,6 +322,7 @@ class HelpViewer(QWidget):
         else:
             text = self.tr("This page of the user guide is missing: {address}")
         self.link_notice.setText(text.format(address=link.toString()))
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def retranslate_ui(self) -> None:
         """Set every visible text in the current language."""
