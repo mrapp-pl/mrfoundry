@@ -1,14 +1,20 @@
-"""Keep the workflow table in ``README.md`` in step with ``.github/workflows/``.
+"""Keep ``README.md`` in step with ``.github/workflows/`` and the ``mrf`` command line.
 
 Every workflow file needs one row in the table that names both its file name and its
 top-level ``name:``: the second cell holds the file name and the first the ``name:``, both
 in backticks.
+
+The command-line status line (the line that starts with ``> - **Command line (`mrf`):**``)
+names every subcommand of the ``mrf`` argument parser, in backticks.
 """
 
+import argparse
 import re
 from pathlib import Path
 
 import pytest
+
+from mrfoundry.app.cli import _parser as mrf_parser
 
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
@@ -49,6 +55,25 @@ def cells(row: str) -> list[str]:
     if len(result) < 2:
         raise ValueError(f"table row with fewer than 2 cells: {row!r}")
     return result
+
+
+CLI_LINE_START = "> - **Command line (`mrf`):**"
+
+
+def cli_status_line(readme: str) -> str:
+    """Return the README line that lists the ``mrf`` subcommands."""
+    for line in readme.splitlines():
+        if line.startswith(CLI_LINE_START):
+            return line
+    raise ValueError(f"no line starting with {CLI_LINE_START!r}")
+
+
+def subcommands(parser: argparse.ArgumentParser) -> list[str]:
+    """Return the names of the subcommands of ``parser``, in the order they were added."""
+    actions = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    if len(actions) != 1:
+        raise ValueError(f"expected one group of subcommands, found {len(actions)}")
+    return list(actions[0].choices)
 
 
 WORKFLOW_FILES = sorted(WORKFLOWS.glob("*.yml")) + sorted(WORKFLOWS.glob("*.yaml"))
@@ -116,3 +141,29 @@ def test_table_rows_without_the_header() -> None:
 def test_table_rows_stops_at_the_end_of_the_table() -> None:
     text = "x\n| Workflow | File |\n| --- | --- |\n| `A` | `a.yml` |\n\n| other |\n"
     assert table_rows(text) == ["| `A` | `a.yml` |"]
+
+
+def test_readme_cli_line_names_every_subcommand() -> None:
+    line = cli_status_line(README.read_text(encoding="utf-8"))
+    names = subcommands(mrf_parser())
+    assert names, "the mrf parser has no subcommands"
+    missing = [name for name in names if f"`{name}`" not in line]
+    assert not missing, f"README command-line status line does not name: {missing}"
+
+
+def test_cli_status_line_without_the_line() -> None:
+    with pytest.raises(ValueError, match="Command line"):
+        cli_status_line("# Title\n> - **Desktop app:** x\n")
+
+
+def test_subcommands() -> None:
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers()
+    commands.add_parser("b")
+    commands.add_parser("a")
+    assert subcommands(parser) == ["b", "a"]
+
+
+def test_subcommands_without_a_group() -> None:
+    with pytest.raises(ValueError, match="found 0"):
+        subcommands(argparse.ArgumentParser())

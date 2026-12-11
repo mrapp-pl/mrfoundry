@@ -44,6 +44,22 @@ def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
     return localize_number(text, decimal_point)
 
 
+_SELECTABLE_TEXT = (
+    Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+)
+"""Text a user can select and copy with the mouse and the keyboard.
+
+Qt gives such a label only click focus, so ``_make_selectable`` also gives it Tab focus:
+a keyboard user can then reach the label, select its text and copy it.
+"""
+
+
+def _make_selectable(label: QLabel) -> None:
+    """Let the mouse and the keyboard select the text of ``label`` (Tab reaches it)."""
+    label.setTextInteractionFlags(_SELECTABLE_TEXT)
+    label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+
 class ModelPanel(QDockWidget):
     """Dock widget that describes the imported casting model and lists its import warnings.
 
@@ -65,11 +81,11 @@ class ModelPanel(QDockWidget):
         layout = QVBoxLayout(body)
         self.info_label = QLabel(body)
         self.info_label.setWordWrap(True)
-        self.info_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        _make_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.warnings_label = QLabel(body)
         self.warnings_label.setWordWrap(True)
-        self.warnings_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        _make_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
         layout.addStretch(1)
         self.scroll_area = set_scrollable_body(self, body)
