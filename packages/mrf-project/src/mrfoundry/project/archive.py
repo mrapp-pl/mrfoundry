@@ -114,13 +114,14 @@ def save_project(
         IsADirectoryError: ``path`` is an existing directory, or a symbolic link to
             one. Raised before any temporary file is created; its ``filename`` is
             ``path``.
-        FileNotFoundError: The folder of ``path`` does not exist. Raised before any
+        FileNotFoundError: The folder the saved file goes in (the folder of
+            ``path``, or of its link target) does not exist. Raised before any
             temporary file is created; its ``filename`` is ``path``.
-        NotADirectoryError: The folder of ``path`` is not a directory, or a part of
-            its path is not. Raised before any temporary file is created; its
-            ``filename`` is ``path``.
+        NotADirectoryError: That folder is not a directory, or a part of its path
+            is not. Raised before any temporary file is created; its ``filename``
+            is ``path``.
         OSError: The temporary file cannot be written or moved into place, or
-            ``path`` itself, or its folder, is a symbolic link that loops
+            ``path`` itself, or that folder, is a symbolic link that loops
             (``errno.ELOOP``, raised before any temporary file is created; its
             ``filename`` is ``path``). If the file system changes after these checks,
             the error may still name the temporary file, which is removed all the same.
