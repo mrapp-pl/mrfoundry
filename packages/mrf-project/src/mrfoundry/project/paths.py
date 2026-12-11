@@ -110,8 +110,12 @@ def validate_member_name(name: str) -> None:
 
 
 def _caseless_key(name: str) -> str:
-    """The name in NFC, case folded, and in NFC again (case folding can denormalize)."""
-    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+    """The name decomposed (NFD), case folded, and composed to NFC.
+
+    Decomposing before case folding follows Unicode canonical caseless matching; the
+    final NFC step gives one key for canonically equivalent names.
+    """
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
 
 
 def _windows_file_key(name: str) -> str:
@@ -148,11 +152,12 @@ def validate_member_names_distinct_case(names: Iterable[str]) -> None:
         other = seen.setdefault(_windows_file_key(name), name)
         if other == name:
             continue
-        if other.casefold() == name.casefold():
+        same_after_nfc = unicodedata.normalize("NFC", other) == unicodedata.normalize("NFC", name)
+        if not same_after_nfc and other.casefold() == name.casefold():
             raise UnsafeArchiveError(
                 f"archive entries {other!r} and {name!r} differ only in letter case"
             )
-        if _caseless_key(other) == _caseless_key(name):
+        if same_after_nfc or _caseless_key(other) == _caseless_key(name):
             raise UnsafeArchiveError(
                 f"archive entries {other!r} and {name!r} differ only in Unicode "
                 "normalization (and letter case), so the default macOS volume would "

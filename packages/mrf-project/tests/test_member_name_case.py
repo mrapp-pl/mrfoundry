@@ -1,7 +1,8 @@
 """Entry names that differ only in letter case are rejected (issue #432).
 
 ``input/A.stl`` and ``input/a.stl`` are two ZIP entries but one file on a
-case-insensitive file system (Windows, the default macOS volume).
+case-insensitive file system (Windows, the default macOS volume). The same holds
+for names that differ only in Unicode normalization (NFC or NFD, issue #754).
 """
 
 import zipfile
@@ -87,8 +88,8 @@ def test_names_that_differ_in_more_than_case_still_load(tmp_path: Path) -> None:
 
 # Issue #754: the default macOS volume (APFS, HFS+) treats the NFC and NFD forms of a
 # name as one file, for example "é" as U+00E9 and as "e" followed by U+0301.
-NFC_CAD_NAME = "cad/é.step"
-NFD_CAD_NAME = "cad/é.step"
+NFC_CAD_NAME = "cad/\u00e9.step"
+NFD_CAD_NAME = "cad/e\u0301.step"
 
 
 def test_saving_files_that_differ_only_in_unicode_normalization_is_rejected(
@@ -126,9 +127,14 @@ def test_loading_an_archive_with_names_that_differ_only_in_unicode_normalization
         (NFC_CAD_NAME, NFD_CAD_NAME),
         (NFD_CAD_NAME, NFC_CAD_NAME),
         # Normalization and letter case together: "É" (U+00C9) and "e" + U+0301.
-        ("cad/É.step", NFD_CAD_NAME),
+        ("cad/\u00c9.step", NFD_CAD_NAME),
+        # Same letter case, although str.casefold alone already equates them:
+        # "ǰ" (U+01F0) and "j" + U+030C.
+        ("cad/\u01f0.step", "cad/j\u030c.step"),
+        # Canonical caseless match with U+0345 (combining Greek ypogegrammeni).
+        ("cad/\u1fb4\u0301.step", "cad/\u03ac\u0301\u03b9.step"),
         # A normalized directory component, not only the file name.
-        ("cad/é/part.step", "cad/é/part.step"),
+        ("cad/\u00e9/part.step", "cad/e\u0301/part.step"),
     ],
 )
 def test_names_equal_after_nfc_and_case_folding_are_rejected(first: str, second: str) -> None:

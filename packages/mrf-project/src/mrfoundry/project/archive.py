@@ -105,7 +105,8 @@ def save_project(
             model file or a results file of a stored analysis is missing from
             ``files``, or ``max_uncompressed_bytes`` is zero or negative.
         UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
-            two file paths differ only in letter case or in trailing dots or spaces.
+            two file paths differ only in letter case, in Unicode normalization or in
+            trailing dots or spaces.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
         IsADirectoryError: ``path`` is an existing directory. Raised before any
