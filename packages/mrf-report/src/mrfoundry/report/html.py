@@ -42,7 +42,7 @@ from mrfoundry.project import (
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 
-__all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
+__all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_file"]
 
 # Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
 # ``(quantity, method id)``. The method id is the stable identifier of the method and its
@@ -637,14 +637,18 @@ _PDF = "\u202c"
 _PDI = "\u2069"
 
 
-def _e(value: object) -> str:
+def escape_bidi_closed(value: object) -> str:
     """Escape ``value`` for HTML and close any bidi scope it leaves open.
 
-    Stored text (project and analysis names, units, step parameters, ...) may hold an
-    unterminated override, embedding or isolate. Left open, it would reorder the report
-    text after the field. The text itself is kept; only the missing closers are appended.
+    Stored text (project and analysis names, units, step parameters, profile fields, ...)
+    may hold an unterminated override, embedding or isolate. Left open, it would reorder the
+    report text after the field. The text itself is kept; only the missing closers are
+    appended. Every report section escapes stored text with this function.
     """
     return html.escape(_closed(value), quote=True)
+
+
+_e = escape_bidi_closed
 
 
 def _closed(value: object) -> str:
