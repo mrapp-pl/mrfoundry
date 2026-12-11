@@ -25,8 +25,8 @@ MAX_PATH_COMPONENT_BYTES = 255
 
 Common file systems refuse a longer file or folder name, so such an entry could not be
 extracted under its own name: ext4 allows 255 bytes per component, and NTFS allows
-255 UTF-16 code units. A UTF-8 string never
-has more UTF-16 code units than bytes, so the byte limit covers NTFS as well.
+255 UTF-16 code units. A UTF-8 string never has more UTF-16 code units than bytes, so
+the byte limit covers NTFS as well.
 """
 
 _RESERVED_DEVICE_NAMES = frozenset(

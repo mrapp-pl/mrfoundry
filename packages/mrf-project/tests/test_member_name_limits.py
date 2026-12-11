@@ -53,7 +53,7 @@ def _component_of_utf8_size(size: int, char: str = "a") -> str:
 
 def test_name_at_the_limit_is_accepted_and_one_byte_more_is_rejected() -> None:
     validate_member_name(_name_of_utf8_size(MAX_MEMBER_NAME_BYTES))
-    with pytest.raises(UnsafeArchiveError, match="bytes in UTF-8"):
+    with pytest.raises(UnsafeArchiveError, match=r"over the limit of 65535 bytes$"):
         validate_member_name(_name_of_utf8_size(MAX_MEMBER_NAME_BYTES + 1))
 
 
@@ -61,7 +61,7 @@ def test_length_is_counted_in_bytes_not_characters() -> None:
     # 2-byte characters: well under 65 535 characters but over 65 535 bytes.
     name = _name_of_utf8_size(MAX_MEMBER_NAME_BYTES + 1, "é")
     assert len(name) < MAX_MEMBER_NAME_BYTES
-    with pytest.raises(UnsafeArchiveError, match="bytes in UTF-8"):
+    with pytest.raises(UnsafeArchiveError, match=r"over the limit of 65535 bytes$"):
         validate_member_name(name)
 
 
