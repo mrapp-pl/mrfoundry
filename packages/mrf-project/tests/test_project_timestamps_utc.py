@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from mrfoundry.project import Project, load_project, save_project
+from mrfoundry.project import Project, load_project, modification_time, save_project
 
 CREATED_LOCAL = "2026-12-10T12:00:00+02:00"
 CREATED_UTC = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
@@ -107,3 +107,35 @@ def test_modified_at_one_microsecond_before_created_at_is_refused() -> None:
         Project(
             name="x", created_at=CREATED_UTC, modified_at=CREATED_UTC - timedelta(microseconds=1)
         )
+
+
+def test_save_refuses_modified_at_before_created_at(tmp_path: Path) -> None:
+    # model_copy() skips the validators; the file it would write could not be loaded.
+    project = Project(name="p", created_at=CREATED_UTC, modified_at=CREATED_UTC)
+    skewed = project.model_copy(update={"modified_at": CREATED_UTC - timedelta(hours=1)})
+    path = tmp_path / "p.mrcast"
+    with pytest.raises(ValueError, match=r"modified_at .* earlier than created_at"):
+        save_project(skewed, path, {})
+    assert not path.exists()
+
+
+def test_modification_time_is_now_in_utc() -> None:
+    project = Project(name="p", created_at=CREATED_UTC, modified_at=CREATED_UTC)
+    later = CREATED_UTC.astimezone(timezone(timedelta(hours=2))) + timedelta(hours=1)
+    stamp = modification_time(project, later)
+    assert stamp == later
+    assert stamp.utcoffset() == timedelta(0)
+    before = datetime.now(UTC)
+    assert before <= modification_time(project) <= datetime.now(UTC)
+
+
+def test_modification_time_is_not_earlier_than_created_at() -> None:
+    # A project created on a computer whose clock ran ahead.
+    project = Project(name="p", created_at=CREATED_UTC, modified_at=CREATED_UTC)
+    assert modification_time(project, CREATED_UTC - timedelta(hours=3)) == CREATED_UTC
+    future = Project(
+        name="p",
+        created_at=datetime(2999, 1, 1, tzinfo=UTC),
+        modified_at=datetime(2999, 1, 1, tzinfo=UTC),
+    )
+    assert modification_time(future) == future.created_at

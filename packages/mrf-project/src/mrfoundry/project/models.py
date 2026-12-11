@@ -463,6 +463,17 @@ class Project(_FiniteFrozenModel):
         return self
 
 
+def modification_time(project: Project, now: datetime | None = None) -> datetime:
+    """Return the ``modified_at`` for a change of ``project`` made at ``now``.
+
+    ``now`` defaults to the current time in UTC. The result is never earlier than
+    ``project.created_at``: a project created on a computer whose clock ran ahead stays
+    valid, because ``model_copy`` does not run the check that ``load_project`` runs.
+    """
+    stamp = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    return max(stamp, project.created_at)
+
+
 class ProvenanceStep(_FiniteFrozenModel):
     """One recorded step of the workflow that produced the project content."""
 

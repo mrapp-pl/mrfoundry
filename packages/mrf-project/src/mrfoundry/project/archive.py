@@ -102,7 +102,8 @@ def save_project(
     reproducible for the same input.
 
     Raises:
-        ValueError: The project schema version is not the current one, a file
+        ValueError: The project schema version is not the current one, its
+            ``modified_at`` is earlier than its ``created_at``, a file
             path is outside ``input/``, ``cad/`` and ``results/``, or the casting
             model file or a results file of a stored analysis is missing from
             ``files``, or ``max_uncompressed_bytes`` is zero or negative.
@@ -131,6 +132,13 @@ def save_project(
         msg = (
             f"can only save projects with schema version {CURRENT_SCHEMA_VERSION}, "
             f"got {project.schema_version}"
+        )
+        raise ValueError(msg)
+    if project.modified_at < project.created_at:
+        # model_copy() skips the Project validators; load_project() would refuse this file.
+        msg = (
+            f"modified_at {project.modified_at.isoformat()} is earlier than created_at "
+            f"{project.created_at.isoformat()}"
         )
         raise ValueError(msg)
     for name in files:
