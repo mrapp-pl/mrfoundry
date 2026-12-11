@@ -1,4 +1,4 @@
-"""Check that the Windows bundle ships no Qt module that is available only under the GPL.
+"""Check that the app bundle ships no Qt module that is available only under the GPL.
 
 PLAN section 4 (PySide6 row): "LGPL-3.0 / GPL ... without Qt modules available only under GPL".
 The module list below comes from Qt's own licensing page, section "Modules available under
@@ -16,8 +16,11 @@ The page names modules, not files. ``GPL_ONLY_QT_MODULES`` maps each module name
 to the file-name stem that Qt uses for it (``Qt6<stem>*.dll``, ``Qt<stem>*.pyd`` and plugins named
 ``qt<stem>*``). The stem is a naming convention, not text from the page. Files that do not follow
 it are caught by ``GPL_ONLY_QT_FILES_OTHER_NAMES`` and by the QML folder of the module
-(:func:`gpl_only_module_in_path`). The PyInstaller spec (``installer/mrfoundry.spec``) loads this
-file and drops the same files from the bundle, so the lists live only here.
+(:func:`gpl_only_module_in_path`). Both wheel layouts are covered: Windows
+(``Qt6Charts.dll``, ``PySide6/qml/``) and Linux (``libQt6Charts.so.6``, ``QtCharts.abi3.so``,
+``libqtvirtualkeyboardplugin.so``, ``PySide6/Qt/qml/``). The PyInstaller spec
+(``installer/mrfoundry.spec``) loads this file and drops the same files from the bundle, so the
+lists live only here.
 
 Usage (from the repository root)::
 
@@ -30,6 +33,7 @@ GitHub Actions warning instead).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -86,19 +90,23 @@ GPL_ONLY_QT_MODULES_NOT_ON_PAGE: dict[str, str] = {
 ALL_GPL_ONLY_QT_MODULES: dict[str, str] = GPL_ONLY_QT_MODULES | GPL_ONLY_QT_MODULES_NOT_ON_PAGE
 
 # Native files of GPL-only modules whose names do not start with ``qt`` + the module stem.
-# "parent folder/file name" (lowercase) -> module name. Source: licenseRule.json at tag v6.12.1
+# "parent folder/file-name stem" (lowercase; the stem as :func:`_native_stem` gives it, without
+# the ``lib`` prefix and the suffix) -> module name. Source: licenseRule.json at tag v6.12.1
 # gives "src/" of qtquick3d and qtlottie "LicenseRef-Qt-Commercial OR GPL-3.0-only", and so do
 # the SPDX headers of src/plugins/assetimporters/assimp/assimpimporter.cpp,
 # src/plugins/qmldbg_quick3dprofiler/qquick3dprofileradapter.cpp (qtquick3d) and
 # src/plugins/vectorimageformats/lottie/main.cpp (qtlottie) (read 2026-12-07). The names are
-# the ones in the Windows PySide6 6.12.1 wheel (PySide6/plugins/).
+# the ones in the PySide6 6.12.1 wheels: assimp.dll in PySide6/plugins/ on Windows,
+# libassimp.so in PySide6/Qt/plugins/ on Linux (and the same for the other two).
 GPL_ONLY_QT_FILES_OTHER_NAMES: dict[str, str] = {
-    "assetimporters/assimp.dll": "Qt Quick 3D",
-    "qmltooling/qmldbg_quick3dprofiler.dll": "Qt Quick 3D",
-    "vectorimageformats/qlottievectorimage.dll": "Qt Lottie Animation",
+    "assetimporters/assimp": "Qt Quick 3D",
+    "qmltooling/qmldbg_quick3dprofiler": "Qt Quick 3D",
+    "vectorimageformats/qlottievectorimage": "Qt Lottie Animation",
 }
 
-NATIVE_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
+# Windows DLLs and Python extensions, macOS libraries, and Linux shared objects with an
+# optional version after ``.so`` (``libQt6Charts.so.6``, ``libQt6Charts.so.6.12.1``).
+_NATIVE_SUFFIX = re.compile(r"\.(?:dll|pyd|dylib|so(?:\.\d+)*)$")
 
 
 def _module_for(rest: str) -> str | None:
@@ -118,21 +126,31 @@ def _without_qt_prefix(name: str) -> str:
     return name
 
 
+def _native_stem(filename: str) -> str | None:
+    """Lowercase stem of a native file, without the Linux ``lib`` prefix, else ``None``.
+
+    ``Qt6Charts.dll`` and ``libQt6Charts.so.6`` give ``qt6charts``; ``QtCharts.pyd`` and
+    ``QtCharts.abi3.so`` give ``qtcharts``. Files that are not native give ``None``.
+    """
+    name = filename.lower()
+    if not _NATIVE_SUFFIX.search(name):
+        return None
+    return name.split(".", 1)[0].removeprefix("lib")
+
+
 def gpl_only_module(filename: str) -> str | None:
     """The GPL-only module a native file belongs to, judged by its name, else ``None``."""
-    name = filename.lower()
-    if not name.endswith(NATIVE_SUFFIXES):
-        return None
-    stem = name.split(".", 1)[0]
-    if not stem.startswith("qt"):
+    stem = _native_stem(filename)
+    if stem is None or not stem.startswith("qt"):
         return None
     return _module_for(_without_qt_prefix(stem))
 
 
 def _qml_module(parts: list[str]) -> str | None:
-    """GPL-only module of a file under ``PySide6/qml/`` (any file type), else ``None``.
+    """GPL-only module of a file under the QML folder of PySide6 (any file type), else ``None``.
 
-    QML modules sit at ``qml/<URI as folders>``: ``QtCharts/``, ``QtDataVisualization/``,
+    The QML folder is ``PySide6/qml/`` in the Windows wheel and ``PySide6/Qt/qml/`` in the
+    Linux one. QML modules sit at ``qml/<URI as folders>``: ``QtCharts/``, ``QtDataVisualization/``,
     ``QtGraphs/``, ``QtQuick3D/``, ``QtQuick/VirtualKeyboard/``, ``QtQuick/Timeline/``. Their
     plugin DLLs do not follow the ``qt<stem>`` naming (``graphsplugin.dll``,
     ``virtualkeyboardplugin.dll``), so the folder decides. Only the first folder, and the
@@ -140,8 +158,13 @@ def _qml_module(parts: list[str]) -> str | None:
     Studio files of LGPL modules, not Qt Designer.
     """
     for i in range(len(parts) - 2):
-        if parts[i] == "pyside6" and parts[i + 1] == "qml":
+        if parts[i] != "pyside6":
+            continue
+        if parts[i + 1] == "qml":
             folders = parts[i + 2 : -1]
+            break
+        if parts[i + 1 : i + 3] == ["qt", "qml"]:
+            folders = parts[i + 3 : -1]
             break
     else:
         return None
@@ -163,8 +186,8 @@ def gpl_only_module_in_path(path: str) -> str | None:
 
     ``path`` is relative (bundle path or PyInstaller destination name), with ``/`` or ``\\``.
     Checks the native file name (:func:`gpl_only_module`), the files of
-    ``GPL_ONLY_QT_FILES_OTHER_NAMES`` and every file under ``PySide6/qml/`` of a GPL-only
-    QML module.
+    ``GPL_ONLY_QT_FILES_OTHER_NAMES`` and every file under ``PySide6/qml/`` or
+    ``PySide6/Qt/qml/`` of a GPL-only QML module.
     """
     parts = [p for p in path.replace("\\", "/").lower().split("/") if p]
     if not parts:
@@ -172,9 +195,11 @@ def gpl_only_module_in_path(path: str) -> str | None:
     module = gpl_only_module(parts[-1])
     if module:
         return module
-    module = GPL_ONLY_QT_FILES_OTHER_NAMES.get("/".join(parts[-2:]))
-    if module:
-        return module
+    stem = _native_stem(parts[-1])
+    if stem is not None and len(parts) > 1:
+        module = GPL_ONLY_QT_FILES_OTHER_NAMES.get(f"{parts[-2]}/{stem}")
+        if module:
+            return module
     return _qml_module(parts)
 
 

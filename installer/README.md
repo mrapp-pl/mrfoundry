@@ -32,7 +32,9 @@ Inno Setup 6 comes from <https://jrsoftware.org/isinfo.php> or `choco install in
 
 The same PyInstaller command works on Linux (bundle `dist/mrfoundry/mrfoundry`), which is a
 quick way to check the spec without Windows; run the bundle's smoke test there under
-`xvfb-run -a`.
+`xvfb-run -a`. `uv run --no-sync python tools/check_qt_gpl_only.py dist/mrfoundry` checks that
+bundle too: it knows the Linux file names (`libQt6Charts.so.6`, `QtCharts.abi3.so`) and the
+`PySide6/Qt/` layout of the Linux wheel.
 
 ## Bumping the build interpreter
 
