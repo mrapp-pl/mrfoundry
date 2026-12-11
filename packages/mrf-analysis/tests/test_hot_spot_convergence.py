@@ -461,9 +461,16 @@ def test_position_region_stops_at_the_saddle_of_an_unresolved_maximum() -> None:
     assert match.offset_m > match.offset_limit_m
     assert not match.position_converged
     assert not comparison.agrees
+    assert result.has_warnings
     (warning,) = comparison.warnings
     assert warning is match.warning
     assert warning.quantity == HOT_SPOT_POSITION_OFFSET_QUANTITY
+    assert warning.code == WarningCode.OUT_OF_RANGE
+    assert warning.value == match.offset_m
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == match.offset_limit_m
+    assert not warning.valid_range.contains(warning.value)
+    assert "depends on the grid" in warning.message
     _assert_consistent(comparison)
 
 

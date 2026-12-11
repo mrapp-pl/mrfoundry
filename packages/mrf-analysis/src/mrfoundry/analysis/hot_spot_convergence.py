@@ -90,7 +90,8 @@ spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid
 plate or the axis of a bar, where the position of the hot spot is not determined by the
 geometry either. The bound rests on the measured depth of step 4 and assumes that the
 voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
-``D_peak - g``. It is a numerical
+``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a true
+maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
@@ -115,10 +116,14 @@ voxel center of the fine position region. The distance from the coarse position 
 nearest such center is the **offset** of the pair. A larger offset means that the coarse
 grid puts the hot spot where the fine grid shows it is not, and the pair carries a
 warning. The test does not ask a plate's hot spot to sit at one point of the mid-plane,
-which the geometry does not determine, but it does catch a coarse position in the middle
-of a bar whose fine hot spot sits in the block at its end, also when the block at the
-other end is an unresolved maximum of the fine zone: the fine position region stops at its
-saddle (step 4) and does not reach over the bar.
+which the geometry does not determine. It does catch a coarse position in the middle of a
+bar whose fine hot spot sits in the block at its end, as long as the fine position region
+does not reach into the bar: when the distance along the bar lies more than the depth of
+step 4 below the fine peak, or when the block at the other end is an unresolved maximum of
+the fine zone, at whose saddle the region stops (step 4). A bar whose distance lies within
+one fine diagonal of the block's peak, without such a saddle, is part of the fine position
+region: the fine grid does not tell it from the block either, and a coarse position in it
+counts as converged.
 
 The inscribed radius of a pair is reported as a change, not checked against a bound: the
 convergence of the maximum of the distance field is the M0 study.
