@@ -79,7 +79,7 @@ def test_missing_file_is_file_not_found(tmp_path: Path) -> None:
 
 def test_directory_is_not_a_model_file(tmp_path: Path) -> None:
     (tmp_path / "dir.stl").mkdir()
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(IsADirectoryError):
         import_casting_model(tmp_path / "dir.stl", "mm", registry=STL_ONLY)
 
 

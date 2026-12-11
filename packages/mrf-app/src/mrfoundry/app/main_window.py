@@ -210,6 +210,17 @@ def format_elapsed(elapsed_s: float) -> str:
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def bring_to_front(window: QWidget) -> None:
+    """Show ``window`` un-minimized, raise it and give it the focus.
+
+    Only the minimized bit is cleared, so a maximized window comes back maximized.
+    """
+    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+    window.show()
+    window.raise_()
+    window.activateWindow()
+
+
 class MainWindow(QMainWindow):
     """The application's main window.
 
@@ -812,18 +823,14 @@ class MainWindow(QMainWindow):
                 self.help_viewer.deleteLater()
             self.help_viewer = HelpViewer(guide_dir, self)
             self.help_viewer.show_index()
-        self.help_viewer.show()
-        self.help_viewer.raise_()
-        self.help_viewer.activateWindow()
+        bring_to_front(self.help_viewer)
 
     def show_keyboard_shortcuts(self) -> None:
         """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
         if self.shortcuts_dialog is None:
             actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
             self.shortcuts_dialog = ShortcutsDialog(actions, self)
-        self.shortcuts_dialog.show()
-        self.shortcuts_dialog.raise_()
-        self.shortcuts_dialog.activateWindow()
+        bring_to_front(self.shortcuts_dialog)
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
