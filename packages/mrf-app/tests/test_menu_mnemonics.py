@@ -114,6 +114,9 @@ def window(qapp: QApplication, tmp_path: Path) -> Iterator[MainWindow]:
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_no_two_entries_of_one_menu_share_a_mnemonic(window: MainWindow, language: str) -> None:
     window.set_language(language)
+    # a language that fails to load leaves the window in English: that must not pass as Polish
+    assert window.language_actions[language].isChecked()
+    assert (window.file_menu.title() == "&File") == (language == "en")
     menu_bar = window.menuBar()
     # the walk reaches the menus and the submenus (Open recent, Foundry profile) of the window
     assert _menu_count(menu_bar) >= 8
