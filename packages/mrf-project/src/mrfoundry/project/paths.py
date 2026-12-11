@@ -1,6 +1,7 @@
 """Archive layout of a ``.mrcast`` file and checks on entry names."""
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from mrfoundry.project.errors import UnsafeArchiveError
@@ -108,26 +109,39 @@ def validate_member_name(name: str) -> None:
             )
 
 
+def _caseless_key(name: str) -> str:
+    """The name in NFC, case folded, and in NFC again (case folding can denormalize)."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
 def _windows_file_key(name: str) -> str:
-    """The name as Windows compares it: case folded, trailing dots and spaces stripped."""
-    return "/".join(part.rstrip(_TRAILING_DOT_OR_SPACE) for part in name.casefold().split("/"))
+    """The name as a case-insensitive file system compares it.
+
+    Unicode normalized to NFC, case folded, and with trailing dots and spaces stripped
+    from each path component.
+    """
+    return "/".join(part.rstrip(_TRAILING_DOT_OR_SPACE) for part in _caseless_key(name).split("/"))
 
 
 def validate_member_names_distinct_case(names: Iterable[str]) -> None:
-    """Reject archive entry names that Windows would treat as one file.
+    """Reject archive entry names that a case-insensitive file system treats as one file.
 
     ``input/A.stl`` and ``input/a.stl`` are two entries in a ZIP archive but one file on
     a case-insensitive file system (Windows, the default macOS volume), so extracting
     or writing both would overwrite one with the other. Names are compared with
-    :meth:`str.casefold`. Windows also strips trailing dots and spaces from each path
+    :meth:`str.casefold`. The default macOS volume (APFS, and HFS+ before it) also
+    treats the NFC and NFD forms of a name as one file, for example ``é`` as U+00E9
+    and as ``e`` followed by U+0301, so names are compared after Unicode normalization
+    to NFC as well. Windows also strips trailing dots and spaces from each path
     component, so ``input/a.stl`` and ``input/a.stl.`` are one file there as well;
     names are compared with those removed too. Names that are exactly equal are not
-    reported here; the caller checks exact duplicates on its own.
+    reported here; the caller checks exact duplicates on its own. A single name in
+    any normalization form is accepted.
 
     Raises:
-        UnsafeArchiveError: Two different names are equal after case folding, or
-            after case folding and removing trailing dots and spaces from each
-            component.
+        UnsafeArchiveError: Two different names are equal after NFC normalization
+            and case folding, or after that and removing trailing dots and spaces
+            from each component.
     """
     seen: dict[str, str] = {}
     for name in names:
@@ -138,9 +152,16 @@ def validate_member_names_distinct_case(names: Iterable[str]) -> None:
             raise UnsafeArchiveError(
                 f"archive entries {other!r} and {name!r} differ only in letter case"
             )
+        if _caseless_key(other) == _caseless_key(name):
+            raise UnsafeArchiveError(
+                f"archive entries {other!r} and {name!r} differ only in Unicode "
+                "normalization (and letter case), so the default macOS volume would "
+                "treat them as one file"
+            )
         raise UnsafeArchiveError(
             f"archive entries {other!r} and {name!r} differ only in trailing dots or "
-            "spaces (and letter case), so Windows would treat them as one file"
+            "spaces (and letter case or Unicode normalization), so Windows would treat "
+            "them as one file"
         )
 
 

@@ -83,3 +83,63 @@ def test_names_that_differ_in_more_than_case_still_load(tmp_path: Path) -> None:
     save_project(_project(), path, files)
 
     assert load_project(path).files == files
+
+
+# Issue #754: the default macOS volume (APFS, HFS+) treats the NFC and NFD forms of a
+# name as one file, for example "é" as U+00E9 and as "e" followed by U+0301.
+NFC_CAD_NAME = "cad/é.step"
+NFD_CAD_NAME = "cad/é.step"
+
+
+def test_saving_files_that_differ_only_in_unicode_normalization_is_rejected(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "part.mrcast"
+    files = {MODEL_PATH: b"solid", NFC_CAD_NAME: b"nfc", NFD_CAD_NAME: b"nfd"}
+
+    with pytest.raises(UnsafeArchiveError, match="differ only in Unicode normalization") as err:
+        save_project(_project(), path, files)
+
+    assert repr(NFC_CAD_NAME) in str(err.value)
+    assert repr(NFD_CAD_NAME) in str(err.value)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_loading_an_archive_with_names_that_differ_only_in_unicode_normalization_is_rejected(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "part.mrcast"
+    save_project(_project(), path, {MODEL_PATH: b"solid", NFC_CAD_NAME: b"nfc"})
+    with zipfile.ZipFile(path, "a") as archive:
+        archive.writestr(NFD_CAD_NAME, b"nfd")
+
+    with pytest.raises(UnsafeArchiveError, match="differ only in Unicode normalization") as err:
+        load_project(path)
+
+    assert repr(NFC_CAD_NAME) in str(err.value)
+    assert repr(NFD_CAD_NAME) in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (NFC_CAD_NAME, NFD_CAD_NAME),
+        (NFD_CAD_NAME, NFC_CAD_NAME),
+        # Normalization and letter case together: "É" (U+00C9) and "e" + U+0301.
+        ("cad/É.step", NFD_CAD_NAME),
+        # A normalized directory component, not only the file name.
+        ("cad/é/part.step", "cad/é/part.step"),
+    ],
+)
+def test_names_equal_after_nfc_and_case_folding_are_rejected(first: str, second: str) -> None:
+    with pytest.raises(UnsafeArchiveError, match="differ only in Unicode normalization"):
+        validate_member_names_distinct_case([first, second])
+
+
+@pytest.mark.parametrize("name", [NFC_CAD_NAME, NFD_CAD_NAME])
+def test_a_single_name_in_either_normalization_form_still_loads(tmp_path: Path, name: str) -> None:
+    path = tmp_path / "part.mrcast"
+    files = {MODEL_PATH: b"solid", name: b"step"}
+    save_project(_project(), path, files)
+
+    assert load_project(path).files == files
