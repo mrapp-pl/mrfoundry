@@ -6,8 +6,11 @@ where Qt defines no such key on some platform, a fallback. The window sets every
 from this table (:func:`key_sequences`), so a later list of the shortcuts and new shortcuts
 have one place to look at.
 
+Help > Keyboard shortcuts lists the table (:mod:`mrfoundry.app.shortcuts_dialog`) with each
+action's menu text without its keyboard mnemonic (:func:`without_mnemonic`).
+
 The module does not import Qt at import time: :func:`key_sequences` imports it when called,
-so the table and :func:`shared_keys` can be used without a GUI.
+so the table, :func:`shared_keys` and :func:`without_mnemonic` can be used without a GUI.
 """
 
 from __future__ import annotations
@@ -83,3 +86,24 @@ def shared_keys(keys_by_action: Mapping[str, Sequence[str]]) -> dict[str, list[s
         for key in dict.fromkeys(keys):
             actions_by_key.setdefault(key, []).append(action)
     return {key: actions for key, actions in actions_by_key.items() if len(actions) > 1}
+
+
+def without_mnemonic(text: str) -> str:
+    """Return the menu text ``text`` without its ``&`` keyboard mnemonic.
+
+    As Qt draws it: ``&`` before a character marks the mnemonic and is dropped, and ``&&``
+    is a literal ``&``; a trailing ``&`` is dropped.
+    """
+    parts: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "&":
+            index += 1
+            if index < len(text) and text[index] == "&":
+                parts.append("&")
+                index += 1
+            continue
+        parts.append(char)
+        index += 1
+    return "".join(parts)
