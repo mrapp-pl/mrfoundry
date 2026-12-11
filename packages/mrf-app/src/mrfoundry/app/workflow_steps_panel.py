@@ -157,6 +157,9 @@ class WorkflowStepsPanel(QDockWidget):
     def reason_text(self, reason: StepReason) -> str:
         """Return the translated reason why a step is not done."""
         texts = {
+            StepReason.MOLD_TOP_NOT_SET: self.tr(
+                "The parting plane needs the mold top of step 2 first."
+            ),
             StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
             StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
             StepReason.NEEDS_GATING_RULES: self.tr(
@@ -164,6 +167,12 @@ class WorkflowStepsPanel(QDockWidget):
             ),
             StepReason.NEEDS_RISERS_AND_GATING: self.tr(
                 "The yield needs the risers and the gating system."
+            ),
+            StepReason.MODEL_NOT_STEP: self.tr(
+                "The model is not a STEP file, so the project has no solid to export."
+            ),
+            StepReason.STEP_SOLID_NOT_STORED: self.tr(
+                "The solid of the STEP model was not stored when the project was made."
             ),
             StepReason.REPORT_NOT_STORED: self.tr(
                 "A report is not saved in the project file, so its state is unknown."
