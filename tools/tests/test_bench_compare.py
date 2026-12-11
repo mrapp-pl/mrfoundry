@@ -227,8 +227,9 @@ def test_hot_spots_duplicate_case_in_one_file_is_an_error(tmp_path: Path) -> Non
     run = _write_hs(
         tmp_path / "h.json", [_hs_entry("block", 2e6, 1.0), _hs_entry("block", 2e6, 2.0)]
     )
-    with pytest.raises(SystemExit, match="duplicate"):
+    with pytest.raises(SystemExit, match="duplicate") as excinfo:
         tool.read_run(run)
+    _one_line_exit(excinfo, run)
 
 
 def test_missing_cases_lists_baseline_cases_absent_from_the_current_summary() -> None:
@@ -353,6 +354,10 @@ def _one_line_exit(excinfo: pytest.ExceptionInfo[SystemExit], path: Path) -> str
         '{"cases": {"cube/fixed/2mm": {"spread": 0.1}}}',
         '{"cases": {"cube/fixed/2mm": {"median_s": "fast"}}}',
         '{"cases": {"cube/fixed/2mm": 1.0}}',
+        '{"cases": {"cube/fixed/2mm": {"median_s": NaN}}}',
+        '{"cases": {"cube/fixed/2mm": {"median_s": true}}}',
+        '{"cases": {"cube/fixed/2mm": {"median_s": 1.0, "spread": Infinity}}}',
+        "[" * 100000 + "]" * 100000,
     ],
 )
 def test_main_unreadable_baseline_warns_and_is_treated_as_no_baseline(
@@ -370,7 +375,9 @@ def test_main_unreadable_baseline_warns_and_is_treated_as_no_baseline(
     assert len(warnings) == 1
     assert warnings[0].startswith("::warning title=EDT benchmark baseline unreadable::")
     assert str(baseline) in warnings[0]
-    assert "nothing to compare with" in md.read_text(encoding="utf-8")
+    report = md.read_text(encoding="utf-8")
+    assert "summary could not be read" in report
+    assert "No previous nightly benchmark found" not in report
 
 
 def test_main_baseline_that_is_not_utf8_warns(
@@ -396,6 +403,11 @@ def test_main_baseline_that_is_not_utf8_warns(
         '{"cases": [{"label": "cube", "total_s": "slow"}]}',
         '["block"]',
         '[{"result": {"status": "ok", "reps": [{"total_s": 1.0}]}}]',
+        '{"cases": [{"label": "cube", "total_s": NaN}]}',
+        '{"cases": [{"label": "cube", "total_s": true}]}',
+        '[{"result": {"status": "ok", "shape": "b", "target_voxels": 1e6, '
+        '"reps": [{"total_s": Infinity}]}}]',
+        "[" * 100000 + "]" * 100000,
     ],
 )
 def test_main_corrupt_run_file_is_a_one_line_error(tmp_path: Path, content: str) -> None:

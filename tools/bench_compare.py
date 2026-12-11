@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 from collections.abc import Sequence
@@ -90,11 +91,25 @@ def _one_line(exc: BaseException) -> str:
     return " ".join(str(exc).split()) or type(exc).__name__
 
 
+def seconds(value: Any) -> float:
+    """``value`` as a finite number of seconds; booleans, NaN and infinities are refused.
+
+    A NaN time would never be flagged as a regression and would be written to the summary
+    (the next nightly's baseline) as the non-standard JSON token ``NaN``.
+    """
+    if isinstance(value, bool):
+        raise TypeError(f"time {value!r} is not a number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"time {value!r} is not finite")
+    return result
+
+
 def load_json(path: Path) -> Any:
     """Parsed JSON of ``path``; a file that cannot be read or parsed is a one-line error."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise SystemExit(f"{path}: cannot read benchmark JSON: {_one_line(exc)}") from None
 
 
@@ -106,17 +121,17 @@ def load_baseline(path: Path) -> tuple[dict[str, Any] | None, str]:
     """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         return None, _one_line(exc)
     cases = data.get("cases") if isinstance(data, dict) else None
     if not isinstance(cases, dict):
         return None, "not a benchmark summary (no 'cases' object)"
     for key, case in cases.items():
         try:
-            float(case["median_s"])
-            float(case.get("spread", 0.0))
+            seconds(case["median_s"])
+            seconds(case.get("spread", 0.0))
         except (AttributeError, KeyError, TypeError, ValueError):
-            return None, f"case {key!r} has no numeric 'median_s' or 'spread'"
+            return None, f"case {key!r} has no finite numeric 'median_s' or 'spread'"
     return data, ""
 
 
@@ -128,14 +143,14 @@ def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
             continue
         total = entry.get("summary", {}).get("median_total_s")
         if total is None:
-            reps = [float(r["total_s"]) for r in result.get("reps", [])]
+            reps = [seconds(r["total_s"]) for r in result.get("reps", [])]
             if not reps:
                 continue
             total = statistics.median(reps)
         key = hot_spots_case_key(result)
         if key in times:
-            raise SystemExit(f"duplicate benchmark case {key!r} in one file")
-        times[key] = float(total)
+            raise ValueError(f"duplicate benchmark case {key!r} in one file")
+        times[key] = seconds(total)
     return times
 
 
@@ -146,7 +161,7 @@ def _read_edt(data: dict[str, Any]) -> dict[str, float]:
             raise TypeError(f"case {row!r} is not an object")
         if "error" in row or "total_s" not in row:
             continue
-        times[case_key(row)] = float(row["total_s"])
+        times[case_key(row)] = seconds(row["total_s"])
     return times
 
 
@@ -254,6 +269,7 @@ def markdown(
     comparison: list[dict[str, Any]] | None,
     kind: str = "edt",
     missing: Sequence[str] = (),
+    baseline_unreadable: bool = False,
 ) -> str:
     what = "(total time = grid + EDT)" if kind == "edt" else "(median total time per run)"
     lines = [
@@ -278,7 +294,13 @@ def markdown(
             "",
         ]
     if comparison is None:
-        lines.append("No previous nightly benchmark found: nothing to compare with.")
+        if baseline_unreadable:
+            lines.append(
+                "The previous nightly benchmark summary could not be read (see the warning): "
+                "nothing to compare with."
+            )
+        else:
+            lines.append("No previous nightly benchmark found: nothing to compare with.")
     else:
         lines += [
             f"Comparison with the previous nightly (warning above {REGRESSION_THRESHOLD:.0%}):",
@@ -335,9 +357,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     comparison: list[dict[str, Any]] | None = None
     absent: list[str] = []
     baseline: dict[str, Any] | None = None
+    baseline_unreadable = False
     if args.baseline is not None and args.baseline.is_file():
         baseline, reason = load_baseline(args.baseline)
         if baseline is None:
+            baseline_unreadable = True
             print(
                 f"::warning title={KIND_TITLES[kind]} benchmark baseline unreadable::"
                 f"{args.baseline}: {reason}; it is treated as no baseline"
@@ -359,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "in the previous nightly but is missing or not ok in this run (killed at "
                     "the memory limit, crashed or skipped); it is not compared"
                 )
-    report = markdown(summary, comparison, kind, absent)
+    report = markdown(summary, comparison, kind, absent, baseline_unreadable)
     print(report)
     if args.markdown is not None:
         args.markdown.write_text(report, encoding="utf-8")
