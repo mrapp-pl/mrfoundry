@@ -10,6 +10,7 @@ import pytest
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
 from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.project.paths import RESULTS_DIR
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     MODEL_IDENTITY_FIELDS,
@@ -21,6 +22,7 @@ from mrfoundry.workflow import (
     merge_stored_analyses,
     run_distance_analysis,
 )
+from mrfoundry.workflow.distance_analysis import next_results_file
 
 STL_ONLY = ReaderRegistry([StlReader()])
 NOW = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
@@ -172,3 +174,51 @@ def test_merging_the_same_held_project_twice_changes_nothing_more(
     assert second_merge.project.analyses == first_merge.project.analyses
     assert second_merge.files == first_merge.files
     assert second_merge.provenance == first_merge.provenance
+
+
+def test_a_results_file_stored_under_another_name_is_not_kept_under_its_old_name(
+    plate_project: Path,
+) -> None:
+    # The file stores the held analysis under another results file name than the held
+    # project (as after an earlier merge renamed it, and the analysis that held the old name
+    # was later removed). The merge must not add the held bytes again under the old name.
+    _analyze(plate_project, COARSE_SPACING_M, NOW)
+    held = load_project(plate_project)
+    (held_record,) = held.project.analyses
+    old_name = held_record.results_file
+    assert old_name is not None
+    new_name = next_results_file(held.files)
+    on_disk = _stored_under(held, old_name, new_name)
+
+    merged = merge_stored_analyses(on_disk, held)
+
+    assert merged.project.analyses == on_disk.project.analyses
+    assert merged.files == on_disk.files
+    assert old_name not in merged.files
+    referenced = {record.results_file for record in merged.project.analyses}
+    assert {name for name in merged.files if name.startswith(RESULTS_DIR)} == referenced
+    # Merging the same pair again gives the same files.
+    assert merge_stored_analyses(on_disk, held).files == merged.files
+    assert merge_stored_analyses(merged, held).files == merged.files
+
+
+def _stored_under(loaded: LoadedProject, old_name: str, new_name: str) -> LoadedProject:
+    """Return ``loaded`` with the results file ``old_name`` stored as ``new_name``."""
+    files = {(new_name if name == old_name else name): data for name, data in loaded.files.items()}
+    analyses = [
+        record.model_copy(update={"results_file": new_name})
+        if record.results_file == old_name
+        else record
+        for record in loaded.project.analyses
+    ]
+    steps = [
+        step.model_copy(
+            update={"outputs": [new_name if o == old_name else o for o in step.outputs]}
+        )
+        for step in loaded.provenance.steps
+    ]
+    return LoadedProject(
+        project=loaded.project.model_copy(update={"analyses": analyses}),
+        provenance=loaded.provenance.model_copy(update={"steps": steps}),
+        files=files,
+    )
