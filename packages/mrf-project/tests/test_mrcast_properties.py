@@ -87,6 +87,23 @@ def _file_sets(draw: st.DrawFn) -> dict[str, bytes]:
 
 
 @st.composite
+def _warning(draw: st.DrawFn) -> AnalysisWarning:
+    valid_min, valid_max = draw(st.none() | _finite), draw(st.none() | _finite)
+    if valid_min is not None and valid_max is not None and valid_min > valid_max:
+        # A range with both ends set is ordered (AnalysisWarning rejects swapped ends).
+        valid_min, valid_max = valid_max, valid_min
+    return AnalysisWarning(
+        code=draw(_text),
+        message=draw(_text),
+        quantity=draw(st.none() | _text),
+        value=draw(st.none() | _finite),
+        valid_min=valid_min,
+        valid_max=valid_max,
+        unit=draw(st.none() | _text),
+    )
+
+
+@st.composite
 def _analysis(draw: st.DrawFn, files: dict[str, bytes]) -> AnalysisRecord:
     inputs = [n for n in files if n.startswith("input/")]
     results = [n for n in files if n.startswith("results/")]
@@ -126,16 +143,7 @@ def _analysis(draw: st.DrawFn, files: dict[str, bytes]) -> AnalysisRecord:
         timings_s=draw(st.dictionaries(_text, _non_negative, max_size=3)),
         warnings=draw(
             st.lists(
-                st.builds(
-                    AnalysisWarning,
-                    code=_text,
-                    message=_text,
-                    quantity=st.none() | _text,
-                    value=st.none() | _finite,
-                    valid_min=st.none() | _finite,
-                    valid_max=st.none() | _finite,
-                    unit=st.none() | _text,
-                ),
+                _warning(),
                 max_size=2,
             )
         ),

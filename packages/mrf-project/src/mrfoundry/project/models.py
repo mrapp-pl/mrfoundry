@@ -222,6 +222,14 @@ class AnalysisWarning(_FiniteFrozenModel):
     valid_max: float | None = Field(default=None, description="Upper end of the valid range.")
     unit: str | None = Field(default=None, description="SI unit of the value and the range.")
 
+    @model_validator(mode="after")
+    def _range_ordered(self) -> "AnalysisWarning":
+        low, high = self.valid_min, self.valid_max
+        if low is not None and high is not None and low > high:
+            msg = f"valid_min {low} is greater than valid_max {high}"
+            raise ValueError(msg)
+        return self
+
 
 class ModulusRecord(_FiniteFrozenModel):
     """Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).
@@ -282,7 +290,9 @@ class AnalysisRecord(_FiniteFrozenModel):
     )
     max_distance_m: float = Field(ge=0.0, description="Largest value of the distance field.")
     thinnest_wall_m: float | None = Field(
-        default=None, description="Thinnest-wall thickness used for the resolution check."
+        default=None,
+        gt=0.0,
+        description="Thinnest-wall thickness used for the resolution check.",
     )
     thinnest_wall_source: Literal["given", "estimated"] | None = Field(
         default=None, description="Whether the thinnest wall was given or estimated."
@@ -297,7 +307,7 @@ class AnalysisRecord(_FiniteFrozenModel):
         ),
     )
     voxels_across_thinnest_wall: float | None = Field(
-        default=None, description="Thinnest wall over the largest voxel edge."
+        default=None, gt=0.0, description="Thinnest wall over the largest voxel edge."
     )
     min_voxels_across_wall: float = Field(
         gt=0.0, description="Voxels required across the thinnest wall."
