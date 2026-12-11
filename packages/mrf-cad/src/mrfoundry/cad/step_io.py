@@ -346,7 +346,7 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
 
     The file is therefore parsed into a separate model first with the reader's work library
     (``IFSelect_WorkLibrary::ReadFile``), which runs the parser but not the semantic check.
-    A file that does not parse is left to ``ReadFile``, which reports it.
+    A file that does not parse, or has no entity, is left to ``ReadFile``, which reports it.
 
     The parser records syntax errors, unresolved references included, as fails in the
     model's global check (``Interface_InterfaceModel::GlobalCheck``), each with the line
@@ -358,7 +358,9 @@ def _reject_damaged_files(reader: STEPControl_Reader, file_path: Path) -> None:
     reader handles by reporting the unit as undeclared.
     """
     model = _parsed_model(reader, file_path)
-    if model is None:
+    # A file with no entity at all holds nothing OCCT could crash on; ReadFile and the
+    # transfer report it as a file without a transferable shape.
+    if model is None or model.NbEntities() == 0:
         return
     check = model.GlobalCheck()
     messages = [check.CFail(number, True) for number in range(1, check.NbFails() + 1)]
