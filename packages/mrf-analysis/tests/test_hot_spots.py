@@ -594,6 +594,25 @@ def test_unresolved_maximum_does_not_pull_the_position_into_the_neck() -> None:
     assert spot.position_m[0] < 0.03
 
 
+def test_unresolved_saddle_is_reported() -> None:
+    coarse = _analyze(TWIN_CUBES)
+    (spot,) = coarse.hot_spots
+    (warning,) = spot.warnings
+    assert warning.value is not None
+    # The highest saddle of the unresolved maximum (the second cube, peak 15 mm like the
+    # first): its peak minus its prominence, within the threshold of the hot spot's peak, so
+    # the core stops at it.
+    assert spot.unresolved_saddle_m is not None
+    assert spot.unresolved_saddle_m == pytest.approx(spot.inscribed_radius_m - warning.value)
+    assert spot.inscribed_radius_m - coarse.min_prominence_m < spot.unresolved_saddle_m
+    assert spot.to_provenance()["unresolved_saddle_m"] == spot.unresolved_saddle_m
+
+    # Without an unresolved maximum there is no saddle.
+    fine = _analyze(TWIN_CUBES, H / 2)
+    assert all(s.unresolved_saddle_m is None for s in fine.hot_spots)
+    assert all(s.to_provenance()["unresolved_saddle_m"] is None for s in fine.hot_spots)
+
+
 def test_no_warning_below_half_the_threshold() -> None:
     field = distance_field_m(generate_voxel_grid(TWIN_CUBES, H).grid)
     # Prominence 2.5 mm: at or below half of a 5 mm threshold, so no warning.
