@@ -35,6 +35,7 @@ the window stays responsive; the actions that would conflict are disabled meanwh
 """
 
 import logging
+import time
 from collections.abc import Callable
 from functools import partial
 from importlib.metadata import PackageNotFoundError, version
@@ -42,7 +43,7 @@ from pathlib import Path
 from typing import Final
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
@@ -82,7 +83,13 @@ from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
 )
-from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
+from mrfoundry.app.background_jobs import (
+    Job,
+    JobWorker,
+    ProgressJob,
+    StepSchema,
+    is_progress_fraction,
+)
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
@@ -134,6 +141,7 @@ from mrfoundry.app.recent_projects import (
     remove_recent_project,
 )
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
+from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
@@ -182,6 +190,23 @@ JOB_SAVE_PROJECT: Final = "save_project"
 
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
+_ELAPSED_TICK_MS = 1000
+"""How often the elapsed time of a running job is refreshed in the status bar."""
+_SECONDS_PER_MINUTE = 60
+_SECONDS_PER_HOUR = 3600
+
+
+def format_elapsed(elapsed_s: float) -> str:
+    """Return ``elapsed_s`` as ``mm:ss``, or ``h:mm:ss`` from one hour on.
+
+    Fractions of a second are dropped and a negative value counts as zero.
+    """
+    total_s = max(0, int(elapsed_s))
+    hours, rest_s = divmod(total_s, _SECONDS_PER_HOUR)
+    minutes, seconds = divmod(rest_s, _SECONDS_PER_MINUTE)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
 
 
 def app_version() -> str:
@@ -200,6 +225,9 @@ class MainWindow(QMainWindow):
 
     With ``view_3d=False`` (no usable OpenGL, see :mod:`mrfoundry.app.opengl`) the window
     shows a message in place of the 3D view, and :attr:`plotter` is ``None``.
+
+    ``clock`` returns seconds from an arbitrary start, like :func:`time.monotonic`; the
+    status bar measures the elapsed time of a running job with it.
     """
 
     analysis_finished = Signal(bool)
@@ -216,6 +244,7 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         *,
         view_3d: bool = True,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(parent)
         self._switcher = switcher
@@ -245,6 +274,15 @@ class MainWindow(QMainWindow):
         # end of the thread is handled after it returns.
         self._in_job_handler = False
         self._finish_pending = False
+        # The elapsed time of the running job: its start on ``clock``, and a timer that
+        # refreshes the status bar once a second (see _on_elapsed_tick).
+        self._clock = clock
+        self._job_started_s: float | None = None
+        self._elapsed_timer = QTimer(self)
+        # Precise: a coarse timer may fire a little early and show the same second twice.
+        self._elapsed_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._elapsed_timer.setInterval(_ELAPSED_TICK_MS)
+        self._elapsed_timer.timeout.connect(self._on_elapsed_tick)
         self._closed = False
         self._legend_refit_pending = False
         self._analysis_failed = False
@@ -296,7 +334,8 @@ class MainWindow(QMainWindow):
         self.parting_plane_panel.set_ui_language(switcher.language)
 
         self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
+        # A busy indicator, until a job reports a fraction (see _on_job_progress).
+        self.progress_bar.setRange(0, 0)
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
@@ -436,6 +475,11 @@ class MainWindow(QMainWindow):
         self.user_guide_action.triggered.connect(self.show_user_guide)
         self.help_menu.addAction(self.user_guide_action)
         self.help_viewer: HelpViewer | None = None
+        # Not in WINDOW_SHORTCUTS: Qt has no standard key for it, and no key is invented.
+        self.keyboard_shortcuts_action = QAction(self)
+        self.keyboard_shortcuts_action.triggered.connect(self.show_keyboard_shortcuts)
+        self.help_menu.addAction(self.keyboard_shortcuts_action)
+        self.shortcuts_dialog: ShortcutsDialog | None = None
         self.about_action = QAction(self)
         self.about_action.triggered.connect(self.show_about)
         self.help_menu.addAction(self.about_action)
@@ -577,6 +621,10 @@ class MainWindow(QMainWindow):
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
         self.user_guide_action.setStatusTip(self.tr("Read the user guide (works offline)"))
+        self.keyboard_shortcuts_action.setText(self.tr("&Keyboard shortcuts"))
+        self.keyboard_shortcuts_action.setStatusTip(
+            self.tr("List the keyboard shortcuts of the window")
+        )
         self.about_action.setText(self.tr("&About"))
         self.licenses_action.setText(self.tr("&Third-party licenses"))
         self.about_qt_action.setText(self.tr("About &Qt"))
@@ -584,6 +632,8 @@ class MainWindow(QMainWindow):
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
+        if self.shortcuts_dialog is not None:  # it shows the menu texts set above
+            self.shortcuts_dialog.retranslate_ui()
         if self._shown is not None:
             # The legend title is drawn in the 3D scene; redraw it in the new language.
             self._show_slice()
@@ -628,8 +678,8 @@ class MainWindow(QMainWindow):
         }
         return texts.get(kind, self.tr("Working..."))
 
-    def status_text(self) -> str:
-        """Return the status bar message for the current state."""
+    def _job_message(self) -> str | None:
+        """Return the message of the running job without its elapsed time, if a job runs."""
         if self._job_status_kind in (
             JOB_ANALYSIS,
             JOB_HOT_SPOTS,
@@ -639,6 +689,13 @@ class MainWindow(QMainWindow):
             return self.stage_text(self._job_stage or "")
         if self._job_status_kind is not None:
             return self.job_text(self._job_status_kind)
+        return None
+
+    def status_text(self) -> str:
+        """Return the status bar message for the current state."""
+        job_message = self._job_message()
+        if job_message is not None:
+            return self._with_elapsed_time(job_message)
         parts: list[str] = []
         shown = self._shown
         result = self._import_result
@@ -682,6 +739,13 @@ class MainWindow(QMainWindow):
         if self._loaded_project is None:
             parts.append(self.tr("Without a project, analysis results are not saved."))
         return " ".join(parts)
+
+    def _with_elapsed_time(self, message: str) -> str:
+        """Return ``message`` of the running job followed by its elapsed time."""
+        if self._job_started_s is None:
+            return message
+        elapsed = format_elapsed(self._clock() - self._job_started_s)
+        return self.tr("{message} Elapsed time: {elapsed}").format(message=message, elapsed=elapsed)
 
     def legend_title(self) -> str:
         """Return the title of the color legend; its unit is millimeters."""
@@ -735,6 +799,15 @@ class MainWindow(QMainWindow):
         self.help_viewer.show()
         self.help_viewer.raise_()
         self.help_viewer.activateWindow()
+
+    def show_keyboard_shortcuts(self) -> None:
+        """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
+        if self.shortcuts_dialog is None:
+            actions = {name: getattr(self, name) for name in WINDOW_SHORTCUTS}
+            self.shortcuts_dialog = ShortcutsDialog(actions, self)
+        self.shortcuts_dialog.show()
+        self.shortcuts_dialog.raise_()
+        self.shortcuts_dialog.activateWindow()
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
@@ -1507,7 +1580,7 @@ class MainWindow(QMainWindow):
     def _start_job(
         self,
         kind: str,
-        job: Job,
+        job: Job | ProgressJob,
         *,
         on_success: Callable[[object], None],
         on_failure: Callable[[BaseException], None],
@@ -1519,7 +1592,8 @@ class MainWindow(QMainWindow):
         not touch the window. While it runs the conflicting actions are disabled, the
         progress bar is shown and the status bar tells what is going on. ``on_success`` gets
         the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
-        then the actions are enabled again and :attr:`job_finished` is emitted.
+        then the actions are enabled again and :attr:`job_finished` is emitted. The progress
+        bar is a busy indicator, except while a :class:`ProgressJob` reports a fraction.
         """
         if self.is_busy:
             return False
@@ -1527,6 +1601,7 @@ class MainWindow(QMainWindow):
         # Bound methods of the window: the signals come from the worker thread and must be
         # queued to the GUI thread.
         worker.stage_changed.connect(self._on_job_stage)
+        worker.progress_changed.connect(self._on_job_progress)
         worker.succeeded.connect(self._on_job_succeeded)
         worker.failed.connect(self._on_job_failed)
         worker.finished.connect(self._on_worker_finished)
@@ -1540,7 +1615,10 @@ class MainWindow(QMainWindow):
         self._finish_pending = False
         self._job_success_handler = on_success
         self._job_failure_handler = on_failure
+        self._job_started_s = self._clock()
+        self._elapsed_timer.start()
         self._update_actions()
+        self._show_busy_progress()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -1558,12 +1636,54 @@ class MainWindow(QMainWindow):
         if not self._job_is_current() or self._job_status_kind is None:
             return
         self._job_stage = stage
+        # A new stage starts without a fraction until the job reports one.
+        self._show_busy_progress()
         self.statusBar().showMessage(self.status_text())
+
+    def _on_elapsed_tick(self) -> None:
+        """Show the job's message with its new elapsed time (the timer of _start_job)."""
+        # Not once the job's result has arrived: its handler sets the status bar itself.
+        if not self._job_is_current():
+            return
+        job_message = self._job_message()
+        if job_message is None:
+            return
+        # Another message (a refused drop or close) stays until the job's next stage; an
+        # empty bar (a status tip was cleared) shows the job's message again.
+        shown = self.statusBar().currentMessage()
+        if shown and not shown.startswith(job_message):
+            return
+        self.statusBar().showMessage(self.status_text())
+
+    def _drop_elapsed_time(self) -> None:
+        """Show the job's message without its elapsed time: the job's result has arrived.
+
+        Its handler may keep the status bar as it is while a dialog is open; the time must
+        not stay there frozen. Another message shown during the job is left alone.
+        """
+        job_message = self._job_message()
+        if job_message is not None and self.statusBar().currentMessage().startswith(job_message):
+            self.statusBar().showMessage(job_message)
+
+    def _on_job_progress(self, done: int, total: int) -> None:
+        """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
+        if not self._job_is_current() or self._job_status_kind is None:
+            return
+        if not is_progress_fraction(done, total):
+            return
+        self.progress_bar.setRange(0, total)
+        self.progress_bar.setValue(done)
+
+    def _show_busy_progress(self) -> None:
+        """Turn the progress bar back into a busy indicator (no fraction)."""
+        self.progress_bar.setRange(0, 0)
 
     def _on_job_succeeded(self, result: object) -> None:
         if not self._job_is_current():
             return
+        self._drop_elapsed_time()
         self._job_status_kind = None
+        self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
         self._in_job_handler = True
         try:
@@ -1576,7 +1696,9 @@ class MainWindow(QMainWindow):
     def _on_job_failed(self, error: BaseException) -> None:
         if not self._job_is_current():
             return
+        self._drop_elapsed_time()
         self._job_status_kind = None
+        self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
         self._in_job_handler = True
         try:
@@ -1606,12 +1728,15 @@ class MainWindow(QMainWindow):
         worker, kind = self._worker, self._worker_kind
         self._worker = None
         self._worker_kind = None
+        self._elapsed_timer.stop()
+        self._job_started_s = None
         self._job_status_kind = None
         self._job_stage = None
         self._job_success_handler = None
         self._job_failure_handler = None
         message, self._job_done_message = self._job_done_message, None
         self._update_actions()
+        self._show_busy_progress()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
