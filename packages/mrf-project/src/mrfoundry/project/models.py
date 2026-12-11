@@ -23,7 +23,7 @@ along it.
 import math
 import sys
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Annotated, Final, Literal
 
@@ -85,6 +85,15 @@ def _whole_minute_offset(value: datetime) -> datetime:
 
 _Timestamp = Annotated[AwareDatetime, AfterValidator(_whole_minute_offset)]
 """Aware datetime whose UTC offset is a whole number of minutes, so it round-trips."""
+
+
+def _to_utc(value: datetime) -> datetime:
+    # An older file may store a local offset; the same instant is kept, written in UTC.
+    return value.astimezone(UTC)
+
+
+_UtcTimestamp = Annotated[_Timestamp, AfterValidator(_to_utc)]
+"""A :data:`_Timestamp` converted to UTC: any whole-minute offset is accepted, UTC is kept."""
 
 
 _MAX_INT_DIGITS: Final = sys.int_info.default_max_str_digits
@@ -430,11 +439,39 @@ class Project(_FiniteFrozenModel):
     alloy_id: str | None = Field(
         default=None, description="Alloy identifier (placeholder until the alloy catalog)."
     )
-    created_at: _Timestamp = Field(description="When the project was created.")
-    modified_at: _Timestamp = Field(description="When the project was last modified.")
+    created_at: _UtcTimestamp = Field(
+        description="When the project was created; another UTC offset is converted to UTC."
+    )
+    modified_at: _UtcTimestamp = Field(
+        description=(
+            "When the project was last modified; another UTC offset is converted to UTC. "
+            "Not earlier than created_at."
+        )
+    )
     analyses: list[AnalysisRecord] = Field(
         default_factory=list, description="Analyses run on the project, oldest first."
     )
+
+    @model_validator(mode="after")
+    def _modified_not_before_created(self) -> "Project":
+        if self.modified_at < self.created_at:
+            msg = (
+                f"modified_at {self.modified_at.isoformat()} is earlier than created_at "
+                f"{self.created_at.isoformat()}"
+            )
+            raise ValueError(msg)
+        return self
+
+
+def modification_time(project: Project, now: datetime | None = None) -> datetime:
+    """Return the ``modified_at`` for a change of ``project`` made at ``now``.
+
+    ``now`` defaults to the current time in UTC. The result is never earlier than
+    ``project.created_at``: a project created on a computer whose clock ran ahead stays
+    valid, because ``model_copy`` does not run the check that ``load_project`` runs.
+    """
+    stamp = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    return max(stamp, project.created_at)
 
 
 class ProvenanceStep(_FiniteFrozenModel):

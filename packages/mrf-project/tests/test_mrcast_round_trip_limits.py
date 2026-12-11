@@ -94,7 +94,9 @@ def test_whole_minute_offsets_round_trip_exactly(offset: timedelta, tmp_path: Pa
     loaded = load_project(path)
     assert loaded.project == project
     assert loaded.provenance == provenance
-    assert loaded.project.created_at.utcoffset() == offset
+    # The project stores its timestamps in UTC (#827); a provenance step keeps its offset.
+    assert loaded.project.created_at == stamp
+    assert loaded.project.created_at.utcoffset() == timedelta(0)
     assert loaded.provenance.steps[0].timestamp.utcoffset() == offset
 
 

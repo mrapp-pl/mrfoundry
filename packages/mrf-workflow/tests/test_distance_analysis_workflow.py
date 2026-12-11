@@ -212,6 +212,18 @@ def test_entries_accumulate_and_times_are_stored_in_utc(tmp_path: Path) -> None:
     assert second.record.created_at.tzinfo == UTC
 
 
+def test_an_analysis_before_the_project_creation_time_keeps_the_file_loadable(
+    tmp_path: Path,
+) -> None:
+    # The project was created on a computer whose clock ran ahead of this one (#827).
+    project_path = _plate_project(tmp_path)
+    earlier = NOW - timedelta(hours=1)
+    run_distance_analysis(project_path, registry=STL_ONLY, now=earlier)
+    project = load_project(project_path).project
+    assert project.analyses[0].created_at == earlier
+    assert project.modified_at == project.created_at == NOW
+
+
 def test_same_input_gives_the_same_grid_provenance_and_field(tmp_path: Path) -> None:
     first_dir, second_dir = tmp_path / "a", tmp_path / "b"
     first_dir.mkdir()

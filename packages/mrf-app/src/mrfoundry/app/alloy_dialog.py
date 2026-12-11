@@ -22,7 +22,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
@@ -44,6 +43,7 @@ from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.main_window_profile import profile_status_text
 from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.project import modification_time
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -340,7 +340,7 @@ def set_alloy(window: MainWindow, choice: AlloyChoice) -> bool:
         return False
     if loaded.project.alloy_id != choice.alloy_id:
         project = loaded.project.model_copy(
-            update={"alloy_id": choice.alloy_id, "modified_at": datetime.now(UTC)}
+            update={"alloy_id": choice.alloy_id, "modified_at": modification_time(loaded.project)}
         )
         window._loaded_project = replace(loaded, project=project)
         selected = window.project_panel.selected_index

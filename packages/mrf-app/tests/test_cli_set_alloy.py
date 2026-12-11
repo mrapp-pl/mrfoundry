@@ -52,7 +52,7 @@ def test_set_alloy_writes_only_the_alloy_and_the_modification_time(
     loaded = load_project(project)
     old = datetime(2000, 1, 1, tzinfo=UTC)
     save_project(
-        loaded.project.model_copy(update={"modified_at": old}),
+        loaded.project.model_copy(update={"created_at": old, "modified_at": old}),
         project,
         loaded.files,
         provenance=loaded.provenance,
