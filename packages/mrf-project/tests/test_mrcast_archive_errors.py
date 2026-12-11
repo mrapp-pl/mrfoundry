@@ -4,6 +4,7 @@ import io
 import json
 import os
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NoReturn
@@ -207,6 +208,41 @@ def test_save_to_a_directory_fails_before_creating_a_temp_file(
     assert repr(str(directory)) in str(excinfo.value)  # OSError shows the repr of filename
     assert [p.name for p in tmp_path.iterdir()] == ["bracket.mrcast"]
     assert list(directory.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("make_folder", "error_type", "reason"),
+    [
+        (lambda folder: None, FileNotFoundError, "does not exist"),
+        (lambda folder: folder.write_bytes(b"not a folder"), NotADirectoryError, "is not a"),
+    ],
+    ids=["missing", "a-file"],
+)
+def test_save_to_an_unusable_folder_names_the_target_and_leaves_no_temp_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_folder: Callable[[Path], object],
+    error_type: type[OSError],
+    reason: str,
+) -> None:
+    project, files = _small_project()
+    folder = tmp_path / "folder"
+    make_folder(folder)
+    target = folder / "bracket.mrcast"
+    before = sorted(p.name for p in tmp_path.iterdir())
+
+    def no_temp_file(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("save_project created a temp file for an unusable folder")
+
+    monkeypatch.setattr(archive, "create_temp_file", no_temp_file)
+    with pytest.raises(error_type) as excinfo:
+        save_project(project, target, files)
+
+    assert excinfo.value.filename == str(target)
+    assert repr(str(target)) in str(excinfo.value)  # OSError shows the repr of filename
+    assert reason in str(excinfo.value)
+    assert ".tmp" not in str(excinfo.value)
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
 
 
 def test_read_entry_stops_when_the_actual_size_exceeds_the_budget(tmp_path: Path) -> None:
