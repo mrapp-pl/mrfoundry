@@ -3,8 +3,11 @@
 
 import pytest
 
+from mrfoundry.analysis.convergence import REFINEMENT_FACTOR
+from mrfoundry.app import hot_spot_cost
 from mrfoundry.app.hot_spot_cost import (
     BLOCK_ONLY_MAX_VOXELS,
+    BYTES_PER_GIB,
     CONVERGENCE_BLOCK_ONLY_MAX_VOXELS,
     CONVERGENCE_MEASURED_VOXELS_RANGE,
     CONVERGENCE_MEMORY_BYTES_PER_VOXEL,
@@ -13,6 +16,7 @@ from mrfoundry.app.hot_spot_cost import (
     DEFAULT_MEMORY_BYTES_PER_VOXEL,
     DEFAULT_TIME_WARNING_VOXELS,
     MEASURED_VOXELS_RANGE,
+    REFINEMENT_VOXEL_FACTOR,
     TIME_RANGE_AT_WARNING_S,
     convergence_check_cost,
     hot_spot_step_cost,
@@ -243,3 +247,10 @@ def test_convergence_cost_rejects_bad_arguments() -> None:
         convergence_check_cost(10, warning_voxels=0)
     with pytest.raises(ValueError, match="must be"):
         convergence_check_cost(10, memory_bytes_per_voxel=0)
+
+
+def test_the_text_conversion_factors_are_their_definitions() -> None:
+    # One definition for the CLI note and the window's question (issue #664).
+    assert BYTES_PER_GIB == 1024**3
+    assert REFINEMENT_VOXEL_FACTOR == REFINEMENT_FACTOR**3
+    assert {"BYTES_PER_GIB", "REFINEMENT_VOXEL_FACTOR"} <= set(hot_spot_cost.__all__)

@@ -22,7 +22,11 @@ from mrfoundry.analysis.hot_spot_convergence import (
     hot_spot_convergence,
     position_reach_m,
 )
-from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, find_hot_spots
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_METHOD,
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    find_hot_spots,
+)
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -380,9 +384,9 @@ def test_matching_takes_the_second_nearest_when_the_nearest_is_taken() -> None:
 
 # A 40 mm cube, a 36 mm x 36 mm bar 80 mm long and a 42 mm cube: two true hot spots (inscribed
 # radius 20 and 21 mm) with a pass of 18 mm between them, prominences of 2 and 3 mm. Both
-# grids keep one hot spot, but the coarse grid (h = 2.5 mm, threshold 4.3 mm) merges both
-# cubes and the bar into it and reports a position in the middle of the bar, while the fine
-# grid puts it in the larger cube. The pair tolerance spans the part, so the two still match.
+# grids keep one hot spot, but in different cubes: the coarse grid (h = 2.5 mm, threshold
+# 4.3 mm) overestimates the smaller cube most and holds the larger one as an unresolved
+# maximum, the fine grid puts its hot spot in the larger cube.
 BAR_BETWEEN_CUBES = _boxes(
     ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
     ((0.04, 0.002, 0.002), (0.12, 0.038, 0.038)),
@@ -390,20 +394,72 @@ BAR_BETWEEN_CUBES = _boxes(
 )
 
 
-def test_a_position_that_moves_with_the_grid_warns() -> None:
+def test_a_hot_spot_that_moves_to_another_cube_with_the_grid_warns() -> None:
     result = hot_spot_convergence(BAR_BETWEEN_CUBES, 0.0025)
     comparison = result.comparison
 
     assert comparison.coarse_count == comparison.fine_count == 1
+    (coarse_spot,) = comparison.coarse.hot_spots
+    (fine_spot,) = comparison.fine.hot_spots
+    assert [w.quantity for w in coarse_spot.warnings] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    assert coarse_spot.position_m[0] < 0.04  # in the smaller cube
+    assert 0.12 < fine_spot.position_m[0] < 0.162  # in the larger cube
+    # The position region of the coarse hot spot stops at the saddle of the unresolved
+    # maximum, like its core, so its reach does not span the bar: the two hot spots are too
+    # far apart to be the same one (module docstring, "Match tolerance", step 4).
+    assert comparison.matches == ()
+    (unmatched_coarse,) = comparison.unmatched_coarse
+    (unmatched_fine,) = comparison.unmatched_fine
+    for unmatched in (unmatched_coarse, unmatched_fine):
+        assert unmatched.nearest_zone == 1
+        assert unmatched.nearest_distance_m is not None
+        assert unmatched.nearest_tolerance_m is not None
+        assert unmatched.nearest_distance_m > unmatched.nearest_tolerance_m
+        assert "beyond the match tolerance" in unmatched.warning.message
+    assert coarse_spot.position_m[0] + unmatched_coarse.reach_m < 0.12  # not the larger cube
+    assert not comparison.agrees
+    assert result.has_warnings
+    assert comparison.warnings == (unmatched_coarse.warning, unmatched_fine.warning)
+    assert all(w.quantity == HOT_SPOT_UNMATCHED_QUANTITY for w in comparison.warnings)
+    assert all(w.code == WarningCode.OUT_OF_RANGE for w in comparison.warnings)
+    assert all("depends on the grid" in w.message for w in comparison.warnings)
+    _assert_consistent(comparison)
+
+
+# A 24 mm cube, a 22.58 mm x 22.58 mm bar 12 mm long and a 23.31 mm cube on one axis, the
+# plain placement at h = 2 mm (issue #713). The fine grid keeps one hot spot in the first
+# cube and holds the second cube as an unresolved maximum, whose saddle lies within one
+# diagonal of the peak; the coarse grid reports its hot spot in the middle of the bar.
+BAR_BETWEEN_NEAR_TWIN_CUBES = _boxes(
+    ((0.00032, -0.012, -0.012), (0.02432, 0.012, 0.012)),
+    ((0.02432, -0.01129, -0.01129), (0.03632, 0.01129, 0.01129)),
+    ((0.03632, -0.011655, -0.011655), (0.05963, 0.011655, 0.011655)),
+)
+BAR_START_X_M = 0.02432
+"""Where the bar of :data:`BAR_BETWEEN_NEAR_TWIN_CUBES` leaves the first cube."""
+SECOND_CUBE_START_X_M = 0.03632
+"""Where the bar of :data:`BAR_BETWEEN_NEAR_TWIN_CUBES` enters the second cube."""
+
+
+def test_position_region_stops_at_the_saddle_of_an_unresolved_maximum() -> None:
+    result = hot_spot_convergence(BAR_BETWEEN_NEAR_TWIN_CUBES, 0.002, alignment=Alignment.none())
+    comparison = result.comparison
+
+    assert comparison.coarse_count == comparison.fine_count == 1
+    (fine_spot,) = comparison.fine.hot_spots
+    assert [w.quantity for w in fine_spot.warnings] == [HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY]
+    assert fine_spot.position_m[0] < BAR_START_X_M
     (match,) = comparison.matches
-    # The coarse grid cannot tell the two cubes apart (the core of its hot spot stops at
-    # the saddle of the other maximum, so the position is in a cube, not in the bar) and
-    # picks the smaller one; the fine grid finds the larger one.
-    assert match.coarse_position_m[0] < 0.04  # in the smaller cube
-    assert 0.12 < match.fine_position_m[0] < 0.162  # in the larger cube
+    assert BAR_START_X_M < match.coarse_position_m[0] < SECOND_CUBE_START_X_M
+    # Like the core, the fine position region keeps only the voxels above the saddle of the
+    # unresolved maximum, so it does not reach over the bar into the second cube: every
+    # region voxel lies within the reach of the position in the first cube.
+    assert fine_spot.position_m[0] + comparison.fine_reach_m[0] < SECOND_CUBE_START_X_M
+    # The coarse position in the middle of the bar is therefore not where the fine grid
+    # puts the hot spot.
     assert match.shift_m <= match.tolerance_m
-    assert not match.position_converged
     assert match.offset_m > match.offset_limit_m
+    assert not match.position_converged
     assert not comparison.agrees
     assert result.has_warnings
     (warning,) = comparison.warnings
