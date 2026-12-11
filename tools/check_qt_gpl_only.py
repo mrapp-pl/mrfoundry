@@ -98,6 +98,10 @@ ALL_GPL_ONLY_QT_MODULES: dict[str, str] = GPL_ONLY_QT_MODULES | GPL_ONLY_QT_MODU
 # src/plugins/vectorimageformats/lottie/main.cpp (qtlottie) (read 2026-12-07). The names are
 # the ones in the PySide6 6.12.1 wheels: assimp.dll in PySide6/plugins/ on Windows,
 # libassimp.so in PySide6/Qt/plugins/ on Linux (and the same for the other two).
+# TODO(source): the Linux wheel also ships Qt Wayland Compositor helpers whose names do not
+# follow the stem (libQt6WaylandEglCompositorHwIntegration.so.6 and
+# plugins/wayland-graphics-integration-server/libqt-wayland-compositor-*.so). Their license
+# has not been read from the qtwayland sources yet, so they are not listed (issue #737).
 GPL_ONLY_QT_FILES_OTHER_NAMES: dict[str, str] = {
     "assetimporters/assimp": "Qt Quick 3D",
     "qmltooling/qmldbg_quick3dprofiler": "Qt Quick 3D",
