@@ -473,7 +473,9 @@ class MainWindow(QMainWindow):
             action = dock.toggleViewAction()
             self.view_menu.addAction(action)
             self.panel_view_actions[dock] = action
-        # Panels can also be emptied by code that does not call _update_actions.
+            # A panel is emptied just before it hides itself, by code that does not always
+            # call _update_actions: its entry is updated when its visibility changes.
+            dock.visibilityChanged.connect(self._on_panel_visibility_changed)
         self.view_menu.aboutToShow.connect(self._update_view_actions)
 
         self.language_menu = menu_bar.addMenu("")
@@ -1855,6 +1857,17 @@ class MainWindow(QMainWindow):
         """
         for panel, action in self.panel_view_actions.items():
             action.setEnabled(not panel.isHidden() or self._panel_has_content(panel))
+
+    def _on_panel_visibility_changed(self, _visible: bool) -> None:
+        self._update_view_actions()
+
+    def createPopupMenu(self) -> QMenu | None:
+        """Return the right-click menu of the panels and the tool bar.
+
+        It holds the same panel entries as the View menu, so they are updated first.
+        """
+        self._update_view_actions()
+        return super().createPopupMenu()
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         main_window_analysis.on_slice_changed(self, _axis, _index)

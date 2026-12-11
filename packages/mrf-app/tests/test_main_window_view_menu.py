@@ -22,6 +22,7 @@ pytestmark = pytest.mark.gui
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _BOX_MM = (100.0, 80.0, 50.0)
+_SPACING_MM = 5.0  # a coarse grid keeps the analysis quick
 
 
 @pytest.fixture
@@ -176,3 +177,55 @@ def test_closing_the_project_disables_the_entries_of_its_panels(
     # The model panel shows the model opened without a project.
     assert not window.model_panel.isHidden()
     assert window.model_panel.toggleViewAction().isEnabled()
+
+
+def test_an_entry_is_disabled_as_soon_as_its_panel_is_emptied(
+    window: "MainWindow", qapp: "QApplication", tmp_path: Path
+) -> None:
+    """Without opening the View menu: the right-click menu of the panels holds the same entries."""
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+
+    project = tmp_path / "block.mrcast"
+    assert window.create_project(_stl_file(tmp_path / "block.stl"), "mm", project)
+    _finish_job(window)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=_SPACING_MM))
+    _finish_job(window)
+    assert window.find_hot_spots()
+    _finish_job(window)
+    qapp.processEvents()
+    zones = window.feeding_zone_panel
+    assert zones.analysis is not None
+    assert not zones.isHidden()
+    assert zones.toggleViewAction().isEnabled()
+    assert window.field_panel.toggleViewAction().isEnabled()
+
+    # Choosing the stored analysis in the Project panel shows it again without a background
+    # job; it forgets the feeding zones and hides their panel.
+    assert window.show_stored_analysis(0)
+    qapp.processEvents()
+    assert zones.analysis is None
+    assert zones.isHidden()
+    assert not zones.toggleViewAction().isEnabled()
+    zones.toggleViewAction().trigger()
+    assert zones.isHidden()
+
+    # The distance field panel can be closed and shown again through its entry.
+    field_action = window.field_panel.toggleViewAction()
+    assert window.field_panel.close()
+    qapp.processEvents()
+    assert not field_action.isChecked()
+    assert field_action.isEnabled()
+    field_action.trigger()
+    qapp.processEvents()
+    assert not window.field_panel.isHidden()
+    assert field_action.isChecked()
+
+
+def test_the_right_click_menu_updates_the_panel_entries_first(window: "MainWindow") -> None:
+    zones = window.feeding_zone_panel
+    zones.toggleViewAction().setEnabled(True)  # a stale state
+    menu = window.createPopupMenu()
+    assert menu is not None
+    assert zones.toggleViewAction() in menu.actions()
+    assert not zones.toggleViewAction().isEnabled()
+    menu.deleteLater()

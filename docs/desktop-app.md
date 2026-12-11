@@ -342,8 +342,9 @@ shown. Choosing a panel shows it, or closes it if it is shown.
 The panels still appear and hide by themselves as described below. An entry is disabled while
 its panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps
 entries without an open project, Casting model before a model is opened, Distance field
-without a shown analysis, and Feeding zones before Analysis > Find hot spots. A shown panel can
-always be closed from the menu.
+without a shown analysis, and Feeding zones until Analysis > Find hot spots has run for the
+shown analysis. A shown panel can always be closed from the menu. The same entries are in the
+menu that opens with a right click on a panel title bar or on the tool bar.
 
 ### Casting model
 
