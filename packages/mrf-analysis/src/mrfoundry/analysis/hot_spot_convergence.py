@@ -70,13 +70,18 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    the solid, where the nearest surface is a face and not an edge or a corner.
 4. The **position region** of the hot spot is the connected set of voxels of its feeding
    zone, containing the peak, whose distance is at least ``D_peak - g``
-   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal). This depth is a measured
-   tolerance, not the bound of step 3: on 400 spheres and rotated cubes (radius 1.2 to 5
-   voxels, spacing anisotropic up to 1:3) and 60 T0-type solids the voxel holding the true
-   center always lay in the position region, and the largest distance from the true center
-   to the reported position was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot``
-   checks it on the T0 solids. With the default prominence threshold (one diagonal) the
-   position region is the core of the hot spot.
+   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal) and, like the core
+   (:mod:`.hot_spots`, "Core and position"), above the highest saddle of an unresolved
+   maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`).
+   Beyond that saddle lies the other maximum, which may be a separate hot spot that the
+   grid does not resolve (:mod:`.hot_spots`, "Warnings"); without the cut the region would
+   reach over the neck into it. This depth is a measured tolerance, not the bound of
+   step 3: on 400 spheres and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up
+   to 1:3) and 60 T0-type solids the voxel holding the true center always lay in the
+   position region, and the largest distance from the true center to the reported position
+   was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot`` checks it on the T0
+   solids. With the default prominence threshold (one diagonal) the position region is the
+   core of the hot spot, also when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
 reach is the largest distance from the reported position to a voxel center of the
@@ -85,7 +90,8 @@ spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid
 plate or the axis of a bar, where the position of the hot spot is not determined by the
 geometry either. The bound rests on the measured depth of step 4 and assumes that the
 voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
-``D_peak - g``. It is a numerical
+``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a true
+maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
@@ -110,8 +116,14 @@ voxel center of the fine position region. The distance from the coarse position 
 nearest such center is the **offset** of the pair. A larger offset means that the coarse
 grid puts the hot spot where the fine grid shows it is not, and the pair carries a
 warning. The test does not ask a plate's hot spot to sit at one point of the mid-plane,
-which the geometry does not determine, but it does catch a coarse position in the middle
-of a bar whose fine hot spot sits in the block at its end.
+which the geometry does not determine. It does catch a coarse position in the middle of a
+bar whose fine hot spot sits in the block at its end, as long as the fine position region
+does not reach into the bar: when the distance along the bar lies more than the depth of
+step 4 below the fine peak, or when the block at the other end is an unresolved maximum of
+the fine zone, at whose saddle the region stops (step 4). A bar whose distance lies within
+one fine diagonal of the block's peak, without such a saddle, is part of the fine position
+region: the fine grid does not tell it from the block either, and a coarse position in it
+counts as converged.
 
 The inscribed radius of a pair is reported as a change, not checked against a bound: the
 convergence of the maximum of the distance field is the M0 study.
@@ -164,7 +176,7 @@ __all__ = [
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
 """Name of this comparison in the provenance."""
 
-HOT_SPOT_CONVERGENCE_VERSION: Final = "1"
+HOT_SPOT_CONVERGENCE_VERSION: Final = "2"
 """Version of the comparison. Bump it whenever the same two analyses would give different
 matches or warnings."""
 
@@ -205,6 +217,9 @@ def _position_regions_m(
 ) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
     """Voxel centers of the position region of every hot spot (module docstring, "Match
     tolerance", step 4), one ``(n, 3)`` array per hot spot, in the order of the zone labels.
+
+    Like the core, the region keeps only the voxels above the highest saddle of an
+    unresolved maximum of the zone, so it does not reach over the neck to that maximum.
     """
     grid = analysis.field.grid
     values = analysis.field.values_m
@@ -220,6 +235,9 @@ def _position_regions_m(
         candidate = (analysis.zones[box] == spot.zone) & (
             values[box] >= spot.inscribed_radius_m - depth
         )
+        if spot.unresolved_saddle_m is not None:
+            # The peak lies above the saddle (its prominence is positive), so it stays in.
+            candidate &= values[box] > spot.unresolved_saddle_m
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
         region = np.argwhere(labels == labels[peak]) + start

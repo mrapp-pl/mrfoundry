@@ -24,13 +24,17 @@ whose median time grew by more than ``REGRESSION_THRESHOLD`` is reported as a Gi
 measured by the runs themselves: it must also exceed the larger of the two summaries' spreads
 (``(max - min) / median``). The tool never fails because of a
 regression, and without ``--baseline`` it only reports that there is nothing to compare
-with. No baseline value is stored in the repository.
+with. A baseline that cannot be read (corrupt or truncated download, not a summary) is
+reported as a ``::warning::`` and treated as no baseline. A run file that cannot be read, or
+that is not of the kind given by ``--kind``, stops the tool with a one-line error instead of a
+traceback. No baseline value is stored in the repository.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import sys
 from collections.abc import Sequence
@@ -72,13 +76,63 @@ def hot_spots_case_key(result: dict[str, Any]) -> str:
     return key if step == "zones" else f"{key}/{step}"
 
 
-def detect_kind(data: Any) -> str:
+def detect_kind(data: Any, source: str = "benchmark JSON") -> str:
     """``edt`` for the ``bench_edt.py`` object, ``hot-spots`` for the list of case results."""
     if isinstance(data, dict) and "cases" in data:
         return "edt"
     if isinstance(data, list):
         return "hot-spots"
-    raise SystemExit("unrecognized benchmark JSON: expected an object with 'cases' or a list")
+    raise SystemExit(
+        f"{source}: unrecognized benchmark JSON: expected an object with 'cases' or a list"
+    )
+
+
+def _one_line(exc: BaseException) -> str:
+    return " ".join(str(exc).split()) or type(exc).__name__
+
+
+def seconds(value: Any) -> float:
+    """``value`` as a finite number of seconds; booleans, NaN and infinities are refused.
+
+    A NaN time would never be flagged as a regression and would be written to the summary
+    (the next nightly's baseline) as the non-standard JSON token ``NaN``.
+    """
+    if isinstance(value, bool):
+        raise TypeError(f"time {value!r} is not a number")
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError(f"time {value!r} is not finite")
+    return result
+
+
+def load_json(path: Path) -> Any:
+    """Parsed JSON of ``path``; a file that cannot be read or parsed is a one-line error."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise SystemExit(f"{path}: cannot read benchmark JSON: {_one_line(exc)}") from None
+
+
+def load_baseline(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """The baseline summary at ``path`` and ``""``, or ``None`` and why it cannot be used.
+
+    A usable baseline is an object whose ``cases`` map every case to an object with a numeric
+    ``median_s`` (and a numeric ``spread`` if present), as :func:`summarize` writes it.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        return None, _one_line(exc)
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(cases, dict):
+        return None, "not a benchmark summary (no 'cases' object)"
+    for key, case in cases.items():
+        try:
+            seconds(case["median_s"])
+            seconds(case.get("spread", 0.0))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None, f"case {key!r} has no finite numeric 'median_s' or 'spread'"
+    return data, ""
 
 
 def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
@@ -89,30 +143,46 @@ def _read_hot_spots(data: list[dict[str, Any]]) -> dict[str, float]:
             continue
         total = entry.get("summary", {}).get("median_total_s")
         if total is None:
-            reps = [float(r["total_s"]) for r in result.get("reps", [])]
+            reps = [seconds(r["total_s"]) for r in result.get("reps", [])]
             if not reps:
                 continue
             total = statistics.median(reps)
         key = hot_spots_case_key(result)
         if key in times:
-            raise SystemExit(f"duplicate benchmark case {key!r} in one file")
-        times[key] = float(total)
+            raise ValueError(f"duplicate benchmark case {key!r} in one file")
+        times[key] = seconds(total)
+    return times
+
+
+def _read_edt(data: dict[str, Any]) -> dict[str, float]:
+    times: dict[str, float] = {}
+    for row in data.get("cases", []):
+        if not isinstance(row, dict):
+            raise TypeError(f"case {row!r} is not an object")
+        if "error" in row or "total_s" not in row:
+            continue
+        times[case_key(row)] = seconds(row["total_s"])
     return times
 
 
 def read_run(path: Path, kind: str = "auto") -> dict[str, float]:
-    """Total time (s) per case of one benchmark JSON file; failed cases are skipped."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    """Total time (s) per case of one benchmark JSON file; failed cases are skipped.
+
+    A file that cannot be parsed, is not of ``kind`` or has malformed cases stops the tool
+    with a one-line error naming the file.
+    """
+    data = load_json(path)
+    actual = detect_kind(data, str(path))
     if kind == "auto":
-        kind = detect_kind(data)
-    if kind == "hot-spots":
-        return _read_hot_spots(data)
-    times: dict[str, float] = {}
-    for row in data.get("cases", []):
-        if "error" in row or "total_s" not in row:
-            continue
-        times[case_key(row)] = float(row["total_s"])
-    return times
+        kind = actual
+    elif actual != kind:
+        raise SystemExit(f"{path}: --kind {kind} does not match this {actual} benchmark file")
+    try:
+        return _read_hot_spots(data) if kind == "hot-spots" else _read_edt(data)
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(
+            f"{path}: malformed {kind} benchmark file: {type(exc).__name__}: {_one_line(exc)}"
+        ) from None
 
 
 def summarize(runs: Sequence[dict[str, float]]) -> dict[str, Any]:
@@ -199,6 +269,7 @@ def markdown(
     comparison: list[dict[str, Any]] | None,
     kind: str = "edt",
     missing: Sequence[str] = (),
+    baseline_unreadable: bool = False,
 ) -> str:
     what = "(total time = grid + EDT)" if kind == "edt" else "(median total time per run)"
     lines = [
@@ -223,7 +294,13 @@ def markdown(
             "",
         ]
     if comparison is None:
-        lines.append("No previous nightly benchmark found: nothing to compare with.")
+        if baseline_unreadable:
+            lines.append(
+                "The previous nightly benchmark summary could not be read (see the warning): "
+                "nothing to compare with."
+            )
+        else:
+            lines.append("No previous nightly benchmark found: nothing to compare with.")
     else:
         lines += [
             f"Comparison with the previous nightly (warning above {REGRESSION_THRESHOLD:.0%}):",
@@ -265,7 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(f"run file(s) not found: {', '.join(missing)}")
     kind = args.kind
     if kind == "auto":
-        kinds = {detect_kind(json.loads(p.read_text(encoding="utf-8"))) for p in args.runs}
+        kinds = {detect_kind(load_json(p), str(p)) for p in args.runs}
         if len(kinds) != 1:
             raise SystemExit("run files mix benchmark kinds; pass --kind or separate them")
         kind = kinds.pop()
@@ -279,8 +356,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     comparison: list[dict[str, Any]] | None = None
     absent: list[str] = []
+    baseline: dict[str, Any] | None = None
+    baseline_unreadable = False
     if args.baseline is not None and args.baseline.is_file():
-        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        baseline, reason = load_baseline(args.baseline)
+        if baseline is None:
+            baseline_unreadable = True
+            print(
+                f"::warning title={KIND_TITLES[kind]} benchmark baseline unreadable::"
+                f"{args.baseline}: {reason}; it is treated as no baseline"
+            )
+    if baseline is not None:
         comparison = compare(summary, baseline)
         for r in comparison:
             if r["regression"]:
@@ -297,7 +383,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "in the previous nightly but is missing or not ok in this run (killed at "
                     "the memory limit, crashed or skipped); it is not compared"
                 )
-    report = markdown(summary, comparison, kind, absent)
+    report = markdown(summary, comparison, kind, absent, baseline_unreadable)
     print(report)
     if args.markdown is not None:
         args.markdown.write_text(report, encoding="utf-8")

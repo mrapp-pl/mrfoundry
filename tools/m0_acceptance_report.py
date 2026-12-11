@@ -27,10 +27,16 @@ Criteria (see ``docs/m0-acceptance.md``):
    convergence report.
 6. The analysis time is measured and printed. M0 sets no limit, so it never fails.
 
+Measured rows, which never fail, add context to criteria 2 and 5: the distance field maximum
+of the T and X junctions on other grids (5 and 7 voxels across the wall, default alignment),
+and the modulus at h/2 on the default path of criterion 5. Every criterion 2 and criterion 3
+row also prints its margin: the tolerance minus the measured deviation, positive inside it.
+
 Status of a row: ``pass``; ``FAIL``; ``pending decision`` for a known gap listed in
 :data:`PENDING_DECISIONS` (an ``xfail(strict=True)`` in ``tools/tests/test_m0_acceptance.py``);
 ``FAIL (unexpected pass)`` when a listed gap passes, so the list must be updated; and
-``measured`` for the timing. The exit status is 1 when any row fails, otherwise 0.
+``measured`` for the timing and the rows that only add measurements. The exit status is 1
+when any row fails, otherwise 0.
 
 Lengths are printed in millimeters and times in seconds; the
 conversion happens only here, on output (rule 1). Nothing here is a physical constant: the
@@ -96,6 +102,14 @@ CONTROLLED_SPACING_M = mm_to_m(5.0)
 """Spacing h of the convergence check with controlled placement (criterion 5): the default
 of ``tools/convergence_report.py`` that the nightly job runs (four voxels across the T0
 wall). A test parameter, not a physical constant."""
+
+FINE_EDT_SOLIDS = ("t_junction", "x_junction")
+"""T0 solids whose distance field maximum is also measured on other grids (criterion 2,
+measured rows). Test selection, not a physical constant."""
+
+FINE_EDT_VOXELS_ACROSS_WALL = (5, 7)
+"""Voxels across the wall of the other grids of the measured criterion 2 rows. Test
+parameters, not physical constants."""
 
 STL_RTOL = 1e-6
 """Relative tolerance of the volume and the bounds of an STL round trip: binary STL stores
@@ -329,12 +343,54 @@ def check_edt_max(name: str, threads: int = 1) -> Check:
         criterion="2",
         case=name,
         passed=abs(error_voxels) <= EDT_TOLERANCE_VOXELS + allowance_voxels,
-        measured=(
-            f"max {_mm(analysis.max_distance_m)} vs r {_mm(radius)}: "
-            f"{error_voxels:+.3f} voxel (h = {_mm(voxel_m)})"
-        ),
+        measured=_edt_measured(analysis.max_distance_m, radius, voxel_m, error_voxels),
         required="abs(max - r) <= 1/2 voxel",
-        details={"error_voxels": error_voxels},
+        details={"error_voxels": error_voxels, "margin_voxels": _edt_margin(error_voxels)},
+    )
+
+
+def _edt_margin(error_voxels: float) -> float:
+    """Margin of a criterion 2 measurement: 1/2 voxel minus abs(max - r), in voxels."""
+    return EDT_TOLERANCE_VOXELS - abs(error_voxels)
+
+
+def _edt_measured(max_m: float, radius_m: float, voxel_m: float, error_voxels: float) -> str:
+    return (
+        f"max {_mm(max_m)} vs r {_mm(radius_m)}: {error_voxels:+.3f} voxel "
+        f"(h = {_mm(voxel_m)}), margin {_edt_margin(error_voxels):+.3f} voxel"
+    )
+
+
+def fine_edt_criterion(voxels_across_wall: int) -> str:
+    """Key of the measured criterion 2 row at ``voxels_across_wall`` voxels across."""
+    return f"2-wall-{voxels_across_wall}"
+
+
+def check_edt_max_fine(name: str, voxels_across_wall: int, threads: int = 1) -> Check:
+    """Criterion 2, measured: the maximum on another grid (default alignment), never fails.
+
+    The spacing is the wall thickness over ``voxels_across_wall``; the analysis takes the
+    default path otherwise (``analyze_casting_model`` with the default alignment).
+    """
+    from mrfoundry.workflow import analyze_casting_model
+
+    case = t0_case(name)
+    radius = case.inscribed_radius_m
+    spacing_m = case.thinnest_wall_m / voxels_across_wall
+    analysis = analyze_casting_model(case.solid.mesh, spacing_m, parallel=threads).analysis
+    voxel_m = analysis.grid.max_spacing_m
+    error_voxels = (analysis.max_distance_m - radius) / voxel_m
+    return Check(
+        criterion=fine_edt_criterion(voxels_across_wall),
+        case=name,
+        passed=None,
+        measured=_edt_measured(analysis.max_distance_m, radius, voxel_m, error_voxels),
+        required="measured against abs(max - r) <= 1/2 voxel (never fails)",
+        details={
+            "error_voxels": error_voxels,
+            "margin_voxels": _edt_margin(error_voxels),
+            "voxels_across": case.thinnest_wall_m / voxel_m,
+        },
     )
 
 
@@ -346,14 +402,18 @@ def check_modulus(name: str, threads: int = 1) -> Check:
     exact_m = solid.mesh.volume_m3 / solid.mesh.area_m2
     voxel_m = result.analysis.grid.max_spacing_m
     value = modulus.modulus_m
+    tolerance_m = min(MODULUS_RTOL_T0 * exact_m, voxel_m)
+    margin_m: float | None = None
     if value is None:
         passed, measured = False, "modulus undefined"
     else:
         error = abs(value - exact_m)
         passed = error <= MODULUS_RTOL_T0 * exact_m and error <= voxel_m and not modulus.warnings
+        margin_m = tolerance_m - error
         measured = (
             f"M {_mm(value)} vs V/A {_mm(exact_m)} ({value / exact_m - 1.0:+.2%}), "
-            f"warnings={len(modulus.warnings)}"
+            f"warnings={len(modulus.warnings)}, margin {m_to_mm(margin_m):+.4g} mm "
+            f"(tolerance {_mm(tolerance_m)})"
         )
     return Check(
         criterion="3",
@@ -361,7 +421,12 @@ def check_modulus(name: str, threads: int = 1) -> Check:
         passed=passed,
         measured=measured,
         required=f"abs(M - V/A) <= {MODULUS_RTOL_T0:.0%} and <= h, no warnings",
-        details={"modulus_m": value, "exact_m": exact_m},
+        details={
+            "modulus_m": value,
+            "exact_m": exact_m,
+            "tolerance_m": tolerance_m,
+            "margin_m": margin_m,
+        },
     )
 
 
@@ -468,14 +533,60 @@ def _convergence_check(criterion: str, case: T0Case, study: ConvergenceStudy) ->
     )
 
 
-def check_convergence_default(name: str, threads: int = 1) -> Check:
-    """Criterion 5 on the default path: h = the automatic spacing, default alignment."""
+@functools.cache
+def default_study(name: str, threads: int = 1) -> ConvergenceStudy:
+    """Criterion 5 study on the default path: h = the automatic spacing, default alignment."""
     from mrfoundry.mesh import DEFAULT_ALIGNMENT
 
-    case = t0_case(name)
     spacing = default_analysis(name, threads).analysis.grid.spacing_m
-    study = _study(case, tuple(float(h) for h in spacing), DEFAULT_ALIGNMENT, threads)
-    return _convergence_check("5-default", case, study)
+    return _study(t0_case(name), tuple(float(h) for h in spacing), DEFAULT_ALIGNMENT, threads)
+
+
+def check_convergence_default(name: str, threads: int = 1) -> Check:
+    """Criterion 5 on the default path: h = the automatic spacing, default alignment."""
+    return _convergence_check("5-default", t0_case(name), default_study(name, threads))
+
+
+def check_modulus_half_spacing(name: str, threads: int = 1) -> Check:
+    """Criterion 5, measured: the modulus on the h/2 grid of the default path, never fails.
+
+    The modulus is computed as on the default path (``casting_modulus`` with the volume
+    enclosed by the surface mesh as reference), on the fine grid of the criterion 5 study.
+    """
+    from mrfoundry.analysis.modulus import casting_modulus
+
+    solid = t0_case(name).solid
+    exact_m = solid.mesh.volume_m3 / solid.mesh.area_m2
+    coarse = default_analysis(name, threads)
+    fine = default_study(name, threads).fine
+    generated = fine.generated
+    fill_check = None if generated is None else generated.fill_check
+    reference_m3 = solid.mesh.volume_m3 if fill_check is None else fill_check.mesh_volume_m3
+    modulus = casting_modulus(fine.grid, solid.mesh.triangles_m, reference_volume_m3=reference_m3)
+    coarse_m, fine_m = coarse.modulus.modulus_m, modulus.modulus_m
+
+    def describe(label: str, spacing_m: float, value: float | None) -> str:
+        if value is None:
+            return f"{label} = {_mm(spacing_m)}: modulus undefined"
+        return f"{label} = {_mm(spacing_m)}: M {_mm(value)} ({value / exact_m - 1.0:+.2%})"
+
+    return Check(
+        criterion="5-modulus",
+        case=name,
+        passed=None,
+        measured=(
+            f"{describe('h', coarse.analysis.grid.max_spacing_m, coarse_m)}; "
+            f"{describe('h/2', fine.grid.max_spacing_m, fine_m)}; V/A {_mm(exact_m)}, "
+            f"warnings at h/2={len(modulus.warnings)}"
+        ),
+        required="measured at h/2 (never fails)",
+        details={
+            "coarse_modulus_m": coarse_m,
+            "fine_modulus_m": fine_m,
+            "fine_spacing_m": fine.grid.max_spacing_m,
+            "exact_m": exact_m,
+        },
+    )
 
 
 def check_convergence_controlled(name: str, threads: int = 1) -> Check:
@@ -526,10 +637,15 @@ CRITERIA: dict[str, str] = {
     "1-stl": "1 STL import",
     "1-step": "1 STEP import (mrf-cad)",
     "2": "2 EDT max = r +- 1/2 voxel",
+    **{
+        fine_edt_criterion(n): f"2 EDT max at {n} voxels across the wall"
+        for n in FINE_EDT_VOXELS_ACROSS_WALL
+    },
     "3": "3 modulus = V/A",
     "4": "4 voxels per wall (4-8)",
     "4-warning": "4 warning below 4 voxels",
     "5-default": "5 convergence h vs h/2 (default path)",
+    "5-modulus": "5 modulus at h/2 (default path)",
     "5-controlled": "5 convergence h vs h/2 (ADR 0007 placement, h = 5 mm)",
     "6": "6 analysis time",
 }
@@ -553,11 +669,14 @@ def run_checks(names: Sequence[str], threads: int = 1) -> list[Check]:
         check_wall_resolution,
         check_resolution_warning,
         check_convergence_default,
+        check_modulus_half_spacing,
         check_convergence_controlled,
     ]
     for name in names:
         print(f"analyzing {name} ...", file=sys.stderr)
         checks.extend(check(name, threads) for check in per_case)
+        if name in FINE_EDT_SOLIDS:
+            checks.extend(check_edt_max_fine(name, n, threads) for n in FINE_EDT_VOXELS_ACROSS_WALL)
         checks.append(check_timing(name, threads, import_s.get(name)))
     order = list(CRITERIA)
     return sorted(checks, key=lambda c: (order.index(c.criterion), names.index(c.case)))

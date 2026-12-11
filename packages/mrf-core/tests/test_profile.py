@@ -67,6 +67,7 @@ PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 STEEL_A = "fictitious_steel_a"
 CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
 METHOD_A = "a_sqrt_mass_stopper_to_riser"
+CHART_A = "a_chart_stopper_to_riser"
 
 
 def load(directory: Path) -> Profile:
@@ -1347,7 +1348,9 @@ def test_table_values(profile_a: Profile) -> None:
     resolver = ProfileResolver(profile_a)
 
     def chart(**inputs: float) -> ProfileQuery:
-        return ProfileQuery(alloy_id=STEEL_A, inputs=inputs)
+        return ProfileQuery(
+            alloy_id=STEEL_A, mass_basis="casting", pour_time_definition=CHART_A, inputs=inputs
+        )
 
     inside = resolver.table_value("mass_time_chart", chart(mass_kg=55.0), unit="s")
     assert inside is not None
@@ -1376,6 +1379,195 @@ def test_table_values(profile_a: Profile) -> None:
     )
     with pytest.raises(ProfileResolutionError, match="given in 's', but 'kg' was asked for"):
         resolver.table_value("mass_time_chart", chart(mass_kg=55.0), unit="kg")
+
+
+def test_chart_table_checks_mass_basis_and_pour_time_definition(profile_a: Profile) -> None:
+    # The chart is valid only for the mass basis and pour time definition of the method
+    # record that names it, as the coefficient s is (ADR 0016, ADR 0017 section 6, rule 11).
+    resolver = ProfileResolver(profile_a)
+    query = ProfileQuery(alloy_id=STEEL_A, inputs={"mass_kg": 50.0})
+    issue = query.model_copy(
+        update={"mass_basis": "gross_poured", "pour_time_definition": METHOD_A}
+    )
+    with pytest.raises(
+        ProfileResolutionError,
+        match=(
+            "mass_time_chart \\(a_mass_time_chart_steel\\) is valid only with "
+            f"pour_time_definition '{CHART_A}', but the query has '{METHOD_A}'"
+        ),
+    ):
+        resolver.table_value("mass_time_chart", issue, unit="s")
+    wrong_basis = query.model_copy(
+        update={"mass_basis": "gross_poured", "pour_time_definition": CHART_A}
+    )
+    with pytest.raises(
+        ProfileResolutionError,
+        match="valid only with mass_basis 'casting', but the query has 'gross_poured'",
+    ):
+        resolver.table_value("mass_time_chart", wrong_basis, unit="s")
+    with pytest.raises(ProfileResolutionError, match="valid only with mass_basis 'casting'"):
+        resolver.table_value(
+            "mass_time_chart", query.model_copy(update={"mass_basis": "gross_poured"}), unit="s"
+        )
+    with pytest.raises(ProfileResolutionError, match=f"pour_time_definition '{CHART_A}'"):
+        resolver.table_value(
+            "mass_time_chart",
+            query.model_copy(update={"pour_time_definition": METHOD_A}),
+            unit="s",
+        )
+
+    matching = resolver.table_value(
+        "mass_time_chart",
+        query.model_copy(update={"mass_basis": "casting", "pour_time_definition": CHART_A}),
+        unit="s",
+    )
+    assert matching is not None
+    assert matching.result.value is not None
+    assert [w.code for w in matching.result.warnings] == [WarningCode.LOW_CONFIDENCE]
+
+    unknown = resolver.table_value("mass_time_chart", query, unit="s")
+    assert unknown is not None
+    assert unknown.result.value == matching.result.value
+    out_of_range = [w for w in unknown.result.warnings if w.code is WarningCode.OUT_OF_RANGE]
+    assert [w.message for w in out_of_range] == [
+        f"mass_time_chart is valid only with pour_time_definition '{CHART_A}'; "
+        "pour_time_definition was not given, so this was not checked",
+        "mass_time_chart is valid only with mass_basis 'casting'; mass_basis was not given, "
+        "so this was not checked",
+    ]
+
+
+SECOND_CHART_METHOD = """
+[[records]]
+kind = "pour_time_method"
+id = "a_chart_stopper_to_full"
+method = "chart"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: the mold is full"
+mass_basis = "casting"
+table = "mass_time_chart"
+description = "FICTITIOUS second chart method of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+def test_chart_table_named_by_several_methods(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "process" / "pour_time.toml"
+    path.write_text(path.read_text(encoding="utf-8") + SECOND_CHART_METHOD, encoding="utf-8")
+    resolver = ProfileResolver(load(profile))
+    query = ProfileQuery(alloy_id=STEEL_A, mass_basis="casting", inputs={"mass_kg": 50.0})
+    for method in (CHART_A, "a_chart_stopper_to_full"):
+        resolved = resolver.table_value(
+            "mass_time_chart",
+            query.model_copy(update={"pour_time_definition": method}),
+            unit="s",
+        )
+        assert resolved is not None
+        assert resolved.result.value is not None
+        assert all(w.code is not WarningCode.OUT_OF_RANGE for w in resolved.result.warnings)
+    with pytest.raises(
+        ProfileResolutionError,
+        match=(
+            f"valid only with pour_time_definition one of '{CHART_A}', "
+            "'a_chart_stopper_to_full', but the query has"
+        ),
+    ):
+        resolver.table_value(
+            "mass_time_chart",
+            query.model_copy(update={"pour_time_definition": METHOD_A}),
+            unit="s",
+        )
+    unknown = resolver.table_value("mass_time_chart", query, unit="s")
+    assert unknown is not None
+    assert any(
+        f"one of '{CHART_A}', 'a_chart_stopper_to_full'; pour_time_definition was not given"
+        in w.message
+        for w in unknown.result.warnings
+    )
+
+
+def test_a_chart_whose_methods_disagree_on_mass_basis(tmp_path: Path) -> None:
+    # A draft may load with two methods of one chart on different mass bases (the checker
+    # rejects it). Without a pour_time_definition the basis cannot be decided, so it is not
+    # checked and a warning says so instead of accepting either basis (rule 11).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "process" / "pour_time.toml"
+    second = SECOND_CHART_METHOD.replace('mass_basis = "casting"', 'mass_basis = "gross_poured"')
+    path.write_text(path.read_text(encoding="utf-8") + second, encoding="utf-8")
+    resolver = ProfileResolver(load(profile))
+    query = ProfileQuery(alloy_id=STEEL_A, inputs={"mass_kg": 50.0})
+    ambiguous = (
+        "mass_time_chart is named by pour time methods with different mass_basis "
+        "('casting', 'gross_poured'); pour_time_definition was not given, so mass_basis was "
+        "not checked"
+    )
+    for basis in (None, "casting", "gross_poured"):
+        resolved = resolver.table_value(
+            "mass_time_chart", query.model_copy(update={"mass_basis": basis}), unit="s"
+        )
+        assert resolved is not None
+        assert resolved.result.value is not None
+        out_of_range = [
+            w.message for w in resolved.result.warnings if w.code is WarningCode.OUT_OF_RANGE
+        ]
+        assert out_of_range == [
+            f"mass_time_chart is valid only with pour_time_definition one of '{CHART_A}', "
+            "'a_chart_stopper_to_full'; pour_time_definition was not given, so this was not "
+            "checked",
+            ambiguous,
+        ]
+    # A named definition decides the basis.
+    with pytest.raises(
+        ProfileResolutionError,
+        match="valid only with mass_basis 'gross_poured', but the query has 'casting'",
+    ):
+        resolver.table_value(
+            "mass_time_chart",
+            query.model_copy(
+                update={"mass_basis": "casting", "pour_time_definition": "a_chart_stopper_to_full"}
+            ),
+            unit="s",
+        )
+
+
+PLAIN_TABLE = """
+[[tables]]
+id = "plain_table"
+entry_id = "a_plain_table_steel"
+x_quantity = "mass_kg"
+x = [10.0, 100.0]
+y = [1.0, 2.0]
+y_unit = "s"
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS table that no pour time method names."
+confidence = "low"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+def test_a_table_no_method_names_has_no_basis_checks(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "process" / "pour_time.toml"
+    path.write_text(path.read_text(encoding="utf-8") + PLAIN_TABLE, encoding="utf-8")
+    resolver = ProfileResolver(load(profile))
+    query = ProfileQuery(
+        alloy_id=STEEL_A,
+        mass_basis="gross_poured",
+        pour_time_definition=METHOD_A,
+        inputs={"mass_kg": 50.0},
+    )
+    resolved = resolver.table_value("plain_table", query, unit="s")
+    assert resolved is not None
+    assert resolved.result.value is not None
+    assert all(w.code is not WarningCode.OUT_OF_RANGE for w in resolved.result.warnings)
 
 
 def test_records_and_materials(profile_a: Profile) -> None:
@@ -1536,7 +1728,11 @@ def test_resolving_under_one_profile_never_returns_the_other(
                 found.append(resolver.parameter(name, query, unit=units[name]))
             except ProfileResolutionError as error:
                 refused.append(str(error))
-        found.extend(resolver.table_value(name, query, unit=table_units[name]) for name in tables)
+        for name in tables:
+            try:
+                found.append(resolver.table_value(name, query, unit=table_units[name]))
+            except ProfileResolutionError as error:
+                refused.append(str(error))
         found.extend(resolver.preset(name, query) for name in presets)
         return found
 
