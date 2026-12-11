@@ -7,7 +7,8 @@ the workflow, and a break shows up only in the next scheduled or tagged run (#79
 
 The same holds for the ``tools/`` modules that such a tool imports, directly or through another
 imported module: ``import x``, ``from x import y`` and ``importlib.import_module("x")`` with a
-literal name, where ``tools/x.py`` exists (#832).
+literal name, where ``tools/x.py`` exists (#832). A module loaded from a file path (for example
+with ``importlib.util.spec_from_file_location``) is not followed.
 
 The workflow files are read line by line, without a YAML library: the project does not
 depend on one, and the filter is a plain block list under ``on: pull_request: paths:``.
@@ -163,7 +164,10 @@ def imported_tools(tool: str, tools_dir: Path = TOOLS) -> set[str]:
     todo = [tool]
     while todo:
         current = todo.pop()
-        source = (tools_dir / Path(current).name).read_text(encoding="utf-8")
+        file = tools_dir / Path(current).relative_to("tools")
+        if not file.is_file():
+            raise ValueError(f"{current} does not exist")
+        source = file.read_text(encoding="utf-8")
         for name in sorted(imported_names(source)):
             module = f"tools/{name}.py"
             if module != tool and module not in found and (tools_dir / f"{name}.py").is_file():
@@ -476,3 +480,18 @@ def test_uncovered_imports_counts_an_exempt_tool_that_another_tool_imports(
     text = _RELEASE_LIKE.replace("      - 'tools/skipped.py'\n", "")
     assert uncovered_imports(text, {"tools/skipped.py"}, tools_dir) == {"tools/skipped.py"}
     assert uncovered_imports(_RELEASE_LIKE, {"tools/skipped.py"}, tools_dir) == set()
+
+
+def test_imported_tools_reads_a_tool_in_a_subdirectory(tmp_path: Path) -> None:
+    tools_dir = tmp_path / "tools"
+    _write_tools(tools_dir, {"a.py": "import b\n", "b.py": "", "helper.py": ""})
+    (tools_dir / "sub").mkdir()
+    (tools_dir / "sub" / "a.py").write_text("import helper\n", encoding="utf-8")
+    assert imported_tools("tools/sub/a.py", tools_dir) == {"tools/helper.py"}
+
+
+def test_imported_tools_rejects_a_missing_tool(tmp_path: Path) -> None:
+    tools_dir = tmp_path / "tools"
+    _write_tools(tools_dir, {})
+    with pytest.raises(ValueError, match=r"tools/gone\.py does not exist"):
+        imported_tools("tools/gone.py", tools_dir)
