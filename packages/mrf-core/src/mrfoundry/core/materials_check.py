@@ -8,10 +8,11 @@ The check fails (exit code 1) when:
 
 - the directory or the BibTeX file is missing,
 - an entry of the BibTeX file is never closed (it hides every entry after it),
-- a file is not valid TOML or fails the schema in :mod:`mrfoundry.core.materials` (unknown
-  property, non-SI or wrong unit, missing qualifier, value outside its validity range, table
-  temperatures not strictly increasing, both thermal models, missing provenance metadata,
-  confidence above the ceiling of its origin, ...),
+- a file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or fails
+  the schema in :mod:`mrfoundry.core.materials` (unknown property, non-SI or wrong unit,
+  missing qualifier, value outside its validity range, table temperatures not strictly
+  increasing, both thermal models, missing provenance metadata, confidence above the ceiling
+  of its origin, ...),
 - a file is not named ``<id>.toml``, or a material id is defined twice,
 - a file or subdirectory looks like material data but would not be loaded (``STEEL.TOML``,
   ``sub/steel.toml``): the loader reads only ``*.toml`` directly in the directory,

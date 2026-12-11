@@ -353,3 +353,60 @@ def test_vendor_documents_are_not_public_and_may_cite_extra_keys(tmp_path: Path)
         materials, bib, public_layer=False, extra_bibtex_keys=frozenset({"fixture_vendor"})
     )
     assert report.errors == []
+
+
+# Issue #646: a material file that is not valid UTF-8 or starts with a UTF-8 byte order mark is
+# one error, and the other files are still checked.
+GOOD_CP1250 = GOOD.replace("Fictitious alloy for tests,", "Fictitious alloy at 20 °C,").encode(
+    "cp1250"
+)
+GOOD_WITH_BOM = b"\xef\xbb\xbf" + GOOD.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (GOOD_CP1250, "not valid UTF-8 (invalid start byte at byte "),
+        (GOOD_WITH_BOM, "starts with a UTF-8 byte order mark (BOM); save the file as UTF-8"),
+    ],
+    ids=["cp1250", "bom"],
+)
+def test_a_badly_encoded_file_is_one_error_and_the_rest_is_checked(
+    tmp_path: Path, data: bytes, message: str
+) -> None:
+    assert GOOD.encode("cp1250") != GOOD_CP1250  # the degree sign is in it
+    materials, bib = make_repo(tmp_path, named(UNKNOWN_KEY))
+    bad = materials / "example_fictitious_alloy.toml"
+    bad.write_bytes(data)
+    report = check_materials(materials, bib)
+    assert report.file_count == 2
+    assert report.material_count == 1
+    assert len(report.errors) == 2, report.errors
+    assert report.errors[0].startswith(f"{bad}: {message}")
+    assert "'Unknown1999' is not in" in report.errors[1]
+
+
+@pytest.mark.parametrize("data", [GOOD_CP1250, GOOD_WITH_BOM], ids=["cp1250", "bom"])
+def test_a_badly_encoded_user_layer_file_is_one_error(tmp_path: Path, data: bytes) -> None:
+    public, bib = make_repo(tmp_path, named(GOOD))
+    user = tmp_path / "user"
+    user.mkdir()
+    (user / "example_fictitious_alloy.toml").write_bytes(data)
+    (user / "example_fictitious_other.toml").write_text(UNKNOWN_KEY, encoding="utf-8")
+    report = check_materials(user, bib, public_layer=False, public_dir=public)
+    assert [error.split(": ", 1)[0] for error in report.errors] == [
+        str(user / "example_fictitious_alloy.toml"),
+        str(user / "example_fictitious_other.toml"),
+    ], report.errors
+
+
+def test_main_prints_a_badly_encoded_file_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    materials, _ = make_repo(tmp_path, named(UNKNOWN_KEY))
+    (materials / "example_fictitious_alloy.toml").write_bytes(GOOD_CP1250)
+    assert main([], root=tmp_path) == 1
+    err = capsys.readouterr().err
+    assert f"error: {materials / 'example_fictitious_alloy.toml'}: not valid UTF-8" in err
+    assert "Unknown1999" in err
+    assert "2 error(s)" in err
