@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication, QLineEdit
+    from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
     from mrfoundry.app.main_window import MainWindow
 
@@ -461,3 +461,137 @@ def test_chosen_values_survive_saving_unsaved_changes_first(
     assert not project_window.is_modified
     assert len(calls) == 1
     assert calls[0]["args"][1] == pytest.approx(_SPACING_MM / _MM_PER_M)
+
+
+def _show_active(qapp: "QApplication", dialog: "QWidget") -> bool:
+    """Show ``dialog`` as the active window; ``False`` where a test cannot (Windows CI).
+
+    Keyboard focus needs a shown, active window. The Windows CI runners show no windows, so
+    the checks that need one are skipped there, as in the other app tests.
+    """
+    if sys.platform == "win32":
+        return False
+    dialog.show()
+    dialog.activateWindow()
+    qapp.processEvents()
+    return True
+
+
+def _focused(qapp: "QApplication", dialog: "QWidget") -> "QWidget | None":
+    """The widget with keyboard focus in the shown, active ``dialog``."""
+    from PySide6.QtWidgets import QApplication
+
+    qapp.processEvents()
+    assert dialog.isActiveWindow()
+    return QApplication.focusWidget()
+
+
+@pytest.mark.parametrize(
+    ("wall", "spacing", "rejected"),
+    [
+        ("abc", None, "wall"),
+        (None, "0", "spacing"),
+        ("2.5", "-1", "spacing"),
+        ("", "1.25", "wall"),
+        ("nan", "abc", "wall"),  # both bad: the first one gets focus
+    ],
+)
+def test_a_rejected_value_gets_focus_with_its_text_selected(
+    qapp: "QApplication", wall: str | None, spacing: str | None, rejected: str
+) -> None:
+    from PySide6.QtWidgets import QDialog
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    for text, check, edit in (
+        (wall, dialog.wall_check, dialog.wall_edit),
+        (spacing, dialog.spacing_check, dialog.spacing_edit),
+    ):
+        if text is not None:
+            check.setChecked(True)
+            edit.setText(text)
+    shown = _show_active(qapp, dialog)
+    dialog.buttons.button(dialog.buttons.StandardButton.Ok).setFocus()
+    dialog.accept()
+
+    edit = dialog.wall_edit if rejected == "wall" else dialog.spacing_edit
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    assert dialog.focusWidget() is edit
+    if shown:
+        assert _focused(qapp, dialog) is edit
+    assert edit.selectedText() == edit.text()
+    assert edit.hasSelectedText() == bool(edit.text())
+    dialog.close()
+
+
+@pytest.mark.parametrize("which", ["wall", "spacing"])
+def test_ticking_a_checkbox_moves_focus_to_its_field(qapp: "QApplication", which: str) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog()
+    check, edit = (
+        (dialog.wall_check, dialog.wall_edit)
+        if which == "wall"
+        else (dialog.spacing_check, dialog.spacing_edit)
+    )
+    shown = _show_active(qapp, dialog)
+    check.setFocus()
+    if shown:
+        QTest.keyClick(check, Qt.Key.Key_Space)  # a tick from the keyboard
+    else:
+        check.click()
+    assert check.isChecked()
+    assert edit.isEnabled()
+    assert dialog.focusWidget() is edit
+    if shown:
+        assert _focused(qapp, dialog) is edit
+
+    check.setFocus()
+    check.click()  # unticking leaves focus where it is
+    assert not check.isChecked()
+    assert dialog.focusWidget() is check
+    dialog.close()
+
+
+def test_a_prefilled_choice_does_not_take_focus_from_the_first_control(
+    qapp: "QApplication",
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog(
+        initial=AnalysisResolution(spacing_mm=8.0, thinnest_wall_mm=40.0)
+    )
+    assert dialog.focusWidget() not in (dialog.wall_edit, dialog.spacing_edit)
+
+
+def test_the_fields_are_named_after_their_checkboxes_in_the_current_language(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    dialog = AnalysisResolutionDialog(window)
+    assert dialog.wall_edit.accessibleName() == "Given thinnest wall thickness (mm):"
+    assert dialog.spacing_edit.accessibleName() == "Explicit voxel spacing (mm):"
+    window.set_language("pl")
+    qapp.processEvents()  # the LanguageChange event that Qt posts
+    assert dialog.wall_edit.accessibleName() == "Podana grubość najcieńszej ścianki (mm):"
+    assert dialog.spacing_edit.accessibleName() == "Podany rozmiar woksela (mm):"
+    window.set_language("en")
+    qapp.processEvents()
+    assert dialog.wall_edit.accessibleName() == "Given thinnest wall thickness (mm):"
+    assert dialog.spacing_edit.accessibleName() == "Explicit voxel spacing (mm):"
+
+
+def test_the_dialog_is_freed_when_dropped(qapp: "QApplication") -> None:
+    import gc
+    import weakref
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    reference = weakref.ref(AnalysisResolutionDialog())
+    gc.collect()
+    assert reference() is None  # no slot keeps the dialog alive
