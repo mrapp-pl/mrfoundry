@@ -43,6 +43,7 @@ MIN_PARAGRAPH_WORDS = 4  # a line of a source counts on its own only if it is a 
 DOCS = (
     "docs/desktop-app.md",
     "docs/user/getting-started.md",
+    "docs/user/keyboard-shortcuts.md",
     "docs/user/troubleshooting.md",
     "docs/user/workflow-steps.md",
 )
