@@ -283,6 +283,8 @@ def read_step(path: str | Path) -> TopoDS_Shape:
 
     Raises:
         FileNotFoundError: the file does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape.
@@ -304,6 +306,8 @@ def read_step_with_unit(
 
     Raises:
         FileNotFoundError: the file does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
             shape.
@@ -311,6 +315,10 @@ def read_step_with_unit(
             length unit.
     """
     file_path = Path(path)
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "cannot read a STEP file: the path is a directory", str(file_path)
+        )
     if not file_path.is_file():
         raise FileNotFoundError(f"STEP file not found: {file_path}")
 
@@ -669,6 +677,7 @@ def write_step(
     timestamp: str = STEP_DEFAULT_TIMESTAMP,
     *,
     verify: bool = False,
+    header_file_name: str | None = None,
 ) -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
@@ -692,9 +701,13 @@ def write_step(
             mass and inertia matrix (position and orientation) within the tolerances described at
             :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
             :class:`StepVerificationError` is raised and the target is left untouched.
+        header_file_name: the file name written to the FILE_NAME header; ``None`` means
+            the final name of ``path``. Use it when ``path`` is a temporary file and the
+            bytes are stored under another name, e.g. a member of a ``.mrcast`` archive.
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
-    in FILE_NAME is the final name of ``path`` (not the temporary file), and the
+    in FILE_NAME is ``header_file_name`` or else the final name of ``path`` (not the
+    temporary file), and the
     process-wide product counter OCCT appends to PRODUCT names is renumbered from 1.
 
     The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
@@ -750,7 +763,8 @@ def write_step(
     fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
     os.close(fd)
     try:
-        _write_step_file(shape, Path(temp_name), schema, timestamp, file_path.name)
+        name = file_path.name if header_file_name is None else header_file_name
+        _write_step_file(shape, Path(temp_name), schema, timestamp, name)
         if verify:
             verify_step_file(shape, temp_name)
         os.replace(temp_name, file_path)
@@ -862,6 +876,8 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
         ValueError: ``shape`` is null or has no geometry at all (for example an empty
             compound), so there is nothing to compare the file with. The file is not read.
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
+            either).
         StepVerificationError: the file cannot be read back, the shape read back has no
             geometry (the message names the file), or the file differs from ``shape`` (the
             message lists every difference).

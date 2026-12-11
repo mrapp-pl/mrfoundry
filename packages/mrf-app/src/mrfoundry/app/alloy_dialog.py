@@ -26,7 +26,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QModelIndex, QObject, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -151,8 +152,12 @@ class AlloyDialog(QDialog):
 
         self.alloy_list.itemSelectionChanged.connect(self._update_ok_button)
         self.alloy_list.itemDoubleClicked.connect(lambda _item, _column: self.accept())
-        if current_alloy_id is not None:
-            self.select_alloy(current_alloy_id)
+        if current_alloy_id is None or not self.select_alloy(current_alloy_id):
+            # Left alone, focus-in makes row 0 current without selecting it, and the first
+            # Down key then selects row 1. With an explicitly empty current index the first
+            # Down selects row 0; Space, End and PageDown are handled in eventFilter.
+            self.alloy_list.setCurrentIndex(QModelIndex())
+        self.alloy_list.installEventFilter(self)
         self._update_ok_button()
         self.retranslate_ui()
 
@@ -175,6 +180,23 @@ class AlloyDialog(QDialog):
                     self.alloy_list.setCurrentItem(item)
                     return True
         return False
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # With no current item the view would select nothing on Space and the first row on
+        # End or PageDown. Select the first alloy on Space; start End and PageDown from it.
+        if (
+            watched is self.alloy_list
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+            and self.alloy_list.currentItem() is None
+        ):
+            first = self.alloy_list.topLevelItem(0)
+            if first is not None and event.key() == Qt.Key.Key_Space:
+                self.alloy_list.setCurrentItem(first)
+                return True
+            if first is not None and event.key() in (Qt.Key.Key_End, Qt.Key.Key_PageDown):
+                self.alloy_list.setCurrentItem(first, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+        return super().eventFilter(watched, event)
 
     def row_texts(self, index: int) -> list[str]:
         """Return the texts of the row of alloy ``index``, one per column."""

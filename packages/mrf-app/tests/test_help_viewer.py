@@ -15,7 +15,8 @@ from mrfoundry.app.help_viewer import (
 )
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.help_viewer import HelpViewer
 
@@ -264,3 +265,155 @@ def test_every_page_renders_all_its_headings(viewer: "HelpViewer", page: str) ->
 def test_a_placeholder_in_the_text_is_shown(viewer: "HelpViewer") -> None:
     _click(viewer, "troubleshooting.md")
     assert '"Log file: <path>"' in " ".join(viewer.browser.toPlainText().split())
+
+
+def test_the_notice_can_be_selected_with_the_keyboard(viewer: "HelpViewer") -> None:
+    """A keyboard-only user can move focus to the notice and select its text."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    notice = viewer.link_notice
+    flags = notice.textInteractionFlags()
+    assert flags & Qt.TextInteractionFlag.TextSelectableByMouse
+    assert flags & Qt.TextInteractionFlag.TextSelectableByKeyboard
+    assert notice.focusPolicy() == Qt.FocusPolicy.NoFocus  # no empty Tab stop
+
+    _click(viewer, "https://example.com/page")
+    assert notice.focusPolicy() == Qt.FocusPolicy.StrongFocus
+    viewer.browser.setFocus(Qt.FocusReason.OtherFocusReason)
+    # The notice follows the page text in the focus chain. focusWidget() rather than
+    # hasFocus(), which also needs the window to be active (not guaranteed on Windows CI).
+    assert viewer.focusNextChild()
+    assert viewer.focusWidget() is notice
+    QTest.keyClick(notice, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    assert notice.selectedText() == notice.text()
+
+    _click(viewer, "workflow-steps.md")
+    assert notice.focusPolicy() == Qt.FocusPolicy.NoFocus
+
+
+# -- keyboard: Escape, Alt+Left / Alt+Right, mnemonics ------------------------------------
+
+
+def _press(viewer: "HelpViewer", focus: "QWidget", key: "Qt.Key", alt: bool = False) -> None:
+    """Give ``focus`` the keyboard focus in the active window and press ``key`` there."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    if sys.platform == "win32":
+        # A native window of the CI runner may not become active, and window shortcuts only
+        # work in the active window; the shortcuts themselves are checked on every platform.
+        pytest.skip("the test window may not become active on Windows CI")
+    viewer.activateWindow()
+    focus.setFocus(Qt.FocusReason.OtherFocusReason)
+    QApplication.processEvents()
+    assert QApplication.activeWindow() is viewer
+    assert QApplication.focusWidget() is focus
+    modifier = Qt.KeyboardModifier.AltModifier if alt else Qt.KeyboardModifier.NoModifier
+    QTest.keyClick(focus, key, modifier)
+    QApplication.processEvents()
+
+
+def test_the_window_keys_are_window_wide(viewer: "HelpViewer") -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
+
+    shortcuts = {
+        shortcut.key().toString(QKeySequence.SequenceFormat.PortableText): shortcut.context()
+        for shortcut in (viewer.close_shortcut, viewer.back_shortcut, viewer.forward_shortcut)
+    }
+    window = Qt.ShortcutContext.WindowShortcut
+    assert shortcuts == {"Esc": window, "Alt+Left": window, "Alt+Right": window}
+
+
+def test_backspace_is_not_bound(viewer: "HelpViewer") -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence, QShortcut
+
+    backspace = QKeySequence(Qt.Key.Key_Backspace)
+    assert all(shortcut.key() != backspace for shortcut in viewer.findChildren(QShortcut))
+
+
+def test_escape_closes_the_window_from_a_button(viewer: "HelpViewer") -> None:
+    from PySide6.QtCore import Qt
+
+    _press(viewer, viewer.home_button, Qt.Key.Key_Escape)
+    assert not viewer.isVisible()
+
+
+def test_escape_closes_the_window_from_the_notice(viewer: "HelpViewer") -> None:
+    from PySide6.QtCore import Qt
+
+    _click(viewer, "https://example.com/page")
+    _press(viewer, viewer.link_notice, Qt.Key.Key_Escape)
+    assert not viewer.isVisible()
+
+
+def test_alt_left_and_alt_right_work_with_the_focus_on_a_button(viewer: "HelpViewer") -> None:
+    from PySide6.QtCore import Qt
+
+    _click(viewer, "troubleshooting.md")
+    _press(viewer, viewer.home_button, Qt.Key.Key_Left, alt=True)
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    _press(viewer, viewer.home_button, Qt.Key.Key_Left, alt=True)  # no page before: no change
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    _press(viewer, viewer.home_button, Qt.Key.Key_Right, alt=True)
+    assert viewer.current_page() == _REPO_GUIDE / "troubleshooting.md"
+    _press(viewer, viewer.home_button, Qt.Key.Key_Right, alt=True)  # no page after: no change
+    assert viewer.current_page() == _REPO_GUIDE / "troubleshooting.md"
+    assert viewer.isVisible()
+
+
+def test_alt_left_and_alt_right_go_one_page_from_the_browser(viewer: "HelpViewer") -> None:
+    """The window shortcut and the browser's own key must not both act on one key press."""
+    from PySide6.QtCore import Qt
+
+    _click(viewer, "getting-started.md")
+    _click(viewer, "troubleshooting.md")
+    _press(viewer, viewer.browser, Qt.Key.Key_Left, alt=True)
+    assert viewer.current_page() == _REPO_GUIDE / "getting-started.md"
+    _press(viewer, viewer.browser, Qt.Key.Key_Left, alt=True)
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    _press(viewer, viewer.browser, Qt.Key.Key_Right, alt=True)
+    assert viewer.current_page() == _REPO_GUIDE / "getting-started.md"
+
+
+def test_the_shortcuts_do_nothing_without_a_page_to_go_to(viewer: "HelpViewer") -> None:
+    viewer.back_shortcut.activated.emit()
+    viewer.forward_shortcut.activated.emit()
+    assert viewer.current_page() == _REPO_GUIDE / "README.md"
+    assert viewer.isVisible()
+
+
+@pytest.mark.parametrize(
+    ("language", "texts"),
+    [("en", ["&Back", "&Forward", "&Contents"]), ("pl", ["&Wstecz", "&Dalej", "&Spis treści"])],
+)
+def test_the_buttons_have_mnemonics_used_once_in_the_window(
+    qapp: "QApplication", viewer: "HelpViewer", language: str, texts: list[str]
+) -> None:
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+
+    from mrfoundry.app.languages import LanguageSwitcher
+
+    switcher = LanguageSwitcher(qapp)
+    switcher.set_language(language)
+    qapp.processEvents()  # Qt delivers LanguageChange as an event
+    try:
+        buttons = [viewer.back_button, viewer.forward_button, viewer.home_button]
+        assert [button.text() for button in buttons] == texts
+        widget_texts = [widget.text() for widget in viewer.findChildren(QAbstractButton)]
+        widget_texts += [label.text() for label in viewer.findChildren(QLabel)]
+        letters = [
+            match.group(1).casefold()
+            for text in widget_texts
+            for match in re.finditer(r"&(?!&)(.)", text)
+        ]
+        assert len(letters) == len(texts)
+        assert len(set(letters)) == len(letters)
+    finally:
+        switcher.set_language("en")
+        qapp.processEvents()

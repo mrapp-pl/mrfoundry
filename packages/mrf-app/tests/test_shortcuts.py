@@ -2,7 +2,7 @@
 
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -46,7 +46,8 @@ def test_every_standard_key_and_fallback_is_known_to_qt(qapp: "QApplication") ->
     from PySide6.QtGui import QKeySequence
 
     for name, shortcut in WINDOW_SHORTCUTS.items():
-        assert hasattr(QKeySequence.StandardKey, shortcut.standard_key), name
+        if shortcut.standard_key is not None:  # else a custom key, checked below
+            assert hasattr(QKeySequence.StandardKey, shortcut.standard_key), name
         if shortcut.fallback is not None:
             assert not QKeySequence(shortcut.fallback).isEmpty(), name
 
@@ -129,3 +130,88 @@ def test_the_window_keeps_the_keys_it_had_before_the_table(window: "MainWindow")
         if hasattr(value, "shortcuts") and callable(value.shortcuts) and value.shortcuts()
     }
     assert with_keys == set(WINDOW_SHORTCUTS)
+
+
+# -- custom keys: an entry without a standard key (issue #788) -------------------------
+
+_CUSTOM = "Ctrl+Shift+F12"
+"""A custom key for the tests; the collision check below confirms no standard key binds it."""
+
+
+def test_an_entry_with_neither_a_standard_key_nor_a_fallback_is_rejected() -> None:
+    with pytest.raises(ValueError, match="standard key, a fallback key or both"):
+        Shortcut()
+    with pytest.raises(ValueError, match="standard key, a fallback key or both"):
+        Shortcut(None)
+
+
+def test_only_an_entry_without_a_standard_key_has_a_custom_key() -> None:
+    assert Shortcut(fallback=_CUSTOM).custom_key == _CUSTOM
+    assert Shortcut("Quit", fallback="Ctrl+Q").custom_key is None
+    assert Shortcut("New").custom_key is None
+
+
+def test_a_custom_key_is_bound_on_every_platform(qapp: "QApplication") -> None:
+    from PySide6.QtGui import QKeySequence
+
+    assert key_sequences(Shortcut(fallback=_CUSTOM)) == [QKeySequence(_CUSTOM)]
+
+
+def test_an_empty_fallback_or_all_bindings_without_a_standard_key_is_rejected() -> None:
+    with pytest.raises(ValueError, match="must not be empty"):
+        Shortcut(fallback="")
+    with pytest.raises(ValueError, match="must not be empty"):
+        Shortcut("Quit", fallback="")
+    # ``all_bindings`` is about a standard key's bindings; a custom key has one binding.
+    with pytest.raises(ValueError, match="all_bindings needs a standard key"):
+        Shortcut(fallback=_CUSTOM, all_bindings=True)
+
+
+def _standard_bindings() -> dict[str, str]:
+    """Every key that some ``QKeySequence.StandardKey`` binds here -> that standard key."""
+    from PySide6.QtGui import QKeySequence
+
+    bindings: dict[str, str] = {}
+    for standard in QKeySequence.StandardKey:
+        for key in _keys_as_text(QKeySequence.keyBindings(standard)):
+            bindings.setdefault(key, standard.name)
+    return bindings
+
+
+def _custom_key_collisions(table: Mapping[str, Shortcut]) -> list[str]:
+    """Describe each custom key of ``table`` that a standard key or another entry uses here."""
+    from PySide6.QtGui import QKeySequence
+
+    standard = _standard_bindings()
+    keys = {name: _keys_as_text(key_sequences(s)) for name, s in table.items()}
+    found: list[str] = []
+    for name, shortcut in table.items():
+        if shortcut.custom_key is None:
+            continue
+        key = _keys_as_text([QKeySequence(shortcut.custom_key)])[0]
+        if key in standard:
+            found.append(f"{name}: {key} is the standard key {standard[key]}")
+        found.extend(
+            f"{name}: {key} is a key of {other}"
+            for other, other_keys in keys.items()
+            if other != name and key in other_keys
+        )
+    return found
+
+
+def test_no_custom_key_collides_with_a_standard_key_or_another_entry(
+    qapp: "QApplication",
+) -> None:
+    assert _custom_key_collisions(WINDOW_SHORTCUTS) == []
+
+
+def test_the_collision_check_finds_a_standard_key_and_a_shared_key(qapp: "QApplication") -> None:
+    assert _custom_key_collisions({"a": Shortcut(fallback=_CUSTOM)}) == []
+    assert _custom_key_collisions({"a": Shortcut(fallback="Ctrl+S")}) == [
+        "a: Ctrl+S is the standard key Save"
+    ]
+    shared = {"a": Shortcut(fallback=_CUSTOM), "b": Shortcut(fallback=_CUSTOM)}
+    assert _custom_key_collisions(shared) == [
+        f"a: {_CUSTOM} is a key of b",
+        f"b: {_CUSTOM} is a key of a",
+    ]

@@ -19,6 +19,7 @@ import json
 import lzma
 import math
 import os
+import stat
 import struct
 import zipfile
 import zlib
@@ -46,6 +47,7 @@ from mrfoundry.project.paths import (
     validate_data_file_name,
     validate_member_name,
     validate_member_names_distinct_case,
+    validate_member_names_file_or_folder,
 )
 
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 2 * 1024**3
@@ -95,9 +97,10 @@ def save_project(
 
     ``files`` maps archive paths under ``input/``, ``cad/`` or ``results/`` to their
     content.
-    The file is written to a temporary file next to ``path`` and then moved into
-    place, so an existing project is never left half-written. The output is
-    byte-for-byte reproducible for the same input.
+    The file is written to a temporary file next to ``path`` (next to the file it
+    points to, if ``path`` is a symbolic link) and then moved into place, so an
+    existing project is never left half-written. The output is byte-for-byte
+    reproducible for the same input.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
@@ -105,12 +108,25 @@ def save_project(
             model file or a results file of a stored analysis is missing from
             ``files``, or ``max_uncompressed_bytes`` is zero or negative.
         UnsafeArchiveError: A file path is unsafe (absolute, ``..`` and so on), or
-            two file paths differ only in letter case or in trailing dots or spaces.
+            two file paths differ only in letter case, in Unicode normalization or in
+            trailing dots or spaces, or a file path is also a folder of another file
+            path (``input/a.stl`` and ``input/a.stl/b.stl``), compared the same way.
         ArchiveTooLargeError: The total uncompressed size exceeds
             ``max_uncompressed_bytes``.
-        IsADirectoryError: ``path`` is an existing directory. Raised before any
+        IsADirectoryError: ``path`` is an existing directory, or a symbolic link to
+            one. Raised before any temporary file is created; its ``filename`` is
+            ``path``.
+        FileNotFoundError: The folder the saved file goes in (the folder of
+            ``path``, or of its link target) does not exist. Raised before any
             temporary file is created; its ``filename`` is ``path``.
-        OSError: The temporary file cannot be written or moved into place.
+        NotADirectoryError: That folder is not a directory, or a part of its path
+            is not. Raised before any temporary file is created; its ``filename``
+            is ``path``.
+        OSError: The temporary file cannot be written or moved into place, or
+            ``path`` itself, or that folder, is a symbolic link that loops
+            (``errno.ELOOP``, raised before any temporary file is created; its
+            ``filename`` is ``path``). If the file system changes after these checks,
+            the error may still name the temporary file, which is removed all the same.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
@@ -122,6 +138,7 @@ def save_project(
     for name in files:
         validate_data_file_name(name)
     validate_member_names_distinct_case(files)
+    validate_member_names_file_or_folder(files)
     if project.casting_model is not None and project.casting_model.path not in files:
         msg = f"casting model file {project.casting_model.path!r} is missing from files"
         raise ValueError(msg)
@@ -142,8 +159,9 @@ def save_project(
         )
         raise ArchiveTooLargeError(msg, size_bytes=total_bytes, limit_bytes=max_uncompressed_bytes)
 
-    target = Path(path)
-    _reject_directory(target)
+    _reject_directory(Path(path))
+    target = _resolve_save_target(path)
+    _check_save_folder(target.parent, path)
     fd, tmp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -177,7 +195,9 @@ def load_project(
         IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
         CorruptedProjectError: The file is not a ZIP archive, an entry is
             damaged, a required entry is missing, or the JSON is invalid.
-        UnsafeArchiveError: An entry name could escape the project (zip slip).
+        UnsafeArchiveError: An entry name could escape the project (zip slip), or
+            an entry name is unsafe in another way, such as a file that another entry
+            uses as a folder (``input/a.stl`` and ``input/a.stl/b.stl``).
         ArchiveTooLargeError: The archive expands beyond ``max_uncompressed_bytes``.
         UnsupportedSchemaVersionError: The schema version has no migration path, or
             (as its subclass ``NewerSchemaVersionError``) is newer than this version of
@@ -214,6 +234,58 @@ def _reject_directory(path: Path) -> None:
     """
     if path.is_dir():
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(path))
+
+
+def _resolve_save_target(path: str | os.PathLike[str]) -> Path:
+    """Return the file a save to ``path`` must replace, following symbolic links.
+
+    ``os.replace`` replaces a symbolic link itself, so a save through a link would turn
+    the link into a regular file and leave the linked project unchanged. Saving to the
+    link's target instead keeps the link and updates the project it points to; a
+    dangling link gets its target created. The temporary file then goes in the target's
+    directory, so the rename stays on one file system and atomic.
+
+    Raises:
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``).
+    """
+    target = Path(os.path.realpath(path))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(path))
+    return target
+
+
+def _check_save_folder(folder: Path, path: str | os.PathLike[str]) -> None:
+    """Raise an :class:`OSError` naming ``path`` if ``folder`` cannot hold the saved file.
+
+    ``folder`` is the directory the temporary file goes in. Checked before the temporary
+    file is created, so the error names the target instead of that file. The check is not
+    atomic: if the file system changes before the write, the later error may still name
+    the temporary file.
+
+    Raises:
+        FileNotFoundError: ``folder`` does not exist.
+        NotADirectoryError: ``folder``, or a part of its path, is not a directory.
+        OSError: ``folder`` cannot be read for another reason, such as a symbolic link
+            loop; ``errno`` is the one ``os.stat`` reported.
+    """
+    try:
+        info = os.stat(folder)
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            reason = f"its folder {str(folder)!r} does not exist"
+        elif error.errno == errno.ENOTDIR:
+            reason = f"a part of its folder path {str(folder)!r} is not a directory"
+        else:
+            reason = f"its folder {str(folder)!r} cannot be used: {error.strerror}"
+        # ``OSError`` with ``ENOENT`` or ``ENOTDIR`` creates the matching subclass.
+        raise OSError(error.errno, f"cannot save the project: {reason}", os.fspath(path)) from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot save the project: its folder {str(folder)!r} is not a directory",
+            os.fspath(path),
+        )
 
 
 def _check_size_limit(max_uncompressed_bytes: int) -> None:
@@ -338,6 +410,7 @@ def _read_entries(
             raise CorruptedProjectError(msg)
         declared_bytes += info.file_size
     validate_member_names_distinct_case(info.filename for info in infos)
+    validate_member_names_file_or_folder(info.filename for info in infos)
     if declared_bytes > max_uncompressed_bytes:
         msg = (
             f"{source} expands to {declared_bytes} bytes, "

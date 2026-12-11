@@ -1,7 +1,9 @@
 """Archive layout of a ``.mrcast`` file and checks on entry names."""
 
 import re
+import unicodedata
 from collections.abc import Iterable
+from typing import NoReturn
 
 from mrfoundry.project.errors import UnsafeArchiveError
 
@@ -108,40 +110,122 @@ def validate_member_name(name: str) -> None:
             )
 
 
+def _caseless_key(name: str) -> str:
+    """The name decomposed (NFD), case folded, and composed to NFC.
+
+    Decomposing before case folding follows Unicode canonical caseless matching; the
+    final NFC step gives one key for canonically equivalent names.
+    """
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", name).casefold())
+
+
 def _windows_file_key(name: str) -> str:
-    """The name as Windows compares it: case folded, trailing dots and spaces stripped."""
-    return "/".join(part.rstrip(_TRAILING_DOT_OR_SPACE) for part in name.casefold().split("/"))
+    """The name as a case-insensitive file system compares it.
+
+    Unicode normalized to NFC, case folded, and with trailing dots and spaces stripped
+    from each path component.
+    """
+    return "/".join(part.rstrip(_TRAILING_DOT_OR_SPACE) for part in _caseless_key(name).split("/"))
 
 
 def validate_member_names_distinct_case(names: Iterable[str]) -> None:
-    """Reject archive entry names that Windows would treat as one file.
+    """Reject archive entry names that a case-insensitive file system treats as one file.
 
     ``input/A.stl`` and ``input/a.stl`` are two entries in a ZIP archive but one file on
     a case-insensitive file system (Windows, the default macOS volume), so extracting
     or writing both would overwrite one with the other. Names are compared with
-    :meth:`str.casefold`. Windows also strips trailing dots and spaces from each path
+    :meth:`str.casefold`. The default macOS volume (APFS, and HFS+ before it) also
+    treats the NFC and NFD forms of a name as one file, for example ``é`` as U+00E9
+    and as ``e`` followed by U+0301, so names are compared after Unicode normalization
+    to NFC as well. Windows also strips trailing dots and spaces from each path
     component, so ``input/a.stl`` and ``input/a.stl.`` are one file there as well;
     names are compared with those removed too. Names that are exactly equal are not
-    reported here; the caller checks exact duplicates on its own.
+    reported here; the caller checks exact duplicates on its own. A single name in
+    any normalization form is accepted.
 
     Raises:
-        UnsafeArchiveError: Two different names are equal after case folding, or
-            after case folding and removing trailing dots and spaces from each
-            component.
+        UnsafeArchiveError: Two different names are equal after NFC normalization
+            and case folding, or after that and removing trailing dots and spaces
+            from each component.
     """
     seen: dict[str, str] = {}
     for name in names:
         other = seen.setdefault(_windows_file_key(name), name)
         if other == name:
             continue
-        if other.casefold() == name.casefold():
+        same_after_nfc = unicodedata.normalize("NFC", other) == unicodedata.normalize("NFC", name)
+        if not same_after_nfc and other.casefold() == name.casefold():
             raise UnsafeArchiveError(
                 f"archive entries {other!r} and {name!r} differ only in letter case"
             )
+        if same_after_nfc or _caseless_key(other) == _caseless_key(name):
+            raise UnsafeArchiveError(
+                f"archive entries {other!r} and {name!r} differ only in Unicode "
+                "normalization (and letter case), so the default macOS volume would "
+                "treat them as one file"
+            )
         raise UnsafeArchiveError(
             f"archive entries {other!r} and {name!r} differ only in trailing dots or "
-            "spaces (and letter case), so Windows would treat them as one file"
+            "spaces (and letter case or Unicode normalization), so Windows would treat "
+            "them as one file"
         )
+
+
+def validate_member_names_file_or_folder(names: Iterable[str]) -> None:
+    """Reject an archive entry name that is a file and also a folder of another entry.
+
+    ``input/a.stl`` and ``input/a.stl/b.stl`` are two entries in a ZIP archive, but no
+    file system can extract both: ``input/a.stl`` would have to be a file and a folder
+    at once. The same holds for a file entry and a directory entry of the same name
+    (``input/a.stl`` and ``input/a.stl/``). Names are compared as
+    :func:`validate_member_names_distinct_case` compares them: after Unicode
+    normalization to NFC, case folding and removing trailing dots and spaces from each
+    path component, so ``cad/a`` and ``cad/A/x.step`` are rejected as well.
+
+    Raises:
+        UnsafeArchiveError: A file entry name (one without a trailing ``/``) is equal,
+            after that normalization, to a folder of another entry: one of its leading
+            path components, or a directory entry. The message names both entries.
+    """
+    # A tree of normalized path components keeps the work linear in the total name
+    # length; storing every folder prefix as its own string would grow with the
+    # square of a name's depth, and names may be up to 65 535 bytes long.
+    root = _PathNode()
+    for name in names:
+        parts = _windows_file_key(name.removesuffix("/")).split("/")
+        node = root
+        for depth, part in enumerate(parts, start=1):
+            node = node.children.setdefault(part, _PathNode())
+            if depth < len(parts) or name.endswith("/"):
+                if node.file_name is not None:
+                    _raise_file_and_folder(node.file_name, name)
+                if node.folder_user is None:
+                    node.folder_user = name
+            else:
+                if node.folder_user is not None:
+                    _raise_file_and_folder(name, node.folder_user)
+                if node.file_name is None:
+                    node.file_name = name
+
+
+class _PathNode:
+    """One normalized path component in :func:`validate_member_names_file_or_folder`."""
+
+    __slots__ = ("children", "file_name", "folder_user")
+
+    def __init__(self) -> None:
+        self.children: dict[str, _PathNode] = {}
+        self.file_name: str | None = None
+        """The first entry that names this path as a file."""
+        self.folder_user: str | None = None
+        """The first entry that uses this path as a folder."""
+
+
+def _raise_file_and_folder(file_name: str, folder_user: str) -> NoReturn:
+    raise UnsafeArchiveError(
+        f"archive entry {file_name!r} is a file, but archive entry {folder_user!r} uses it "
+        "as a folder, so no file system could hold both"
+    )
 
 
 def validate_data_file_name(name: str) -> None:
