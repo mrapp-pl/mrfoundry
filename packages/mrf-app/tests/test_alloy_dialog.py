@@ -252,6 +252,25 @@ def test_with_no_current_alloy_the_first_key_selects_the_first_alloy(
         dialog.deleteLater()
 
 
+@pytest.mark.parametrize("key_name", ["Key_End", "Key_PageDown"])
+def test_with_no_current_alloy_end_and_page_down_select_the_last_alloy(
+    qapp: "QApplication", key_name: str
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = _two_alloy_dialog(None)
+    try:
+        qapp.processEvents()
+        QTest.keyClick(dialog.alloy_list, getattr(Qt.Key, key_name))
+        choice = dialog.selected_choice
+        assert choice is not None
+        assert choice.alloy_id == ALLOY_B
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_the_current_alloy_stays_preselected_and_down_moves_on(qapp: "QApplication") -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
