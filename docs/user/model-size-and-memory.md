@@ -148,11 +148,16 @@ The limit is not raised by the app.
 ### Memory for very large grids is an extrapolation
 
 The measurement page states that memory, not file size, is the harder limit. These figures are
-**linear extrapolations** from the largest measured sizes on a 15.4 GB machine that could not run
-them ([project-io.md](../measurements/project-io.md#does-a-field-of-the-target-size-reach-the-limit)):
+**linear extrapolations** from the largest measured sizes on machines of 15.4 and 16 GB that could
+not run them ([project-io.md](../measurements/project-io.md#does-a-field-of-the-target-size-reach-the-limit)):
 
-- `mrf analyze`: about 54 bytes of peak memory per voxel between 7.3 and 17.2 million voxels, so
-  roughly 27 GB at 4.84 x 10^8 voxels.
+- `mrf analyze`: measured on 2026-12-11 on `main` (Linux, sphere model; see
+  [the measurement](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux)),
+  the peak memory grows by about 18.4 bytes per voxel between 7.3 and 17.2 million voxels and by
+  about 18.5 bytes per voxel between 33.4 and 57.5 million voxels (1.45 GB peak at 57.5 million).
+  Extrapolated linearly from the two largest sizes, that is roughly 9.3 GB at 4.84 x 10^8 voxels.
+  Earlier figure, kept as history: about 54 bytes per voxel (roughly 27 GB at 4.84 x 10^8 voxels),
+  measured on 2026-12-07, before #378 changed the memory use of the analysis.
 - Showing a stored field: about 14 bytes per voxel on top of the loaded project, so roughly
   6.9 GB at 4.84 x 10^8 voxels.
 

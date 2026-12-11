@@ -64,6 +64,37 @@ The tables above stay as measured on 2026-12-07; this section only reports the n
 - The `mrf analyze` peak of the whole process fell from 471, 771 and 1282 MiB to 325, 413 and 581 MiB.
 - The `.npz` sizes are 0.99, 4.44 and 12.09 MiB, against 1.0, 4.4 and 12.1 MiB on 2026-12-07.
 
+## `mrf analyze` peak memory on `main` (2026-12-11, Linux)
+
+A new measurement of the peak memory (max RSS) of `mrf analyze` on `main`, after #377 and #378. The files of the Windows re-run above (`bench_pio_measure_b377*.json`) already give an analyze peak after #378, but they record no machine, commit or command, and that machine was shared with other agents. So this run was made again on a machine with nothing else running, with all of that recorded.
+
+- **Date and commit:** 2026-12-11 (07:17 UTC start), `c9ac2db` (`origin/main`), nothing changed in the packages.
+- **Machine:** Linux cloud container, Ubuntu 24.04.5 LTS, kernel 6.18.44, Intel Xeon Processor @ 2.30GHz (4 CPUs, 1 thread per core), 16 087 MiB RAM (15 653 MiB available before the run), no swap; Python 3.13.18, NumPy 2.5.5, SciPy 1.18.1. Nothing else ran during the measurement. Recorded in [`machine.txt`](data/analyze-memory-2026-12-11/machine.txt).
+- **Model:** the T0 sphere of the measurement above (200 mm bounding box, STL written by `_build_project` of `tools/bench_project_io.py`, then `mrf import`). No customer file.
+- **Method:** [`measure_analyze_maxrss.sh`](data/analyze-memory-2026-12-11/measure_analyze_maxrss.sh) rebuilds the project before every run, starts `.venv/bin/mrf analyze <project> --spacing-mm <200/edge>` from a minimal system Python, and reads the max RSS of that process with `os.wait4` (`ru_maxrss`). 3 runs per size; the table gives the median. The runs of one size differed by less than 0.5 %.
+- **Commands** (from the repository root; [`command.txt`](data/analyze-memory-2026-12-11/command.txt)):
+
+  ```
+  uv run python tools/bench_project_io.py --edge-voxels 128 192 256 320 384 --repeat 3 --out docs/measurements/data/analyze-memory-2026-12-11/bench_project_io.json
+  bash docs/measurements/data/analyze-memory-2026-12-11/measure_analyze_maxrss.sh 3 128 192 256 320 384 > docs/measurements/data/analyze-memory-2026-12-11/analyze_maxrss.jsonl
+  ```
+
+- **Raw output:** [`analyze_maxrss.jsonl`](data/analyze-memory-2026-12-11/analyze_maxrss.jsonl) (the table below), [`bench_project_io.json`](data/analyze-memory-2026-12-11/bench_project_io.json) and [`bench_project_io.log`](data/analyze-memory-2026-12-11/bench_project_io.log) (cross-check).
+
+| edge voxels | voxels | `mrf analyze` max RSS MiB (median of 3) | bytes per voxel (whole process) | s (median) |
+|---:|---:|---:|---:|---:|
+| 128 | 2 197 000 | 412.9 | 197.1 | 3.43 |
+| 192 | 7 301 384 | 495.0 | 71.1 | 4.31 |
+| 256 | 17 173 512 | 668.4 | 40.8 | 6.46 |
+| 320 | 33 386 248 | 952.2 | 29.9 | 11.40 |
+| 384 | 57 512 456 | 1378.4 | 25.1 | 17.12 |
+
+Growth of the peak between neighboring sizes (difference of the peaks divided by the difference of the voxel counts): 16.9 B/voxel (128 to 192), **18.4 B/voxel (192 to 256, the 7.3 to 17.2 million voxel range of the earlier figure)**, 18.4 B/voxel (256 to 320) and 18.5 B/voxel (320 to 384).
+
+- **The earlier figure no longer holds.** Over the same range (7.3 to 17.2 million voxels) the peak now grows by 18.4 B/voxel, against 54 B/voxel measured on 2026-12-07 at `11bd4be` on Windows (before #378). That is 66 % lower, far outside ±10 %. The Windows re-run of 2026-12-08 above gives 17.8 B/voxel over the same range, close to this run.
+- The whole-process value per voxel (fourth column) is not the growth: it includes the interpreter and the libraries (about 410 MiB at the smallest size here), so it falls with size.
+- **Cross-check:** the `analyze` phase of `tools/bench_project_io.py` in the same session gave peaks within 0.4 % of the table (414.5, 496.3, 669.5, 951.9 and 1380.8 MiB). On Linux the other phases of that tool are not usable for memory: their `baseline_peak_bytes` grows with the size (from 372 to 425 MiB) and equals `peak_bytes` in most of them. The max RSS of the child process seems to start from the peak of the parent process of the tool, so a phase that uses less memory than the parent reports the parent's peak. The `analyze` peaks lie above that value and agree with the separate script, so they are not affected.
+
 ## Measured: incompressible content (worst case for size)
 
 `mrf` never writes an incompressible field, but this is the worst case for the limit and for the time. A random-bytes blob stands in for a `results/*.npz` of that size, written with `save_project` and read with `load_project` (`--blob-mib`; the small project of the child was loaded first, so the peaks include about 420 MiB of baseline).
@@ -88,8 +119,9 @@ PLAN.md:81 quotes 4.8 x 10^8 voxels for 1000 x 800 x 600 mm at 1 mm. With the gr
 
 - **Raw float32 at 1 mm is 1.80 GiB, 90 % of the limit.** The stored `.npz` is deflated, so in practice it is smaller; a field of that size only reaches the limit if it is nearly incompressible, **or** if the voxel size is below about **0.966 mm** (this box; computed by `finest_voxel_mm_under_limit`), where even a perfectly packed raw field no longer fits. Other members (the input STL, `cad/` STEP solids) count too and leave less room.
 - The limit is therefore **reachable but not at the 1 mm target size for a normally compressible field**. It is reached by a finer grid (below about 0.97 mm for that box) or by a field that compresses badly. For this measurement the sphere reached 0.74 B/voxel at 17 million voxels (5.4x smaller than raw) but the ratio was still falling, so I do not extrapolate it to 4.8 x 10^8 voxels.
-- **Memory is the harder limit, not the file size** (extrapolation, linear from the two largest measured sizes; this machine has 15.4 GB and could not run it):
-  - `mrf analyze` (grid, transform, field): about 54 bytes of peak per voxel between 7.3 and 17.2 million voxels, so roughly 27 GB at 4.84 x 10^8 voxels. That is above the 8 GB figure of ADR 0001 for the grid and transform alone.
+- **Memory is the harder limit, not the file size** (extrapolation, linear from the two largest measured sizes; neither the 15.4 GB Windows machine nor the 16 GB Linux machine of 2026-12-11 could run it):
+  - `mrf analyze` (grid, transform, field): about 18.5 bytes of peak per voxel between the two largest sizes of the [measurement of 2026-12-11](#mrf-analyze-peak-memory-on-main-2026-12-11-linux) (33.4 and 57.5 million voxels; 18.4 B/voxel between 7.3 and 17.2 million voxels), so roughly 9.3 GB at 4.84 x 10^8 voxels (extrapolation: 1445 MB measured at 57.5 million voxels plus 18.5 B/voxel for the remaining voxels). That is still above the 8 GB figure of ADR 0001 for the grid and transform alone.
+    History: the figure here until 2026-12-11 was about 54 bytes per voxel between 7.3 and 17.2 million voxels, so roughly 27 GB at 4.84 x 10^8 voxels, measured on 2026-12-07 on Windows at `11bd4be`, before #378 bounded the memory of the analysis.
   - Showing a stored field (`load_distance_field`): about 14 bytes per voxel (float32 + float64 copy + mask, as the code does), so roughly 6.9 GB at 4.84 x 10^8 voxels on top of the loaded project.
   - Saving or loading the file itself: about 3 times the size of the stored field in peak (blob measurement), so up to about 5 to 6 GiB at the 1.8 GiB bound, and about 70 s to save at 27 MiB/s. This also reflects that `load_project` reads the whole archive into memory (the NIT of review #149).
 
@@ -113,6 +145,12 @@ Exit code 1; the project file is unchanged (the check runs before any file is wr
 uv run python tools/bench_project_io.py --edge-voxels 128 192 256 --repeat 3 --min-free-gb 3
 uv run python tools/bench_project_io.py --blob-mib 128 384
 uv run python tools/bench_project_io.py --limit-demo
+```
+
+The `mrf analyze` max RSS of 2026-12-11 on Linux (one fresh process per run, see [above](#mrf-analyze-peak-memory-on-main-2026-12-11-linux)):
+
+```
+bash docs/measurements/data/analyze-memory-2026-12-11/measure_analyze_maxrss.sh 3 128 192 256 320 384
 ```
 
 Check free memory before each large size (the tool skips a size when `--min-free-gb` is not free, on Windows). The large sizes are not part of CI; the test (`tools/tests/test_bench_project_io.py`) runs one 8-voxel case.
