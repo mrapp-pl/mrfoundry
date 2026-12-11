@@ -182,6 +182,33 @@ def test_save_is_identical_on_every_platform(
     assert digests["win32"] == digests["linux"]
 
 
+PINNED_SAVE_SHA256 = "b4293df3f6f012de68dced5e6cba95fcbe3df1c3b48b03b12aec9c94e3fcaa34"
+"""SHA-256 of the archive saved by ``test_save_matches_the_pinned_digest``."""
+
+
+def test_save_matches_the_pinned_digest(
+    tmp_path: Path, project: Project, provenance: Provenance, files: dict[str, bytes]
+) -> None:
+    """The saved bytes are the same on every CI runner and in every release.
+
+    The comparison above runs in one process, so it cannot see a difference that
+    depends on the real platform, such as the DEFLATE output of the zlib build that
+    CPython links on Linux and on Windows. Pinning the digest makes the Linux and
+    Windows runners check each other.
+
+    This is a regression check of the archive writer, not a golden file. When an
+    intended change to the archive format (layout, JSON serialization, ZIP headers,
+    compression) moves the digest, update ``PINNED_SAVE_SHA256`` in the same PR and
+    say why in its description. If only one platform disagrees, do not pin a digest
+    per platform: report both digests and the ``zlib.ZLIB_RUNTIME_VERSION`` of each
+    runner.
+    """
+    path = tmp_path / "bracket.mrcast"
+    save_project(project, path, files, provenance=provenance)
+
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == PINNED_SAVE_SHA256
+
+
 def test_save_overwrites_and_leaves_no_temporary_files(
     tmp_path: Path, project: Project, files: dict[str, bytes]
 ) -> None:
