@@ -70,13 +70,18 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
    the solid, where the nearest surface is a face and not an edge or a corner.
 4. The **position region** of the hot spot is the connected set of voxels of its feeding
    zone, containing the peak, whose distance is at least ``D_peak - g``
-   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal). This depth is a measured
-   tolerance, not the bound of step 3: on 400 spheres and rotated cubes (radius 1.2 to 5
-   voxels, spacing anisotropic up to 1:3) and 60 T0-type solids the voxel holding the true
-   center always lay in the position region, and the largest distance from the true center
-   to the reported position was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot``
-   checks it on the T0 solids. With the default prominence threshold (one diagonal) the
-   position region is the core of the hot spot.
+   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal) and, like the core
+   (:mod:`.hot_spots`, "Core and position"), above the highest saddle of an unresolved
+   maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`).
+   Beyond that saddle lies the other maximum, which may be a separate hot spot that the
+   grid does not resolve (:mod:`.hot_spots`, "Warnings"); without the cut the region would
+   reach over the neck into it. This depth is a measured tolerance, not the bound of
+   step 3: on 400 spheres and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up
+   to 1:3) and 60 T0-type solids the voxel holding the true center always lay in the
+   position region, and the largest distance from the true center to the reported position
+   was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot`` checks it on the T0
+   solids. With the default prominence threshold (one diagonal) the position region is the
+   core of the hot spot, also when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
 reach is the largest distance from the reported position to a voxel center of the
@@ -111,7 +116,9 @@ nearest such center is the **offset** of the pair. A larger offset means that th
 grid puts the hot spot where the fine grid shows it is not, and the pair carries a
 warning. The test does not ask a plate's hot spot to sit at one point of the mid-plane,
 which the geometry does not determine, but it does catch a coarse position in the middle
-of a bar whose fine hot spot sits in the block at its end.
+of a bar whose fine hot spot sits in the block at its end, also when the block at the
+other end is an unresolved maximum of the fine zone: the fine position region stops at its
+saddle (step 4) and does not reach over the bar.
 
 The inscribed radius of a pair is reported as a change, not checked against a bound: the
 convergence of the maximum of the distance field is the M0 study.
@@ -164,7 +171,7 @@ __all__ = [
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
 """Name of this comparison in the provenance."""
 
-HOT_SPOT_CONVERGENCE_VERSION: Final = "1"
+HOT_SPOT_CONVERGENCE_VERSION: Final = "2"
 """Version of the comparison. Bump it whenever the same two analyses would give different
 matches or warnings."""
 
@@ -205,6 +212,9 @@ def _position_regions_m(
 ) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
     """Voxel centers of the position region of every hot spot (module docstring, "Match
     tolerance", step 4), one ``(n, 3)`` array per hot spot, in the order of the zone labels.
+
+    Like the core, the region keeps only the voxels above the highest saddle of an
+    unresolved maximum of the zone, so it does not reach over the neck to that maximum.
     """
     grid = analysis.field.grid
     values = analysis.field.values_m
@@ -220,6 +230,9 @@ def _position_regions_m(
         candidate = (analysis.zones[box] == spot.zone) & (
             values[box] >= spot.inscribed_radius_m - depth
         )
+        if spot.unresolved_saddle_m is not None:
+            # The peak lies above the saddle (its prominence is positive), so it stays in.
+            candidate &= values[box] > spot.unresolved_saddle_m
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
         region = np.argwhere(labels == labels[peak]) + start
