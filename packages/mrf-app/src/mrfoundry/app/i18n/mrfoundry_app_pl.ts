@@ -758,6 +758,10 @@
         <translation>Pasek narzędzi</translation>
     </message>
     <message>
+        <source>&amp;View</source>
+        <translation>Wido&amp;k</translation>
+    </message>
+    <message>
         <source>&amp;Language</source>
         <translation>&amp;Język</translation>
     </message>

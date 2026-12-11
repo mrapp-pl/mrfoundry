@@ -38,8 +38,8 @@ driver).
 
 ## The window
 
-- Menus **File**, **Analysis**, **Orientation**, **Material**, **Language** and **Help**, and a
-  tool bar with the **Analyze** button.
+- Menus **File**, **Analysis**, **Orientation**, **Material**, **View**, **Language** and
+  **Help**, and a tool bar with the **Analyze** button.
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
@@ -331,6 +331,19 @@ is marked as modified until **File > Save** writes it, as for the mold top. The 
 saved alloy. The model's mass stays a `TODO(source)`: no density with a source exists yet.
 
 ## The panels
+
+### View menu
+
+Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
+Polish) brings it back: it lists the panels "Project", "Parting plane", "Workflow steps",
+"Casting model", "Distance field" and "Feeding zones", each with a check mark while the panel is
+shown. Choosing a panel shows it, or closes it if it is shown.
+
+The panels still appear and hide by themselves as described below. An entry is disabled while
+its panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps
+entries without an open project, Casting model before a model is opened, Distance field
+without a shown analysis, and Feeding zones before Analysis > Find hot spots. A shown panel can
+always be closed from the menu.
 
 ### Casting model
 
