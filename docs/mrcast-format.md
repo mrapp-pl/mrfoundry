@@ -65,6 +65,7 @@ Properties of `save_project` (`archive.py`):
   - is empty;
   - cannot be encoded as UTF-8 (a lone surrogate);
   - is longer than `MAX_MEMBER_NAME_BYTES` (65 535) bytes in UTF-8, because the ZIP header stores the name length in 16 bits;
+  - has a `/`-separated path component longer than `MAX_PATH_COMPONENT_BYTES` (255) bytes in UTF-8, because common file systems refuse a longer file or folder name (ext4 allows 255 bytes per component, NTFS 255 UTF-16 code units, which a component of at most 255 UTF-8 bytes never exceeds), so the entry could not be extracted under its own name; the check applies on load and on save;
   - uses a backslash `\` as path separator (`/` is the only separator);
   - is absolute: starts with `/` or with a drive letter such as `C:`;
   - contains a NUL character;
@@ -254,7 +255,7 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
-| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
+| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
 | Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |

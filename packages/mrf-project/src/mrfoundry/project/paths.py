@@ -20,6 +20,15 @@ _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 MAX_MEMBER_NAME_BYTES = 0xFFFF
 """Longest entry name in UTF-8 bytes; the ZIP header stores its length in 16 bits."""
 
+MAX_PATH_COMPONENT_BYTES = 255
+"""Longest ``/``-separated component of an entry name, in UTF-8 bytes.
+
+Common file systems refuse a longer file or folder name, so such an entry could not be
+extracted under its own name: ext4 allows 255 bytes per component, and NTFS allows
+255 UTF-16 code units. A UTF-8 string never
+has more UTF-16 code units than bytes, so the byte limit covers NTFS as well.
+"""
+
 _RESERVED_DEVICE_NAMES = frozenset(
     ["CON", "PRN", "AUX", "NUL"]
     + [f"{device}{digit}" for device in ("COM", "LPT") for digit in "123456789¹²³"]
@@ -52,18 +61,18 @@ def validate_member_name(name: str) -> None:
     """Reject archive entry names that could escape the extraction directory.
 
     Raises:
-        UnsafeArchiveError: The name is empty, absolute, uses backslashes, contains a
-            NUL character or a colon (a drive letter such as ``input/D:evil.stl``, or an
-            NTFS alternate data stream such as ``cad/a.step:stream``), or contains an
-            empty, ``.`` or ``..`` path component. The name is also rejected when it
-            cannot be encoded as UTF-8 (a lone surrogate), is longer than 65 535 bytes
-            in UTF-8, contains an ASCII control character (below ``0x20``), or has a
-            component whose stem (the part before the first dot) is a Windows reserved
-            device name such as ``CON``, ``NUL``, ``COM1`` or ``LPT1``, with or
-            without an extension, in any letter case. Names that Windows cannot
-            create are rejected too: a name that contains one of ``< > " | ? *``, or
-            has a component that ends in a dot or a space (``input/a.stl.``), which
-            Windows strips, so the entry would name another file.
+        UnsafeArchiveError: The name is empty, absolute, uses backslashes, contains a NUL
+            character or a colon (a drive letter such as ``input/D:evil.stl``, or an NTFS
+            alternate data stream such as ``cad/a.step:stream``), or contains an empty, ``.`` or
+            ``..`` path component. The name is also rejected when it cannot be encoded as UTF-8
+            (a lone surrogate), is longer than 65 535 bytes in UTF-8, has a ``/``-separated
+            component longer than 255 bytes in UTF-8 (longer than common file systems allow for
+            one file name), contains an ASCII control character (below ``0x20``), or has a
+            component whose stem (the part before the first dot) is a Windows reserved device
+            name such as ``CON``, ``NUL``, ``COM1`` or ``LPT1``, with or without an extension,
+            in any letter case. Names that Windows cannot create are rejected too: a name that
+            contains one of ``< > " | ? *``, or has a component that ends in a dot or a space
+            (``input/a.stl.``), which Windows strips, so the entry would name another file.
     """
     if not name:
         raise UnsafeArchiveError("empty archive entry name")
@@ -100,6 +109,12 @@ def validate_member_name(name: str) -> None:
             f"archive entry {name!r} contains an empty, '.' or '..' path component"
         )
     for part in parts:
+        part_bytes = len(part.encode("utf-8"))
+        if part_bytes > MAX_PATH_COMPONENT_BYTES:
+            raise UnsafeArchiveError(
+                f"archive entry has a path component of {part_bytes} bytes in UTF-8, "
+                f"over the limit of {MAX_PATH_COMPONENT_BYTES} bytes per component"
+            )
         if is_reserved_device_name(part):
             raise UnsafeArchiveError(
                 f"archive entry {name!r} has a component named after a Windows reserved device"
