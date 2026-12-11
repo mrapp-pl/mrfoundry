@@ -15,7 +15,7 @@ The output below was produced by the commands shown, on a 120 x 80 x 40 mm block
 
 ```text
 $ mrf --help
-usage: mrf [-h] [--verbose] COMMAND ...
+usage: mrf [-h] [--verbose] [--version] COMMAND ...
 
 mrFOUNDRY Cast Design
 
@@ -41,6 +41,15 @@ options:
   -h, --help     show this help message and exit
   --verbose      show the traceback of an unexpected error on stderr (give it
                  before the command)
+  --version      show program's version number and exit
+```
+
+`mrf --version` prints `mrf` and the version of the installed `mrf-app` (the version the About
+box of the desktop app shows) and exits with code 0; it needs no command:
+
+```text
+$ mrf --version
+mrf 0.0.0
 ```
 
 ### `mrf import`
