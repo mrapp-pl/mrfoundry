@@ -53,7 +53,8 @@ __all__ = ["SOURCE_KEYS", "render_html", "render_project_file"]
 SOURCE_KEYS: dict[tuple[str, str], str] = {}
 
 _CSS = """
-body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b}
+body{font-family:system-ui,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;color:#1b1b1b;
+overflow-wrap:anywhere}
 h1{margin-bottom:.2rem}h2{margin-top:2rem;border-bottom:2px solid #ccc;padding-bottom:.2rem}
 table{border-collapse:collapse;width:100%;margin:.5rem 0}
 th,td{text-align:left;padding:.25rem .6rem;border-bottom:1px solid #ddd;vertical-align:top}
@@ -64,6 +65,12 @@ code{font-family:ui-monospace,monospace;font-size:.9em;word-break:break-all}
 .ok{color:#1b5e20}.note{color:#555;font-size:.9em}
 pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
+
+# Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
+# label column would squeeze the value column to a few characters. Left out of the print
+# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
+# which would change the PDF.
+_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 
 _HASH_CHUNK_BYTES = 1024**2
 
@@ -140,7 +147,7 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}</style></head><body>",
+        f"<style>{_CSS}{'' if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",

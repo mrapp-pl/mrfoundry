@@ -82,7 +82,13 @@ from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
 )
-from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
+from mrfoundry.app.background_jobs import (
+    Job,
+    JobWorker,
+    ProgressJob,
+    StepSchema,
+    is_progress_fraction,
+)
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
@@ -297,7 +303,8 @@ class MainWindow(QMainWindow):
         self.parting_plane_panel.set_ui_language(switcher.language)
 
         self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
+        # A busy indicator, until a job reports a fraction (see _on_job_progress).
+        self.progress_bar.setRange(0, 0)
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
@@ -1528,7 +1535,7 @@ class MainWindow(QMainWindow):
     def _start_job(
         self,
         kind: str,
-        job: Job,
+        job: Job | ProgressJob,
         *,
         on_success: Callable[[object], None],
         on_failure: Callable[[BaseException], None],
@@ -1540,7 +1547,8 @@ class MainWindow(QMainWindow):
         not touch the window. While it runs the conflicting actions are disabled, the
         progress bar is shown and the status bar tells what is going on. ``on_success`` gets
         the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
-        then the actions are enabled again and :attr:`job_finished` is emitted.
+        then the actions are enabled again and :attr:`job_finished` is emitted. The progress
+        bar is a busy indicator, except while a :class:`ProgressJob` reports a fraction.
         """
         if self.is_busy:
             return False
@@ -1548,6 +1556,7 @@ class MainWindow(QMainWindow):
         # Bound methods of the window: the signals come from the worker thread and must be
         # queued to the GUI thread.
         worker.stage_changed.connect(self._on_job_stage)
+        worker.progress_changed.connect(self._on_job_progress)
         worker.succeeded.connect(self._on_job_succeeded)
         worker.failed.connect(self._on_job_failed)
         worker.finished.connect(self._on_worker_finished)
@@ -1562,6 +1571,7 @@ class MainWindow(QMainWindow):
         self._job_success_handler = on_success
         self._job_failure_handler = on_failure
         self._update_actions()
+        self._show_busy_progress()
         self.progress_bar.show()
         self.statusBar().showMessage(self.status_text())
         worker.start()
@@ -1579,12 +1589,28 @@ class MainWindow(QMainWindow):
         if not self._job_is_current() or self._job_status_kind is None:
             return
         self._job_stage = stage
+        # A new stage starts without a fraction until the job reports one.
+        self._show_busy_progress()
         self.statusBar().showMessage(self.status_text())
+
+    def _on_job_progress(self, done: int, total: int) -> None:
+        """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
+        if not self._job_is_current() or self._job_status_kind is None:
+            return
+        if not is_progress_fraction(done, total):
+            return
+        self.progress_bar.setRange(0, total)
+        self.progress_bar.setValue(done)
+
+    def _show_busy_progress(self) -> None:
+        """Turn the progress bar back into a busy indicator (no fraction)."""
+        self.progress_bar.setRange(0, 0)
 
     def _on_job_succeeded(self, result: object) -> None:
         if not self._job_is_current():
             return
         self._job_status_kind = None
+        self._show_busy_progress()
         handler, self._job_success_handler = self._job_success_handler, None
         self._in_job_handler = True
         try:
@@ -1598,6 +1624,7 @@ class MainWindow(QMainWindow):
         if not self._job_is_current():
             return
         self._job_status_kind = None
+        self._show_busy_progress()
         handler, self._job_failure_handler = self._job_failure_handler, None
         self._in_job_handler = True
         try:
@@ -1633,6 +1660,7 @@ class MainWindow(QMainWindow):
         self._job_failure_handler = None
         message, self._job_done_message = self._job_done_message, None
         self._update_actions()
+        self._show_busy_progress()
         self.progress_bar.hide()
         self.statusBar().showMessage(message if message is not None else self.status_text())
         if worker is not None:
