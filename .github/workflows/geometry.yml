@@ -25,6 +25,7 @@ on:
       - "pyproject.toml"
       - "conftest.py"
       - ".github/workflows/geometry.yml"
+      - ".github/actions/setup-uv-qt/**"
   pull_request:
     paths:
       - "packages/mrf-cad/**"
@@ -38,6 +39,7 @@ on:
       - "pyproject.toml"
       - "conftest.py"
       - ".github/workflows/geometry.yml"
+      - ".github/actions/setup-uv-qt/**"
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -68,11 +70,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.13"
-          enable-cache: true
-          cache-dependency-glob: uv.lock
+        uses: ./.github/actions/setup-uv-qt
 
       - name: Install the workspace
         run: uv sync --all-packages --locked
