@@ -132,3 +132,14 @@ def test_a_file_next_to_a_folder_with_a_similar_name_round_trips(tmp_path: Path)
     save_project(_project(), path, files)
 
     assert dict(load_project(path).files) == files
+
+
+def test_a_deep_name_is_checked_in_linear_time() -> None:
+    # Near the 65 535-byte name limit; storing every folder prefix as a string would
+    # need about 1 GB for one such name (review of issue #805).
+    deep_folder = "input/" + "a/" * 32_000
+    names = [deep_folder + "x.stl", deep_folder + "y.stl", deep_folder.removesuffix("/")]
+
+    with pytest.raises(UnsafeArchiveError, match="is a file, but archive entry"):
+        validate_member_names_file_or_folder(names)
+    validate_member_names_file_or_folder(names[:2])

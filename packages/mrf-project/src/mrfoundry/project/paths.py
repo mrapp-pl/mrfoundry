@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections.abc import Iterable
+from typing import NoReturn
 
 from mrfoundry.project.errors import UnsafeArchiveError
 
@@ -186,25 +187,45 @@ def validate_member_names_file_or_folder(names: Iterable[str]) -> None:
             after that normalization, to a folder of another entry: one of its leading
             path components, or a directory entry. The message names both entries.
     """
-    files: dict[str, str] = {}
-    folders: dict[str, str] = {}
+    # A tree of normalized path components keeps the work linear in the total name
+    # length; storing every folder prefix as its own string would grow with the
+    # square of a name's depth, and names may be up to 65 535 bytes long.
+    root = _PathNode()
     for name in names:
-        is_directory = name.endswith("/")
         parts = _windows_file_key(name.removesuffix("/")).split("/")
-        for depth in range(1, len(parts)):
-            folders.setdefault("/".join(parts[:depth]), name)
-        key = "/".join(parts)
-        if is_directory:
-            folders.setdefault(key, name)
-        else:
-            files.setdefault(key, name)
-    for key, name in files.items():
-        other = folders.get(key)
-        if other is not None:
-            raise UnsafeArchiveError(
-                f"archive entry {name!r} is a file, but archive entry {other!r} uses it "
-                "as a folder, so no file system could hold both"
-            )
+        node = root
+        for depth, part in enumerate(parts, start=1):
+            node = node.children.setdefault(part, _PathNode())
+            if depth < len(parts) or name.endswith("/"):
+                if node.file_name is not None:
+                    _raise_file_and_folder(node.file_name, name)
+                if node.folder_user is None:
+                    node.folder_user = name
+            else:
+                if node.folder_user is not None:
+                    _raise_file_and_folder(name, node.folder_user)
+                if node.file_name is None:
+                    node.file_name = name
+
+
+class _PathNode:
+    """One normalized path component in :func:`validate_member_names_file_or_folder`."""
+
+    __slots__ = ("children", "file_name", "folder_user")
+
+    def __init__(self) -> None:
+        self.children: dict[str, _PathNode] = {}
+        self.file_name: str | None = None
+        """The first entry that names this path as a file."""
+        self.folder_user: str | None = None
+        """The first entry that uses this path as a folder."""
+
+
+def _raise_file_and_folder(file_name: str, folder_user: str) -> NoReturn:
+    raise UnsafeArchiveError(
+        f"archive entry {file_name!r} is a file, but archive entry {folder_user!r} uses it "
+        "as a folder, so no file system could hold both"
+    )
 
 
 def validate_data_file_name(name: str) -> None:
