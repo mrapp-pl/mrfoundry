@@ -1040,6 +1040,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Bez projektu wyniki analizy nie są zapisywane.</translation>
     </message>
     <message>
+        <source>{message} Elapsed time: {elapsed}</source>
+        <translation>{message} Czas trwania: {elapsed}</translation>
+    </message>
+    <message>
         <source>Log file: {path}</source>
         <translation>Plik dziennika: {path}</translation>
     </message>
