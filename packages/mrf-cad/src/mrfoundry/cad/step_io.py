@@ -8,6 +8,10 @@ import/export boundary:
   unit the file declares. :func:`read_step_with_unit` also reports that unit.
 - :func:`write_step` tells the OCCT writer that the shape is in meters and that the file
   must be written in millimeters.
+
+OCCT reads a STEP file in a separate process with a time limit (:data:`STEP_READ_TIMEOUT_S`):
+on some damaged files OCCT's parser hangs or crashes the process (#830), and neither must
+take the caller down.
 """
 
 from __future__ import annotations
@@ -15,16 +19,22 @@ from __future__ import annotations
 import contextlib
 import datetime
 import errno
+import io
 import math
+import multiprocessing
 import os
+import pickle
 import re
+import signal
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Literal
 
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
+from OCP.BinTools import BinTools
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -73,10 +83,13 @@ from mrfoundry.core.units import (
 )
 
 __all__ = [
+    "STEP_READ_TIMEOUT_S",
     "STEP_VERIFY_RTOL",
     "InvalidShapeError",
     "StepError",
     "StepLengthUnit",
+    "StepReadCrashError",
+    "StepReadTimeoutError",
     "StepSchema",
     "StepVerificationError",
     "read_step",
@@ -163,6 +176,35 @@ class InvalidShapeError(StepError):
 
 class StepVerificationError(StepError):
     """The STEP file just written, read back, differs from the shape that was written."""
+
+
+class StepReadTimeoutError(StepError):
+    """OCCT did not finish reading a STEP file within the time limit; the read was stopped."""
+
+
+class StepReadCrashError(StepError):
+    """The process that reads a STEP file with OCCT stopped (crashed) before it answered."""
+
+
+STEP_READ_TIMEOUT_S = 300.0
+"""Default time limit, in seconds, of :func:`read_step` and :func:`read_step_with_unit`.
+
+On some damaged files OCCT's STEP parser never returns (#830: a box file mutated by the fuzz
+of ``test_step_fuzz.py`` hung in about half of the processes that read it). The file is
+therefore read in a separate process, which is stopped once this limit has passed; the
+caller gets a :class:`StepReadTimeoutError` instead of a frozen program. A software setting,
+not a physical constant: the limit only has to be far above the time a real file needs. The
+test fixtures take about 10 ms; large assemblies can take minutes, so the default is
+generous, and a caller can pass its own ``timeout_s``. The limit includes starting the
+reader process (seconds, see :func:`read_step_with_unit`)."""
+
+# Readers kept running between reads. Starting one costs seconds (a new Python process that
+# imports OCP), so one stays ready; concurrent reads start more, which stop after their read.
+_MAX_IDLE_STEP_READERS = 1
+
+# Seconds to wait for a reader that closed its end of the pipe to exit, so its exit code can
+# be reported; a process that closed the pipe is already exiting.
+_STEP_READER_EXIT_WAIT_S = 5.0
 
 
 STEP_VERIFY_RTOL = 1e-6
@@ -277,11 +319,12 @@ class StepLengthUnit:
     partly_declared: bool = False
 
 
-def read_step(path: str | Path) -> TopoDS_Shape:
+def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> TopoDS_Shape:
     """Read a STEP file and return its geometry as one OCCT shape in meters.
 
     The length unit declared in the file (for example millimeters or meters) is converted
-    to meters by the OCCT reader.
+    to meters by the OCCT reader. OCCT reads the file in a separate process with the time
+    limit ``timeout_s``; see :func:`read_step_with_unit`.
 
     Raises:
         FileNotFoundError: the file does not exist.
@@ -289,15 +332,33 @@ def read_step(path: str | Path) -> TopoDS_Shape:
             ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape.
+            shape. :class:`StepReadTimeoutError` when OCCT did not finish within
+            ``timeout_s``, :class:`StepReadCrashError` when it crashed.
+        ValueError: ``timeout_s`` is not a positive finite number.
     """
-    return read_step_with_unit(path)[0]
+    return read_step_with_unit(path, timeout_s=timeout_s)[0]
 
 
 def read_step_with_unit(
-    path: str | Path, *, assumed_unit: str | None = None
+    path: str | Path,
+    *,
+    assumed_unit: str | None = None,
+    timeout_s: float = STEP_READ_TIMEOUT_S,
 ) -> tuple[TopoDS_Shape, StepLengthUnit]:
     """Read a STEP file; return its shape in meters and the length unit the file declares.
+
+    OCCT reads the file in a separate process (#830): on some damaged files its parser hangs
+    or crashes. The process is stopped when it has not answered within ``timeout_s``. The
+    shape comes back in OCCT's binary BRep format (``BinTools``), which keeps the geometry,
+    tolerances and embedded triangulations. One reader process is kept running for the next
+    read; the first read in a program, and a read after a stopped one, also starts a new
+    process (about 2.5 s to import OCP), which counts towards ``timeout_s``.
+
+    The reader process is started with :mod:`multiprocessing` (``spawn``). A script that
+    calls this function at module level must therefore guard its main code with
+    ``if __name__ == "__main__":``, and a frozen program must call
+    :func:`multiprocessing.freeze_support` first (the PyInstaller entry scripts in
+    ``installer/`` do).
 
     Args:
         path: the STEP file.
@@ -305,6 +366,8 @@ def read_step_with_unit(
             :data:`mrfoundry.core.units.LENGTH_UNITS`) the coordinates are taken in when
             the file declares no length unit; ``None`` means millimeters. Not used when the
             file declares a unit.
+        timeout_s: the time limit of the read in seconds; :data:`STEP_READ_TIMEOUT_S` by
+            default.
 
     Raises:
         FileNotFoundError: the file does not exist.
@@ -312,10 +375,32 @@ def read_step_with_unit(
             ``filename`` is ``path``.
         StepError: the file cannot be parsed, has syntax errors in an entity, has geometry
             OCCT cannot read (for example a reference cycle), or contains no transferable
-            shape.
+            shape. :class:`StepReadTimeoutError` when OCCT did not finish within
+            ``timeout_s``, :class:`StepReadCrashError` when the reader process crashed.
+            Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
-            length unit.
+            length unit, or ``timeout_s`` is not a positive finite number.
     """
+    # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
+    if isinstance(timeout_s, bool) or not (math.isfinite(timeout_s) and timeout_s > 0.0):
+        raise ValueError(f"timeout_s must be a positive finite number, got {timeout_s!r}")
+    file_path = _existing_step_file(path)
+    reader = _take_step_reader()
+    try:
+        reply = reader.read(file_path, assumed_unit, timeout_s)
+    except BaseException:
+        # A reader that timed out, crashed or was interrupted is in an unknown state.
+        reader.close()
+        raise
+    _return_step_reader(reader)
+    if isinstance(reply, BaseException):
+        raise reply
+    brep, unit = reply
+    return _shape_from_brep(brep, file_path), unit
+
+
+def _existing_step_file(path: str | Path) -> Path:
+    """``path`` as a :class:`Path`; raise the errors of :func:`read_step` if it is no file."""
     file_path = Path(path)
     if file_path.is_dir():
         raise IsADirectoryError(
@@ -323,7 +408,18 @@ def read_step_with_unit(
         )
     if not file_path.is_file():
         raise FileNotFoundError(f"STEP file not found: {file_path}")
+    return file_path
 
+
+def _read_step_in_process(
+    path: str | Path, assumed_unit: str | None
+) -> tuple[TopoDS_Shape, StepLengthUnit]:
+    """Read a STEP file with OCCT in this process, without a time limit.
+
+    The body of :func:`read_step_with_unit`, run in its reader process
+    (:func:`_serve_step_reads`); the arguments, return value and errors are the same.
+    """
+    file_path = _existing_step_file(path)
     reader = STEPControl_Reader()
     # Before ReadFile: OCCT can crash the interpreter on a damaged file, both in ReadFile and
     # in the transfer (#705).
@@ -353,6 +449,153 @@ def read_step_with_unit(
         # in the assumed unit and must be converted to meters here.
         shape = _scaled(shape, unit.scale_to_m)
     return shape, unit
+
+
+def _brep_bytes(shape: TopoDS_Shape) -> bytes:
+    """``shape`` in OCCT's binary BRep format (``BinTools::Write``), triangulations included."""
+    stream = io.BytesIO()
+    BinTools.Write_s(shape, stream)
+    return stream.getvalue()
+
+
+def _shape_from_brep(data: bytes, file_path: Path) -> TopoDS_Shape:
+    """The shape written by :func:`_brep_bytes`; ``file_path`` names the STEP file in errors."""
+    shape = TopoDS_Shape()
+    BinTools.Read_s(shape, io.BytesIO(data))
+    if shape.IsNull():
+        raise StepError(f"the shape read from the STEP file could not be restored: {file_path}")
+    return shape
+
+
+def _picklable(error: BaseException) -> BaseException:
+    """``error`` if it survives pickling, else a :class:`StepError` with its type and text."""
+    try:
+        pickle.loads(pickle.dumps(error))
+    except Exception:
+        return StepError(f"{type(error).__name__}: {error}")
+    return error
+
+
+def _silence_standard_streams() -> None:
+    """Send this process's stdout and stderr (file descriptors 1 and 2) to the null device.
+
+    Used in the reader process: OCCT may print there in spite of
+    :func:`_occt_messages_silenced`, and so does a crash. The caller's output must stay clean.
+    """
+    null = os.open(os.devnull, os.O_WRONLY)
+    try:
+        for descriptor in (1, 2):
+            with contextlib.suppress(OSError):
+                os.dup2(null, descriptor)
+    finally:
+        os.close(null)
+
+
+def _serve_step_reads(connection: Connection) -> None:
+    """Main loop of a reader process: read the STEP files the parent sends, one at a time.
+
+    Each request is ``(path, assumed_unit, working directory)``: the process changes to the
+    caller's working directory first, so a relative path names the same file as in the caller
+    and the messages name it the same way. The answer is ``(BRep bytes, unit)`` or the
+    exception :func:`_read_step_in_process` raised. The loop ends when the parent closes the
+    pipe. Ctrl+C is left to the parent, which stops this process if it is interrupted.
+    """
+    with contextlib.suppress(ValueError, OSError):  # no SIGINT outside the main thread
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    _silence_standard_streams()
+    while True:
+        try:
+            path, assumed_unit, working_directory = connection.recv()
+        except EOFError:
+            return
+        reply: tuple[bytes, StepLengthUnit] | BaseException
+        try:
+            os.chdir(working_directory)
+            shape, unit = _read_step_in_process(path, assumed_unit)
+            reply = (_brep_bytes(shape), unit)
+        except Exception as error:
+            reply = _picklable(error)
+        connection.send(reply)
+
+
+_STEP_READ_CONTEXT = multiprocessing.get_context("spawn")
+
+
+class _StepReader:
+    """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
+
+    ``spawn`` is used on every platform: it is the only start method on Windows, and forking
+    a process that runs threads (the Qt app) is unsafe.
+    """
+
+    def __init__(self) -> None:
+        here, there = _STEP_READ_CONTEXT.Pipe()
+        self._process = _STEP_READ_CONTEXT.Process(
+            target=_serve_step_reads, args=(there,), name="mrfoundry-step-reader", daemon=True
+        )
+        self._process.start()
+        there.close()
+        self._connection = here
+
+    def is_alive(self) -> bool:
+        return self._process.is_alive()
+
+    def read(
+        self, file_path: Path, assumed_unit: str | None, timeout_s: float
+    ) -> tuple[bytes, StepLengthUnit] | BaseException:
+        """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
+
+        Raises:
+            StepReadTimeoutError: no answer within ``timeout_s``.
+            StepReadCrashError: the process ended without answering.
+        """
+        try:
+            self._connection.send((str(file_path), assumed_unit, os.getcwd()))
+            if not self._connection.poll(timeout_s):
+                raise StepReadTimeoutError(
+                    f"STEP file could not be read within {format_significant(timeout_s)} s; "
+                    f"the reader was stopped (a large file may need a longer time limit): "
+                    f"{file_path}"
+                )
+            reply: tuple[bytes, StepLengthUnit] | BaseException = self._connection.recv()
+        except (EOFError, OSError) as exc:
+            self._process.join(_STEP_READER_EXIT_WAIT_S)
+            raise StepReadCrashError(
+                f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
+                f"OCCT cannot read the file: {file_path}"
+            ) from exc
+        return reply
+
+    def close(self) -> None:
+        """Close the pipe and stop the process if it still runs."""
+        self._connection.close()
+        if self._process.is_alive():
+            self._process.kill()
+        self._process.join()
+
+
+_idle_step_readers: list[_StepReader] = []
+_IDLE_STEP_READERS_LOCK = threading.Lock()
+
+
+def _take_step_reader() -> _StepReader:
+    """An idle reader process that still runs, or a new one."""
+    with _IDLE_STEP_READERS_LOCK:
+        while _idle_step_readers:
+            reader = _idle_step_readers.pop()
+            if reader.is_alive():
+                return reader
+            reader.close()
+    return _StepReader()
+
+
+def _return_step_reader(reader: _StepReader) -> None:
+    """Keep ``reader`` for the next read, or stop it if enough readers are idle."""
+    with _IDLE_STEP_READERS_LOCK:
+        if len(_idle_step_readers) < _MAX_IDLE_STEP_READERS:
+            _idle_step_readers.append(reader)
+            return
+    reader.close()
 
 
 def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
