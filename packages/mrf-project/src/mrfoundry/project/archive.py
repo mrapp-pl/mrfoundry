@@ -95,9 +95,10 @@ def save_project(
 
     ``files`` maps archive paths under ``input/``, ``cad/`` or ``results/`` to their
     content.
-    The file is written to a temporary file next to ``path`` and then moved into
-    place, so an existing project is never left half-written. The output is
-    byte-for-byte reproducible for the same input.
+    The file is written to a temporary file next to ``path`` (next to the file it
+    points to, if ``path`` is a symbolic link) and then moved into place, so an
+    existing project is never left half-written. The output is byte-for-byte
+    reproducible for the same input.
 
     Raises:
         ValueError: The project schema version is not the current one, a file
@@ -112,8 +113,10 @@ def save_project(
             one. Raised before any temporary file is created; its ``filename`` is
             ``path``.
         OSError: The temporary file cannot be written or moved into place, or
-            ``path`` is a symbolic link that loops (``errno.ELOOP``, raised before any
-            temporary file is created; its ``filename`` is ``path``).
+            ``path`` itself is a symbolic link that loops (``errno.ELOOP``, raised
+            before any temporary file is created; its ``filename`` is ``path``). A
+            loop in a parent directory, or a missing parent directory, fails when the
+            temporary file is created and names that file.
     """
     _check_size_limit(max_uncompressed_bytes)
     if project.schema_version != CURRENT_SCHEMA_VERSION:
