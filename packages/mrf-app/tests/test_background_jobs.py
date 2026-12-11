@@ -227,7 +227,9 @@ def test_the_event_loop_runs_while_the_job_blocks(
         assert not any(_conflicting_actions_enabled(window))
         assert not window.project_panel.analyses_list.isEnabled()
         assert not window.progress_bar.isHidden()
-        assert window.statusBar().currentMessage() == operation.status
+        # The job's message, followed by its elapsed time (see test_job_elapsed_time.py).
+        message = window.statusBar().currentMessage()
+        assert message.startswith(f"{operation.status} Elapsed time: "), message
         assert not window.start_analysis(), "a second job must not start"
         assert not window.load_model(tmp_path / "other.stl", "mm")
         assert _wait_until(job_started.is_set)
