@@ -551,9 +551,9 @@ def test_ticking_a_checkbox_moves_focus_to_its_field(qapp: "QApplication", which
         assert _focused(qapp, dialog) is edit
 
     check.setFocus()
-    check.click()  # unticking does not move focus to the disabled field
+    check.click()  # unticking leaves focus where it is
     assert not check.isChecked()
-    assert dialog.focusWidget() is not edit
+    assert dialog.focusWidget() is check
     dialog.close()
 
 
@@ -583,3 +583,15 @@ def test_the_fields_are_named_after_their_checkboxes_in_the_current_language(
     window.set_language("en")
     qapp.processEvents()
     assert dialog.wall_edit.accessibleName() == "Given thinnest wall thickness (mm):"
+    assert dialog.spacing_edit.accessibleName() == "Explicit voxel spacing (mm):"
+
+
+def test_the_dialog_is_freed_when_dropped(qapp: "QApplication") -> None:
+    import gc
+    import weakref
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolutionDialog
+
+    reference = weakref.ref(AnalysisResolutionDialog())
+    gc.collect()
+    assert reference() is None  # no slot keeps the dialog alive

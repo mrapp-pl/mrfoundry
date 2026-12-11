@@ -128,6 +128,15 @@ def _mm_or_none(length_m: object) -> float | None:
     return float(f"{m_to_mm(length_m):.12g}")
 
 
+def _focus_if_checked(edit: QLineEdit, checked: bool) -> None:
+    """Move focus to ``edit`` when the user ticked its checkbox; unticking leaves it.
+
+    A module function, not a method: a slot that captures the dialog would keep it alive.
+    """
+    if checked:
+        edit.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
 class AnalysisResolutionDialog(QDialog):
     """Modal dialog that asks for the analysis resolution."""
 
@@ -180,7 +189,7 @@ class AnalysisResolutionDialog(QDialog):
             (self.wall_check, self.wall_edit),
             (self.spacing_check, self.spacing_edit),
         ):
-            check.clicked.connect(lambda checked, edit=edit: self._focus_enabled(edit, checked))
+            check.clicked.connect(lambda checked, edit=edit: _focus_if_checked(edit, checked))
         self.retranslate_ui()
 
     @staticmethod
@@ -208,12 +217,6 @@ class AnalysisResolutionDialog(QDialog):
     def _sync_inputs(self) -> None:
         self.wall_edit.setEnabled(self.wall_check.isChecked())
         self.spacing_edit.setEnabled(self.spacing_check.isChecked())
-
-    @staticmethod
-    def _focus_enabled(edit: QLineEdit, checked: bool) -> None:
-        """Move focus to ``edit`` when the user ticked its checkbox; unticking leaves it."""
-        if checked:
-            edit.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _length_or_none(self, check: QCheckBox, edit: QLineEdit) -> float | None:
         """Return the length in ``edit`` when ``check`` is ticked, else ``None``.
