@@ -1491,6 +1491,50 @@ def test_chart_table_named_by_several_methods(tmp_path: Path) -> None:
     )
 
 
+def test_a_chart_whose_methods_disagree_on_mass_basis(tmp_path: Path) -> None:
+    # A draft may load with two methods of one chart on different mass bases (the checker
+    # rejects it). Without a pour_time_definition the basis cannot be decided, so it is not
+    # checked and a warning says so instead of accepting either basis (rule 11).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / "process" / "pour_time.toml"
+    second = SECOND_CHART_METHOD.replace('mass_basis = "casting"', 'mass_basis = "gross_poured"')
+    path.write_text(path.read_text(encoding="utf-8") + second, encoding="utf-8")
+    resolver = ProfileResolver(load(profile))
+    query = ProfileQuery(alloy_id=STEEL_A, inputs={"mass_kg": 50.0})
+    ambiguous = (
+        "mass_time_chart is named by pour time methods with different mass_basis "
+        "('casting', 'gross_poured'); pour_time_definition was not given, so mass_basis was "
+        "not checked"
+    )
+    for basis in (None, "casting", "gross_poured"):
+        resolved = resolver.table_value(
+            "mass_time_chart", query.model_copy(update={"mass_basis": basis}), unit="s"
+        )
+        assert resolved is not None
+        assert resolved.result.value is not None
+        out_of_range = [
+            w.message for w in resolved.result.warnings if w.code is WarningCode.OUT_OF_RANGE
+        ]
+        assert out_of_range == [
+            f"mass_time_chart is valid only with pour_time_definition one of '{CHART_A}', "
+            "'a_chart_stopper_to_full'; pour_time_definition was not given, so this was not "
+            "checked",
+            ambiguous,
+        ]
+    # A named definition decides the basis.
+    with pytest.raises(
+        ProfileResolutionError,
+        match="valid only with mass_basis 'gross_poured', but the query has 'casting'",
+    ):
+        resolver.table_value(
+            "mass_time_chart",
+            query.model_copy(
+                update={"mass_basis": "casting", "pour_time_definition": "a_chart_stopper_to_full"}
+            ),
+            unit="s",
+        )
+
+
 PLAIN_TABLE = """
 [[tables]]
 id = "plain_table"

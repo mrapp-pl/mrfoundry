@@ -1999,8 +1999,10 @@ class ProfileResolver:
 
         A table named by the ``table`` of pour time method records is a mass-time chart: it is
         valid only with one of those records as ``pour_time_definition`` and with the
-        ``mass_basis`` of that record (of any of them when the query names none). A table no
-        method names is not checked.
+        ``mass_basis`` of that record (of all of them when the query names none). When the
+        query names none and the records state different ``mass_basis`` (a checker error a
+        draft can still load with), the basis is not checked and an ``out_of_range`` warning
+        says so. A table no method names is not checked.
 
         Raises:
             ProfileResolutionError: if the query states another definition or basis.
@@ -2015,7 +2017,22 @@ class ProfileResolver:
         named = next((m for m in methods if m.id == query.pour_time_definition), None)
         bases = (named,) if named is not None else methods
         stated_bases = tuple(dict.fromkeys(m.mass_basis for m in bases if m.mass_basis is not None))
-        return self._basis_warnings(
+        ambiguous: tuple[RuleWarning, ...] = ()
+        if len(stated_bases) > 1:
+            listed = ", ".join(repr(basis) for basis in stated_bases)
+            ambiguous = (
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=table_id,
+                    message=(
+                        f"{table_id} is named by pour time methods with different mass_basis "
+                        f"({listed}); pour_time_definition was not given, so mass_basis was "
+                        "not checked"
+                    ),
+                ),
+            )
+            stated_bases = ()
+        checked = self._basis_warnings(
             table_id,
             chosen.entry_key,
             (
@@ -2027,6 +2044,7 @@ class ProfileResolver:
                 ("mass_basis", stated_bases, query.mass_basis),
             ),
         )
+        return checked + ambiguous
 
     def _parameter_result(
         self, parameter_id: str, entry: Parameter | Constant | ProjectOverride, query: ProfileQuery

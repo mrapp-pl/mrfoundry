@@ -79,7 +79,7 @@ Entry specifics (all in `profile.py`):
 - `Parameter` (`:561`): `id`, optional `entry_id`, `value`, `unit`, `valid_range`, `applies_to`, `input_domain`, and the `foundry_calibration` fields above. A parameter in `s/kg^0.5` needs `mass_basis` (`casting` or `gross_poured`).
 - `Preset` (`:648`): `ratio = [sprue_bottom, runner, ingate]` and `system_type`; the choke of the ratio must agree with the system type; no `system` key in its `applies_to`.
 - Records (`:687-920`): `ladle`, `basin`, `mold`, `pour_time_method`, `pour`, `sleeve`, `filter`, `chill`, with closed, unit-suffixed fields.
-- `ProfileTable` (`:928`): piecewise-linear `x` and `y`, `x_quantity` one of `INPUT_QUANTITIES` (`:184`: `mass_kg`, `h_eff_m`, `pouring_temperature_k`); never extrapolated.
+- `ProfileTable` (`:928`): piecewise-linear `x` and `y`, `x_quantity` one of `INPUT_QUANTITIES` (`:184`: `mass_kg`, `h_eff_m`, `pouring_temperature_k`); never extrapolated. A table that `pour_time_method` records name as their `table` is a mass-time chart, valid only with one of those records as `pour_time_definition` and with that record's `mass_basis`: a mismatch is a `ProfileResolutionError`, a value not given an `out_of_range` warning, like the coefficient s (`ProfileResolver._chart_basis_warnings`, `profile.py:1995`).
 
 ## `applies_to` keys
 
