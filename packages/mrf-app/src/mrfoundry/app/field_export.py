@@ -1,0 +1,81 @@
+"""Export a stored distance field to a ParaView ``.vti`` file.
+
+Module only: no command line option and no window action calls it yet.
+
+Units (AGENTS.md rule 1, SI internally): the project stores the field in meters. The results
+file holds ``distance_m``, ``origin_m`` and ``spacing_m`` (see
+:func:`mrfoundry.workflow.distance_analysis.load_distance_field`). The ``.vti`` keeps those
+numbers unchanged, so the distance, the origin and the spacing are all in meters, not in the
+millimeters the window shows. The unit is stated in the file itself, in the field data
+:data:`UNIT_FIELD_DATA` (and :data:`VALUES_UNIT_FIELD_DATA`, :data:`GEOMETRY_UNIT_FIELD_DATA`),
+and in the name of the cell array, :data:`DISTANCE_ARRAY`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pyvista as pv
+from numpy.typing import NDArray
+
+from mrfoundry.project import AnalysisRecord, LoadedProject
+from mrfoundry.workflow import load_distance_field
+
+DISTANCE_ARRAY = "distance_m"
+"""Name of the cell array: the distance to the nearest outside voxel center, in meters."""
+
+UNIT = "m"
+VALUES_UNIT_FIELD_DATA = "values_unit"
+"""Field data entry: the unit of the values of :data:`DISTANCE_ARRAY`."""
+GEOMETRY_UNIT_FIELD_DATA = "geometry_unit"
+"""Field data entry: the unit of the image origin and spacing."""
+UNIT_FIELD_DATA = "unit"
+"""Field data entry: the one unit of everything in the file."""
+
+VTI_SUFFIX = ".vti"
+
+
+def export_distance_field_vti(
+    loaded: LoadedProject, record: AnalysisRecord, output: Path | str
+) -> Path:
+    """Write the stored distance field of ``record`` to ``output`` as a ParaView image.
+
+    The file is an ``ImageData`` with one cell per voxel. The image origin is the lower corner
+    of the grid (``origin_m``) and its spacing the voxel edges (``spacing_m``); both and the
+    cell array :data:`DISTANCE_ARRAY` are in meters, as stored. The array is 0 outside the
+    solid, as in the project. It keeps the stored floating-point type (float32 for the
+    ``edt`` package), so nothing is rounded.
+
+    Args:
+        loaded: The project the analysis is stored in.
+        record: A stored analysis with a results file.
+        output: Target path, ending in ``.vti``. An existing file is overwritten.
+
+    Returns:
+        ``output`` as a path.
+
+    Raises:
+        ValueError: ``output`` does not end in ``.vti``, or the analysis has no usable field
+            (see :func:`mrfoundry.workflow.load_distance_field`).
+        KeyError: The results file is not in the project.
+    """
+    path = Path(output)
+    if path.suffix.lower() != VTI_SUFFIX:
+        raise ValueError(f"output must end in {VTI_SUFFIX}, got {path.name!r}")
+    field = load_distance_field(loaded, record)
+    grid = field.grid
+    # VTK stores the cells of an image with x fastest: Fortran order.
+    values: NDArray[np.floating] = np.asarray(field.values_m, dtype=field.computed_dtype)
+    image = pv.ImageData(
+        dimensions=tuple(n + 1 for n in grid.shape),
+        spacing=grid.spacing_m,
+        origin=grid.origin_m,
+    )
+    image.cell_data[DISTANCE_ARRAY] = values.ravel(order="F")
+    image.field_data[UNIT_FIELD_DATA] = UNIT
+    image.field_data[VALUES_UNIT_FIELD_DATA] = UNIT
+    image.field_data[GEOMETRY_UNIT_FIELD_DATA] = UNIT
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+    return path
