@@ -217,6 +217,80 @@ def test_a_source_that_is_still_missing_is_marked(qapp: "QApplication") -> None:
         dialog.deleteLater()
 
 
+def _two_alloy_dialog(current_alloy_id: str | None) -> "AlloyDialog":
+    """A shown dialog with two alloys whose list has the keyboard focus."""
+    from dataclasses import replace
+
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, alloy_offer
+
+    first = alloy_offer(_profile_check(PROFILE_A), has_public_materials=True).choices[0]
+    offer = AlloyOffer((first, replace(first, alloy_id=ALLOY_B)), None, is_draft=False)
+    dialog = AlloyDialog(offer, profile_text=lambda: "profile", current_alloy_id=current_alloy_id)
+    dialog.show()
+    dialog.alloy_list.setFocus()  # focus-in may set a current row, as when the user tabs in
+    return dialog
+
+
+@pytest.mark.parametrize("key_name", ["Key_Down", "Key_Space"])
+@pytest.mark.parametrize("current_alloy_id", [None, "gone_alloy"])
+def test_with_no_current_alloy_the_first_key_selects_the_first_alloy(
+    qapp: "QApplication", key_name: str, current_alloy_id: str | None
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = _two_alloy_dialog(current_alloy_id)
+    try:
+        qapp.processEvents()
+        assert dialog.selected_choice is None
+        QTest.keyClick(dialog.alloy_list, getattr(Qt.Key, key_name))
+        choice = dialog.selected_choice
+        assert choice is not None
+        assert choice.alloy_id == ALLOY_A
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+@pytest.mark.parametrize("key_name", ["Key_End", "Key_PageDown"])
+def test_with_no_current_alloy_end_and_page_down_select_the_last_alloy(
+    qapp: "QApplication", key_name: str
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = _two_alloy_dialog(None)
+    try:
+        qapp.processEvents()
+        QTest.keyClick(dialog.alloy_list, getattr(Qt.Key, key_name))
+        choice = dialog.selected_choice
+        assert choice is not None
+        assert choice.alloy_id == ALLOY_B
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
+def test_the_current_alloy_stays_preselected_and_down_moves_on(qapp: "QApplication") -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    dialog = _two_alloy_dialog(ALLOY_A)
+    try:
+        qapp.processEvents()
+        assert dialog.alloy_list.hasFocus()
+        choice = dialog.selected_choice
+        assert choice is not None
+        assert choice.alloy_id == ALLOY_A
+        QTest.keyClick(dialog.alloy_list, Qt.Key.Key_Down)
+        choice = dialog.selected_choice
+        assert choice is not None
+        assert choice.alloy_id == ALLOY_B
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 # -- the window ----------------------------------------------------------------------------
 
 

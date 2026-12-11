@@ -123,7 +123,7 @@ class StepReader:
         """
         try:
             shape, unit = read_step_with_unit(path, assumed_unit=source_unit)
-        except (StepError, FileNotFoundError, ValueError) as exc:
+        except (StepError, FileNotFoundError, IsADirectoryError, ValueError) as exc:
             raise ModelImportError(str(exc)) from exc
 
         found: list[ImportWarning] = []

@@ -2,15 +2,23 @@
 
 import math
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid, BRepBuilderAPI_Sewing
+from OCP.BRep import BRep_Builder
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakeSolid,
+    BRepBuilderAPI_Sewing,
+    BRepBuilderAPI_Transform,
+)
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Shape
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad import (
     NotClosedSolidError,
@@ -26,6 +34,7 @@ from mrfoundry.cad import (
     shape_from_step_bytes,
     shape_to_step_bytes,
     volume_m3,
+    write_step,
 )
 from mrfoundry.project import (
     CastingModelRef,
@@ -385,3 +394,69 @@ def test_casting_model_export_reports_a_taken_default_name_before_an_open_shell(
 
     with pytest.raises(ValueError, match=r"project file 'cad/part\.stp' already exists"):
         casting_model_to_cad(loaded)
+
+
+def _box_with_loose(loose: TopoDS_Shape) -> TopoDS_Shape:
+    """A compound of a closed box (in meters) and ``loose`` outside it."""
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    builder.Add(compound, BRepPrimAPI_MakeBox(0.01, 0.01, 0.01).Shape())
+    builder.Add(compound, loose)
+    return compound
+
+
+def _free_face() -> TopoDS_Shape:
+    """A planar face at z = 20 mm, above the 10 mm box of :func:`_box_with_loose`."""
+    plane = gp_Pln(gp_Pnt(0.0, 0.0, 0.02), gp_Dir(0.0, 0.0, 1.0))
+    return BRepBuilderAPI_MakeFace(plane, 0.0, 0.005, 0.0, 0.005).Face()
+
+
+def _shifted_open_shell() -> TopoDS_Shape:
+    """The open shell of :func:`_open_shell`, moved 0.5 m away from the box."""
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(0.5, 0.0, 0.0))
+    return BRepBuilderAPI_Transform(_open_shell(), shift, True).Shape()
+
+
+def _unverified_step_bytes(shape: TopoDS_Shape, tmp_path: Path) -> bytes:
+    """STEP bytes of ``shape``, written without the read-back check.
+
+    The in-memory compound fails that check (shell count 2, expected 1), although the file
+    itself is fine: read back, the loose face or shell no longer changes the shell count.
+    """
+    path = tmp_path / "model.step"
+    write_step(shape, path, verify=False)
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "loose", [_free_face, _shifted_open_shell], ids=["free_face", "open_shell"]
+)
+def test_casting_model_with_faces_outside_its_solid_is_not_stored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, loose: Callable[[], TopoDS_Shape]
+) -> None:
+    from mrfoundry.cad import project_solids
+
+    shape = _box_with_loose(loose())
+    # The premise: the closed-solid check alone accepts this model.
+    assert is_closed_solid(shape)
+    model = CastingModelRef(path="input/part.stp", original_units="mm", scale_to_m=1.0e-3)
+    files = {model.path: _unverified_step_bytes(shape, tmp_path)}
+    loaded = LoadedProject(_project(model), Provenance(), files)
+    writes: list[str] = []
+    monkeypatch.setattr(
+        project_solids, "add_cad_solid", lambda files, name, *_: writes.append(name)
+    )
+
+    with pytest.raises(NotClosedSolidError, match="faces or shells lie outside a closed solid"):
+        casting_model_to_cad(loaded)
+    assert writes == []
+    assert set(loaded.files) == {model.path}
+
+
+def test_casting_model_that_is_a_closed_solid_is_still_stored() -> None:
+    name, files = casting_model_to_cad(_loaded_with_step_model())
+
+    assert name == "cad/part.stp"
+    assert is_closed_solid(read_cad_solid(files, name))
