@@ -61,7 +61,7 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 ## Opening a model
 
 The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
-then a short general sentence, for example "The file is damaged or is not a valid casting model."
+then a short general sentence, for example "The casting model could not be imported. See the details."
 It does not show the English reason from the table below. That reason is under **Show Details...**
 in the dialog (as `ModelImportError: <reason>`) and in the log file. This holds for every reason
 in the table, including the messages about truncated STL files. The command line prints the reason
@@ -101,9 +101,11 @@ itself after `error:`. The reason is one of:
   in CAD before the analysis." The volume then reads "Volume: not available (the surface is not
   watertight)". The command line also gives the number of open edges.
 - **Cause:** holes, or edges that are not shared by exactly two triangles.
-- **What to do:** repair the model in CAD. The analysis cannot run on an open surface; it fails
-  with "voxelization needs a watertight surface mesh; repair the model in CAD first"
-  (`mrf-mesh/src/mrfoundry/mesh/voxelization.py`, `require_watertight`).
+- **What to do:** repair the model in CAD. The analysis cannot run on an open surface; the
+  dialog "Analysis failed" gives the reason "The model is not a closed solid, so it cannot be
+  analyzed. Repair it in CAD first." The English message "voxelization needs a watertight surface
+  mesh; repair the model in CAD first" is under **Show Details...**, in the log file, and printed
+  by `mrf` after `error:` (`mrf-mesh/src/mrfoundry/mesh/voxelization.py`, `require_watertight`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a
 riser) are checked for watertightness one by one, so they do not cause this warning; an inverted
@@ -142,26 +144,34 @@ column):
 ## Opening and saving a project
 
 "Cannot open project" says "The project <name> could not be opened:\n<reason>", and "Cannot save
-project" says "The project <name> could not be saved:\n<reason>". The reasons come from
-`mrf-project/src/mrfoundry/project/archive.py` and `migrations.py`.
+project" says "The project <name> could not be saved:\n<reason>". As with a model, the reason in
+the dialog is a short translated sentence, given under **The dialog shows** in each entry below.
+The English message quoted under **Details** is under **Show Details...** in the dialog (as
+`<ExceptionType>: <message>`), in the log file, and printed by `mrf` after `error:`. These
+messages come from `mrf-project/src/mrfoundry/project/archive.py` and `migrations.py`; the
+dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 
 ### The project is newer than the app
 
-- **You see:** `<file> uses project schema version N, but this version of mrFOUNDRY supports up
+- **The dialog shows:** "The project was created by a newer version of mrFOUNDRY. Update
+  mrFOUNDRY to open it."
+- **Details:** `<file> uses project schema version N, but this version of mrFOUNDRY supports up
   to version M; update mrFOUNDRY to open it`
-- **Cause:** the file was written by a newer release (`UnsupportedSchemaVersionError`).
+- **Cause:** the file was written by a newer release (`NewerSchemaVersionError`).
 - **What to do:** install the newer release.
 
 ### The project cannot be upgraded
 
-- **You see:** `<file>: no migration from project schema version N to N+1; this project file
+- **The dialog shows:** "The project was created by an unsupported version of mrFOUNDRY."
+- **Details:** `<file>: no migration from project schema version N to N+1; this project file
   cannot be opened`
 - **Cause:** an old file whose format has no upgrade path (`migrations.py`).
 - **What to do:** there is no workaround in the app. Create a new project from the model.
 
 ### The project file is damaged
 
-- **You see** (examples): `<file> is not a valid .mrcast project file (damaged ZIP archive: ...)`;
+- **The dialog shows:** "The file is damaged or is not a valid mrFOUNDRY project."
+- **Details** (examples): `<file> is not a valid .mrcast project file (damaged ZIP archive: ...)`;
   `<file> is damaged: casting model file '...' referenced in project.json is missing`; `<file> is
   damaged: results file '...' of a stored analysis referenced in project.json is missing`;
   `<file> is damaged: project.json is not valid JSON (...)`; `<file> is damaged: project.json has
@@ -172,9 +182,11 @@ project" says "The project <name> could not be saved:\n<reason>". The reasons co
 
 ### The project is too large, or has an unsafe entry
 
-- **You see:** `<file> expands to N bytes, over the limit of M bytes`, or `... expands beyond the
-  limit of M bytes (while reading '...')` (`ArchiveTooLargeError`). An entry whose name could
-  leave the project folder is refused (`UnsafeArchiveError`).
+- **The dialog shows:** "The project would be too large when unpacked." An entry whose name
+  could leave the project folder is refused with "The project file contains unsafe paths and
+  was not opened." (`UnsafeArchiveError`).
+- **Details:** `<file> expands to N bytes, over the limit of M bytes`, or `... expands beyond the
+  limit of M bytes (while reading '...')` (`ArchiveTooLargeError`).
 - **Cause:** the limit on the uncompressed size is 2 GiB (`DEFAULT_MAX_UNCOMPRESSED_BYTES` in
   `archive.py`); it protects against decompression bombs.
 
@@ -197,11 +209,18 @@ project" says "The project <name> could not be saved:\n<reason>". The reasons co
 
 ### Save says the file holds another casting model
 
-- **You see:** a warning from **File > Save**; the reason reads `the file holds another casting
-  model than the open project '<name>'; its analyses cannot be merged`
-  (`mrf-workflow/src/mrfoundry/workflow/project_merge.py`, `ProjectMismatchError`).
+- **The dialog shows:** "Cannot save project" after **File > Save**, with the reason "The file on
+  disk now holds another casting model, so it was not overwritten."
+- **Details:** `the file holds another casting model than the open project '<name>'; its
+  analyses cannot be merged` (`mrf-workflow/src/mrfoundry/workflow/project_merge.py`,
+  `ProjectMismatchError`).
 - **Cause:** the file at that path was replaced by a different project after you opened yours.
-  Save also warns when the file cannot be read or written.
+  Save also shows "Cannot save project" when the file cannot be read (with the reasons of the
+  entries above) or written (for example "Access to the file was denied." or "A file operation
+  failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
+  saves, then warns "Analyses not merged" with the same reason, because analyses another program
+  added to the open file cannot be taken over. That warning has no **Show Details...**; the
+  English message is in the log file.
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
@@ -221,13 +240,16 @@ method. The stored result is not changed until you do.
 
 ## Analysis
 
-"Analysis failed" says "The distance field could not be computed:\n<reason>".
+"Analysis failed" says "The distance field could not be computed:\n<reason>". The reason in the
+dialog is a short translated sentence (`mrf-app/src/mrfoundry/app/error_texts.py`,
+`describe_error`). The English message of the code is under **Show Details...** in the dialog, in
+the log file, and printed by `mrf` after `error:`.
 
-| Reason (from the code) | Cause and what to do | Code |
-| --- | --- | --- |
-| `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` |
-| `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`) |
-| `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` |
+| The dialog shows | English message (details, log, `mrf`) | Cause and what to do | Code |
+| --- | --- | --- | --- |
+| "The model is not a closed solid, so it cannot be analyzed. Repair it in CAD first." | `voxelization needs a watertight surface mesh; repair the model in CAD first` | Open surface; see above. | `mrf-mesh/src/mrfoundry/mesh/voxelization.py` (`OpenSurfaceError`) |
+| "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
+| "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
 
 Not an "Analysis failed" reason: if a field of the "Analysis resolution" dialog is not a
 positive, finite number, the dialog stays open and shows "Invalid length: enter a positive
@@ -297,12 +319,21 @@ reason means the results file in the project is damaged (see above).
 
 ## Report
 
-"Cannot export report" says "The report <name> could not be written:\n<reason>". Reasons
-(`mrf-app/src/mrfoundry/app/report_export.py`):
+"Cannot export report" says "The report <name> could not be written:\n<reason>". The reason in
+the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The English
+message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after the
+dialog text where the command has the same case) is under **Show Details...** in the dialog and
+in the log file; `mrf report` prints it after `error:`.
 
-- `the report file must differ from the project file: <path>`. Choose another name.
-- `project file not found: <path>`. The report is made from the saved file; save the project
-  first.
+- "The output file must differ from the project file." (`the report file must differ from the
+  project file: <path>`). Choose another name.
+- "The file was not found." (`project file not found: <path>`). The report is made from the saved
+  file; save the project first.
+- "The project file was replaced by another program. Reopen it, then export again." The file
+  now holds another casting model than the window (`ProjectReplacedError`, app only; its details
+  carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
+- "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
+  `mrf-app/src/mrfoundry/app/report_pdf.py`).
 - `report file already exists: <path> (use --force)`. Only in `mrf report`; the save dialog of
   the app asks before it replaces a file.
 
@@ -380,7 +411,15 @@ code 2; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-error
 `mrf-app/src/mrfoundry/app/cli.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
 reads `error: unexpected <ExceptionType>: ...`; run `mrf --verbose <command>` for the traceback.
 The desktop app exports the same solid with **File > Export STEP...**; from a terminal use `mrf export-step`
-([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command; the app shows the same text.
+([cli.md](../cli.md#mrf-export-step)). The messages below are those of the command. The app does
+not show them in the dialog: "Cannot export STEP" says "The STEP file <name> could not be
+written:\n<reason>", and the reason is a short translated sentence (`error_texts.py`,
+`describe_error`), for example "The solid fails the geometry validity check." for an invalid
+solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
+file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
+surface)." or "The STEP solid could not be read or written." The English message of an `error:` row
+(without `error:`) is under **Show Details...** in the dialog and in the log file. **File > Export STEP...** is
+available only when the project holds a STEP solid.
 
 | `mrf` text | Cause and what to do | Code |
 | --- | --- | --- |
