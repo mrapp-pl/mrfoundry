@@ -64,25 +64,46 @@ def test_linter_is_pinned_and_verified(workflow: str, job: str, prefix: str, ver
 def test_zizmor_installs_the_pinned_wheel_only(workflow: str) -> None:
     block = job_block(workflow, "zizmor")
     assert "zizmor==${ZIZMOR_VERSION} --hash=sha256:${ZIZMOR_SHA256}" in block
-    assert "--only-binary=:all:" in block
-    assert "--no-deps" in block
+    pip = re.search(r'/bin/pip" install(?:[^\n]*\\\n)*[^\n]*', block)
+    assert pip is not None
+    for flag in ("--require-hashes", "--only-binary=:all:", "--no-deps"):
+        assert flag in pip.group(0), flag
 
 
 def test_zizmor_runs_offline_and_uploads_nothing(workflow: str) -> None:
     block = job_block(workflow, "zizmor")
     assert re.search(r"^\s+run: zizmor --offline\b", block, re.MULTILINE)
-    for forbidden in ("upload-sarif", "upload-artifact", "sarif", "GH_TOKEN", "secrets."):
+    for forbidden in (
+        "upload-sarif",
+        "upload-artifact",
+        "sarif",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "github.token",
+        "secrets.",
+    ):
         assert forbidden not in block, forbidden
     # The job keeps the workflow-level read-only token.
     assert "permissions:" not in block
     assert re.search(r"^permissions:\n  contents: read\n", workflow, re.MULTILINE)
 
 
-def test_every_disabled_zizmor_rule_has_a_reason() -> None:
+def test_every_disabled_or_ignored_zizmor_rule_has_a_reason() -> None:
+    """Each ``disable: true`` and each ``ignore:`` list item has a comment line above it."""
     lines = ZIZMOR_CONFIG.read_text(encoding="utf-8").splitlines()
-    disabled = [i for i, line in enumerate(lines) if line.strip() == "disable: true"]
-    for i in disabled:
-        assert i > 0
-        assert lines[i - 1].strip().startswith("#"), (
-            f"{ZIZMOR_CONFIG.name}:{i + 1}: put a comment with the reason above 'disable: true'"
-        )
+    in_ignore = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped == "ignore:":
+            in_ignore = True
+            continue
+        needs_reason = stripped == "disable: true" or (in_ignore and stripped.startswith("- "))
+        if not stripped.startswith("- "):
+            in_ignore = False
+        if needs_reason:
+            assert i > 0
+            assert lines[i - 1].strip().startswith("#"), (
+                f"{ZIZMOR_CONFIG.name}:{i + 1}: put a comment with the reason above this entry"
+            )

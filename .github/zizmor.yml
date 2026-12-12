@@ -2,6 +2,6 @@
 # .github/workflows/workflow-lint.yml. Every rule turned off or ignored here gives its reason.
 rules:
   self-repository:
-    # Style-only "help" finding: `uses: ./...` works the same; switching every local action and
-    # reusable workflow to the new syntax touches workflows that do not run on pull requests.
+    # Style-only "help" finding; its suggested `uses: $/...` form is rejected by actionlint 1.7.12
+    # ("ref is missing"), so following it would break the actionlint job.
     disable: true
