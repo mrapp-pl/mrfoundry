@@ -309,7 +309,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the body style got ``overflow-wrap:anywhere`` and narrow screens a label
 # column of automatic width (#608): a diff of the rendered fixture against main showed those
 # two style lines as the only change.
-_DEFAULT_REPORT_SHA256 = "cab02efe8ee1565ba639c9eddf91cd671744c18e915b8b6ffa46df6f7ca90aaf"
+# Re-taken after the browser HTML got an ``@media print`` block (#886): a diff of the rendered
+# fixture against main showed that one style line as the only change.
+_DEFAULT_REPORT_SHA256 = "8eb7c75a878da0aeda64698c8a95c78eb3603e1b1f7216ead07813ca297593ed"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -460,3 +462,32 @@ def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> 
     printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
     assert "overflow-wrap:anywhere" in printed
     assert narrow_rule not in printed
+
+
+def test_browser_html_keeps_rows_warnings_and_headings_together_in_print(tmp_path: Path) -> None:
+    # A browser printing the default HTML may break a page anywhere: inside a table row, across
+    # the red warning block, or right after a heading. The print rules keep them together.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    print_block = re.search(r"@media print\{(.*?\})\}", report)
+    assert print_block is not None
+    rules = dict(re.findall(r"([^{}]+)\{([^}]*)\}", print_block.group(1)))
+    keep_inside = {"break-inside:avoid", "page-break-inside:avoid"}
+    keep_with_next = {"break-after:avoid", "page-break-after:avoid"}
+    selectors = {
+        selector.strip(): set(declarations.split(";"))
+        for group, declarations in rules.items()
+        for selector in group.split(",")
+    }
+    for selector in ("tr", ".warnings"):
+        assert keep_inside <= selectors[selector]
+    for selector in ("h1", "h2", "h3", "h4"):
+        assert keep_with_next <= selectors[selector]
+    # The rules sit only in the print media query, so the screen rendering stays the same.
+    assert report.count("break-inside") == 2
+    assert report.count("break-after") == 2
+    # The print variant (the source of the PDF) stays as it was: no print rules.
+    printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
+    assert "@media print" not in printed
+    assert "break-inside" not in printed
+    assert "break-after" not in printed

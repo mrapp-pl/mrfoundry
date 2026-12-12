@@ -74,6 +74,18 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 
+# Browser printing only (the default HTML printed from a browser): a page break never splits a
+# table row or a warning block, and a heading stays on the page of the content after it. The
+# ``page-break-*`` properties are the older names of ``break-*`` for browsers that predate them.
+# The rules sit in ``@media print``, so the screen rendering does not change. Left out of the
+# print variant (the source of the PDF), whose output must not change. A closed ``<details>``
+# (the grid provenance) prints only its summary line; CSS cannot open it reliably, and the
+# report has no JavaScript.
+_BROWSER_PRINT_CSS = (
+    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
+    "h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}}\n"
+)
+
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
 # ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
 # ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
@@ -167,11 +179,12 @@ def render_html(
 
 def _render(loaded: LoadedProject, project_sha256: str) -> str:
     project = loaded.project
+    variant_css = _PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS + _BROWSER_PRINT_CSS
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
+        f"<style>{_CSS}{variant_css}</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
