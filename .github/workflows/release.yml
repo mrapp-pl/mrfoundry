@@ -8,8 +8,9 @@ name: Release
 #
 # This workflow never creates a tag and never publishes a GitHub release. A pull request that
 # changes this file, the setup-uv-qt action, build-windows.yml, tools/sbom_native.py, a notices
-# module that it imports, uv.lock, a pyproject.toml or installer/mrfoundry.spec runs the
-# "package" job as a dry run: it uploads the files as a run artifact and skips the attestation
+# module that it imports, uv.lock, a pyproject.toml, installer/mrfoundry.spec,
+# tools/check_bundle_tool_versions.py or tools/native_binaries_inventory.py runs the "package"
+# job as a dry run: it uploads the files as a run artifact and skips the attestation
 # (attestations are permanent public records).
 
 on:
@@ -28,13 +29,17 @@ on:
       # Inputs of the package job's own checks, which build-windows.yml does not run on pull
       # requests: the SBOM input is `uv export --locked --no-dev --all-packages` (uv.lock and the
       # workspace pyproject.toml files) and fails on an unexpected environment marker, and every
-      # distribution in the bundle (decided by the spec and uv.lock) must be in both SBOMs.
+      # distribution in the bundle must be in both SBOMs. The bundle's *.dist-info folders are
+      # decided by the spec, uv.lock and TRACKED_DISTRIBUTIONS in check_bundle_tool_versions.py
+      # (the spec copies their metadata); the native owners by native_binaries_inventory.py.
       # Without these, a dependency bump that breaks those checks fails only at the v* tag.
       # Cost: such a pull request also runs the Windows build inside this dry run.
       - 'uv.lock'
       - 'pyproject.toml'
       - 'packages/*/pyproject.toml'
       - 'installer/mrfoundry.spec'
+      - 'tools/check_bundle_tool_versions.py'
+      - 'tools/native_binaries_inventory.py'
 
 permissions: {}
 
