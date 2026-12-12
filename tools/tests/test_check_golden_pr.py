@@ -183,12 +183,17 @@ def test_workflow_command_catches_non_ascii_golden_path(tmp_path: Path) -> None:
 def _workflow_run_script() -> str:
     """Return the ``run:`` block of the golden-guard step, without its YAML indentation."""
     lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
-    start = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
+    step = next(
+        i for i, line in enumerate(lines) if "name: Golden files only in their own PR" in line
+    )
+    start = next(i for i in range(step + 1, len(lines)) if lines[i].strip() == "run: |")
+    first = next(line for line in lines[start + 1 :] if line.strip())
+    indent = len(first) - len(first.lstrip(" "))
     body: list[str] = []
     for line in lines[start + 1 :]:
-        if line.strip() and not line.startswith(" " * 10):
+        if line.strip() and not line.startswith(" " * indent):
             break
-        body.append(line[10:])
+        body.append(line[indent:])
     return "\n".join(body) + "\n"
 
 
@@ -277,3 +282,22 @@ def test_workflow_step_fails_closed_without_a_base_checker(tmp_path: Path) -> No
     result = _run_workflow_step(repo, tmp_path)
     assert result.returncode == 1
     assert "tools/check_golden_pr.py is missing on the base commit" in result.stdout
+
+
+@_NEEDS_POSIX_SHELL
+def test_workflow_step_fails_on_an_empty_base_sha(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+    env = {**os.environ, "BASE_SHA": "", "HEAD_SHA": "x", "RUNNER_TEMP": str(runner_temp)}
+    result = subprocess.run(
+        ["bash", "-c", _workflow_run_script()],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "BASE_SHA is empty" in result.stderr
