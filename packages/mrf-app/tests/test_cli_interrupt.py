@@ -103,16 +103,28 @@ def test_ctrl_c_stops_a_shell_loop_at_the_first_command() -> None:
 # Started as a program: ``mrf`` through its entry function, with SIGINT sent while Python
 # imports ``mrfoundry.app.cli``, before ``cli.main`` and its ``try`` run. A finder placed first
 # on ``sys.meta_path`` sends the signal when that import starts and prints a line first, so the
-# test can see that the signal came during the import.
+# test can see that the signal came during the import. Its argument says what the code that
+# gets the ``KeyboardInterrupt`` does, as libraries imported by the CLI sometimes do: ``raise``
+# lets it through, ``convert`` raises another error in its place (as pydantic's schema builder
+# does), ``swallow`` ignores it and goes on.
 _INTERRUPTED_IMPORT = textwrap.dedent(
     """
-    import os, signal, sys
+    import os, signal, sys, time
+
+    mode = sys.argv[1]
 
     class InterruptTheCliImport:
         def find_spec(self, name, path=None, target=None):
             if name == "mrfoundry.app.cli":
                 print("importing mrfoundry.app.cli", flush=True)
-                os.kill(os.getpid(), signal.SIGINT)
+                try:
+                    os.kill(os.getpid(), signal.SIGINT)
+                    time.sleep(10)
+                except KeyboardInterrupt:
+                    if mode == "convert":
+                        raise RuntimeError("a library error raised in place of the interrupt")
+                    if mode == "raise":
+                        raise
             return None
 
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -132,8 +144,9 @@ def _console_script(name: str) -> str | None:
 
 
 @posix_only
-def test_ctrl_c_during_the_cli_import_prints_one_line_and_ends_by_sigint() -> None:
-    result = _run([sys.executable, "-c", _INTERRUPTED_IMPORT])
+@pytest.mark.parametrize("mode", ["raise", "convert", "swallow"])
+def test_ctrl_c_during_the_cli_import_prints_one_line_and_ends_by_sigint(mode: str) -> None:
+    result = _run([sys.executable, "-c", _INTERRUPTED_IMPORT, mode])
     assert result.stdout == "importing mrfoundry.app.cli\n"
     assert result.stderr == "error: interrupted\n"
     assert result.returncode == -signal.SIGINT
@@ -142,7 +155,7 @@ def test_ctrl_c_during_the_cli_import_prints_one_line_and_ends_by_sigint() -> No
 @posix_only
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
 def test_ctrl_c_during_the_cli_import_gives_the_shell_exit_code_130() -> None:
-    script = '"$0" -c "$1" >/dev/null; echo "exit $?"'
+    script = '"$0" -c "$1" raise >/dev/null; echo "exit $?"'
     result = _run(["bash", "-c", script, sys.executable, _INTERRUPTED_IMPORT])
     assert result.stderr == "error: interrupted\n"
     assert result.stdout == "exit 130\n"
@@ -176,6 +189,29 @@ def test_the_entry_returns_the_exit_code_of_the_cli(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(cli, "main", lambda: cli.EXIT_USAGE)
     assert cli_entry.main() == cli.EXIT_USAGE
+
+
+@pytest.mark.parametrize("handler", [signal.default_int_handler, signal.SIG_IGN])
+def test_the_entry_runs_the_cli_with_the_sigint_handler_it_found(
+    handler: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handler that notes a SIGINT during the import is gone when the command runs."""
+    from mrfoundry.app import cli_entry
+
+    seen: list[object] = []
+
+    def record_handler() -> int:
+        seen.append(signal.getsignal(signal.SIGINT))
+        return cli.EXIT_OK
+
+    previous = signal.signal(signal.SIGINT, handler)  # type: ignore[arg-type]
+    try:
+        monkeypatch.setattr(cli, "main", record_handler)
+        assert cli_entry.main() == cli.EXIT_OK
+        assert signal.getsignal(signal.SIGINT) is handler
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert seen == [handler]
 
 
 def test_the_entry_module_imports_only_the_standard_library() -> None:

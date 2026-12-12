@@ -8,30 +8,61 @@ before the ``try`` in ``cli.main`` and would end the program with a traceback. H
 runs inside a ``try`` that handles it as ``cli.main`` does: one ``error: interrupted`` line on
 stderr, and the end by SIGINT on POSIX (exit code 130 elsewhere).
 
-This module imports only the standard library at module level, so that the window in which
-Ctrl-C still prints a traceback is as short as Python's own startup.
+Code inside the imported libraries can catch the ``KeyboardInterrupt`` and raise another
+error in its place (pydantic's schema builder raises a ``SchemaError`` without a cause) or
+swallow it. So during the import a SIGINT handler also notes that the signal came, and the
+import counts as interrupted when it fails or succeeds after that.
+
+This module imports only the standard library at module level, and few modules, so that the
+window in which Ctrl-C still prints a traceback is little longer than Python's own startup.
 """
 
 import contextlib
 import os
 import signal
 import sys
-from typing import Final
+from types import FrameType
 
-EXIT_INTERRUPTED: Final = 130
+EXIT_INTERRUPTED = 130
 """Exit code after Ctrl-C, the same as ``mrfoundry.app.cli.EXIT_INTERRUPTED``."""
 
 
 def main() -> int:
     """Import the CLI and run it as the program ``mrf``; return its exit code."""
-    try:
-        from mrfoundry.app import cli  # imported here, inside the try, to catch Ctrl-C
+    sigint_came = False
 
+    def note_sigint(signum: int, frame: FrameType | None) -> None:
+        nonlocal sigint_came
+        sigint_came = True
+        raise KeyboardInterrupt
+
+    try:
+        previous = signal.getsignal(signal.SIGINT)
+        # Only replace Python's default handler: a SIGINT that the parent made ignored stays so.
+        replace = previous is signal.default_int_handler
+        if replace:
+            signal.signal(signal.SIGINT, note_sigint)
+        try:
+            from mrfoundry.app import cli  # imported here, inside the try, to catch Ctrl-C
+        except BaseException:
+            if sigint_came:  # the KeyboardInterrupt itself, or an error raised in its place
+                return _interrupted()
+            raise
+        finally:
+            if replace:
+                signal.signal(signal.SIGINT, previous)
+        if sigint_came:  # a library caught the KeyboardInterrupt and went on
+            return _interrupted()
         return cli.main()
-    except KeyboardInterrupt:  # Ctrl-C before the ``try`` in cli.main(), mostly in the import
-        print("error: interrupted", file=sys.stderr)
-        _exit_by_sigint()
-        return EXIT_INTERRUPTED
+    except KeyboardInterrupt:  # Ctrl-C outside the import, before the ``try`` in cli.main()
+        return _interrupted()
+
+
+def _interrupted() -> int:
+    """Report Ctrl-C as ``cli.main`` does and end the process by SIGINT where possible."""
+    print("error: interrupted", file=sys.stderr)
+    _exit_by_sigint()
+    return EXIT_INTERRUPTED
 
 
 def _exit_by_sigint() -> None:
