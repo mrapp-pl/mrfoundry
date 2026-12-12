@@ -31,12 +31,13 @@ import csv
 import hashlib
 import io
 import math
+import operator
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, SupportsIndex
 
 import numpy as np
 from numpy.typing import NDArray
@@ -260,7 +261,7 @@ class CoolingCurve:
         """Number of recorded points."""
         return int(self.time_s.size)
 
-    def cooling_rate(self, *, smoothing_window: int | None = None) -> CoolingRate:
+    def cooling_rate(self, *, smoothing_window: SupportsIndex | None = None) -> CoolingRate:
         """Return dT/dt, optionally after a centered moving average of the temperature.
 
         The derivative is the second-order central difference for non-uniform spacing inside
@@ -271,35 +272,59 @@ class CoolingCurve:
             smoothing_window: odd number of points of the centered moving average applied to
                 the temperature first (a numerical parameter, not a physical constant), or
                 ``None`` for no smoothing. The window counts points, so on a non-uniform grid
-                it spans different time intervals.
+                it spans different time intervals. Any integer type is accepted (e.g. a NumPy
+                integer) except ``bool``; the result records it as an ``int``.
 
         Raises:
             ValueError: if the window is not an odd integer of at least 3 and at most the
-                number of points.
+                number of points, or if a rate is not finite (a time step so small, or
+                temperatures so large, that the difference quotient overflows).
         """
+        window = None if smoothing_window is None else _window_points(smoothing_window)
         temperature = self.temperature_k
-        if smoothing_window is not None:
-            temperature = moving_average(temperature, smoothing_window)
-        rate = np.gradient(temperature, self.time_s, edge_order=1)
+        # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
+        with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            if window is not None:
+                temperature = moving_average(temperature, window)
+            rate = np.gradient(temperature, self.time_s, edge_order=1)
+        not_finite = np.flatnonzero(~np.isfinite(rate))
+        if not_finite.size:
+            index = int(not_finite[0])
+            raise ValueError(
+                f"the cooling rate at point {index} ({self.time_s[index]} s) is not finite: the "
+                "time steps are too small or the temperatures too large for floating point"
+            )
         return CoolingRate(
             time_s=self.time_s,
             rate_k_per_s=_read_only(rate),
-            smoothing_window=smoothing_window,
+            smoothing_window=window,
         )
 
 
-def moving_average(values: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+def _window_points(window: SupportsIndex) -> int:
+    """The smoothing window as an ``int``; any integer type except ``bool`` is accepted."""
+    message = "the smoothing window must be an integer number of points"
+    if isinstance(window, bool):
+        raise ValueError(message)
+    try:
+        return operator.index(window)
+    except TypeError:
+        raise ValueError(message) from None
+
+
+def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArray[np.float64]:
     """Centered moving average over ``window`` points (odd).
 
     Near the ends the window shrinks symmetrically, so every average stays centered on its
     point and the first and last values are kept as they are.
 
+    ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
+
     Raises:
         ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``.
     """
     data = np.asarray(values, dtype=np.float64)
-    if isinstance(window, bool) or not isinstance(window, int):
-        raise ValueError("the smoothing window must be an integer number of points")
+    window = _window_points(window)
     if window < 3 or window % 2 == 0:
         raise ValueError(f"the smoothing window must be an odd number of at least 3, not {window}")
     if window > data.size:
@@ -531,6 +556,15 @@ def parse_cooling_curve_csv(
                 f"line {line_of_point[index]}: time {times[index]} goes back from "
                 f"{times[index - 1]}; the time must be strictly increasing"
             )
+    # Distinct times can still meet after the conversion to s (e.g. subnormal ms values).
+    collapsed = np.flatnonzero(np.diff(time_s) <= 0.0)
+    if collapsed.size:
+        index = int(collapsed[0]) + 1
+        raise CsvFormatError(
+            f"line {line_of_point[index]}: time {times[index]} {time_unit} is {time_s[index]} s, "
+            f"not later than the {time_s[index - 1]} s of line {line_of_point[index - 1]}; the "
+            "times are too close to stay strictly increasing in s"
+        )
     try:
         if temperature_unit == "degC":
             temperature_k = np.array([degc_to_k(t) for t in temperatures], dtype=np.float64)
