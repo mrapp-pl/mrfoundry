@@ -24,6 +24,7 @@ from mrfoundry.app.modulus_text import (
     COMPARISON_SHAPES,
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
+    deviation_percent,
     modulus_texts,
 )
 from mrfoundry.mesh import VoxelGrid
@@ -74,6 +75,42 @@ def test_modulus_texts_give_the_voxel_volume_deviation_in_percent() -> None:
     unchecked = CUBE_MODULUS.model_copy(update={"reference_volume_m3": None})
     assert modulus_texts(unchecked).volume_deviation_percent is None
     assert DEVIATION_LIMIT_PERCENT == f"{100.0 * MODULUS_VOLUME_DEVIATION_RTOL:g}" == "8"
+
+
+def _deviated(fraction: float) -> ModulusRecord:
+    """The cube modulus with a voxel volume ``fraction`` away from the model volume."""
+    return CUBE_MODULUS.model_copy(update={"volume_m3": 1e-3 * (1.0 + fraction)})
+
+
+def test_a_deviation_beyond_the_tolerance_is_never_shown_as_the_tolerance() -> None:
+    # Issue #963: 0.0804 against 8 % read "+8.0", as if it were allowed; decimals are added
+    # until the shown number is beyond the tolerance, on either side.
+    assert MODULUS_VOLUME_DEVIATION_RTOL == 0.08
+    assert modulus_texts(_deviated(0.0804)).volume_deviation_percent == "+8.04"
+    assert modulus_texts(_deviated(-0.0801)).volume_deviation_percent == "-8.01"
+    assert deviation_percent(0.0804) == "+8.04"
+    assert deviation_percent(-0.0801) == "-8.01"
+    assert deviation_percent(0.0800004) == "+8.00004"
+    # The smallest double beyond the tolerance still reads beyond it.
+    assert float(deviation_percent(0.08000000000000002)) > 8.0
+    # A deviation that rounds clearly beyond the tolerance keeps one decimal.
+    assert deviation_percent(0.0806) == "+8.1"
+    assert deviation_percent(-0.35) == "-35.0"
+
+
+def test_a_deviation_inside_the_tolerance_is_never_shown_as_the_tolerance() -> None:
+    # Issue #963: 0.07996 is allowed, but "+8.0" would sit on the tolerance; decimals are
+    # added until the shown number is inside it.
+    assert modulus_texts(_deviated(0.07996)).volume_deviation_percent == "+7.996"
+    assert modulus_texts(_deviated(-0.07996)).volume_deviation_percent == "-7.996"
+    assert deviation_percent(0.0799) == "+7.99"
+    # Exactly at the tolerance the deviation is allowed (the warning fires only beyond it),
+    # and the shown number equals it.
+    assert deviation_percent(0.08) == "+8.0"
+    assert deviation_percent(-0.08) == "-8.0"
+    # Far from the tolerance, and without one, one decimal.
+    assert deviation_percent(0.0704) == "+7.0"
+    assert deviation_percent(0.0804, None) == "+8.0"
 
 
 def test_the_comparison_divides_r_by_the_shape_factor() -> None:
@@ -204,6 +241,66 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
         "tolerance {limit} %)"
     )
     assert deviation.format(deviation="+0.0", limit="8") in info
+
+
+_DEVIATION_WARNING = (
+    "The solidification modulus is unreliable: the voxel volume differs from the "
+    "volume of the model by {deviation} % (at most {limit} % allowed), and the "
+    "modulus carries this error. Give a finer voxel spacing."
+)
+_DEVIATION_LINE = (
+    "Voxel volume vs model volume: {deviation} % (the modulus carries this error; "
+    "tolerance {limit} %)"
+)
+
+
+def _deviation_warning(fraction: float) -> AnalysisWarning:
+    return AnalysisWarning(
+        code="out_of_range",
+        message="x",
+        quantity=MODULUS_VOLUME_DEVIATION_QUANTITY,
+        value=fraction,
+        valid_min=-MODULUS_VOLUME_DEVIATION_RTOL,
+        valid_max=MODULUS_VOLUME_DEVIATION_RTOL,
+    )
+
+
+@pytest.mark.gui
+def test_the_field_panel_never_shows_a_deviation_beyond_the_tolerance_as_it(
+    qapp: "QApplication",
+) -> None:
+    # Issue #963: the warning and the info line read "+8.0 % (at most 8 % allowed)".
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    for fraction, shown in ((0.0804, "+8.04"), (-0.0801, "-8.01")):
+        record = _record(modulus=_deviated(fraction), warnings=[_deviation_warning(fraction)])
+        panel.set_result(_shown(record))
+        assert _DEVIATION_WARNING.format(deviation=shown, limit="8") in panel.warnings_text()
+        assert _DEVIATION_LINE.format(deviation=shown, limit="8") in panel.info_text()
+    panel.set_result(_shown(_record(modulus=_deviated(0.07996))))
+    assert _DEVIATION_LINE.format(deviation="+7.996", limit="8") in panel.info_text()
+
+
+@pytest.mark.gui
+def test_the_polish_field_panel_never_shows_a_deviation_beyond_the_tolerance_as_it(
+    qapp: "QApplication", polish: None
+) -> None:
+    # Issue #963, with the decimal comma of the Polish UI (the main window gives the panel
+    # its decimal separator; here the panel stands alone).
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    panel.decimal_point = lambda: ","
+    warning = _translated(_DEVIATION_WARNING)
+    line = _translated(_DEVIATION_LINE)
+    for fraction, shown in ((0.0804, "+8,04"), (-0.0801, "-8,01")):
+        record = _record(modulus=_deviated(fraction), warnings=[_deviation_warning(fraction)])
+        panel.set_result(_shown(record))
+        assert warning.format(deviation=shown, limit="8") in panel.warnings_text()
+        assert line.format(deviation=shown, limit="8") in panel.info_text()
+    panel.set_result(_shown(_record(modulus=_deviated(0.07996))))
+    assert line.format(deviation="+7,996", limit="8") in panel.info_text()
 
 
 def _translated(source: str) -> str:
