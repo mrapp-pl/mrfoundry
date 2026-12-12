@@ -63,7 +63,8 @@ def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
     document.setHtml(html)
     if title is None:
         title = document.metaInformation(QTextDocument.MetaInformation.DocumentTitle)
-    writer.setTitle(title or _DEFAULT_TITLE)
+        title = title or _DEFAULT_TITLE
+    writer.setTitle(title)
     writer.setCreator("mrFOUNDRY")
     document.print_(writer)
     buffer.close()
