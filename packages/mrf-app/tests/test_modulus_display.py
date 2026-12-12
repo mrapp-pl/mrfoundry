@@ -27,6 +27,7 @@ from mrfoundry.app.modulus_text import (
     deviation_percent,
     modulus_texts,
 )
+from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning, ModulusRecord
 
@@ -111,6 +112,11 @@ def test_a_deviation_inside_the_tolerance_is_never_shown_as_the_tolerance() -> N
     # Far from the tolerance, and without one, one decimal.
     assert deviation_percent(0.0704) == "+7.0"
     assert deviation_percent(0.0804, None) == "+8.0"
+    # Another tolerance: the shown number is compared with the tolerance as it is printed
+    # ("7" for 0.07), not with 100 times it (7.000000000000001), which "+7.0" lies below.
+    assert format_significant(100.0 * 0.07) == "7"
+    assert 100.0 * 0.07 > 7.0
+    assert deviation_percent(0.06999999, 0.07) == "+6.999999"
 
 
 def test_the_comparison_divides_r_by_the_shape_factor() -> None:

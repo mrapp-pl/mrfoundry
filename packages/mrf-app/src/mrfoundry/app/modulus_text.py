@@ -51,8 +51,8 @@ _DEVIATION_DECIMALS: Final = 1
 """Decimals of the voxel volume deviation in percent."""
 
 _DEVIATION_MAX_DECIMALS: Final = 15
-"""Most decimals of the deviation in percent when it lies next to the tolerance: enough to
-tell any double from the tolerance itself (:func:`deviation_percent`)."""
+"""Most decimals of the deviation in percent when it lies next to the tolerance
+(:func:`deviation_percent`): about the precision of a double near the tolerance."""
 
 DEVIATION_LIMIT_PERCENT: Final = format_significant(100.0 * MODULUS_VOLUME_DEVIATION_RTOL)
 """The modulus tolerance on the voxel volume deviation, in percent, as shown next to it."""
@@ -98,12 +98,17 @@ def deviation_percent(fraction: float, limit: float | None = MODULUS_VOLUME_DEVI
     beyond it ("+8.04"); a deviation inside it that rounds onto it (0.07996 is "+8.0") gets
     decimals until the shown number is inside ("+7.996"). A deviation exactly at the tolerance
     is allowed (the warning fires only beyond it) and keeps one decimal.
+
+    The shown number is compared with the tolerance as it is printed next to it
+    (:func:`~mrfoundry.core.units.format_significant` of ``100 * limit``). Within about one
+    unit of the last place of a double of the tolerance the percent value itself may not
+    differ from it; then up to :data:`_DEVIATION_MAX_DECIMALS` decimals are shown.
     """
     text = _percent(fraction, _DEVIATION_DECIMALS)
     if limit is None or abs(fraction) == abs(limit):
         return text
     beyond = abs(fraction) > abs(limit)
-    limit_percent = 100.0 * abs(limit)
+    limit_percent = float(format_significant(100.0 * abs(limit)))
     for decimals in range(_DEVIATION_DECIMALS + 1, _DEVIATION_MAX_DECIMALS + 1):
         shown = abs(float(text))
         if (shown > limit_percent) if beyond else (shown < limit_percent):
