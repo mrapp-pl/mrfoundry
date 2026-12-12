@@ -74,16 +74,17 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 
-# Browser printing only (the default HTML printed from a browser): a page break never splits a
-# table row or a warning block, and a heading stays on the page of the content after it. The
-# ``page-break-*`` properties are the older names of ``break-*`` for browsers that predate them.
-# The rules sit in ``@media print``, so the screen rendering does not change. Left out of the
-# print variant (the source of the PDF), whose output must not change. A closed ``<details>``
-# (the grid provenance) prints only its summary line; CSS cannot open it reliably, and the
-# report has no JavaScript.
+# Browser printing only (the default HTML printed from a browser): asks the browser not to break
+# a page inside a table row or a warning block, nor right after a heading (the browser variant
+# has no ``<h4>``). These are hints: a block taller than a page still breaks, and a browser may
+# ignore ``break-after:avoid``. The ``page-break-*`` properties are the older names of
+# ``break-*`` for browsers that predate them. The rules sit in ``@media print``, so the screen
+# rendering does not change. Left out of the print variant (the source of the PDF), whose
+# output must not change. A closed ``<details>`` (the grid provenance) prints only its summary
+# line; CSS cannot open it reliably, and the report has no JavaScript.
 _BROWSER_PRINT_CSS = (
     "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
-    "h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}}\n"
+    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
 )
 
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of

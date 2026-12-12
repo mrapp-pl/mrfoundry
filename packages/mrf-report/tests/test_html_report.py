@@ -311,7 +311,7 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # two style lines as the only change.
 # Re-taken after the browser HTML got an ``@media print`` block (#886): a diff of the rendered
 # fixture against main showed that one style line as the only change.
-_DEFAULT_REPORT_SHA256 = "8eb7c75a878da0aeda64698c8a95c78eb3603e1b1f7216ead07813ca297593ed"
+_DEFAULT_REPORT_SHA256 = "cdc7f7bfc8e62ae5f69574483f933ace64b0b324f94ffba77be060ad6531228a"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -481,7 +481,7 @@ def test_browser_html_keeps_rows_warnings_and_headings_together_in_print(tmp_pat
     }
     for selector in ("tr", ".warnings"):
         assert keep_inside <= selectors[selector]
-    for selector in ("h1", "h2", "h3", "h4"):
+    for selector in ("h1", "h2", "h3"):
         assert keep_with_next <= selectors[selector]
     # The rules sit only in the print media query, so the screen rendering stays the same.
     assert report.count("break-inside") == 2
