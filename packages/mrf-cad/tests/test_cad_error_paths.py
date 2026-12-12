@@ -170,8 +170,10 @@ def test_reader_that_returns_a_null_shape_is_reported(
     # The fake reader has no work session for the check of damaged files (#705).
     monkeypatch.setattr(step_io_module, "_reject_damaged_files", lambda _reader, _path: None)
     monkeypatch.setattr(step_io_module, "_declared_length_unit", lambda _reader: MM_UNIT)
+    # The body of read_step_with_unit, in this process: the fakes do not reach the separate
+    # reader process (#830).
     with pytest.raises(StepError, match="empty shape"):
-        read_step_with_unit(path)
+        step_io_module._read_step_in_process(path, None)
 
 
 # --- StepReader --------------------------------------------------------------------------
