@@ -1346,6 +1346,28 @@ def test_unchecking_removes_the_parting_plane(window: "MainWindow", tmp_path: Pa
     _finish_job(window)
 
 
+def test_a_new_project_does_not_show_the_previous_parting_height(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    panel = window.parting_plane_panel
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    _stl_project(window, first)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.005)
+    assert window.save_current_project()
+    _finish_job(window)
+    assert panel.offset_spin.text() == "5.00 mm"
+
+    _stl_project(window, second)  # File > New project from model: no mold top, no plane
+
+    assert window.parting_plane is None
+    assert panel.offset_spin.text() == panel.offset_spin.specialValueText()
+    assert (panel.offset_spin.minimum(), panel.offset_spin.maximum()) == (0.0, 0.0)
+    assert panel.offset_slider.value() == panel.offset_slider.minimum()
+
+
 def test_another_mold_top_removes_the_parting_plane(window: "MainWindow", tmp_path: Path) -> None:
     _stl_project(window, tmp_path)
     assert window.set_mold_top("+z")
