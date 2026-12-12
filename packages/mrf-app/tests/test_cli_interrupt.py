@@ -6,6 +6,8 @@ import signal
 import subprocess
 import sys
 import textwrap
+from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -96,3 +98,195 @@ def test_ctrl_c_stops_a_shell_loop_at_the_first_command() -> None:
     assert result.stderr == "error: interrupted\n"
     assert result.stdout == ""
     assert result.returncode == -signal.SIGINT
+
+
+# Started as a program: ``mrf`` through its entry function, with SIGINT sent while Python
+# imports ``mrfoundry.app.cli``, before ``cli.main`` and its ``try`` run. A finder placed first
+# on ``sys.meta_path`` sends the signal when that import starts and prints a line first, so the
+# test can see that the signal came during the import. Its argument says what the code that
+# gets the ``KeyboardInterrupt`` does, as libraries imported by the CLI sometimes do: ``raise``
+# lets it through, ``convert`` raises another error in its place (as pydantic's schema builder
+# does), ``swallow`` ignores it and goes on. With ``finalizer`` the signal comes in a finalizer,
+# where Python cannot raise the ``KeyboardInterrupt`` and would print "Exception ignored in".
+_INTERRUPTED_IMPORT = textwrap.dedent(
+    """
+    import os, signal, sys, time
+
+    mode = sys.argv[1]
+
+    class InterruptedFinalizer:
+        def __del__(self):
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(10)
+
+    class InterruptTheCliImport:
+        def find_spec(self, name, path=None, target=None):
+            if name == "mrfoundry.app.cli":
+                print("importing mrfoundry.app.cli", flush=True)
+                if mode == "finalizer":
+                    InterruptedFinalizer()  # finalized at once: no reference is kept
+                    return None
+                try:
+                    os.kill(os.getpid(), signal.SIGINT)
+                    time.sleep(10)
+                except KeyboardInterrupt:
+                    if mode == "convert":
+                        raise RuntimeError("a library error raised in place of the interrupt")
+                    if mode == "raise":
+                        raise
+            return None
+
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    from mrfoundry.app import cli_entry
+
+    assert "mrfoundry.app.cli" not in sys.modules, "cli_entry must not import the CLI itself"
+    sys.meta_path.insert(0, InterruptTheCliImport())
+    sys.argv = ["mrf", "info", "unused.mrcast"]
+    raise SystemExit(cli_entry.main())
+    """
+)
+
+
+def _console_script(name: str) -> str | None:
+    """Return the path of an installed console script next to this Python, if there is one."""
+    return shutil.which(name, path=os.path.dirname(sys.executable))
+
+
+@posix_only
+@pytest.mark.parametrize("mode", ["raise", "convert", "swallow", "finalizer"])
+def test_ctrl_c_during_the_cli_import_prints_one_line_and_ends_by_sigint(mode: str) -> None:
+    result = _run([sys.executable, "-c", _INTERRUPTED_IMPORT, mode])
+    assert result.stdout == "importing mrfoundry.app.cli\n"
+    assert result.stderr == "error: interrupted\n"
+    assert result.returncode == -signal.SIGINT
+
+
+@posix_only
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_ctrl_c_during_the_cli_import_gives_the_shell_exit_code_130() -> None:
+    script = '"$0" -c "$1" raise >/dev/null; echo "exit $?"'
+    result = _run(["bash", "-c", script, sys.executable, _INTERRUPTED_IMPORT])
+    assert result.stderr == "error: interrupted\n"
+    assert result.stdout == "exit 130\n"
+
+
+def test_the_entry_returns_130_after_ctrl_c_where_it_cannot_end_by_sigint(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows ``_exit_by_sigint`` returns; the entry then returns exit code 130."""
+    from mrfoundry.app import cli_entry
+
+    def interrupted() -> int:
+        raise KeyboardInterrupt
+
+    ended_by_sigint: list[bool] = []
+    monkeypatch.setattr(cli, "main", interrupted)
+    monkeypatch.setattr(cli_entry, "_exit_by_sigint", lambda: ended_by_sigint.append(True))
+    try:
+        code = cli_entry.main()
+    except KeyboardInterrupt:  # would stop the whole test session, not just fail this test
+        pytest.fail("KeyboardInterrupt escaped the entry of mrf")
+    assert code == cli_entry.EXIT_INTERRUPTED == cli.EXIT_INTERRUPTED == 130
+    assert ended_by_sigint == [True]
+    captured = capsys.readouterr()
+    assert captured.err == "error: interrupted\n"
+    assert captured.out == ""
+
+
+def test_the_entry_returns_the_exit_code_of_the_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mrfoundry.app import cli_entry
+
+    monkeypatch.setattr(cli, "main", lambda: cli.EXIT_USAGE)
+    assert cli_entry.main() == cli.EXIT_USAGE
+
+
+@pytest.mark.parametrize("handler", [signal.default_int_handler, signal.SIG_IGN])
+def test_the_entry_runs_the_cli_with_the_sigint_handler_it_found(
+    handler: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The handler that notes a SIGINT during the import is gone when the command runs.
+
+    So is the hook that keeps an ignored ``KeyboardInterrupt`` quiet during the import.
+    """
+    from mrfoundry.app import cli_entry
+
+    seen: list[object] = []
+
+    def record_handler() -> int:
+        seen.append(signal.getsignal(signal.SIGINT))
+        return cli.EXIT_OK
+
+    unraisablehook = sys.unraisablehook
+    previous = signal.signal(signal.SIGINT, handler)  # type: ignore[arg-type]
+    try:
+        monkeypatch.setattr(cli, "main", record_handler)
+        assert cli_entry.main() == cli.EXIT_OK
+        assert signal.getsignal(signal.SIGINT) is handler
+        assert sys.unraisablehook is unraisablehook
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    assert seen == [handler]
+
+
+def test_the_entry_module_imports_only_the_standard_library() -> None:
+    """Ctrl-C during the import of the entry module itself would still print a traceback."""
+    code = (
+        "import sys; before = set(sys.modules); import mrfoundry.app.cli_entry; "
+        "print(sorted(m for m in set(sys.modules) - before "
+        "if m.split('.')[0] not in sys.stdlib_module_names))"
+    )
+    result = _run([sys.executable, "-c", code])
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "['mrfoundry', 'mrfoundry.app', 'mrfoundry.app.cli_entry']\n"
+
+
+@pytest.mark.skipif(
+    _console_script("mrf") is None, reason="the mrf console script is not installed"
+)
+def test_the_console_script_prints_the_version_and_runs_a_command(tmp_path: Path) -> None:
+    mrf = cast(str, _console_script("mrf"))
+    version = _run([mrf, "--version"])
+    assert version.returncode == 0, version.stderr
+    assert version.stdout.startswith("mrf ")
+    model = tmp_path / "tetrahedron.stl"
+    model.write_text(_TETRAHEDRON_STL, encoding="ascii")
+    project = tmp_path / "tetrahedron.mrcast"
+    imported = _run([mrf, "import", str(model), "--unit", "mm", "-o", str(project)])
+    assert imported.returncode == 0, imported.stderr
+    info = _run([mrf, "info", str(project)])
+    assert info.returncode == 0, info.stderr
+    assert "project: tetrahedron\n" in info.stdout
+
+
+_TETRAHEDRON_STL = """solid tetrahedron
+facet normal 0 0 -1
+outer loop
+vertex 0 0 0
+vertex 0 10 0
+vertex 10 0 0
+endloop
+endfacet
+facet normal 0 -1 0
+outer loop
+vertex 0 0 0
+vertex 10 0 0
+vertex 0 0 10
+endloop
+endfacet
+facet normal -1 0 0
+outer loop
+vertex 0 0 0
+vertex 0 0 10
+vertex 0 10 0
+endloop
+endfacet
+facet normal 1 1 1
+outer loop
+vertex 10 0 0
+vertex 0 10 0
+vertex 0 0 10
+endloop
+endfacet
+endsolid tetrahedron
+"""
+"""A closed tetrahedron with legs of 10 (mm with ``--unit mm``), the smallest watertight STL."""

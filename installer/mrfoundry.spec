@@ -352,7 +352,7 @@ exe = EXE(
     version=str(GUI_VERSION_FILE),
 )
 
-# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli.main).
+# Second executable in the same folder: the command-line tool `mrf` (mrfoundry.app.cli_entry.main).
 # It is a console program, so `mrf --help` prints to the terminal. Both executables go into
 # one COLLECT ("Multipackaging with One-Folder Apps" in the PyInstaller manual, Spec Files:
 # "use a shared COLLECT statement"), so they share one _internal folder.
