@@ -24,7 +24,6 @@ from mrfoundry.analysis.feeding import (
     feeding_routes,
 )
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
-from mrfoundry.analysis.hot_spots import _warning_to_dict as hot_spot_warning_record
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -371,12 +370,22 @@ def test_routes_are_deterministic_and_serializable() -> None:
     assert record["riser_zones"] == [1]
     assert record["riser_position"] == FEEDING_RISER_POSITION
     assert [route["status"] for route in record["routes"]] == ["fed", "fed"]
-    # The warnings are recorded with the shape of the hot spot provenance (rule 11).
-    assert record["warnings"] == [hot_spot_warning_record(w) for w in first.warnings]
-    assert [w["quantity"] for w in record["warnings"]] == [FEEDING_HEUVERS_DEFICIT_QUANTITY] * 2
+    # The warnings are recorded with the shape of the hot spot provenance (rule 11):
+    # code, quantity, value and message.
+    expected = [
+        {
+            "code": WarningCode.OUT_OF_RANGE.value,
+            "quantity": FEEDING_HEUVERS_DEFICIT_QUANTITY,
+            "value": warning.value,
+            "message": warning.message,
+        }
+        for warning in first.warnings
+    ]
+    assert len(expected) == 2
+    assert record["warnings"] == expected
     for route, route_record in zip(first.routes, record["routes"], strict=True):
-        assert route_record["warnings"] == [hot_spot_warning_record(w) for w in route.warnings]
-        assert len(route_record["warnings"]) == 1
+        (warning,) = route.warnings
+        assert route_record["warnings"] == [expected[first.warnings.index(warning)]]
 
 
 def test_unfed_zone_warnings_are_recorded_in_the_provenance() -> None:
@@ -401,7 +410,12 @@ def _reference_route_records(
 ) -> list[dict[str, Any]]:
     """The route records of the first version of :func:`feeding_routes`, which built every
     neck check of every route on its own, without the warnings: the reference that the
-    routes must still match."""
+    routes must still match.
+
+    Only the per-route neck construction, which #714 changed, is written out here. The
+    riser labels, the feeding forest, the neck voxels and the inversion come from the
+    module's own helpers, which #714 left unchanged, so this reference does not guard a
+    later change to those helpers."""
     risers = feeding_module._riser_zone_labels(riser_zones, len(analysis.hot_spots))
     radius = {spot.zone: spot.inscribed_radius_m for spot in analysis.hot_spots}
     parent, tree = feeding_module._feeding_forest(analysis, risers)
