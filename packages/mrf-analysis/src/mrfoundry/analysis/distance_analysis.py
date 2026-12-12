@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import (
@@ -85,15 +86,6 @@ STAGE_DISTANCE_FIELD = "distance_field"
 
 STAGE_THINNEST_WALL = "thinnest_wall"
 """Timing key of the thinnest-wall estimate of a bare grid (a generated grid carries it)."""
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 @dataclass(frozen=True, eq=False)
@@ -168,7 +160,7 @@ class DistanceAnalysis:
                 "voxels_across_thinnest_wall": self.voxels_across_thinnest_wall,
                 "min_voxels_across_wall": self.min_voxels_across_wall,
                 "timings_s": dict(self.timings_s),
-                "warnings": [_warning_to_dict(w) for w in self.warnings],
+                "warnings": [warning_provenance(w) for w in self.warnings],
             },
         }
 
