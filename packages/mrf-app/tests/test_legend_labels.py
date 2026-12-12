@@ -15,9 +15,11 @@ from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNTS,
     LEGEND_LABEL_FORMAT,
     LEGEND_LABEL_GAP_PX,
+    LEGEND_LABEL_MAX_DECIMALS,
     LEGEND_LABEL_MIN_SPACING_PX,
     LEGEND_POSITION,
     LEGEND_SIZE,
+    legend_label_format,
     legend_tick_actors,
     legend_tick_actors_fitted,
     legend_tick_texts,
@@ -45,6 +47,46 @@ def test_tick_texts_round_as_vtk_printed_them() -> None:
         "17,6",
         "23,4",
     ]
+
+
+def _labels(high: float, count: int = LEGEND_LABEL_COUNT) -> list[str]:
+    """Return the Polish labels the main window draws over 0 to ``high`` mm."""
+    return legend_tick_texts(0.0, high, count, legend_label_format(0.0, high), ",")
+
+
+def test_short_ranges_get_enough_decimals_that_neighbors_differ() -> None:
+    # One decimal printed 0,0 0,1 0,1 0,2 0,3 and five times 0,0 for these ranges.
+    assert _labels(0.3) == ["0,00", "0,07", "0,15", "0,22", "0,30"]
+    assert _labels(0.04) == ["0,00", "0,01", "0,02", "0,03", "0,04"]
+    assert _labels(0.004) == ["0,000", "0,001", "0,002", "0,003", "0,004"]
+
+
+def test_ranges_one_decimal_resolves_keep_one_decimal() -> None:
+    assert legend_label_format(0.0, 38.26) == LEGEND_LABEL_FORMAT == "%.1f"
+    assert _labels(38.26) == ["0,0", "9,6", "19,1", "28,7", "38,3"]
+    assert legend_label_format(0.0, 0.4) == "%.1f"
+    assert legend_label_format(0.0, 1000.0) == "%.1f"
+
+
+@pytest.mark.parametrize(
+    "high", [4e-6, 1e-5, 0.000123, 0.0071, 0.05, 0.1, 0.25, 0.3, 0.39, 0.4, 0.8, 2.0, 38.26]
+)
+@pytest.mark.parametrize("count", LEGEND_LABEL_COUNTS)
+def test_neighboring_labels_always_differ(high: float, count: int) -> None:
+    # The format is chosen for the most labels; fewer labels of the fitting keep it.
+    texts = legend_tick_texts(0.0, high, count, legend_label_format(0.0, high))
+    assert all(left != right for left, right in itertools.pairwise(texts)), texts
+    assert not any("e" in text.lower() for text in texts), texts
+
+
+def test_label_format_never_exceeds_its_decimals() -> None:
+    # A range below what the most decimals resolve, an empty one and a broken one.
+    assert legend_label_format(0.0, 1e-9) == f"%.{LEGEND_LABEL_MAX_DECIMALS}f"
+    assert legend_label_format(0.0, 0.0) == LEGEND_LABEL_FORMAT
+    assert legend_label_format(0.0, float("nan")) == LEGEND_LABEL_FORMAT
+    assert legend_label_format(0.0, float("inf")) == LEGEND_LABEL_FORMAT
+    with pytest.raises(ValueError, match="at least 2"):
+        legend_label_format(0.0, 1.0, 1)
 
 
 def test_tick_texts_need_two_labels() -> None:

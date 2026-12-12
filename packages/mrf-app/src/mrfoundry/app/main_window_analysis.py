@@ -41,9 +41,9 @@ from mrfoundry.app.field_analysis import DISTANCE_MM_ARRAY, ShownAnalysis, dista
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
     LEGEND_LABEL_COUNTS,
-    LEGEND_LABEL_FORMAT,
     LEGEND_POSITION,
     LEGEND_SIZE,
+    legend_label_format,
     legend_tick_actors_fitted,
 )
 from mrfoundry.app.number_text import localize_number
@@ -339,7 +339,8 @@ def show_slice(window: "MainWindow") -> None:
         scalar_bar_args={
             "title": window.legend_title(),
             "n_labels": LEGEND_LABEL_COUNT,
-            "fmt": LEGEND_LABEL_FORMAT,
+            # VTK's own labels are hidden, but keep its format the one of the labels.
+            "fmt": legend_label_format(0.0, max_mm),
             "vertical": False,
             "position_x": LEGEND_POSITION[0],
             "position_y": LEGEND_POSITION[1],
@@ -378,12 +379,15 @@ def add_legend_labels(window: "MainWindow") -> None:
             render_window.SetSize(*size)
     for bar in window.plotter.scalar_bars.values():
         low, high = bar.GetLookupTable().GetRange()
+        # Enough decimals that neighboring ticks never read the same, for every count.
+        number_format = legend_label_format(low, high)
+        bar.SetLabelFormat(number_format)
         # In a narrow view fewer ticks are labeled, so the labels never touch.
         labels = legend_tick_actors_fitted(
             bar,
             low,
             high,
-            LEGEND_LABEL_FORMAT,
+            number_format,
             window.decimal_point(),
             LEGEND_POSITION,
             LEGEND_SIZE,
