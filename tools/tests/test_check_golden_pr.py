@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -109,11 +111,31 @@ def test_main_reads_nul_separated_stdin(monkeypatch: pytest.MonkeyPatch, flag: s
     assert tool.main([flag]) == 0
 
 
+WORKFLOW = TOOL.parents[1] / ".github" / "workflows" / "golden-guard.yml"
+
+
 def test_workflow_lists_paths_unquoted_and_nul_separated() -> None:
-    workflow = TOOL.parents[1] / ".github" / "workflows" / "golden-guard.yml"
-    text = workflow.read_text(encoding="utf-8")
+    text = WORKFLOW.read_text(encoding="utf-8")
     assert "git -c core.quotepath=off diff -z " in text
-    assert "python3 tools/check_golden_pr.py -z" in text
+    assert 'python3 -I "$checker" -z' in text
+
+
+def test_workflow_takes_the_checker_from_the_base_commit() -> None:
+    # A PR that changes tools/check_golden_pr.py must be checked by the base commit's copy,
+    # not by its own (#874).
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert 'git show "$BASE_SHA:tools/check_golden_pr.py" > "$checker"' in text
+    assert 'checker="$RUNNER_TEMP/check_golden_pr.py"' in text
+    # No command runs the checker from the working tree, which is the PR head.
+    assert not re.search(r"\bpython3?(?:[ \t]+-\S+)*[ \t]+(?:\./)?tools/check_golden_pr\.py", text)
+
+
+def test_workflow_fails_closed_without_a_base_checker() -> None:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    check = 'if ! git cat-file -e "$BASE_SHA:tools/check_golden_pr.py" 2>/dev/null; then'
+    assert check in text
+    after = text[text.index(check) + len(check) :]
+    assert after.index("exit 1") < after.index("fi\n")
 
 
 def test_null_flag_takes_no_paths() -> None:
@@ -156,3 +178,102 @@ def test_workflow_command_catches_non_ascii_golden_path(tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "golden: tests/golden/zażółć.json" in result.stderr.decode("utf-8")
+
+
+def _workflow_run_script() -> str:
+    """Return the ``run:`` block of the golden-guard step, without its YAML indentation."""
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
+    body: list[str] = []
+    for line in lines[start + 1 :]:
+        if line.strip() and not line.startswith(" " * 10):
+            break
+        body.append(line[10:])
+    return "\n".join(body) + "\n"
+
+
+def _run_workflow_step(repo: Path, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    """Run the workflow step in ``repo`` with BASE_SHA=HEAD~1 and HEAD_SHA=HEAD."""
+    shas = subprocess.run(
+        ["git", "rev-parse", "HEAD~1", "HEAD"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    runner_temp = tmp_path / "runner_temp"
+    runner_temp.mkdir()
+    env = {
+        **os.environ,
+        "BASE_SHA": shas[0],
+        "HEAD_SHA": shas[1],
+        "RUNNER_TEMP": str(runner_temp),
+    }
+    return subprocess.run(
+        ["bash", "-c", _workflow_run_script()],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+_NEEDS_POSIX_SHELL = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None or shutil.which("git") is None,
+    reason="runs the workflow step with bash and git, as on ubuntu-latest",
+)
+
+
+@_NEEDS_POSIX_SHELL
+def test_workflow_step_ignores_a_checker_changed_by_the_pr(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "tools").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    shutil.copy(TOOL, repo / "tools" / "check_golden_pr.py")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    # The PR mixes a golden file with other changes and rewrites the checker to pass.
+    (repo / "tools" / "check_golden_pr.py").write_text(
+        "import sys\nsys.exit(0)\n", encoding="utf-8"
+    )
+    (repo / "tests" / "golden").mkdir(parents=True)
+    (repo / "tests" / "golden" / "a.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "pr")
+    result = _run_workflow_step(repo, tmp_path)
+    assert result.returncode == 1, result.stderr
+    assert "golden: tests/golden/a.json" in result.stderr
+    assert "other:  tools/check_golden_pr.py" in result.stderr
+
+
+@_NEEDS_POSIX_SHELL
+def test_workflow_step_passes_a_clean_pr(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "tools").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    shutil.copy(TOOL, repo / "tools" / "check_golden_pr.py")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    (repo / "tests" / "golden").mkdir(parents=True)
+    (repo / "tests" / "golden" / "a.json").write_text("{}\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "pr")
+    result = _run_workflow_step(repo, tmp_path)
+    assert result.returncode == 0, result.stderr
+
+
+@_NEEDS_POSIX_SHELL
+def test_workflow_step_fails_closed_without_a_base_checker(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    # The PR adds the checker itself; it must not be trusted.
+    (repo / "tools").mkdir()
+    shutil.copy(TOOL, repo / "tools" / "check_golden_pr.py")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "pr")
+    result = _run_workflow_step(repo, tmp_path)
+    assert result.returncode == 1
+    assert "tools/check_golden_pr.py is missing on the base commit" in result.stdout
