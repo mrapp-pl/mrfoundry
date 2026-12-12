@@ -31,7 +31,19 @@ jobs:
       - name: Golden files only in their own PR
         run: |
           set -euo pipefail
+          # Run the checker as it is on the base commit, not the PR's copy: a PR that changes
+          # tools/check_golden_pr.py (for example to always exit 0) must not check itself.
+          # Fail closed when the base commit has no checker.
+          # An empty BASE_SHA would make "$BASE_SHA:path" read the PR's copy from the index.
+          : "${BASE_SHA:?BASE_SHA is empty}" "${HEAD_SHA:?HEAD_SHA is empty}"
+          checker="$RUNNER_TEMP/check_golden_pr.py"
+          if ! git cat-file -e "$BASE_SHA:tools/check_golden_pr.py" 2>/dev/null; then
+            echo "::error::tools/check_golden_pr.py is missing on the base commit $BASE_SHA, so the golden guard cannot run. Add the checker to the base branch in a separate PR first."
+            exit 1
+          fi
+          git show "$BASE_SHA:tools/check_golden_pr.py" > "$checker"
           # core.quotepath=off and -z: a path with non-ASCII characters, a tab, a quote or a
           # backslash would otherwise be printed C-quoted and miss the tests/golden/ prefix.
+          # -I: do not import modules from the PR's working tree or from PYTHON* variables.
           git -c core.quotepath=off diff -z --name-only --no-renames "$BASE_SHA...$HEAD_SHA" \
-            | python3 tools/check_golden_pr.py -z
+            | python3 -I "$checker" -z
