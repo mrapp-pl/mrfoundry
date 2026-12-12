@@ -26,9 +26,10 @@ shortcuts itself has no key: there is no standard key for it, and the app does n
 
 ## 3D view
 
-The mouse moves the camera of the 3D view; the model itself does not move.
+The mouse moves the camera of the 3D view; the model itself does not move. The table gives the
+mouse actions on Windows. On macOS, Ctrl in the table is the Command key.
 
-| Mouse action | What the view does |
+| Mouse action on Windows | What the view does |
 |---|---|
 | Drag with the left button | Rotates the view around its center |
 | Drag with the middle button (press the wheel) | Pans the view |
@@ -36,7 +37,7 @@ The mouse moves the camera of the 3D view; the model itself does not move.
 | Drag with the right button | Zooms: up zooms in, down zooms out |
 | Ctrl + Shift + drag with the left button | Zooms, as with the right button |
 | Turn the wheel | Zooms: away from you zooms in, toward you zooms out |
-| Ctrl + drag with the left button | Spins the view around the line of sight |
+| Ctrl + drag around the center of the view with the left button | Spins the view around the line of sight |
 
 Zooming moves the camera toward the center of the view, not toward the mouse pointer. To zoom
 into a detail, pan it to the center first.
