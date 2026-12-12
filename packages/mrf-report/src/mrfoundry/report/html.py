@@ -940,7 +940,7 @@ def _wall_not_determined(record: AnalysisRecord) -> bool:
 
 
 def _wall(record: AnalysisRecord) -> str:
-    # Without a warning of _wall_not_determined no wall is "not found".
+    # Only without such a warning is a missing wall "not found".
     if _wall_not_determined(record):
         return "not determined"
     if record.thinnest_wall_m is None:

@@ -175,7 +175,8 @@ older project does not have reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
   found; `estimated, not determined`, without an uncertainty, when the analysis table reads
-  `not determined`), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  `not determined` because the grid does not resolve the whole solid),
+  **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
   `automatic`; `not recorded` for analyses stored without the grid generation record) and
   **Voxels required across the wall** (`min_voxels_across_wall`).
 
