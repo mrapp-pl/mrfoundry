@@ -995,7 +995,8 @@ def write_step(
     :func:`os.replace`, so a failure never leaves a partial file and never touches an
     existing target. If ``path`` is a symbolic link, the link is kept and the file it
     points to is written (a dangling link gets its target created); the temporary file
-    then goes in that file's directory.
+    then goes in that file's directory. The FILE_NAME header still holds the final name
+    of ``path`` (the link), unless ``header_file_name`` is given.
 
     The OCCT writer is configured through process-wide parameters. They are restored
     after the call; access to them is serialized with a module-level lock.
@@ -1011,10 +1012,12 @@ def write_step(
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
             from ``shape``.
         IsADirectoryError: ``path`` is an existing directory. Nothing is written.
-        FileNotFoundError: the parent directory of ``path`` does not exist. Nothing is
-            written.
-        NotADirectoryError: the parent of ``path`` exists but is not a directory. Nothing is
-            written.
+        FileNotFoundError: the parent directory of ``path`` does not exist, or ``path`` is
+            a symbolic link whose target's folder does not exist (the error names
+            ``path``). Nothing is written.
+        NotADirectoryError: the parent of ``path`` exists but is not a directory, or
+            ``path`` is a symbolic link whose target's parent is not a directory (the error
+            names ``path``). Nothing is written.
         OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``, naming ``path``),
             or the temporary file cannot be created or moved into place (for example no
             permission).
@@ -1068,13 +1071,33 @@ def _resolve_write_target(file_path: Path) -> Path:
     directory, so the rename stays on one file system and atomic. This is the rule
     ``save_project`` in ``mrfoundry.project.archive`` follows.
 
+    The folder of the link's target is checked too, so a dangling link into a missing
+    folder raises an error naming ``file_path`` instead of the temporary file.
+
     Raises:
         OSError: ``file_path`` is a symbolic link that loops (``errno.ELOOP``).
+        FileNotFoundError: the folder of the link's target does not exist.
+        NotADirectoryError: the parent of the link's target exists but is not a directory.
     """
     target = Path(os.path.realpath(file_path))
     if target.is_symlink():
         # ``realpath`` stops at a link loop and returns a path that is still a link.
         raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(file_path))
+    parent = target.parent
+    if not parent.exists():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot write a STEP file: the folder {str(parent)!r} of its link target "
+            "does not exist",
+            str(file_path),
+        )
+    if not parent.is_dir():
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write a STEP file: the parent {str(parent)!r} of its link target "
+            "is not a directory",
+            str(file_path),
+        )
     return target
 
 

@@ -150,3 +150,35 @@ def test_write_through_a_link_to_a_directory_keeps_the_existing_error(
     assert excinfo.value.filename == str(link)
     assert link.is_symlink()
     assert list(directory.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("link_target", "error", "message"),
+    [
+        (os.path.join("..", "nope", "part.step"), FileNotFoundError, "does not exist"),
+        (os.path.join("..", "real", "file", "part.step"), NotADirectoryError, "not a directory"),
+    ],
+)
+def test_a_dangling_link_into_a_missing_folder_is_rejected_by_name(
+    dirs: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    link_target: str,
+    error: type[OSError],
+    message: str,
+) -> None:
+    real, links = dirs
+    (real / "file").write_bytes(OLD_CONTENT)
+    link = links / "part.step"
+    _symlink(link_target, link)
+
+    def no_temp_file(*args: object, **kwargs: object) -> None:
+        raise AssertionError("write_step created a temp file for an unwritable link target")
+
+    monkeypatch.setattr(step_io, "create_temp_file", no_temp_file)
+    with pytest.raises(error, match=message) as excinfo:
+        write_step(_box(), link)
+
+    assert excinfo.value.filename == str(link)
+    assert ".tmp" not in str(excinfo.value)
+    assert link.is_symlink()
+    assert (real / "file").read_bytes() == OLD_CONTENT
