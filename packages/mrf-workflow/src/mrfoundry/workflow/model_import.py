@@ -33,7 +33,11 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.project.build_identity import build_versions
-from mrfoundry.project.paths import INPUT_DIR, is_reserved_device_name
+from mrfoundry.project.paths import (
+    INPUT_DIR,
+    MAX_PATH_COMPONENT_BYTES,
+    is_reserved_device_name,
+)
 
 __all__ = [
     "IMPORT_STEP_NAME",
@@ -290,13 +294,22 @@ def _safe_file_name(name: str) -> str:
     """Reduce ``name`` to characters that are safe in an archive entry on every system.
 
     A name that Windows reserves for a device (``CON.stl``, ``com1.stl``) gets an underscore
-    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``),
-    so the result is never rejected on save.
+    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``). A long name
+    is shortened to fit ``MAX_PATH_COMPONENT_BYTES``: the stem is cut first, the suffix only
+    when it alone is too long. So the result is never rejected on save.
     """
     original = Path(name)
-    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The result is ASCII, so its length in characters is its length in UTF-8 bytes. One
+    # byte is kept free for the underscore that a reserved device name gets.
+    max_length = MAX_PATH_COMPONENT_BYTES - 1
     # The suffix selects the reader on re-import, so it must survive sanitizing.
-    safe = stem + _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)
+    suffix = _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)[: max_length - 1].rstrip(".")
+    # The fallback comes before the cut, so the length budget also holds for the fallback.
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The stem starts with a character other than "." or "_" and keeps at least one
+    # character, so it is never empty after the cut.
+    stem = stem[: max_length - len(suffix)].rstrip("._")
+    safe = stem + suffix
     if is_reserved_device_name(safe):
         head, dot, rest = safe.partition(".")
         safe = f"{head}_{dot}{rest}"
