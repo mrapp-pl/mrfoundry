@@ -123,6 +123,7 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
             "numbered in the zone list; repeat for several risers (no default)"
         ),
     )
+    parser.set_defaults(handler=run_hot_spots)
 
 
 def _non_negative_length(text: str) -> float:
