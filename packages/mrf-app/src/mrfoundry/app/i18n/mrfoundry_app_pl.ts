@@ -225,10 +225,6 @@
         <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
-        <source>Feeding routes</source>
-        <translation>Drogi zasilania</translation>
-    </message>
-    <message>
         <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>
