@@ -15,6 +15,7 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.cad import StepReader, read_step_with_unit, write_step
+from mrfoundry.cad.step_io import _read_step_in_process
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 
 BOX_M = (0.12, 0.08, 0.04)
@@ -158,7 +159,8 @@ def test_unknown_unit_is_named_by_its_scale_when_the_file_names_cannot_be_read(
     path = _step_with_unit(
         tmp_path, "kilo.step", "#346 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.METRE.) );"
     )
-    _, unit = read_step_with_unit(path)
+    # In this process: the patched module does not reach the separate reader process (#830).
+    _, unit = _read_step_in_process(path, None)
     assert unit.name == "1000 m"
     assert unit.scale_to_m == pytest.approx(1000.0)
 

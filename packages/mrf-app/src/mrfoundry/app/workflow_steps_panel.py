@@ -65,7 +65,9 @@ class WorkflowStepsPanel(QDockWidget):
         self.steps_list.setRootIsDecorated(False)
         self.steps_list.setUniformRowHeights(True)
         self.steps_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.steps_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # In the Tab chain, so keyboard and screen reader users reach the steps; the arrow
+        # keys move between them without selecting anything (the list stays read only).
+        self.steps_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for _status in self._statuses:
             self.steps_list.addTopLevelItem(QTreeWidgetItem())
         layout.addWidget(self.steps_list, 1)
@@ -100,7 +102,9 @@ class WorkflowStepsPanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Workflow steps"))
+        title = self.tr("Workflow steps")
+        self.setWindowTitle(title)
+        self.steps_list.setAccessibleName(title)
         self.note_label.setText(
             self.tr("The state of each step as stored in the project file (read only).")
         )
