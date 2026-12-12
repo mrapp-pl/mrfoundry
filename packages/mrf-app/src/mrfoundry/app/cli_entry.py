@@ -10,8 +10,10 @@ stderr, and the end by SIGINT on POSIX (exit code 130 elsewhere).
 
 Code inside the imported libraries can catch the ``KeyboardInterrupt`` and raise another
 error in its place (pydantic's schema builder raises a ``SchemaError`` without a cause) or
-swallow it. So during the import a SIGINT handler also notes that the signal came, and the
-import counts as interrupted when it fails or succeeds after that.
+swallow it, and a ``KeyboardInterrupt`` in a callback or finalizer is printed by Python as
+"Exception ignored in" with a traceback. So during the import a SIGINT handler also notes that
+the signal came, the import counts as interrupted when it fails or succeeds after that, and
+such an ignored ``KeyboardInterrupt`` is not printed.
 
 This module imports only the standard library at module level, and few modules, so that the
 window in which Ctrl-C still prints a traceback is little longer than Python's own startup.
@@ -36,12 +38,20 @@ def main() -> int:
         sigint_came = True
         raise KeyboardInterrupt
 
+    def quiet_about_the_interrupt(unraisable: "sys.UnraisableHookArgs") -> None:
+        if unraisable.exc_type is not KeyboardInterrupt:
+            previous_hook(unraisable)
+
     try:
         previous = signal.getsignal(signal.SIGINT)
         # Only replace Python's default handler: a SIGINT that the parent made ignored stays so.
         replace = previous is signal.default_int_handler
+        previous_hook = sys.unraisablehook
         if replace:
             signal.signal(signal.SIGINT, note_sigint)
+            # A KeyboardInterrupt in a callback or finalizer cannot propagate; Python would
+            # print it with a traceback as "Exception ignored in". The note is enough.
+            sys.unraisablehook = quiet_about_the_interrupt
         try:
             from mrfoundry.app import cli  # imported here, inside the try, to catch Ctrl-C
         except BaseException:
@@ -51,6 +61,7 @@ def main() -> int:
         finally:
             if replace:
                 signal.signal(signal.SIGINT, previous)
+                sys.unraisablehook = previous_hook
         if sigint_came:  # a library caught the KeyboardInterrupt and went on
             return _interrupted()
         return cli.main()

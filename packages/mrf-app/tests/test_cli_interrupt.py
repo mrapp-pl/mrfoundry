@@ -106,17 +106,26 @@ def test_ctrl_c_stops_a_shell_loop_at_the_first_command() -> None:
 # test can see that the signal came during the import. Its argument says what the code that
 # gets the ``KeyboardInterrupt`` does, as libraries imported by the CLI sometimes do: ``raise``
 # lets it through, ``convert`` raises another error in its place (as pydantic's schema builder
-# does), ``swallow`` ignores it and goes on.
+# does), ``swallow`` ignores it and goes on. With ``finalizer`` the signal comes in a finalizer,
+# where Python cannot raise the ``KeyboardInterrupt`` and would print "Exception ignored in".
 _INTERRUPTED_IMPORT = textwrap.dedent(
     """
     import os, signal, sys, time
 
     mode = sys.argv[1]
 
+    class InterruptedFinalizer:
+        def __del__(self):
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(10)
+
     class InterruptTheCliImport:
         def find_spec(self, name, path=None, target=None):
             if name == "mrfoundry.app.cli":
                 print("importing mrfoundry.app.cli", flush=True)
+                if mode == "finalizer":
+                    InterruptedFinalizer()  # finalized at once: no reference is kept
+                    return None
                 try:
                     os.kill(os.getpid(), signal.SIGINT)
                     time.sleep(10)
@@ -144,7 +153,7 @@ def _console_script(name: str) -> str | None:
 
 
 @posix_only
-@pytest.mark.parametrize("mode", ["raise", "convert", "swallow"])
+@pytest.mark.parametrize("mode", ["raise", "convert", "swallow", "finalizer"])
 def test_ctrl_c_during_the_cli_import_prints_one_line_and_ends_by_sigint(mode: str) -> None:
     result = _run([sys.executable, "-c", _INTERRUPTED_IMPORT, mode])
     assert result.stdout == "importing mrfoundry.app.cli\n"
@@ -195,7 +204,10 @@ def test_the_entry_returns_the_exit_code_of_the_cli(monkeypatch: pytest.MonkeyPa
 def test_the_entry_runs_the_cli_with_the_sigint_handler_it_found(
     handler: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The handler that notes a SIGINT during the import is gone when the command runs."""
+    """The handler that notes a SIGINT during the import is gone when the command runs.
+
+    So is the hook that keeps an ignored ``KeyboardInterrupt`` quiet during the import.
+    """
     from mrfoundry.app import cli_entry
 
     seen: list[object] = []
@@ -204,11 +216,13 @@ def test_the_entry_runs_the_cli_with_the_sigint_handler_it_found(
         seen.append(signal.getsignal(signal.SIGINT))
         return cli.EXIT_OK
 
+    unraisablehook = sys.unraisablehook
     previous = signal.signal(signal.SIGINT, handler)  # type: ignore[arg-type]
     try:
         monkeypatch.setattr(cli, "main", record_handler)
         assert cli_entry.main() == cli.EXIT_OK
         assert signal.getsignal(signal.SIGINT) is handler
+        assert sys.unraisablehook is unraisablehook
     finally:
         signal.signal(signal.SIGINT, previous)
     assert seen == [handler]
