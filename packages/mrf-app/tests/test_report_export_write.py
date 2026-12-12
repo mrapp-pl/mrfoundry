@@ -1,7 +1,10 @@
 """``write_project_report`` without Qt: guards, atomic write and temporary-file cleanup."""
 
 import os
+import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -144,3 +147,62 @@ def test_render_failure_leaves_no_file(
 def test_missing_output_directory_raises_file_not_found(project: Path, tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         write_project_report(project, tmp_path / "nodir" / "r.html", overwrite=False)
+
+
+def _forbid_temp_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_temp_file(*args: object, **kwargs: object) -> NoReturn:
+        raise AssertionError("write_report_bytes created a temp file for an unusable folder")
+
+    monkeypatch.setattr(report_export, "create_temp_file", no_temp_file)
+
+
+@pytest.mark.parametrize(
+    ("make_folder", "error_type", "reason"),
+    [
+        (lambda folder: None, FileNotFoundError, "does not exist"),
+        (lambda folder: folder.write_bytes(b"keep"), NotADirectoryError, "is not a directory"),
+    ],
+    ids=["missing", "a-file"],
+)
+def test_write_report_bytes_to_an_unusable_folder_names_the_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_folder: Callable[[Path], object],
+    error_type: type[OSError],
+    reason: str,
+) -> None:
+    folder = tmp_path / "folder"
+    make_folder(folder)
+    output = folder / "r.html"
+    before = sorted(p.name for p in tmp_path.iterdir())
+    _forbid_temp_file(monkeypatch)
+
+    with pytest.raises(error_type) as caught:
+        report_export.write_report_bytes(output, b"x")
+
+    message = str(caught.value)
+    assert caught.value.filename == str(output)
+    assert repr(str(output)) in message  # OSError shows the repr of filename
+    assert repr(str(folder)) in message
+    assert reason in message
+    assert ".tmp" not in message
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+    if folder.is_file():
+        assert folder.read_bytes() == b"keep"
+
+
+def test_write_report_bytes_through_a_file_in_the_folder_path_names_the_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "file").write_bytes(b"keep")
+    output = tmp_path / "file" / "sub" / "r.html"
+    _forbid_temp_file(monkeypatch)
+
+    # POSIX reports ENOTDIR for a path through a file; Windows reports "path not found".
+    error_type = FileNotFoundError if sys.platform == "win32" else NotADirectoryError
+    with pytest.raises(error_type) as caught:
+        report_export.write_report_bytes(output, b"x")
+
+    assert caught.value.filename == str(output)
+    assert ".tmp" not in str(caught.value)
+    assert [p.name for p in tmp_path.iterdir()] == ["file"]

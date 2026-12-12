@@ -42,3 +42,11 @@ def test_every_import_warning_code_has_a_polish_translation(model_panel: ModelPa
         QCoreApplication.removeTranslator(translator)
     untranslated = sorted(c.value for c in ImportWarningCode if polish[c] == english[c])
     assert not untranslated, f"no Polish translation for the import warnings {untranslated}"
+
+
+def test_the_report_sentences_match_the_english_panel_messages(model_panel: ModelPanel) -> None:
+    """The HTML report keeps its own copy of the English messages (it imports no Qt)."""
+    from mrfoundry.report.html import _IMPORT_WARNING_SENTENCES
+
+    english = {code.value: model_panel.message_for_code(code.value) for code in ImportWarningCode}
+    assert dict(_IMPORT_WARNING_SENTENCES) == english
