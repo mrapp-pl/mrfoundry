@@ -165,7 +165,9 @@ shows the result. It stays there while other messages come and go, and needs no 
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
 of the label shows the whole text and the chosen directory. The profile is read when the app
-starts and when a directory is chosen; a slow network share delays the window for that time.
+starts, when a directory is chosen or forgotten, and each time **Material > Alloy...** opens, so
+a directory moved, deleted or brought back while the app runs shows up there and in the status
+bar; a slow network share delays the window for that time.
 Only **Material > Alloy...** uses the profile: it lists the profile's alloys (see
 [Alloy](#alloy)). The analyses and the report do not use the profile yet.
 
