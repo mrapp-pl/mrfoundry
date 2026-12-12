@@ -213,6 +213,18 @@ def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) ->
     assert "printed in parentheses" not in report
 
 
+def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> None:
+    # The browser report shows areas in cm2 and volumes in cm3 too (#865), so its note must
+    # name them and the SI units of the data-si values, as the print note does.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert (
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value." in report
+    )
+
+
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
@@ -309,10 +321,12 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the body style got ``overflow-wrap:anywhere`` and narrow screens a label
 # column of automatic width (#608): a diff of the rendered fixture against main showed those
 # two style lines as the only change.
+# Re-taken after the browser units note named cm2 and cm3 (#865): a diff of the rendered
+# fixture against main showed the note under the title as the only change.
 # Re-taken after the browser variant got an ``@media print`` rule that keeps table rows, warning
 # blocks and headings together (#886): a diff of the rendered fixture against main showed that
 # style line as the only change; the print variant of the fixture is byte-identical to main.
-_DEFAULT_REPORT_SHA256 = "cdc7f7bfc8e62ae5f69574483f933ace64b0b324f94ffba77be060ad6531228a"
+_DEFAULT_REPORT_SHA256 = "0e737016b5ebaded7041ba6672c75d7421f9144d7842fee0872c7d5db9660df8"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:

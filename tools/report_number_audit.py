@@ -17,7 +17,10 @@ page and puts it in one of four classes:
     path (anything in ``<code>``), a row or column label, an analysis number, or a number
     in a heading or the page title (other than a count in parentheses in a section heading),
 the project name, or a file name in a workflow step parameter (``source_file``,
-``input_model``), or a version in a workflow step parameter or the grid provenance.
+``input_model``), or a version in a workflow step parameter or the grid provenance. A
+component of the unit vector ``(x, y, z)`` in the "Mold top direction" row of the model
+import is a direction in model coordinates, not a quantity with a unit, so it is class
+``c`` too; other numbers of that row are not.
 ``d`` (unclassified)
     Every other number. These are the numbers that have neither a ``data-si`` value nor a
     source row, e.g. a count in a section heading, warning values, or a number of the stored
@@ -89,6 +92,8 @@ _ANALYSIS_ID_RE = re.compile(r"^analysis-(\d+)$")
 _NAME_HEADINGS = frozenset({"title", "h1"})
 _NAME_ROWS = frozenset({"Project name"})
 _FILE_PARAMETERS = frozenset({"source_file", "input_model"})
+_DIRECTION_ROWS = frozenset({"Mold top direction"})
+_UNIT_VECTOR_OPEN = "unit vector ("
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "title", "summary"})
 _VOID = frozenset({"br", "hr", "img", "meta", "link", "input", "col", "wbr"})
 
@@ -320,7 +325,17 @@ def _classify(token: _Token, sources: dict[tuple[int, str], str]) -> tuple[Numbe
             if source is not None:
                 return "b", f"{quantity}, analysis {analysis}: {source}"
         return "a", f"data-si {token.data_si}"
+    if _in_unit_vector(token):
+        return "c", "unit vector component (a direction in model coordinates)"
     return "d", "no data-si and no source row"
+
+
+def _in_unit_vector(token: _Token) -> bool:
+    """Whether ``token`` stands inside ``unit vector (...)`` of a direction row."""
+    if token.row_label not in _DIRECTION_ROWS:
+        return False
+    opened = token.before.rfind(_UNIT_VECTOR_OPEN)
+    return opened >= 0 and ")" not in token.before[opened:]
 
 
 def audit_html(report_html: str) -> list[ShownNumber]:

@@ -1,0 +1,329 @@
+"""``mrf analyze`` and ``mrf run``: the distance-field analysis of a project.
+
+Usage::
+
+    mrf analyze <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+    mrf run <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T] [--no-field]
+
+Both commands run :func:`mrfoundry.workflow.run_distance_analysis` with the same options and
+differ only in their output; the module docstring of :mod:`mrfoundry.app.cli` describes them.
+This module also prints a stored analysis record (:func:`_print_analysis`), which ``mrf info``
+uses for every analysis of a project. Exit codes as for the other commands: 0 success
+(warnings allowed), 1 error, 2 invalid command line. This module does not import Qt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+from pathlib import Path
+from typing import Final, TextIO
+
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.modulus_text import (
+    DEVIATION_LIMIT_PERCENT,
+    comparison_mm,
+    current_modulus_version,
+    modulus_texts,
+    outdated_modulus_version,
+)
+from mrfoundry.app.wall_text import (
+    PLUS_MINUS,
+    UNRESOLVED_SOLID_QUANTITIES,
+    format_length_mm,
+    format_with_uncertainty_mm,
+    voxel_count_below,
+    wall_not_determined,
+)
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
+from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisRecord
+from mrfoundry.workflow import ANALYSIS_STEP_NAME, run_distance_analysis
+
+__all__ = ["add_analysis_parsers", "positive_length"]
+
+EXIT_OK: Final = 0
+"""Exit code of ``cli.main`` on success (not imported from it: ``cli`` imports this module)."""
+
+_ESTIMATE_WARNING_QUANTITIES: Final = frozenset(
+    {WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY}
+)
+"""Warnings about an unreliable thinnest-wall estimate, answered by the hint."""
+
+
+def add_analysis_parsers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register ``analyze`` and ``run`` on the subparsers of the ``mrf`` parser."""
+    analyze = commands.add_parser(
+        "analyze",
+        help="run the distance-field analysis and store it in the project",
+        description=(
+            "Generate the voxel grid of the project's casting model, compute the distance "
+            "field and the thinnest-wall check, and store the analysis provenance (and the "
+            "distance field) in the project."
+        ),
+    )
+    _add_analysis_options(analyze)
+    analyze.set_defaults(handler=_analyze)
+
+    run = commands.add_parser(
+        "run",
+        help="run the project's whole pipeline and store the results in the project",
+        description=(
+            "Run the pipeline of the project: every step available today (the "
+            "distance-field analysis, the one 'mrf analyze' runs), store the results in the "
+            "project and print a short summary. Exit code 0: every step finished (warnings "
+            "allowed); 1: an error; 2: invalid command line."
+        ),
+    )
+    _add_analysis_options(run)
+    run.set_defaults(handler=_run)
+
+
+def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
+    """Add the project argument and the options shared by ``analyze`` and ``run``."""
+    parser.add_argument("project", help="the .mrcast project file (updated in place)")
+    parser.add_argument(
+        "--spacing-mm",
+        type=positive_length,
+        metavar="X",
+        help="voxel edge length in mm (default: chosen from the thinnest wall)",
+    )
+    parser.add_argument(
+        "--thinnest-wall-mm",
+        type=positive_length,
+        metavar="T",
+        help=(
+            "thickness of the thinnest relevant wall in mm, used as given instead of the "
+            "estimate (for the spacing, unless --spacing-mm is given, and for the check)"
+        ),
+    )
+    parser.add_argument(
+        "--no-field",
+        action="store_true",
+        help="store only the provenance, not the distance field",
+    )
+
+
+def positive_length(text: str) -> float:
+    """Parse a length in mm for ``--spacing-mm`` and ``--thinnest-wall-mm`` (also used by the app).
+
+    Raises:
+        argparse.ArgumentTypeError: ``text`` is not a positive, finite number.
+    """
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not (math.isfinite(value) and value > 0.0):
+        raise argparse.ArgumentTypeError(f"must be positive and finite, got {text!r}")
+    if value < sys.float_info.min:
+        # A subnormal number has lost precision, and its conversion to metres can underflow
+        # to zero (5e-324 mm) or overflow the cell count (1e-320 mm).
+        raise argparse.ArgumentTypeError(
+            f"too small, must be at least {sys.float_info.min:.3g}, got {text!r}"
+        )
+    return value
+
+
+def _run_analysis_step(args: argparse.Namespace) -> tuple[Path, AnalysisRecord]:
+    """Run the distance-field analysis on ``args.project`` and store it in the project."""
+    # The check and its text are the ones of cli._require_project_file (``cli`` imports this
+    # module, so it cannot be imported from there), as in cli_hot_spots.run_hot_spots.
+    project = Path(args.project)
+    if not project.is_file():
+        raise FileNotFoundError(f"project file not found: {project}")
+    spacing_mm: float | None = args.spacing_mm
+    wall_mm: float | None = args.thinnest_wall_mm
+    try:
+        run = run_distance_analysis(
+            project,
+            None if spacing_mm is None else mm_to_m(spacing_mm),
+            store_field=not args.no_field,
+            registry=build_reader_registry(),
+            thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
+            parallel=os.cpu_count() or 1,
+        )
+    except CellLimitError as exc:
+        raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
+    return project, run.record
+
+
+def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
+    """The cell-limit error with a hint for the command line.
+
+    The grid generator's text ends in a hint about its ``max_cells`` argument, which
+    ``mrf analyze`` and ``mrf run`` do not have; only the part before it is kept.
+    """
+    reason = str(error).split(";", 1)[0]
+    if spacing_given:
+        return f"{reason}; use a coarser --spacing-mm"
+    return f"{reason}; try giving the voxel spacing with --spacing-mm"
+
+
+def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    project, record = _run_analysis_step(args)
+    print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
+    print(f"ran {project}", file=out)
+    _print_analysis(record, out, "")
+    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    _print_analysis_notes(record, err)
+    return EXIT_OK
+
+
+def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    project, record = _run_analysis_step(args)
+    print(f"analyzed {project}", file=out)
+    _print_analysis(record, out, "")
+    timings = ", ".join(f"{stage} {seconds:.3f} s" for stage, seconds in record.timings_s.items())
+    print(f"timings: {timings}", file=out)
+    print(f"total time: {math.fsum(record.timings_s.values()):.3f} s", file=out)
+    _print_analysis_notes(record, err)
+    return EXIT_OK
+
+
+def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
+    """Print the warnings of an analysis and, for an unreliable estimate, the hint."""
+    for warning in record.warnings:
+        print(f"warning: {warning.message}", file=err)
+    quantities = {w.quantity for w in record.warnings}
+    if UNRESOLVED_GAP_QUANTITY in quantities:
+        print(
+            "hint: a gap narrower than a voxel is closed on the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm (the thinnest wall does not change this)",
+            file=err,
+        )
+    elif quantities & UNRESOLVED_SOLID_QUANTITIES:
+        print(
+            "hint: part of the solid is missing from the voxel grid; give a finer voxel "
+            "spacing with --spacing-mm or the thinnest wall with --thinnest-wall-mm",
+            file=err,
+        )
+    elif record.thinnest_wall_source == "estimated" and quantities & _ESTIMATE_WARNING_QUANTITIES:
+        print(
+            "hint: give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
+            "--spacing-mm",
+            file=err,
+        )
+
+
+def _voxels_across_text(voxels: float, minimum: float) -> str:
+    """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
+
+    A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
+    so the line would read "4 voxels across; at least 4 needed"; such a count gets the decimals
+    of the app (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A count whose three
+    significant digits already read below the minimum keeps them (3.5, 0.0034).
+    """
+    text = format_significant(voxels, 3)
+    if voxels < minimum and not float(text) < minimum:
+        return voxel_count_below(voxels, minimum)
+    return text
+
+
+def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
+    print(f"{indent}analysis: {record.name} v{record.version}", file=out)
+    print(f"{indent}created: {record.created_at.isoformat()}", file=out)
+    print(f"{indent}grid: {_grid_shape(record)} voxels", file=out)
+    spacing = " x ".join(format_significant(m_to_mm(h)) for h in record.spacing_m)
+    print(f"{indent}spacing: {spacing} mm", file=out)
+    if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
+        print(
+            f"{indent}thinnest wall: not determined (part of the solid is not resolved)",
+            file=out,
+        )
+    elif record.thinnest_wall_m is None:
+        print(f"{indent}thinnest wall: not found", file=out)
+    else:
+        voxels = record.voxels_across_thinnest_wall
+        across = (
+            ""
+            if voxels is None
+            else f", {_voxels_across_text(voxels, record.min_voxels_across_wall)} voxels across"
+        )
+        print(
+            f"{indent}thinnest wall: {_wall_text(record)} "
+            f"({record.thinnest_wall_source}{_settled_text(record)}{across}; "
+            f"at least {format_significant(record.min_voxels_across_wall)} needed)",
+            file=out,
+        )
+    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
+    print(f"{indent}modulus: {_modulus_text(record)}", file=out)
+    stored_version = outdated_modulus_version(record.modulus)
+    if stored_version is not None:
+        print(
+            f"{indent}modulus note: computed with an older modulus method (v{stored_version}, "
+            f"current v{current_modulus_version()}); run the analysis again (mrf analyze)",
+            file=out,
+        )
+    deviation = _deviation_text(record)
+    if deviation is not None:
+        print(f"{indent}modulus voxel volume deviation: {deviation}", file=out)
+    comparison = ", ".join(
+        f"r/{k} = {value} mm ({shape})" for shape, k, value in comparison_mm(record.max_distance_m)
+    )
+    print(
+        f"{indent}shape-factor comparison, r = max distance (not the modulus): {comparison}",
+        file=out,
+    )
+    print(f"{indent}warnings: {len(record.warnings)}", file=out)
+    print(f"{indent}results file: {record.results_file or 'none'}", file=out)
+
+
+def _modulus_text(record: AnalysisRecord) -> str:
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    if record.modulus is None:
+        return "not computed (analysis stored before the modulus was added)"
+    texts = modulus_texts(record.modulus)
+    parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
+    if texts.modulus_mm is None:
+        return f"undefined {parts}"
+    return f"{texts.modulus_mm} mm {parts}"
+
+
+def _deviation_text(record: AnalysisRecord) -> str | None:
+    """``"+20.5 % from the model volume (the modulus carries this error; tolerance 8 %)"``."""
+    if record.modulus is None:
+        return None
+    deviation = modulus_texts(record.modulus).volume_deviation_percent
+    if deviation is None:
+        return None
+    return (
+        f"{deviation} % from the model volume (the modulus carries this error; "
+        f"tolerance {DEVIATION_LIMIT_PERCENT} %)"
+    )
+
+
+def _wall_text(record: AnalysisRecord) -> str:
+    """``"38 mm ± 6 mm"`` for an estimate, ``"40 mm"`` without a stated uncertainty."""
+    assert record.thinnest_wall_m is not None
+    uncertainty = record.thinnest_wall_uncertainty_m
+    if record.thinnest_wall_source == "estimated" and uncertainty is not None and uncertainty > 0:
+        value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty)
+        return f"{value} mm {PLUS_MINUS} {plus_minus} mm"
+    return f"{format_length_mm(record.thinnest_wall_m)} mm"
+
+
+def _settled_text(record: AnalysisRecord) -> str:
+    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate."""
+    generation = record.grid.get("generation")
+    if not isinstance(generation, dict):
+        return ""
+    stable, passes = generation.get("estimate_stable"), generation.get("estimate_passes")
+    count = len(passes) if isinstance(passes, list) else 0
+    if stable is True:
+        return f", settled after {count} grid passes"
+    if stable is False:
+        return f", NOT settled after {count} grid passes"
+    return ""
+
+
+def _grid_shape(record: AnalysisRecord) -> str:
+    shape = record.grid.get("shape")
+    if isinstance(shape, list) and all(isinstance(n, int) for n in shape):
+        return " x ".join(str(n) for n in shape)
+    return "unknown"
