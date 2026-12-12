@@ -79,6 +79,15 @@ def test_neighboring_labels_always_differ(high: float, count: int) -> None:
     assert not any("e" in text.lower() for text in texts), texts
 
 
+def test_fewer_label_counts_label_ticks_of_the_first_count() -> None:
+    # legend_label_format chooses its format for the first count only; that is enough
+    # because the ticks of every other count are among the first count's ticks.
+    first, *others = LEGEND_LABEL_COUNTS
+    assert first == LEGEND_LABEL_COUNT
+    for count in others:
+        assert (first - 1) % (count - 1) == 0, count
+
+
 def test_label_format_never_exceeds_its_decimals() -> None:
     # A range below what the most decimals resolve, an empty one and a broken one.
     assert legend_label_format(0.0, 1e-9) == f"%.{LEGEND_LABEL_MAX_DECIMALS}f"
