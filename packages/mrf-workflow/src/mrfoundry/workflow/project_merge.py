@@ -53,6 +53,9 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
     reference with any settings the user changed, come from ``held``; files only ``held``
     has are added, except a results file the merge stores under another name, and files of
     ``on_disk`` are kept.
+    The provenance ``tool_versions`` of both are kept; for a tool that both record, the
+    version of ``held`` wins, as when a step is recorded: the program that holds ``held``
+    computed its results and asks to save it.
 
     Raises:
         ProjectMismatchError: The casting model of the two differs (another project was
@@ -99,7 +102,8 @@ def merge_stored_analyses(on_disk: LoadedProject, held: LoadedProject) -> Loaded
             "modified_at": max(on_disk.project.modified_at, held.project.modified_at),
         }
     )
-    versions = {**held.provenance.tool_versions, **on_disk.provenance.tool_versions}
+    # The held side wins for a tool both record, as when a step is recorded.
+    versions = {**on_disk.provenance.tool_versions, **held.provenance.tool_versions}
     provenance = on_disk.provenance.model_copy(update={"steps": steps, "tool_versions": versions})
     return LoadedProject(project=project, provenance=provenance, files=files)
 
