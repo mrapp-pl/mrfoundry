@@ -118,6 +118,13 @@ _MODEL_CONFIG: Final = ConfigDict(frozen=True, extra="forbid")
 class SampleSummary(BaseModel):
     """Summary statistics of a sample of per-pour values, all in one unit.
 
+    ``mean``, ``sample_std``, ``min`` and ``max`` are in the unit of the values, which the
+    field names do not carry because one model serves every fit: ``"1"`` (dimensionless)
+    in :attr:`LossCoefficientCalibration.spread`, the ``mu_i``, and ``"s/kg^0.5"``
+    (:data:`POUR_TIME_COEFFICIENT_UNIT`) in :attr:`PourTimeCoefficientCalibration.spread`,
+    the ``s_i``. From :func:`summarize_sample` they are in the unit of the values given.
+    ``count`` is a number of values, with no unit.
+
     Attributes:
         count: Number of values.
         mean: Arithmetic mean.
@@ -170,9 +177,17 @@ class ExcludedPour(BaseModel):
 class LossCoefficientCalibration(BaseModel):
     """The calibrated loss coefficient (:func:`calibrate_loss_coefficient`).
 
+    The unit of its :class:`~mrfoundry.core.validity.Result`, ``"1"``, is the unit of the
+    primary quantity, ``loss_coefficient``; every field carries its own unit: the ``mu``
+    values (``loss_coefficient``, the ``spread`` statistics and
+    :attr:`ExcludedPour.loss_coefficient`) are dimensionless, and each span of
+    ``input_domain`` states its unit (kg, m) in :attr:`ValidityRange.unit
+    <mrfoundry.core.validity.ValidityRange.unit>`.
+
     Attributes:
         loss_coefficient: The calibrated ``mu``, the mean of the kept ``mu_i``.
-        spread: Summary of the kept ``mu_i``; ``spread.count`` is the sample count.
+        spread: Summary of the kept ``mu_i``, dimensionless; ``spread.count`` is the
+            sample count.
         input_domain: Span of the gross poured masses and effective heads of the kept pours.
         excluded: The pours whose ``mu_i`` is outside ``(0, 1]`` or subnormal, in input
             order.
@@ -188,6 +203,12 @@ class LossCoefficientCalibration(BaseModel):
 
 class PourTimeCoefficientCalibration(BaseModel):
     """The calibrated pour time coefficient (:func:`calibrate_pour_time_coefficient`).
+
+    The unit of its :class:`~mrfoundry.core.validity.Result`, ``"s/kg^0.5"``, is the unit
+    of the primary quantity, ``coefficient_s_per_sqrt_kg``; every field carries its own
+    unit: the ``spread`` statistics are in s/kg^0.5 too, and each span of ``input_domain``
+    states its unit (kg, m) in :attr:`ValidityRange.unit
+    <mrfoundry.core.validity.ValidityRange.unit>`.
 
     Attributes:
         coefficient_s_per_sqrt_kg: The calibrated ``s``, the least-squares fit of
@@ -351,9 +372,14 @@ def calibrate_loss_coefficient(
         effective_heads_m: Effective head ``H_eff`` of each pour, in m.
 
     Returns:
-        The calibration in unit ``"1"``, with one ``out_of_range`` warning on
-        :data:`LOSS_COEFFICIENT_QUANTITY` per excluded pour. No source keys: a calibrated
-        value is sourced by its dataset, which the caller records.
+        The calibration in unit ``"1"`` (the unit of ``mu``; see
+        :class:`LossCoefficientCalibration` for the units of the other fields), with one
+        ``out_of_range`` warning on :data:`LOSS_COEFFICIENT_QUANTITY` per excluded pour.
+        The ``valid_range`` of a warning never contains its value: it is
+        :data:`LOSS_COEFFICIENT_BOUNDS` for a ``mu_i`` above 1 and the normal range
+        ``[sys.float_info.min, 1]`` for a ``mu_i`` that is not positive or is subnormal.
+        No source keys: a calibrated value is sourced by its dataset, which the caller
+        records.
 
     Raises:
         ValueError: if a value is not finite, a mass or head is not positive or is
@@ -387,10 +413,13 @@ def calibrate_loss_coefficient(
         return within_bounds(mu) and is_normal_positive(mu)
 
     def valid_range(mu: float) -> ValidityRange:
-        if within_bounds(mu):
-            # A subnormal mu_i lies inside the closed bounds; report the normal range it
-            # lies outside. sys.float_info.min is the smallest normal float, a property of
-            # the float type, not a physical constant.
+        # The range a warning reports must not contain the value it reports. A mu_i above
+        # the upper bound lies outside the closed bounds. A mu_i <= 0 or a subnormal one
+        # lies inside them, because a closed ValidityRange cannot express the open lower
+        # bound: report the normal range [smallest normal float, 1] it lies outside.
+        # sys.float_info.min is the smallest normal float, a property of the float type,
+        # not a physical constant.
+        if mu <= bounds.max:
             return ValidityRange(min=sys.float_info.min, max=bounds.max, unit=bounds.unit)
         return bounds
 

@@ -267,6 +267,10 @@ class RuleWarning(BaseModel):
 class Result[T](BaseModel):
     """A value with its SI unit, warnings and the source keys (BibTeX) it depends on.
 
+    For a composite value (a model with several fields), ``unit`` names the unit of its
+    primary quantity only; each field carries its own unit, in its name suffix or as
+    documented on the model.
+
     ``Result`` is immutable. Use :meth:`with_warnings` and :meth:`with_source_keys` to derive
     a new result; both validate the copy like the constructor does. A source key has no
     blanks, commas, braces or parentheses: a parameter without a source has no key and a
