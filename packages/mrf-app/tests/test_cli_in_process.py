@@ -365,3 +365,18 @@ def test_import_prints_a_small_volume_without_an_exponent(
     assert "volume: 0.00004 m3\n" in out
     assert "size: 0.04 x 0.04 x 0.025 m\n" in out
     assert "e-0" not in out
+
+
+def test_deviation_text_never_shows_a_deviation_beyond_the_tolerance_as_it(
+    analyzed_project: Path,
+) -> None:
+    # Issue #963: "+8.0 % ... tolerance 8 %" for a voxel volume 8.04 % above the model.
+    record = _record(analyzed_project)
+    assert record.modulus is not None
+    reference = record.modulus.reference_volume_m3
+    assert reference is not None
+    for fraction, shown in ((0.0804, "+8.04"), (-0.0801, "-8.01"), (0.07996, "+7.996")):
+        modulus = record.modulus.model_copy(update={"volume_m3": reference * (1.0 + fraction)})
+        assert cli_analysis._deviation_text(record.model_copy(update={"modulus": modulus})) == (
+            f"{shown} % from the model volume (the modulus carries this error; tolerance 8 %)"
+        )

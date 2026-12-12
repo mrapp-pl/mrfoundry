@@ -47,6 +47,7 @@ from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
     current_modulus_version,
+    deviation_percent,
     modulus_texts,
     outdated_modulus_version,
 )
@@ -527,7 +528,7 @@ class FieldPanel(QDockWidget):
                 "volume of the model by {deviation} % (at most {limit} % allowed), and the "
                 "modulus carries this error. Give a finer voxel spacing."
             ).format(
-                deviation=self.number(f"{100.0 * warning.value:+.1f}"),
+                deviation=self.number(deviation_percent(warning.value, limit)),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
         if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:
