@@ -58,6 +58,7 @@ Properties of `save_project` (`archive.py`):
 - All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
+- Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
 - JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
 - `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
@@ -207,6 +208,21 @@ When both `valid_min` and `valid_max` are set, `valid_min` must not be greater t
 | `steps` | list of `ProvenanceStep` | `[]` | Workflow steps, in the order they ran. |
 
 When a program merges the project it holds in memory into the file on disk, `tool_versions` keeps the tools of both, and for a tool that both record the version held in memory wins.
+
+Besides distribution names, `tool_versions` may hold two keys for the build identity of the program that wrote the project (`mrfoundry.project.build_identity`: `BUILD_COMMIT_KEY`, `APP_VERSION_KEY`, `build_versions`). Both keys contain a space, so they cannot collide with a distribution name (the module docstring says so).
+
+| Key | Value |
+|---|---|
+| `build commit` | The full hex object name of the git commit the program was built from (40 or 64 lowercase hex digits). It is followed by ` (modified)` when tracked files differed from that commit, and by ` (modified state unknown)` when that could not be read. It is `unknown` when the commit could not be determined (`mrfoundry.project.build_identity`: `BuildIdentity.label`, `UNKNOWN`). |
+| `app version` | The installed version of the `mrf-app` distribution, or `unknown` when it is not installed (`mrfoundry.project.build_identity`: `app_version`, `APP_DISTRIBUTION`). |
+
+The commit comes from one source, chosen in this order (`mrfoundry.project.build_identity`: `build_identity`):
+
+1. The build stamp `build_stamp.json` that `installer/mrfoundry.spec` writes at build time and puts into the bundle next to `mrfoundry.project.build_identity`, where the running code looks for it (`mrfoundry.project.build_identity`: `BUILD_STAMP_FILE_NAME`, `BUILD_STAMP_PATH`, `write_build_stamp`, `read_build_stamp`). When the stamp exists it is the only source; a stamp that cannot be read, is not a JSON object, or holds no valid commit (an unknown commit is stamped as `null`) gives `unknown`, and a stamp whose `modified` is not a boolean gives ` (modified state unknown)`.
+2. Git, in a dev checkout without a stamp: `git rev-parse HEAD` for the commit, and `git status --porcelain --untracked-files=no` for the modified flag, so untracked files do not count (`mrfoundry.project.build_identity`: `read_git_identity`). A frozen bundle without a stamp never reads git.
+3. Otherwise the commit is `unknown`. It is never guessed.
+
+Both keys are written whenever the tool versions are recorded: when a project is created from an import (`mrfoundry.workflow.model_import`: `create_project_from_import`, `tool_versions`) and when an analysis step is recorded, where the values of the running program replace the ones already in the file (`mrfoundry.workflow.distance_analysis`: `_with_step`). A project whose tool versions were last recorded (by an import or an analysis step) by code from before the keys existed has neither key: saving, merging or exporting keeps `tool_versions` as it is and does not add them. A project saved without provenance has an empty `tool_versions` and so has neither key either (`mrfoundry.project.archive`: `save_project`). The report then shows `not recorded` (see [report.md](report.md)). The code does not check the keys or their values on load: to `mrf-project` they are ordinary entries of `tool_versions`. A merge does not treat them apart from the other entries either, so the merge sentence above applies: the values held in memory win when both sides record the keys, and the keys on disk are kept when only the disk side records them (`mrfoundry.workflow.project_merge`: `merge_stored_analyses`).
 
 ### 4.1 `ProvenanceStep`
 

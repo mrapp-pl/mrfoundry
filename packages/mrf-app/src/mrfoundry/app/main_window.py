@@ -1370,8 +1370,9 @@ class MainWindow(QMainWindow):
         export).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
-        is cancelled or the user declines to replace an existing file that the added suffix
-        led to (see :meth:`_confirm_added_suffix_overwrite`).
+        is cancelled, the final path is an existing folder, or the user declines to replace
+        an existing file that the added suffix led to (see
+        :meth:`_confirm_added_suffix_overwrite`).
         """
         target, selected_filter = QFileDialog.getSaveFileName(
             self, title, str(start), ";;".join(filters)
@@ -1387,8 +1388,19 @@ class MainWindow(QMainWindow):
 
         The dialog confirms overwriting only the name the user typed. When a suffix was added
         afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
-        here; a name that was not changed needs no second question.
+        here; a name that was not changed needs no second question. When ``final`` is an
+        existing folder, nothing is offered for replacement: the user is told and the save
+        does not start.
         """
+        if final.is_dir():
+            QMessageBox.warning(
+                self,
+                self.tr("Folder exists"),
+                self.tr("A folder named {name} already exists. Choose another name.").format(
+                    name=final.name
+                ),
+            )
+            return False
         if final == chosen or not final.exists():
             return True
         answer = QMessageBox.question(
