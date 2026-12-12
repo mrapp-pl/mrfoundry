@@ -64,8 +64,8 @@ Shown when the project has a casting model; otherwise it reads "No casting model
   together with a mold orientation.
 - **Import warnings**: a red-framed box "Import warnings (n)" under the table, with one line per
   warning code the stored `import` step recorded (its `warnings` parameter). A known code, for
-  example `not_watertight`, is followed by the same English sentence the app shows for it after
-  an import; a code the report does not know is shown alone, as stored.
+  example `not_watertight`, is followed by the English text of the message the app shows for it
+  after an import; a code the report does not know is shown alone, as stored.
 - **Workflow steps**: one row per recorded step (`import`, `analysis`, ...) with its time and its
   scalar parameters (for the import step: the source file name and its SHA-256, the reader, the
   requested and source unit, ...) and, when there are any, the archive paths the step produced.

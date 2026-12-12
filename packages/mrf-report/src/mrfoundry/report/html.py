@@ -409,7 +409,7 @@ _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
 # not listed here is shown without a sentence.
 _IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
     {
-        "implausible_size": ("The model size is implausible for a casting; check the length unit."),
+        "implausible_size": "The model size is implausible for a casting; check the length unit.",
         "not_watertight": (
             "The surface is not watertight, so it does not enclose a volume; repair the "
             "model in CAD before the analysis."
