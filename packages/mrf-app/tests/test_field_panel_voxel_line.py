@@ -1,4 +1,9 @@
-"""The voxel count of the info line never looks like the minimum when it is below it."""
+"""The voxel count of the info line never looks like the minimum when it is flagged as below it.
+
+A count that passed the voxel-count check is rounded as usual: a given wall gets exactly the
+minimum across it, the layout rounding may leave a hair less (3.9999999), and the analysis has
+no warning, so the line reads "4.0", not "3.9999999" (issue #962).
+"""
 
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -9,8 +14,10 @@ import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.app.field_analysis import ShownAnalysis
+from mrfoundry.app.wall_text import voxel_count_below
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.project import AnalysisInputRef, AnalysisRecord
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -19,7 +26,22 @@ _LINE = "Voxels across the thinnest wall"
 _TEMPLATE = "Voxels across the thinnest wall: {count} (at least {minimum})"
 
 
-def _shown(voxels: float) -> ShownAnalysis:
+_MINIMUM = 4.0
+
+
+def _too_few(voxels: float) -> AnalysisWarning:
+    """The warning of an analysis whose count failed the voxel-count check."""
+    return AnalysisWarning(
+        code="out_of_range",
+        message=f"only {voxels:.2f} voxels across the thinnest wall",
+        quantity=VOXELS_ACROSS_WALL_QUANTITY,
+        value=voxels,
+        valid_min=_MINIMUM,
+        unit="1",
+    )
+
+
+def _shown(voxels: float, *, flagged: bool) -> ShownAnalysis:
     record = AnalysisRecord(
         name="mrfoundry.analysis.distance_field",
         version="3",
@@ -33,7 +55,8 @@ def _shown(voxels: float) -> ShownAnalysis:
         thinnest_wall_m=0.0383326,
         thinnest_wall_source="estimated",
         voxels_across_thinnest_wall=voxels,
-        min_voxels_across_wall=4.0,
+        min_voxels_across_wall=_MINIMUM,
+        warnings=[_too_few(voxels)] if flagged else [],
     )
     mask = np.zeros((3, 3, 3), dtype=bool)
     mask[1, 1, 1] = True
@@ -55,12 +78,14 @@ def polish(qapp: "QApplication") -> Iterator[None]:
     qapp.removeTranslator(translator)
 
 
-def _voxel_line(voxels: float, template: str = _TEMPLATE, decimal_point: str = ".") -> str:
+def _voxel_line(
+    voxels: float, *, flagged: bool, template: str = _TEMPLATE, decimal_point: str = "."
+) -> str:
     from mrfoundry.app.field_panel import FieldPanel
 
     panel = FieldPanel()
     panel.decimal_point = lambda: decimal_point
-    panel.set_result(_shown(voxels))
+    panel.set_result(_shown(voxels, flagged=flagged))
     lines = [
         x for x in panel.info_text().splitlines() if x.startswith(template.split("{count}")[0])
     ]
@@ -71,12 +96,31 @@ def _voxel_line(voxels: float, template: str = _TEMPLATE, decimal_point: str = "
 @pytest.mark.gui
 @pytest.mark.parametrize(
     ("voxels", "shown"),
-    [(3.996, "3.996"), (3.5, "3.50"), (4.0, "4.0"), (6.25, "6.2"), (13.2, "13.2")],
+    [(3.996, "3.996"), (3.5, "3.50"), (3.9999999996, "3.9999999996")],
 )
-def test_the_voxel_count_below_the_minimum_does_not_look_like_it(
+def test_a_flagged_voxel_count_does_not_look_like_the_minimum(
     qapp: "QApplication", voxels: float, shown: str
 ) -> None:
-    assert _voxel_line(voxels) == _TEMPLATE.format(count=shown, minimum="4")
+    assert _voxel_line(voxels, flagged=True) == _TEMPLATE.format(count=shown, minimum="4")
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("voxels", "shown"),
+    [
+        # The given walls of issue #962: the check passed them, so they read as the minimum.
+        (3.9999999, "4.0"),
+        (3.9999999996, "4.0"),
+        (3.9999999999999996, "4.0"),
+        (4.0, "4.0"),
+        (6.25, "6.2"),
+        (13.2, "13.2"),
+    ],
+)
+def test_a_voxel_count_that_passed_the_check_is_rounded_as_usual(
+    qapp: "QApplication", voxels: float, shown: str
+) -> None:
+    assert _voxel_line(voxels, flagged=False) == _TEMPLATE.format(count=shown, minimum="4")
 
 
 @pytest.mark.gui
@@ -87,4 +131,20 @@ def test_the_polish_voxel_count_below_the_minimum_has_a_comma(
 
     template = QCoreApplication.translate("FieldPanel", _TEMPLATE)
     assert template != _TEMPLATE, "no Polish translation"
-    assert _voxel_line(3.996, template, ",") == template.format(count="3,996", minimum="4")
+    line = _voxel_line(3.996, flagged=True, template=template, decimal_point=",")
+    assert line == template.format(count="3,996", minimum="4")
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (3.996, "3.996"),
+        (3.9999999996, "3.9999999996"),
+        (3.9999999999999996, "3.9999999999999996"),
+        (3.5, "3.50"),
+    ],
+)
+def test_voxel_count_below_never_reads_as_the_minimum(value: float, shown: str) -> None:
+    text = voxel_count_below(value, _MINIMUM)
+    assert text == shown
+    assert float(text) < _MINIMUM

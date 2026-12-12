@@ -18,6 +18,7 @@ import argparse
 import math
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Final, TextIO
 
@@ -35,6 +36,7 @@ from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
     voxel_count_below,
+    voxel_count_flagged,
     wall_not_determined,
 )
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
@@ -42,7 +44,7 @@ from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
-from mrfoundry.project import AnalysisRecord
+from mrfoundry.project import AnalysisRecord, AnalysisWarning
 from mrfoundry.workflow import ANALYSIS_STEP_NAME, run_distance_analysis
 
 __all__ = ["add_analysis_parsers", "positive_length"]
@@ -211,16 +213,19 @@ def _print_analysis_notes(record: AnalysisRecord, err: TextIO) -> None:
         )
 
 
-def _voxels_across_text(voxels: float, minimum: float) -> str:
-    """Return the voxels across the thinnest wall: 3 significant digits, more below ``minimum``.
+def _voxels_across_text(voxels: float, minimum: float, warnings: Iterable[AnalysisWarning]) -> str:
+    """Return the voxels across the thinnest wall: 3 significant digits, more when too few.
 
-    A count just below the minimum would round to the minimum itself (3.996 against 4 is "4"),
-    so the line would read "4 voxels across; at least 4 needed"; such a count gets the decimals
-    of the app (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A count whose three
-    significant digits already read below the minimum keeps them (3.5, 0.0034).
+    A count flagged as below the minimum (:func:`~mrfoundry.app.wall_text.voxel_count_flagged`)
+    would round to the minimum itself when just below it (3.996 against 4 is "4"), so the line
+    would read "4 voxels across; at least 4 needed"; such a count gets the decimals of the app
+    (:func:`~mrfoundry.app.wall_text.voxel_count_below`). A flagged count whose three
+    significant digits already read below the minimum keeps them (3.5, 0.0034). A count that
+    passed the check keeps three significant digits, also when the layout rounding left it a
+    hair below the minimum (3.9999999 reads "4").
     """
     text = format_significant(voxels, 3)
-    if voxels < minimum and not float(text) < minimum:
+    if voxels < minimum and not float(text) < minimum and voxel_count_flagged(warnings):
         return voxel_count_below(voxels, minimum)
     return text
 
@@ -243,7 +248,10 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
         across = (
             ""
             if voxels is None
-            else f", {_voxels_across_text(voxels, record.min_voxels_across_wall)} voxels across"
+            else (
+                f", {_voxels_across_text(voxels, record.min_voxels_across_wall, record.warnings)}"
+                " voxels across"
+            )
         )
         print(
             f"{indent}thinnest wall: {_wall_text(record)} "
