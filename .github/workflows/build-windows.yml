@@ -508,10 +508,22 @@ jobs:
       - name: Test the bundle package check against real PyInstaller archives
         run: |
           # The tests that write a real CArchive/PYZ need PyInstaller, which only this job has
-          # (the checks job in ci.yml syncs without the installer group and skips them). The
-          # build environment has no dev group, so pytest is added for this one run only
-          # (--with, nothing is installed into the project environment).
-          uv run --no-sync --with "pytest>=8.3" pytest tools/tests/test_check_bundle_packages.py -rs
+          # (the checks job in ci.yml syncs without the installer group and skips them). Here
+          # MRF_REQUIRE_PYINSTALLER=1 turns their importorskip into an import error, so a
+          # PyInstaller that cannot be imported (or moves PyInstaller.archive.writers) fails
+          # this step instead of skipping the three tests and passing.
+          # The build environment has no dev group, so pytest is added for this one run only
+          # (--with, nothing is installed into the project environment). Its version is the one
+          # in uv.lock (the dev group's pytest, the same as every other test run and under the
+          # Dependabot cooldown), read from the lock file so that it cannot drift.
+          $pytest = uv run --no-sync python -c "import tomllib; print(*[p['version'] for p in tomllib.load(open('uv.lock', 'rb'))['package'] if p['name'] == 'pytest'])"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($pytest -notmatch '^\d+(\.\d+)+$') {
+            Write-Error "expected one pytest version in uv.lock, got '$pytest'"
+            exit 1
+          }
+          $env:MRF_REQUIRE_PYINSTALLER = "1"
+          uv run --no-sync --with "pytest==$pytest" pytest tools/tests/test_check_bundle_packages.py -rs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the native binaries inventory
