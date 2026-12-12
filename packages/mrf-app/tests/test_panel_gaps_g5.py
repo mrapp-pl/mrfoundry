@@ -228,6 +228,27 @@ def test_outside_warning_goes_away_when_the_plane_moves_inside_or_is_removed(
     assert parting_panel.hint_label.text() == "Undercuts are not checked yet."
 
 
+def test_outside_warning_in_polish_uses_the_decimal_comma(
+    qapp: QApplication, parting_panel: PartingPlanePanel
+) -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    QCoreApplication.installTranslator(translator)
+    try:
+        parting_panel.set_ui_language("pl")
+        parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+        assert parting_panel.hint_text() == (
+            "Płaszczyzna leży poza modelem w kierunku góry formy: od -50,00 do 50,00 mm.\n"
+            "Podcięcia nie są jeszcze sprawdzane."
+        )
+    finally:
+        QCoreApplication.removeTranslator(translator)
+
+
 # -- project_panel ---------------------------------------------------------------------
 
 
