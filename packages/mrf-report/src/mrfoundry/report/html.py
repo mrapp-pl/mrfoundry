@@ -545,6 +545,8 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
     source = record.thinnest_wall_source
     if source is None:
         wall = "no thinnest wall determined" if record.thinnest_wall_m is None else _NOT_RECORDED
+    elif _wall_not_determined(record):
+        wall = f"{_e(source)}, not determined"
     else:
         wall = _e(source)
         uncertainty = record.thinnest_wall_uncertainty_m
@@ -628,12 +630,18 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
 
     A thinnest wall given by the user is an input, not a method result, so it has no row.
     An estimated thinnest wall and its stated uncertainty are our own numerical method
-    (``own method`` is true): they have no literature source to look up.
+    (``own method`` is true): they have no literature source to look up. A thinnest wall the
+    report calls not determined (``_wall_not_determined``) has no rows either, also when an
+    older record still stores a value.
     """
     analysis_id = f"{record.name}@{record.version}"
     analysis_label = f"{_closed(record.name)} v{_closed(record.version)}"
     found = [("Largest distance", analysis_id, analysis_label, False)]
-    if record.thinnest_wall_m is not None and record.thinnest_wall_source != "given":
+    if (
+        record.thinnest_wall_m is not None
+        and record.thinnest_wall_source != "given"
+        and not _wall_not_determined(record)
+    ):
         label = record.thinnest_wall_source or "method not recorded"
         own = record.thinnest_wall_source == "estimated"
         method = f"{analysis_label}, thinnest wall {_closed(label)}"
@@ -918,14 +926,22 @@ def _parting_plane(reference: CastingModelRef) -> str:
     return f"flat, {offset} from the model origin along the mold top direction"
 
 
-def _wall(record: AnalysisRecord) -> str:
-    # As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
-    # grid that misses part of the solid, or closes a gap in it, is "not determined", also when
-    # an older record still stores a value. Without such a warning no wall is "not found".
-    lost = record.thinnest_wall_source == "estimated" and any(
+def _wall_not_determined(record: AnalysisRecord) -> bool:
+    """Whether the report treats the thinnest wall of ``record`` as not determined.
+
+    As in the app and the CLI (mrfoundry.app.wall_text.wall_not_determined): an estimate on a
+    grid that misses part of the solid, or closes a gap in it, is "not determined", also when
+    an older record still stores a value and an uncertainty. The analysis table, the
+    Assumptions section and the Sources table all use this one check.
+    """
+    return record.thinnest_wall_source == "estimated" and any(
         w.quantity in _UNRESOLVED_SOLID_QUANTITIES for w in record.warnings
     )
-    if lost:
+
+
+def _wall(record: AnalysisRecord) -> str:
+    # Without a warning of _wall_not_determined no wall is "not found".
+    if _wall_not_determined(record):
         return "not determined"
     if record.thinnest_wall_m is None:
         return "not found"
