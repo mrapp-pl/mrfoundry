@@ -504,6 +504,10 @@
         <translation>Przesuń przekrój przez siatkę wokselową</translation>
     </message>
     <message>
+        <source>Slice layer</source>
+        <translation>Warstwa przekroju</translation>
+    </message>
+    <message>
         <source>Layer {index} of {count}, {axis} = {position} mm</source>
         <translation>Warstwa {index} z {count}, {axis} = {position} mm</translation>
     </message>
