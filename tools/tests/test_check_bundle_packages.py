@@ -2,10 +2,14 @@
 
 The name matching runs everywhere. The PYZ reading needs PyInstaller (build environment,
 ``installer`` group): those tests write a real CArchive with a PYZ using PyInstaller's own
-writers and are skipped without it.
+writers and are skipped without it, unless ``MRF_REQUIRE_PYINSTALLER=1`` is set: then a
+failed import is an error, so the job that runs them for PyInstaller (``build-windows.yml``)
+cannot pass by skipping them.
 """
 
+import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -13,6 +17,8 @@ from types import ModuleType
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "check_bundle_packages.py"
+WRITERS = "PyInstaller.archive.writers"
+REQUIRE_PYINSTALLER = "MRF_REQUIRE_PYINSTALLER"
 
 
 @pytest.fixture(scope="module")
@@ -69,13 +75,40 @@ def test_group_by_top_level_counts_modules(tool: ModuleType) -> None:
     assert tool.group_by_top_level(modules) == "_distutils_hack: 1 module, setuptools: 3 modules"
 
 
+def _pyinstaller_writers() -> ModuleType:
+    """Return PyInstaller's archive writers; skip without them unless they are required."""
+    if os.environ.get(REQUIRE_PYINSTALLER) == "1":
+        return importlib.import_module(WRITERS)
+    writers: ModuleType = pytest.importorskip(WRITERS)
+    return writers
+
+
+def test_a_missing_pyinstaller_skips_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(REQUIRE_PYINSTALLER, raising=False)
+    monkeypatch.setitem(sys.modules, WRITERS, None)  # makes the import fail
+    with pytest.raises(pytest.skip.Exception):
+        _pyinstaller_writers()
+
+
+def test_a_missing_pyinstaller_fails_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(REQUIRE_PYINSTALLER, "1")
+    monkeypatch.setitem(sys.modules, WRITERS, None)
+    # A skip is a BaseException that pytest.raises(ImportError) would let through, and the test
+    # would then be reported as skipped: turn it into a failure.
+    try:
+        with pytest.raises(ImportError):
+            _pyinstaller_writers()
+    except pytest.skip.Exception:
+        pytest.fail(f"{REQUIRE_PYINSTALLER}=1 must turn the skip into an import error")
+
+
 def _write_exe(path: Path, modules: list[str], tmp_path: Path) -> None:
     """Write a CArchive with one PYZ holding ``modules``.
 
     The modules are written as namespace-package entries (source path None), which the writer
     stores without a code object; the reader lists them like any other module.
     """
-    writers = pytest.importorskip("PyInstaller.archive.writers")
+    writers = _pyinstaller_writers()
     entries = [(name, None, "PYMODULE") for name in modules]
     pyz = tmp_path / f"{path.stem}.pyz"
     writers.ZlibArchiveWriter(str(pyz), entries)
