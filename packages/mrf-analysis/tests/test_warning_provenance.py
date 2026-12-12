@@ -4,16 +4,15 @@ The provenance of the distance field, modulus, hot spot, hot spot convergence an
 analyses records each warning as a dict of its code, quantity, value and message, in that
 order. Each module used to carry its own copy of the helper that builds the dict; they now
 share :func:`mrfoundry.analysis._provenance.warning_provenance`. The records must not
-change, so the tests below put known warnings into results computed on the solids of
-``tests/test_hot_spots.py`` and compare the serialized provenance with the records written
-out by hand, byte for byte.
+change, so the tests below put known warnings into results computed on the dumbbell of
+``tests/test_hot_spots.py`` and on a cube, and compare the serialized provenance with the
+records written out by hand, byte for byte.
 """
 
 from __future__ import annotations
 
 import ast
 import dataclasses
-import importlib
 import json
 import math
 from pathlib import Path
@@ -28,6 +27,7 @@ from mrfoundry.analysis import (
     hot_spots,
     modulus,
 )
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import ConvergenceStudy
 from mrfoundry.analysis.distance_analysis import DistanceAnalysis
 from mrfoundry.analysis.feeding import FeedingAnalysis, feeding_routes
@@ -44,6 +44,12 @@ H = 0.01
 
 MODULES = (distance_analysis, feeding, hot_spot_convergence, hot_spots, modulus)
 """The modules whose provenance records warnings."""
+
+PACKAGE_DIR = Path(distance_analysis.__file__).parent
+"""The source directory of ``mrfoundry.analysis``."""
+
+RECORD_KEYS = frozenset({"code", "quantity", "value", "message"})
+"""The keys of a warning record in a provenance."""
 
 WARNINGS = (
     RuleWarning(
@@ -222,8 +228,7 @@ def test_the_provenance_of_the_modulus_keeps_its_warning_records() -> None:
 
 
 def test_the_shared_helper_writes_the_records() -> None:
-    helper = importlib.import_module("mrfoundry.analysis._provenance").warning_provenance
-    _assert_records([helper(warning) for warning in WARNINGS])
+    _assert_records([warning_provenance(warning) for warning in WARNINGS])
 
 
 @pytest.mark.parametrize("module", MODULES, ids=lambda module: module.__name__)
@@ -233,3 +238,26 @@ def test_no_module_keeps_its_own_copy_of_the_helper(module: Any) -> None:
     functions = [node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
     assert "_warning_to_dict" not in functions
     assert "warning_provenance" in vars(module)
+
+
+def _record_literals(path: Path) -> list[int]:
+    """Return the lines of the dict literals in ``path`` that hold every key of a record."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Dict):
+            keys = {key.value for key in node.keys if isinstance(key, ast.Constant)}
+            if keys >= RECORD_KEYS:
+                lines.append(node.lineno)
+    return lines
+
+
+def test_only_the_shared_helper_writes_a_warning_record() -> None:
+    """No module of the package builds a record itself, under any name or inline."""
+    literals = {
+        path.name: lines
+        for path in sorted(PACKAGE_DIR.glob("*.py"))
+        if path.name != "_provenance.py" and (lines := _record_literals(path))
+    }
+    assert literals == {}
+    assert _record_literals(PACKAGE_DIR / "_provenance.py")
