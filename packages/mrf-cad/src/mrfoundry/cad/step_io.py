@@ -266,7 +266,8 @@ class StepLengthUnit:
             ``scale_to_m`` describe the first one.
         partly_declared: ``True`` when some shape representations reference a context
             with a usable length unit and others reference one without. OCCT then scales
-            only the former; the latter keep their coordinates, read as millimeters.
+            only the former; the latter are not converted, so their numbers are taken as
+            meters (a part drawn in millimeters comes out 1000 times too large).
             ``name`` and ``scale_to_m`` describe the declared unit.
     """
 

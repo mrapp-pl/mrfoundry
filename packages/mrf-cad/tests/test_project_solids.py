@@ -45,6 +45,7 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
+from mrfoundry.project.paths import MAX_PATH_COMPONENT_BYTES
 
 # Acceptance tolerance of the STEP round trip: volume within +-0.1 % (as in test_step_io.py).
 REL_TOL = 1e-3
@@ -239,13 +240,19 @@ def test_step_bytes_header_names_the_given_file() -> None:
     assert content != shape_to_step_bytes(solid, file_name="riser.step")
 
 
-@pytest.mark.parametrize("length", [250, 1000])
+@pytest.mark.parametrize("length", [250, MAX_PATH_COMPONENT_BYTES])
 def test_a_long_member_name_is_stored_with_its_header(length: int) -> None:
-    # The name only goes into the header: a member name longer than a file name may be
-    # on disk (255 bytes on most file systems) must still be stored.
     file_name = "x" * (length - len(".step")) + ".step"
     files = add_cad_solid({}, f"cad/{file_name}", make_box_with_cylinder())
     assert _step_file_name(files[f"cad/{file_name}"]) == file_name
+
+
+@pytest.mark.parametrize("length", [MAX_PATH_COMPONENT_BYTES + 1, 1000])
+def test_a_member_name_longer_than_a_file_name_is_rejected(length: int) -> None:
+    # A file system could not extract it under its own name (issue #831).
+    file_name = "x" * (length - len(".step")) + ".step"
+    with pytest.raises(UnsafeArchiveError, match="bytes per component"):
+        add_cad_solid({}, f"cad/{file_name}", make_box_with_cylinder())
 
 
 @pytest.mark.parametrize("file_name", ["", ".", "..", "cad/a.step", "cad\\a.step"])
