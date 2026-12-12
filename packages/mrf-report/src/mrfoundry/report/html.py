@@ -74,6 +74,16 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 
+# Browser print only (a browser's own "Print" of the HTML report): a table row or a red warning
+# block is not split across pages, and a heading stays on the page of the content after it. Each
+# rule is given twice, as ``break-*`` and as the older ``page-break-*`` that older browsers read.
+# Left out of the print variant (the source of the PDF) so its output stays as before. A closed
+# ``<details>`` (the grid provenance) prints as its summary line only: CSS cannot open it.
+_BROWSER_PRINT_CSS = (
+    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
+    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
+)
+
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
 # ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
 # ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
@@ -171,7 +181,8 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
+        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS + _BROWSER_PRINT_CSS}"
+        "</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
@@ -711,8 +722,9 @@ def _units_note() -> str:
             "parentheses after it."
         )
     return (
-        "Lengths are shown in millimeters; the exact SI value (meters) is in the "
-        "<code>data-si</code> attribute and the tooltip of each value."
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value."
     )
 
 

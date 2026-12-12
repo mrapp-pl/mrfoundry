@@ -1,0 +1,171 @@
+"""``docs/report.md`` names every section, block and row title the report renders.
+
+A sample report is rendered with every optional block switched on (import warnings, a
+model hash that differs, analysis warnings, a modulus, a CAD solid, workflow steps). Every
+heading, collapsed section and key/value row label it contains must appear in the user
+documentation, so a new section or row cannot be added to ``html.py`` without describing it.
+"""
+
+import hashlib
+import re
+from datetime import UTC, datetime
+from html import unescape
+from pathlib import Path
+
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
+    CastingModelRef,
+    ModulusRecord,
+    Project,
+    Provenance,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
+from mrfoundry.report import render_html
+
+REPORT_DOC = Path(__file__).resolve().parents[3] / "docs" / "report.md"
+NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+MODEL_PATH = "input/part.step"
+MODEL_BYTES = b"ISO-10303-21; fake model"
+CAD_PATH = "cad/part.step"
+RESULTS_PATH = "results/distance_field_001.npz"
+
+# Headings (h1 is the project name), the collapsed grid provenance, and the first cell of
+# every row of a key/value table (a ``<th>`` followed by a ``<td>``).
+_HEADING = re.compile(r"<h[2-4][^>]*>(.*?)</h[2-4]>|<summary>(.*?)</summary>", re.S)
+_ROW_LABEL = re.compile(r"<tr><th[^>]*>([^<]*)</th><td")
+_TAG = re.compile(r"<[^>]+>")
+_COUNT = re.compile(r" \(\d+\)$")  # "Warnings (2)" is documented as "Warnings (n)"
+_ANALYSIS = re.compile(r"^Analysis \d+: .*$")  # documented as "Analysis N: name"
+# Labels built from stored data: their fixed part is what the documentation names.
+_DATA_LABEL = (
+    (re.compile(r"^File .* SHA-256$"), "File ... SHA-256"),
+    (re.compile(r"^Tool: .*$"), "Tool: ..."),
+    (re.compile(r"^Analysis \d+ version$"), "Analysis N version"),
+)
+# The rows of the grid provenance table are stored keys, not titles: only its summary counts.
+_GRID_TABLE = re.compile(r"(<summary>[^<]*</summary>).*?</details>", re.S)
+
+
+def _sample_report(tmp_path: Path) -> str:
+    record = AnalysisRecord(
+        name="mrfoundry.analysis.distance_field",
+        version="4",
+        created_at=NOW,
+        input_model=AnalysisInputRef(
+            path=MODEL_PATH, sha256="b" * 64, source_unit="mm", scale_to_m=0.001
+        ),
+        grid={"shape": [3, 2, 1], "generation": {"spacing_mode": "explicit"}},
+        spacing_m=(0.004, 0.004, 0.004),
+        max_distance_m=0.02,
+        thinnest_wall_m=0.04,
+        thinnest_wall_source="estimated",
+        thinnest_wall_uncertainty_m=0.004,
+        voxels_across_thinnest_wall=10.0,
+        min_voxels_across_wall=4.0,
+        timings_s={"distance_field": 0.5},
+        results_file=RESULTS_PATH,
+        warnings=[AnalysisWarning(code="out_of_range", message="sample warning")],
+        modulus=ModulusRecord(
+            method="volume_over_area",
+            version="1",
+            modulus_m=0.007,
+            volume_m3=2.0e-4,
+            cooling_area_m2=2.8e-2,
+            contact_area_m2=1.0e-3,
+            unattributed_area_m2=2.0e-3,
+            reference_volume_m3=1.9e-4,
+        ),
+    )
+    project = Project(
+        name="Sample",
+        casting_model=CastingModelRef(path=MODEL_PATH, original_units="mm", scale_to_m=0.001),
+        created_at=NOW,
+        modified_at=NOW,
+        analyses=[record],
+    )
+    provenance = Provenance(
+        tool_versions={"numpy": "9.9.9"},
+        steps=[
+            ProvenanceStep(
+                name="import",
+                timestamp=NOW,
+                parameters={"reader": "step", "warnings": "unit_unknown"},
+            )
+        ],
+    )
+    files = {MODEL_PATH: MODEL_BYTES, CAD_PATH: b"fake solid", RESULTS_PATH: b"fake field"}
+    path = tmp_path / "sample.mrcast"
+    save_project(project, path, files, provenance=provenance)
+    # A newer modulus version than the stored one, so the "Modulus note" row is rendered.
+    return render_html(
+        load_project(path),
+        project_sha256=hashlib.sha256(b"").hexdigest(),
+        current_modulus_version="2",
+    )
+
+
+def _titles(report: str) -> set[str]:
+    report = _GRID_TABLE.sub(r"\1", report)
+    raw = [h or s for h, s in _HEADING.findall(report)]
+    raw.extend(_ROW_LABEL.findall(report))
+    titles = set()
+    for item in raw:
+        title = _COUNT.sub("", unescape(_TAG.sub("", item)).strip())
+        if _ANALYSIS.match(title):
+            title = "Analysis N: name"
+        for pattern, fixed in _DATA_LABEL:
+            if pattern.match(title):
+                title = fixed
+        titles.add(title)
+    return titles
+
+
+def test_the_sample_report_renders_every_optional_block(tmp_path: Path) -> None:
+    titles = _titles(_sample_report(tmp_path))
+    for title in (
+        "Import warnings",
+        "Model hash differs",
+        "Analyses with a different model hash",
+        "Warnings",
+        "Workflow steps",
+        "CAD solid",
+        "Modulus note",
+        "Grid provenance (stored, SI)",
+    ):
+        assert title in titles
+
+
+def _named(title: str, doc: str) -> bool:
+    """Whether ``doc`` names ``title`` as a title, not only as a word in a sentence.
+
+    A title counts in a heading, in bold, in double quotes, or as a row of a table (alone in
+    its first cell or in a list such as ``| Created, Modified |``).
+    """
+    t = re.escape(title)
+    return any(
+        re.search(pattern, doc, re.M)
+        for pattern in (
+            rf"^#+ {t}$",
+            rf"\*\*{t}\*\*",
+            rf'"{t}( \(n\)| \(1\))?"',
+            rf"^\| (?:[^|]*, )?{t}(?:, [^|]*)? \|",
+        )
+    )
+
+
+def test_a_title_in_a_sentence_does_not_count() -> None:
+    assert _named("Alloy", "| Alloy | The alloy. |")
+    assert _named("Modified", "| Created, Modified | Times. |")
+    assert _named("Model hash differs", 'a box "Model hash differs (1)" appears')
+    assert not _named("Model", "| Model file | The model. |")
+    assert not _named("Alloy", "the alloy of the project and the Alloy of a part")
+
+
+def test_docs_report_md_names_every_title_of_the_report(tmp_path: Path) -> None:
+    doc = REPORT_DOC.read_text(encoding="utf-8")
+    missing = sorted(t for t in _titles(_sample_report(tmp_path)) if not _named(t, doc))
+    assert not missing, f"docs/report.md does not name: {missing}"
