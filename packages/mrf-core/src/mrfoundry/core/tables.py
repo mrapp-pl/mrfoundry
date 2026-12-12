@@ -41,6 +41,8 @@ def _strict_points(values: object) -> object:
         points = tuple(values)
     except TypeError:  # e.g. a 0-d NumPy array: pydantic's error
         return values
+    # int | float, not numbers.Real as in ValidityRange and Result: the same check as
+    # Constant, the material tables and the foundry profile, which build these tables.
     for index, value in enumerate(points):
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise ValueError(f"point {index} must be a number, not {value!r}")
@@ -147,15 +149,16 @@ class PiecewiseLinearTable(BaseModel):
     def evaluate_result(self, at: float, *, quantity: str) -> Result[float | None]:
         """Return ``y(at)`` as a :class:`Result`; outside the table: no value and a warning.
 
-        Finite ``y`` points far apart (e.g. from ``-1e308`` to ``1e308``) can interpolate to
-        an infinity; such a value comes with a ``non_finite`` warning (the contract of
-        :class:`~mrfoundry.core.validity.Result`). This also happens when the exact value is
-        finite but the partial product ``(y1 - y0) * (at - x0)`` overflows (e.g. ``x`` and
-        ``y`` both from ``1`` to ``1e300``, at ``1e299``): the table keeps the plain formula
-        so that every finite value stays bit-identical, and reports the overflow instead of
-        rescaling it. Far-apart ``x`` points cannot cause this: a table whose consecutive
-        ``x`` points have no finite difference is rejected when it is built, and ``at - x0``
-        never exceeds ``x1 - x0``.
+        The exact interpolated value always lies between two finite ``y`` points, so it is
+        finite. An intermediate step of the formula can still overflow: ``y1 - y0`` (e.g.
+        ``y`` from ``-1e308`` to ``1e308``, where the exact value at the midpoint is ``0``) or
+        the product ``(y1 - y0) * (at - x0)`` (e.g. ``x`` and ``y`` both from ``1`` to
+        ``1e300``, at ``1e299``). The result is then an infinity and comes with a
+        ``non_finite`` warning (the contract of :class:`~mrfoundry.core.validity.Result`).
+        The table keeps the plain formula so that every finite value stays bit-identical, and
+        reports the overflow instead of rescaling it. Far-apart ``x`` points cannot cause
+        this: a table whose consecutive ``x`` points have no finite difference is rejected
+        when it is built, and ``at - x0`` never exceeds ``x1 - x0``.
 
         Args:
             at: abscissa in :attr:`x_unit`.
