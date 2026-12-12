@@ -224,6 +224,7 @@ NOT_NUMBER_COMPONENTS = "must hold int or float components"
         np.array([False, False, True]),
         [0.0, 0.0, True],
         [0, 0, np.True_],
+        [0, 0, np.array(True)],
         ["0", "0", "1"],
         np.array(["0", "0", "1"]),
         [b"0", b"0", b"1"],
@@ -525,6 +526,10 @@ def test_invalid_ingate_points_are_rejected(points: object, match: str) -> None:
         np.array([[True, False, False]]),
         [[0.0, 0.0, 0.0], [0.5, 0.0, True]],
         [[0.5, 0.0, np.True_]],
+        [[0, 0, np.array(True)]],
+        [[10**30, 0, Fraction(1)]],
+        [[10**30, 0, True]],
+        [[10**30, 0, np.array(True)]],
         [["0.0", "0.0", "1.0"]],
         np.array([["0.0", "0.0", "1.0"]]),
         [[Fraction(1), Fraction(0), Fraction(0)]],
@@ -544,6 +549,7 @@ def test_ingate_points_that_are_not_numbers_are_rejected(points: object) -> None
         np.array([[0.0, 0.0, 1.0]], dtype=np.float32),
         np.array([[0, 0, 1]], dtype=np.int64),
         [(np.float64(0.0), np.float64(0.0), np.float64(1.0))],
+        [[0, 0, np.array(1.0)]],
     ],
 )
 def test_ingate_points_of_ints_or_floats_are_accepted(points: object) -> None:
@@ -552,6 +558,29 @@ def test_ingate_points_of_ints_or_floats_are_accepted(points: object) -> None:
 
     assert snapped.snapped_point_m == pytest.approx((0.0, 0.0, 0.3))
     assert snapped.snap_distance_m == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize("points", [[[10**30, 0, 0]], [[10**30, 0.0, 0.0]]])
+def test_ingate_points_with_an_int_beyond_int64_are_accepted(points: object) -> None:
+    # NumPy holds such an int in an object array; it is a number like any other int, as
+    # for the scalar inputs. At 1e30 m every point of the box is as near as any other
+    # in float arithmetic, so only the distance and a point on the mesh are checked.
+    (snapped,) = snap_ingates(_box(), points).value  # type: ignore[arg-type]
+
+    assert snapped.snap_distance_m == pytest.approx(1e30)
+    assert _on_triangle(_box(), snapped.triangle_index, snapped.snapped_point_m)
+
+
+def test_an_ingate_point_with_an_int_too_large_for_a_float_is_rejected() -> None:
+    # The same as for the scalar inputs: the int does not convert to a finite float.
+    with pytest.raises(ValueError, match="not a finite number"):
+        snap_ingates(_box(), [[10**400, 0, 0]])
+
+
+def test_an_up_vector_with_an_int_beyond_int64_is_checked_as_a_number() -> None:
+    # Converted, not rejected as a non-number: it is then not a unit vector.
+    with pytest.raises(ValueError, match="unit vector"):
+        casting_heights(_box(), [0, 0, 10**30], gate_level_m=0.0)
 
 
 @pytest.mark.parametrize(

@@ -321,16 +321,43 @@ def _numeric_array(values: ArrayLike, *, name: str) -> NDArray[np.float64]:
     A bool, a string or any other object (e.g. ``Fraction``, ``None``) is rejected before
     the conversion to float64, which would turn ``True`` into 1 and ``"0.15"`` into 0.15.
     A list that mixes bools with numbers converts to a numeric array, so its items are
-    checked one by one.
+    checked one by one. An int beyond the int64 range makes NumPy hold the components as
+    objects; they are then converted one by one, and an int too large for a float is
+    rejected as not finite, as for the scalar inputs.
     """
     raw = np.asarray(values)
+    if raw.dtype.kind == "O":
+        return _numeric_objects(raw, name=name)
     if raw.dtype.kind not in _NUMERIC_KINDS:
         raise TypeError(f"{name} {_NOT_NUMBERS}, got an array of dtype {raw.dtype}")
     if not isinstance(values, np.ndarray) and raw.size:
         items = np.asarray(values, dtype=object).ravel()
-        if any(isinstance(item, bool | np.bool_) for item in items):
+        if any(_is_bool(item) for item in items):
             raise TypeError(f"{name} {_NOT_NUMBERS}, got a bool component")
     return np.asarray(raw, dtype=np.float64)
+
+
+def _is_bool(item: object) -> bool:
+    # A 0-d bool array in a list is not a bool instance, but NumPy converts it to 1 or 0.
+    if isinstance(item, np.ndarray):
+        return bool(item.dtype.kind == "b")
+    return isinstance(item, bool | np.bool_)
+
+
+def _numeric_objects(raw: NDArray[np.object_], *, name: str) -> NDArray[np.float64]:
+    """Convert an object array whose components are all ints or floats to float64."""
+    numbers = []
+    for item in raw.ravel():
+        component = item.item() if isinstance(item, np.ndarray) and item.ndim == 0 else item
+        if _is_bool(component) or not isinstance(component, int | float | np.integer | np.floating):
+            raise TypeError(
+                f"{name} {_NOT_NUMBERS}, got a component of type {type(component).__name__}"
+            )
+        try:
+            numbers.append(float(component))
+        except OverflowError:
+            raise ValueError(f"{name} component {component} is not a finite number") from None
+    return np.array(numbers, dtype=np.float64).reshape(raw.shape)
 
 
 def _unit_vector(up: ArrayLike) -> NDArray[np.float64]:
@@ -528,7 +555,9 @@ def snap_ingates(mesh: SurfaceMesh, points_m: ArrayLike) -> Result[tuple[Snapped
             or holds a point so far from the mesh that its squared distance to every
             triangle overflows to infinity: a distance above about
             ``sqrt(sys.float_info.max)``, 1.3e154 m (a property of the float type), cannot
-            be measured.
+            be measured. The bound assumes a mesh of ordinary size: on a mesh with
+            astronomically large coordinates the closest-point routine itself can overflow
+            or lose precision, so a nearer point may be rejected or measured inexactly.
         TypeError: ``mesh`` is not a :class:`SurfaceMesh`, or a component of
             ``points_m`` is not an int or a float (a bool, a string or another object).
     """
