@@ -238,8 +238,11 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ("--public-materials", materials_dir),
         ("--constants-dir", constants_dir),
     ):
-        if not directory.is_dir():
+        if not directory.exists():
             print(f"error: {option}: {directory}: directory does not exist", file=err)
+            return EXIT_ERROR
+        if not directory.is_dir():
+            print(f"error: {option}: {directory}: not a directory", file=err)
             return EXIT_ERROR
     bib: Path = refs_bib_path() if args.bib is None else args.bib
     report = check_profile(
