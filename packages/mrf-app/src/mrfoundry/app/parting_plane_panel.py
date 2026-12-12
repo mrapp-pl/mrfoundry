@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.numeric_input import DecimalSpinBox
 from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
+from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
 
@@ -220,6 +221,11 @@ class PartingPlanePanel(QDockWidget):
             self.tr("A flat parting plane perpendicular to the mold-top direction")
         )
         self.offset_label.setText(self.tr("Height along the mold &top:"))
+        # Screen readers name the slider after the label above it (the label's buddy is the
+        # spin box), without its mnemonic and colon.
+        self.offset_slider.setAccessibleName(
+            without_mnemonic(self.offset_label.text()).removesuffix(":")
+        )
         self.offset_spin.setSuffix(self.tr(" mm"))
         self.offset_spin.setToolTip(
             self.tr("Distance from the model origin to the plane, along the mold-top direction")

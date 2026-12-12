@@ -61,7 +61,7 @@ prints the traceback on the terminal ([cli.md](../cli.md#exit-codes-and-errors))
 ## Opening a model
 
 The dialog "Cannot open model" says "The file <name> could not be opened as a casting model:" and
-then a short general sentence, for example "The file is damaged or is not a valid casting model."
+then a short general sentence, for example "The casting model could not be imported. See the details."
 It does not show the English reason from the table below. That reason is under **Show Details...**
 in the dialog (as `ModelImportError: <reason>`) and in the log file. This holds for every reason
 in the table, including the messages about truncated STL files. The command line prints the reason
