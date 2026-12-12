@@ -365,6 +365,11 @@ Describes the imported file, one item per line:
 - "Size": the extent of the model in x, y and z, in millimeters.
 - "Triangles": the number of triangles of the surface.
 - "Watertight: yes/no": whether the surface encloses a volume.
+- "Surface area: <area> cm²": the area of the surface, in square centimeters.
+- "Volume: <volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
+  available (the surface is not watertight)" for an open surface, and "Volume: not available
+  (see the import warnings)" when the volume would be wrong, for example after an inconsistent
+  orientation, inverted normals or overlapping bodies.
 
 Below it the import warnings are listed ("No import warnings." when there are none).
 
