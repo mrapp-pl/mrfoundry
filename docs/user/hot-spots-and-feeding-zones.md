@@ -243,9 +243,8 @@ result, and a new analysis or new zones drop them.
   converged is decided by the offset (the distance from the position at h to the nearest voxel
   center of the position region at h/2) against its limit (half the sum of the two voxel
   diagonals), not by the shift. Where the geometry does not fix one position, for example on
-  the mid-plane of a plate, the shift can be several voxels and the offset still within the
-  limit (for the T0 `plate` 20 mm x 200 mm x 100 mm tilted by 2 degrees about the y axis, at
-  h = 5 mm: shift 63.75 mm, offset 1.49 mm, limit 6.30 mm). The status bar shows the stage of the job.
+  the mid-plane of a plate, the shift can exceed the limit while the offset stays within it.
+  The status bar shows the stage of the job.
 - **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
   table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
   there is no default riser zone, and the button stays disabled with none chosen. The routes
