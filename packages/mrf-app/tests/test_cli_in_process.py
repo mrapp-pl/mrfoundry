@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_analysis
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
@@ -110,6 +110,19 @@ def test_import_of_a_missing_file_is_one_error_line(
     assert code == cli.EXIT_ERROR
     assert err.startswith("error: casting model file not found")
     assert len(err.strip().splitlines()) == 1
+
+
+def test_import_of_a_folder_says_it_is_a_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = tmp_path / "model.stl"
+    model.mkdir()
+    output = tmp_path / "o.mrcast"
+    code = cli.main(["import", str(model), "-o", str(output), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model path is a folder, not a file: {model}\n"
+    assert not output.exists()
 
 
 def test_import_of_an_unsupported_suffix_is_an_error_not_a_traceback(
@@ -289,7 +302,7 @@ def _record(project: Path) -> AnalysisRecord:
 
 def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: Path) -> None:
     given = _record(analyzed_project)
-    assert cli._wall_text(given) == "40 mm"
+    assert cli_analysis._wall_text(given) == "40 mm"
     estimated = given.model_copy(
         update={
             "thinnest_wall_m": 0.038,
@@ -297,17 +310,18 @@ def test_wall_text_shows_an_uncertainty_only_for_an_estimate(analyzed_project: P
             "thinnest_wall_uncertainty_m": 0.006,
         }
     )
-    assert cli._wall_text(estimated) == "38 mm ± 6 mm"
+    assert cli_analysis._wall_text(estimated) == "38 mm ± 6 mm"
     no_uncertainty = estimated.model_copy(update={"thinnest_wall_uncertainty_m": None})
-    assert cli._wall_text(no_uncertainty) == "38 mm"
+    assert cli_analysis._wall_text(no_uncertainty) == "38 mm"
 
 
 def test_modulus_text_when_the_analysis_predates_the_modulus(analyzed_project: Path) -> None:
     record = _record(analyzed_project).model_copy(update={"modulus": None})
     assert (
-        cli._modulus_text(record) == "not computed (analysis stored before the modulus was added)"
+        cli_analysis._modulus_text(record)
+        == "not computed (analysis stored before the modulus was added)"
     )
-    assert cli._deviation_text(record) is None
+    assert cli_analysis._deviation_text(record) is None
 
 
 def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
@@ -318,19 +332,19 @@ def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
     def with_grid(grid: dict[str, Any]) -> AnalysisRecord:
         return record.model_copy(update={"grid": grid})
 
-    assert cli._grid_shape(with_grid({"shape": [3, 4, 5]})) == "3 x 4 x 5"
-    assert cli._grid_shape(with_grid({"shape": "3x4x5"})) == "unknown"
-    assert cli._grid_shape(with_grid({"shape": [3, 4.5, 5]})) == "unknown"
-    assert cli._grid_shape(with_grid({})) == "unknown"
+    assert cli_analysis._grid_shape(with_grid({"shape": [3, 4, 5]})) == "3 x 4 x 5"
+    assert cli_analysis._grid_shape(with_grid({"shape": "3x4x5"})) == "unknown"
+    assert cli_analysis._grid_shape(with_grid({"shape": [3, 4.5, 5]})) == "unknown"
+    assert cli_analysis._grid_shape(with_grid({})) == "unknown"
 
-    assert cli._settled_text(with_grid({})) == ""
-    assert cli._settled_text(with_grid({"generation": {}})) == ""
+    assert cli_analysis._settled_text(with_grid({})) == ""
+    assert cli_analysis._settled_text(with_grid({"generation": {}})) == ""
     settled = {"generation": {"estimate_stable": True, "estimate_passes": [1, 2, 3]}}
-    assert cli._settled_text(with_grid(settled)) == ", settled after 3 grid passes"
+    assert cli_analysis._settled_text(with_grid(settled)) == ", settled after 3 grid passes"
     unsettled = {"generation": {"estimate_stable": False, "estimate_passes": [1, 2]}}
-    assert cli._settled_text(with_grid(unsettled)) == ", NOT settled after 2 grid passes"
+    assert cli_analysis._settled_text(with_grid(unsettled)) == ", NOT settled after 2 grid passes"
     assert (
-        cli._settled_text(with_grid({"generation": {"estimate_stable": False}}))
+        cli_analysis._settled_text(with_grid({"generation": {"estimate_stable": False}}))
         == ", NOT settled after 0 grid passes"
     )
 
