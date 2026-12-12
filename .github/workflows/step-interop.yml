@@ -15,17 +15,25 @@ on:
       - "packages/mrf-cad/**"
       - "packages/mrf-core/**"
       - "packages/mrf-mesh/**"
-      - "packages/mrf-app/src/mrfoundry/app/cli.py"
-      - "packages/mrf-app/src/mrfoundry/app/step_export.py"
-      - "packages/mrf-app/src/mrfoundry/app/model_readers.py"
+      # `mrf` (import, export-step, analyze, report) is mrfoundry.app.cli, which imports
+      # modules from all over the app package, and `uv sync` runs the package's build hook
+      # (hatch_build.py), so the whole package is listed.
+      - "packages/mrf-app/**"
       - "packages/mrf-workflow/**"
+      - "packages/mrf-analysis/**"
       - "packages/mrf-project/**"
       - "packages/mrf-geometry/**"
       - "uv.lock"
+      - "pyproject.toml"
+      - ".python-version"
       - "tools/step_interop_freecad*.py"
       - "packages/mrf-report/**"
       - "tools/m1_acceptance_report.py"
       - "tools/report_number_audit.py"
+      # Read by tools/m1_acceptance_report.py (the Onshape table) and
+      # tools/report_number_audit.py (the bibliography).
+      - "docs/measurements/step-interop.md"
+      - "docs/theory/refs.bib"
       - "tools/make_t0_models.py"
       - ".github/workflows/step-interop.yml"
       - ".github/actions/setup-uv-qt/**"
