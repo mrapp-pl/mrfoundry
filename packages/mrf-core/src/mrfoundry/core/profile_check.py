@@ -110,6 +110,7 @@ from mrfoundry.core.profile import (
     profile_data_files,
     read_profile_file,
     read_profile_refs,
+    unexpected_profile_path_message,
     unexpected_profile_paths,
 )
 from mrfoundry.core.validity import ValidityRange
@@ -219,7 +220,7 @@ def check_profile(
         report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in public_bibtex.problems)
     profile_keys = _read_profile_keys(report, profile_dir)
     for path in unexpected_profile_paths(profile_dir):
-        report.errors.append(f"{path}: looks like profile data but is not in a profile section")
+        report.errors.append(f"{path}: {unexpected_profile_path_message(profile_dir, path)}")
 
     files: list[tuple[Path, ProfileFile]] = []
     for section, path in profile_data_files(profile_dir):
@@ -477,14 +478,14 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
         )
         return
     path = context.directory / relative
-    if not path.is_file():
+    if not path.exists() and not path.is_symlink():
         context.report.errors.append(f"{where}: dataset file {dataset.file!r} does not exist")
         return
     try:
         actual = canonical_file_hash(path)
     except ProfileLoadError as error:
         # A dataset that is a data file of the measurements section has had the same error
-        # reported by its loader already (a file that is not valid UTF-8, ...): one error per
+        # reported by its loader already (not valid UTF-8, a named pipe, ...): one error per
         # file. One outside the section is not loaded, so the parameter reports it here.
         if str(error) not in context.report.errors:
             context.report.errors.append(f"{where}: dataset: {error}")

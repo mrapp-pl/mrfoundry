@@ -31,6 +31,10 @@ PROFILE_A = FIXTURES / "fictitious_foundry_a"
 PROFILE_B = FIXTURES / "fictitious_foundry_b"
 PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
 PUBLIC_BIB = REPO_ROOT / "docs" / "theory" / "refs.bib"
+IN_SECTION_NOT_LOADED = (
+    "is in a profile section but is not loaded "
+    "(a data file there is named <name>.toml, with the suffix in lowercase)"
+)
 
 FIXTURE_BIB = "@book{Fixture2000,\n  title = {Fixture},\n}\n"
 
@@ -429,7 +433,7 @@ def test_a_section_file_named_only_toml_is_reported(tmp_path: Path) -> None:
     bare = profile / "process" / ".toml"
     shutil.copy(profile / LOSS, bare)
     edit(bare, "0.122", "0.199")
-    assert check(profile) == [f"{bare}: looks like profile data but is not in a profile section"]
+    assert check(profile) == [f"{bare}: {IN_SECTION_NOT_LOADED}"]
     assert profile_content_hash(profile) == before
 
 
@@ -462,6 +466,30 @@ def test_a_named_pipe_toml_file_is_one_error_and_is_not_opened(
     assert not worker.is_alive(), "check_profile hangs on a named pipe"
     assert [error for error in reports[0].errors if str(pipe) in error] == [f"{pipe}: {message}"], (
         reports[0].errors
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_a_named_pipe_dataset_is_one_error_not_a_missing_file(tmp_path: Path) -> None:
+    """The pipe exists; its parameter does not call it missing as well (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    pipe = profile / POURS
+    pipe.unlink()
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe dataset"
+    errors = reports[0].errors
+    assert [error for error in errors if POURS.name in error] == [f"{pipe}: not a regular file"], (
+        errors
     )
 
 

@@ -1241,8 +1241,8 @@ def canonical_file_hash(path: Path) -> str:
     """SHA-256 of one TOML file in canonical JSON form (the ``hash`` of a ``dataset``).
 
     Raises:
-        ProfileLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
-            byte order mark, or is not valid TOML.
+        ProfileLoadError: if the file cannot be read or is not a regular file (never opened),
+            is not valid UTF-8, starts with a UTF-8 byte order mark, or is not valid TOML.
     """
     return _sha256(canonical_json(load_toml_file(path, ProfileLoadError)))
 
@@ -1426,7 +1426,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
     """
     manifest = load_manifest(directory)
     for path in unexpected_profile_paths(directory):
-        raise ProfileLoadError(path, "looks like profile data but is not in a profile section")
+        raise ProfileLoadError(path, unexpected_profile_path_message(directory, path))
     files = [
         (path, read_profile_file(path, section)) for section, path in profile_data_files(directory)
     ]
@@ -2252,3 +2252,15 @@ class ProfileResolver:
     def materials(self) -> MaterialRegistry | None:
         """The material registry: the profile's layered on the public one, or the public one."""
         return self._profile.materials if self._profile is not None else self._public_materials
+
+
+# A helper of the loader and the checker, not in __all__. It is at the end of the module so that
+# the line numbers that docs/foundry-profile.md cites stay put.
+def unexpected_profile_path_message(directory: Path, path: Path) -> str:
+    """Why ``path``, one of :func:`unexpected_profile_paths`, is not loaded (without the path)."""
+    if path.parent.relative_to(directory).as_posix() in SECTIONS:
+        return (
+            "is in a profile section but is not loaded "
+            "(a data file there is named <name>.toml, with the suffix in lowercase)"
+        )
+    return "looks like profile data but is not in a profile section"

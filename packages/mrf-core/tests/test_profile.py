@@ -67,6 +67,10 @@ FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
 PROFILE_A = FIXTURES / "fictitious_foundry_a"
 PROFILE_B = FIXTURES / "fictitious_foundry_b"
 PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
+IN_SECTION_NOT_LOADED = (
+    "is in a profile section but is not loaded "
+    "(a data file there is named <name>.toml, with the suffix in lowercase)"
+)
 
 STEEL_A = "fictitious_steel_a"
 CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
@@ -298,11 +302,11 @@ def test_source_key_is_a_valid_bibtex_key(profile_a: Profile) -> None:
         ("stray.toml", "not in a profile section"),
         ("catalogs/extra.toml", "not in a profile section"),
         ("process/sub/extra.toml", "not in a profile section"),
-        ("process/EXTRA.TOML", "not in a profile section"),
-        ("process/extra.Toml", "not in a profile section"),
-        ("process/.toml", "not in a profile section"),
+        ("process/EXTRA.TOML", "is in a profile section but is not loaded"),
+        ("process/extra.Toml", "is in a profile section but is not loaded"),
+        ("process/.toml", "is in a profile section but is not loaded"),
         (".toml", "not in a profile section"),
-        ("catalogs/sleeves/.TOML", "not in a profile section"),
+        ("catalogs/sleeves/.TOML", "is in a profile section but is not loaded"),
     ],
 )
 def test_files_that_would_not_load_are_errors(tmp_path: Path, relative: str, message: str) -> None:
@@ -348,7 +352,7 @@ def _load_in_thread(profile: Path) -> list[str]:
         ("profile.toml", "not a regular file"),
         ("materials/extra.toml", "not a regular file"),
         ("stray.toml", "looks like profile data but is not in a profile section"),
-        ("process/EXTRA.TOML", "looks like profile data but is not in a profile section"),
+        ("process/EXTRA.TOML", IN_SECTION_NOT_LOADED),
     ],
 )
 def test_a_named_pipe_toml_file_fails_to_load_and_is_not_opened(
