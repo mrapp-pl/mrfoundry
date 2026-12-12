@@ -175,6 +175,16 @@ def test_check_rejects_a_missing_public_directory(tmp_path: Path, option: str) -
     assert out == ""
 
 
+@pytest.mark.parametrize("option", ["--public-materials", "--constants-dir"])
+def test_check_rejects_a_regular_file_as_a_public_directory(tmp_path: Path, option: str) -> None:
+    a_file = tmp_path / "bad.mrcast"
+    a_file.write_bytes(b"12345678")
+    code, out, err = _run("check", str(PROFILE_A), option, str(a_file))
+    assert code == EXIT_ERROR
+    assert err.splitlines() == [f"error: {option}: {a_file}: not a directory"]
+    assert out == ""
+
+
 def test_public_layer_needs_a_checkout_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cli_profile, "_CHECKOUT_MARKER", Path("no") / "such" / "marker.toml")
     assert public_layer() is None
