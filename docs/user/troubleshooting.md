@@ -211,14 +211,16 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 
 - **The dialog shows:** "Cannot save project" after **File > Save**, with the reason "The file on
   disk now holds another casting model, so it was not overwritten."
-- **Details:** `ProjectMismatchError: the file holds another casting model than the open project
-  '<name>'; its analyses cannot be merged`
-  (`mrf-workflow/src/mrfoundry/workflow/project_merge.py`).
+- **Details:** `the file holds another casting model than the open project '<name>'; its
+  analyses cannot be merged` (`mrf-workflow/src/mrfoundry/workflow/project_merge.py`,
+  `ProjectMismatchError`).
 - **Cause:** the file at that path was replaced by a different project after you opened yours.
-  Save also shows "Cannot save project" when the file cannot be read or written, with the reason
-  of the entries above. **File > Save as...** to a new file still saves, then warns "Analyses not
-  merged" with the same reason, because analyses another program added to the open file cannot
-  be taken over.
+  Save also shows "Cannot save project" when the file cannot be read (with the reasons of the
+  entries above) or written (for example "Access to the file was denied." or "A file operation
+  failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
+  saves, then warns "Analyses not merged" with the same reason, because analyses another program
+  added to the open file cannot be taken over. That warning has no **Show Details...**; the
+  English message is in the log file.
 - **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
   project.
 
@@ -320,16 +322,18 @@ reason means the results file in the project is damaged (see above).
 "Cannot export report" says "The report <name> could not be written:\n<reason>". The reason in
 the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The English
 message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after the
-dialog text) is under **Show Details...** in the dialog and in the log file; `mrf report` prints
-it after `error:` for the cases the command has too.
+dialog text where the command has the same case) is under **Show Details...** in the dialog and
+in the log file; `mrf report` prints it after `error:`.
 
 - "The output file must differ from the project file." (`the report file must differ from the
   project file: <path>`). Choose another name.
 - "The file was not found." (`project file not found: <path>`). The report is made from the saved
   file; save the project first.
 - "The project file was replaced by another program. Reopen it, then export again." The file
-  now holds another casting model than the window (`ProjectReplacedError`).
-- "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`).
+  now holds another casting model than the window (`ProjectReplacedError`, app only; its details
+  carry the message of [Save says the file holds another casting model](#save-says-the-file-holds-another-casting-model)).
+- "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
+  `mrf-app/src/mrfoundry/app/report_pdf.py`).
 - `report file already exists: <path> (use --force)`. Only in `mrf report`; the save dialog of
   the app asks before it replaces a file.
 
@@ -413,8 +417,8 @@ written:\n<reason>", and the reason is a short translated sentence (`error_texts
 `describe_error`), for example "The solid fails the geometry validity check." for an invalid
 solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
 file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
-surface)." or "The STEP solid could not be read or written." The English message of the table is
-under **Show Details...** in the dialog and in the log file. **File > Export STEP...** is
+surface)." or "The STEP solid could not be read or written." The English message of an `error:` row
+(without `error:`) is under **Show Details...** in the dialog and in the log file. **File > Export STEP...** is
 available only when the project holds a STEP solid.
 
 | `mrf` text | Cause and what to do | Code |
