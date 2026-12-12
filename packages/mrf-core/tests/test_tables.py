@@ -1,6 +1,8 @@
 """Tests for mrfoundry.core.tables. The points are arbitrary numbers, not material data."""
 
 import math
+from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 from pydantic import ValidationError
@@ -121,3 +123,169 @@ def test_invalid_tables_are_rejected(
 def test_units_must_be_si() -> None:
     with pytest.raises(ValidationError, match="not an SI unit"):
         PiecewiseLinearTable.from_points((1.0, 2.0), (1.0, 2.0), x_unit="degC", y_unit="1")
+
+
+# Bit identity (#712): the values below were printed with float.hex() on main before the
+# overflow and strict-point fixes. Every table whose consecutive differences are finite
+# must keep giving exactly these values; materials, profiles, gating charts and the
+# golden files rely on them.
+ORDINARY_TABLES: list[tuple[tuple[float, ...], tuple[float, ...], list[tuple[float, str]]]] = [
+    (
+        (300.0, 400.0, 600.0),
+        (10.0, 20.0, 0.0),
+        [
+            (300.0, "0x1.4000000000000p+3"),
+            (333.3, "0x1.aa8f5c28f5c2ap+3"),
+            (350.0, "0x1.e000000000000p+3"),
+            (399.9, "0x1.3fd70a3d70a3dp+4"),
+            (450.0, "0x1.e000000000000p+3"),
+            (500.0, "0x1.4000000000000p+3"),
+            (599.0, "0x1.9999999999a00p-4"),
+        ],
+    ),
+    (
+        (293.15, 773.15, 1173.15, 1573.15),
+        (0.72, 0.61, 0.53, 0.47),
+        [
+            (293.15, "0x1.70a3d70a3d70ap-1"),
+            (300.0, "0x1.6fd6159280117p-1"),
+            (500.0, "0x1.585e9e1b089a0p-1"),
+            (1000.0, "0x1.21172ef0ae536p-1"),
+            (1200.0, "0x1.0d4c447c30d31p-1"),
+            (1500.0, "0x1.ec840e1719f80p-2"),
+        ],
+    ),
+    (
+        (10.0, 100.0),
+        (5.0, 14.0),
+        [
+            (10.0, "0x1.4000000000000p+2"),
+            (11.0, "0x1.4666666666666p+2"),
+            (37.3, "0x1.eeb851eb851ecp+2"),
+            (99.99, "0x1.bff7ced916872p+3"),
+        ],
+    ),
+    (
+        (1.0, 1e300),
+        (1.0, 1e300),
+        [
+            (2.0, "0x1.0000000000000p+1"),
+            (12345.678, "0x1.81cd6c8b43958p+13"),
+            (1e7, "0x1.312d000000000p+23"),
+        ],
+    ),
+    (
+        (-3.5, 0.1, 0.2, 7.0),
+        (-1e-3, 2.5e6, -7.25, 1e-9),
+        [
+            (-3.5, "-0x1.0624dd2f1a9fcp-10"),
+            (-1.0, "0x1.a7daf1c5dc0bep+20"),
+            (0.0, "0x1.28b2dc71b88c2p+21"),
+            (0.15, "0x1.312cc60000001p+20"),
+            (3.3, "-0x1.f8f0f0eff6514p+1"),
+            (6.999, "-0x1.177dd31d4b000p-10"),
+        ],
+    ),
+    (
+        (1e-12, 3e-12),
+        (1.0 / 3.0, 2.0 / 3.0),
+        [
+            (1e-12, "0x1.5555555555555p-2"),
+            (1.5e-12, "0x1.aaaaaaaaaaaaap-2"),
+            (2.9e-12, "0x1.4ccccccccccccp-1"),
+        ],
+    ),
+]
+
+
+@pytest.mark.parametrize(("x", "y", "expected"), ORDINARY_TABLES)
+def test_ordinary_tables_are_bit_identical(
+    x: tuple[float, ...], y: tuple[float, ...], expected: list[tuple[float, str]]
+) -> None:
+    t = PiecewiseLinearTable.from_points(x, y, x_unit="K", y_unit="1")
+    for at, value in expected:
+        assert t.evaluate(at) == float.fromhex(value), at
+        result = t.evaluate_result(at, quantity="q")
+        assert result.value == float.fromhex(value), at
+        assert not result.has_warnings
+
+
+@pytest.mark.parametrize(
+    ("x", "message"),
+    [
+        ((-1.0e308, 1.0e308), "points 0 and 1 are too far apart"),
+        ((-1.5e308, -1.0e308, 1.0e308, 1.5e308), "points 1 and 2 are too far apart"),
+        ((-1.0e300, 1.7976931348623157e308), "points 0 and 1"),
+    ],
+)
+def test_x_points_whose_difference_overflows_are_rejected(
+    x: tuple[float, ...], message: str
+) -> None:
+    # x1 - x0 overflowed to inf, so (at - x0) / (x1 - x0) was 0 and evaluate returned y0
+    # with no warning (#712). Such a table is rejected instead.
+    with pytest.raises(ValidationError, match=message):
+        PiecewiseLinearTable.from_points(x, (0.0,) * len(x), x_unit="K", y_unit="1")
+
+
+def test_far_apart_x_points_with_finite_differences_interpolate() -> None:
+    # Each consecutive difference is finite (the whole span is not): the table is valid
+    # and interpolates without a warning.
+    t = PiecewiseLinearTable.from_points(
+        (-1.7e308, 0.0, 1.7e308), (0.0, 1.0, 2.0), x_unit="K", y_unit="1"
+    )
+    result = t.evaluate_result(-0.85e308, quantity="q")
+    assert result.value == 0.5
+    assert not result.has_warnings
+    assert t.evaluate(0.85e308) == 1.5
+
+
+def test_an_overflowing_y_product_with_a_finite_exact_value_is_a_non_finite_warning() -> None:
+    # The exact value at 1e299 is about 1e299, but the partial product
+    # (y1 - y0) * (at - x0) overflows (#707). The table keeps the plain formula, so every
+    # other value stays bit-identical, and reports the overflow with a warning (#712).
+    chart = PiecewiseLinearTable.from_points((1.0, 1e300), (1.0, 1e300), x_unit="kg", y_unit="s")
+    result = chart.evaluate_result(1e299, quantity="pour_time_s")
+    assert result.value == math.inf
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.NON_FINITE
+
+
+@pytest.mark.parametrize(
+    ("x", "y"),
+    [
+        ((True, 2.0), (1.0, 2.0)),
+        ((1.0, "2"), (1.0, 2.0)),
+        ((1.0, 2.0), ("1e0", 2.0)),
+        ((1.0, 2.0), (1.0, False)),
+        ((1.0, 2.0), (1.0, None)),
+        ((1.0, b"2"), (1.0, 2.0)),
+        ((1.0, 2.0), (1.0, Decimal("2"))),
+        ((1.0, 2.0), (1.0, Fraction(2))),
+    ],
+)
+def test_points_must_be_int_or_float(x: tuple[object, ...], y: tuple[object, ...]) -> None:
+    # A bool or a string was coerced to a float (#712); like ValidityRange and Constant,
+    # the table accepts only int and float points.
+    with pytest.raises(ValidationError, match="must be a number"):
+        PiecewiseLinearTable(x=x, y=y, x_unit="K", y_unit="1")  # type: ignore[arg-type]
+
+
+def test_int_points_and_other_sequences_are_accepted() -> None:
+    t = PiecewiseLinearTable(x=[1, 2], y=(3, 4.5), x_unit="K", y_unit="1")  # type: ignore[arg-type]
+    assert t.x == (1.0, 2.0)
+    assert t.y == (3.0, 4.5)
+    assert all(type(value) is float for value in t.x + t.y)
+    generated = PiecewiseLinearTable(
+        x=(v for v in (1.0, 2.0)),  # type: ignore[arg-type]
+        y=(v for v in (3.0, 4.0)),  # type: ignore[arg-type]
+        x_unit="K",
+        y_unit="1",
+    )
+    assert generated.y == (3.0, 4.0)
+
+
+def test_strict_points_reject_a_mapping_and_a_string() -> None:
+    with pytest.raises(ValidationError):
+        PiecewiseLinearTable(x="12", y=(1.0, 2.0), x_unit="K", y_unit="1")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        PiecewiseLinearTable(x={1.0: 1, 2.0: 2}, y=(1.0, 2.0), x_unit="K", y_unit="1")  # type: ignore[arg-type]
