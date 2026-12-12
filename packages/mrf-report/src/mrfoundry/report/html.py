@@ -15,6 +15,7 @@ number; where no source key is known the report says so (``TODO(source)``) inste
 inventing one.
 """
 
+import errno
 import hashlib
 import html
 import json
@@ -39,7 +40,7 @@ from mrfoundry.project import (
     CastingModelRef,
     LoadedProject,
     ModulusRecord,
-    load_project,
+    load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 
@@ -78,8 +79,6 @@ _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 # ``_table_open``). The same padding in ``em``, which Qt understands, keeps the columns apart.
 _PRINT_CSS = "th,td{padding:.25em .6em}\n"
 
-_HASH_CHUNK_BYTES = 1024**2
-
 # True while a print rendering (``render_html(for_print=True)``) is being built; read by the
 # small formatting helpers so the flag need not be threaded through every section.
 _FOR_PRINT: ContextVar[bool] = ContextVar("mrf_report_for_print", default=False)
@@ -109,16 +108,25 @@ def render_project_file(
 
     ``for_print`` and ``current_modulus_version`` are passed to :func:`render_html`.
 
+    The file is read once: the SHA-256 in the report and the rendered project come from
+    the same bytes, so a file replaced during the call cannot make them disagree.
+
     Raises:
         FileNotFoundError: ``path`` does not exist.
+        IsADirectoryError: ``path`` is a directory; its ``filename`` is ``path``.
+        PermissionError: The file cannot be read (for example, on Windows, while another
+            program holds it locked).
         ProjectFileError: The file is not a valid project (see
             :func:`mrfoundry.project.load_project`).
     """
     source = Path(path)
-    project_sha256 = _sha256_file(source)
+    # Checked up front because Windows reports opening a directory as PermissionError.
+    if source.is_dir():
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(source))
+    content = source.read_bytes()
     return render_html(
-        load_project(source),
-        project_sha256=project_sha256,
+        load_project_bytes(content, name=source),
+        project_sha256=hashlib.sha256(content).hexdigest(),
         for_print=for_print,
         current_modulus_version=current_modulus_version,
     )
@@ -977,14 +985,6 @@ def _member_sha256(loaded: LoadedProject, name: str) -> str | None:
     if cache is not None:
         cache[name] = digest
     return digest
-
-
-def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_HASH_CHUNK_BYTES), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _own_version() -> str:

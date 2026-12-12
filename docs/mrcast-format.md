@@ -206,6 +206,8 @@ When both `valid_min` and `valid_max` are set, `valid_min` must not be greater t
 | `constants_hash` | str or null | null | Hash of the constants registry (placeholder until the registry exists, per the field description). |
 | `steps` | list of `ProvenanceStep` | `[]` | Workflow steps, in the order they ran. |
 
+When a program merges the project it holds in memory into the file on disk, `tool_versions` keeps the tools of both, and for a tool that both record the version held in memory wins.
+
 ### 4.1 `ProvenanceStep`
 
 | Field | Type | Default | Meaning |

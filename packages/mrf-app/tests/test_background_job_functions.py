@@ -232,8 +232,7 @@ def test_report_jobs_read_the_project_file_once(
 
     monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
     monkeypatch.setattr("mrfoundry.project.archive.load_project", fail)
-    monkeypatch.setattr("mrfoundry.report.html.load_project", fail)
-    monkeypatch.setattr("mrfoundry.report.html._sha256_file", fail)
+    monkeypatch.setattr("mrfoundry.report.html.load_project_bytes", fail)
     export_report(opened.path, opened.loaded, tmp_path / "r.html", _Stages())
     render_report_pdf_source(opened.path, opened.loaded, tmp_path / "r.pdf", _Stages())
     assert reads == [opened.path, opened.path]  # once per job
