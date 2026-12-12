@@ -1396,7 +1396,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self,
                 self.tr("Folder exists"),
-                self.tr("{name} is an existing folder. Choose another name.").format(
+                self.tr("A folder named {name} already exists. Choose another name.").format(
                     name=final.name
                 ),
             )

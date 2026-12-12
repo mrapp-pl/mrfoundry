@@ -21,10 +21,10 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.gui
 
-_FOLDER_TEXT_EN = "proj.mrcast is an existing folder. Choose another name."
-_FOLDER_TEXT_PL = "proj.mrcast jest istniejącym folderem. Wybierz inną nazwę."
-_IS_A_DIRECTORY_EN = "The path is a folder, not a file. Choose a file name."
-_IS_A_DIRECTORY_PL = "Ścieżka wskazuje folder, a nie plik. Wybierz nazwę pliku."
+_FOLDER_TEXT_EN = "A folder named proj.mrcast already exists. Choose another name."
+_FOLDER_TEXT_PL = "Folder proj.mrcast już istnieje. Wybierz inną nazwę."
+_IS_A_DIRECTORY_EN = "The path is a folder, not a file."
+_IS_A_DIRECTORY_PL = "Ścieżka wskazuje folder, a nie plik."
 
 
 def _make_window(qapp: "QApplication", tmp_path: Path, language: str) -> "MainWindow":
