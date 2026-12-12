@@ -187,6 +187,23 @@ def test_the_list_follows_a_language_switch(window: MainWindow, qapp: QApplicati
 
 
 @pytest.mark.gui
+def test_the_list_is_named_after_the_dialog_in_both_languages(
+    window: MainWindow, qapp: QApplication
+) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    assert dialog.shortcut_list.accessibleName() == "Keyboard shortcuts"
+    assert dialog.shortcut_list.accessibleName() == dialog.windowTitle()
+    window.set_language("pl")
+    qapp.processEvents()  # the LanguageChange event that Qt posts too
+    assert dialog.shortcut_list.accessibleName() == "Skróty klawiszowe"
+    assert dialog.shortcut_list.accessibleName() == dialog.windowTitle()
+    window.set_language("en")
+    assert dialog.shortcut_list.accessibleName() == "Keyboard shortcuts"
+
+
+@pytest.mark.gui
 def test_an_entry_with_a_custom_key_is_listed_with_it(
     window: MainWindow, qapp: QApplication
 ) -> None:

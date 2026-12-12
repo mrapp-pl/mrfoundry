@@ -454,6 +454,50 @@ def test_polish_texts(
     assert f"Stop: {ALLOY_A}" in window.project_panel.info_text()
 
 
+def test_the_alloy_list_is_named_after_the_dialog_in_both_languages(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: "QApplication",
+    tmp_path: Path,
+) -> None:
+    project = _block_project(tmp_path)
+    window = make_window()
+    window.set_profile_dir(PROFILE_A)
+    _open(window, project)
+    shown = _patch_exec(monkeypatch, ALLOY_A)
+    assert window.choose_alloy_dialog()
+    dialog = shown[0]
+    assert dialog.alloy_list.accessibleName() == "Alloy of the project"
+    assert dialog.alloy_list.accessibleName() == dialog.windowTitle()
+
+    window.set_language("pl")
+    shown_pl = _patch_exec(monkeypatch, ALLOY_A)
+    assert window.choose_alloy_dialog()
+    assert shown_pl[0].alloy_list.accessibleName() == "Stop projektu"
+    assert shown_pl[0].alloy_list.accessibleName() == shown_pl[0].windowTitle()
+
+
+def test_the_alloy_list_name_follows_a_language_switch_of_an_open_dialog(
+    make_window: Callable[[], "MainWindow"],
+    qapp: "QApplication",
+) -> None:
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, AlloyProblem
+
+    window = make_window()
+    nothing = AlloyOffer((), AlloyProblem.NO_PROFILE, is_draft=False)
+    dialog = AlloyDialog(
+        nothing, profile_text=lambda: "profile", current_alloy_id=None, parent=window
+    )
+    try:
+        assert dialog.alloy_list.accessibleName() == "Alloy of the project"
+        window.set_language("pl")
+        qapp.processEvents()  # the LanguageChange event that reaches the dialog
+        assert dialog.alloy_list.accessibleName() == "Stop projektu"
+        assert dialog.alloy_list.accessibleName() == dialog.windowTitle()
+    finally:
+        dialog.deleteLater()
+
+
 def test_the_current_alloy_line_without_materials_or_with_a_blank_id(
     qapp: "QApplication",
 ) -> None:
