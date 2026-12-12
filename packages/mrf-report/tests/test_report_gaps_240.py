@@ -159,3 +159,26 @@ def test_unit_ignored_with_a_requested_unit_names_it(tmp_path: Path) -> None:
         import_parameters={"reader": "step", "requested_unit": "in", "warnings": "unit_ignored"},
     )
     assert "the requested unit in was ignored" in report
+
+
+def test_a_known_import_warning_code_has_its_sentence_and_an_unknown_one_stays_bare(
+    tmp_path: Path,
+) -> None:
+    report = _report(
+        tmp_path, [], import_parameters={"warnings": "not_watertight,unit_unknown,degenerate"}
+    )
+    assert "Import warnings (3)" in report
+    assert (
+        "<li><strong>not_watertight</strong>: The surface is not watertight, so it does not "
+        "enclose a volume; repair the model in CAD before the analysis.</li>"
+    ) in report
+    assert (
+        "<li><strong>unit_unknown</strong>: The file declares no length unit or inconsistent "
+        "units; an assumption was made.</li>"
+    ) in report
+    assert "<li><strong>degenerate</strong></li>" in report
+
+
+def test_an_unknown_import_warning_code_is_escaped(tmp_path: Path) -> None:
+    report = _report(tmp_path, [], import_parameters={"warnings": "<b>x</b>"})
+    assert "<li><strong>&lt;b&gt;x&lt;/b&gt;</strong></li>" in report
