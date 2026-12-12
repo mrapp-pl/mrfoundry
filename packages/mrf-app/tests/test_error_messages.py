@@ -215,7 +215,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         ),
         (
             ModelImportError("English detail"),
-            "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+            "Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.",
         ),
         (KeyError("English detail"), "Zapisane dane są niekompletne."),
         (ValueError("English detail"), "Dane są nieprawidłowe dla tej operacji."),
@@ -288,5 +288,5 @@ def test_unreadable_project_and_model_show_polish_text(
         "Nie udało się otworzyć projektu broken.mrcast:\n"
         "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
         "Nie udało się otworzyć pliku corrupt.stl jako modelu odlewu:\n"
-        "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+        "Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.",
     ]

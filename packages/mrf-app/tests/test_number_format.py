@@ -300,7 +300,7 @@ def test_an_imported_and_analyzed_model_shows_polish_decimals(
 def test_the_cli_output_keeps_the_dot_while_a_polish_window_is_open(
     window: "MainWindow",
 ) -> None:
-    from mrfoundry.app.cli import _print_analysis
+    from mrfoundry.app.cli_analysis import _print_analysis
     from mrfoundry.app.field_panel import format_mm, format_spacing_mm
     from mrfoundry.app.modulus_text import modulus_texts
     from mrfoundry.app.wall_text import format_with_uncertainty_mm

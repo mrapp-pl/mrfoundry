@@ -24,6 +24,8 @@ from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from importlib import metadata
 from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
@@ -73,6 +75,16 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+
+# Browser print only (a browser's own "Print" of the HTML report): a table row or a red warning
+# block is not split across pages, and a heading stays on the page of the content after it. Each
+# rule is given twice, as ``break-*`` and as the older ``page-break-*`` that older browsers read.
+# Left out of the print variant (the source of the PDF) so its output stays as before. A closed
+# ``<details>`` (the grid provenance) prints as its summary line only: CSS cannot open it.
+_BROWSER_PRINT_CSS = (
+    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
+    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
+)
 
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
 # ``_CSS`` would leave the PDF cells without padding (and override the ``cellpadding`` of
@@ -171,7 +183,8 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>{_e(project.name)} - mrFOUNDRY report</title>",
-        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS}</style></head><body>",
+        f"<style>{_CSS}{_PRINT_CSS if _FOR_PRINT.get() else _SCREEN_CSS + _BROWSER_PRINT_CSS}"
+        "</style></head><body>",
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
@@ -244,7 +257,7 @@ def _import_section(loaded: LoadedProject) -> str:
     rows.extend(("CAD solid", _cad_file(loaded, name)) for name in loaded.cad_files)
     out = ["<h2>Model import</h2>", _table(rows)]
     if import_codes := _import_warning_codes(loaded):
-        items = [f"<li><strong>{_e(code)}</strong></li>" for code in import_codes]
+        items = [_import_warning_item(code) for code in import_codes]
         out.append(_notice_block("Import warnings", items))
     steps = loaded.provenance.steps
     if steps:
@@ -367,6 +380,13 @@ def _import_warning_codes(loaded: LoadedProject) -> list[str]:
     return [c for c in raw.split(",") if c] if isinstance(raw, str) else []
 
 
+def _import_warning_item(code: str) -> str:
+    """One stored import warning code, with its sentence when the code is known."""
+    sentence = _IMPORT_WARNING_SENTENCES.get(code)
+    tail = "" if sentence is None else f": {_e(sentence)}"
+    return f"<li><strong>{_e(code)}</strong>{tail}</li>"
+
+
 def _model_hash_mismatch(record: AnalysisRecord, loaded: LoadedProject) -> tuple[str, str] | None:
     """``(analysis hash, stored model hash)`` when both name the same file but differ."""
     reference = loaded.project.casting_model
@@ -394,6 +414,36 @@ def _model_hash_block(record: AnalysisRecord, loaded: LoadedProject) -> str:
 
 _NOT_RECORDED = "not recorded"
 _IMPORT_STEP = "import"  # mrfoundry.workflow.model_import.IMPORT_STEP_NAME
+# One English sentence per mrfoundry.geometry.surface_mesh.ImportWarningCode value, the
+# English source texts of mrfoundry.app.model_panel.ModelPanel.message_for_code (the report
+# depends on neither package); a test in mrf-app keeps the two equal. A stored code that is
+# not listed here is shown without a sentence.
+_IMPORT_WARNING_SENTENCES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "implausible_size": "The model size is implausible for a casting; check the length unit.",
+        "not_watertight": (
+            "The surface is not watertight, so it does not enclose a volume; repair the "
+            "model in CAD before the analysis."
+        ),
+        "inconsistent_winding": (
+            "Neighboring triangles have opposite orientation; the volume is unreliable."
+        ),
+        "inverted": (
+            "The surface, or one of the separate bodies of the model, is closed but its "
+            "normals point inwards, so the volume of the surface is wrong. Fix the "
+            "orientation in CAD."
+        ),
+        "overlapping_shells": (
+            "Separate bodies of the model overlap; the analysis uses their union, but the "
+            "volume of the surface counts the overlap more than once. Merge the bodies in "
+            "CAD if they form one casting."
+        ),
+        "unit_ignored": "The file declares its own length unit; the chosen unit was ignored.",
+        "unit_unknown": (
+            "The file declares no length unit or inconsistent units; an assumption was made."
+        ),
+    }
+)
 # Mirrors mrfoundry.app.wall_text.UNRESOLVED_SOLID_QUANTITIES plus the gap quantity (the
 # report does not depend on mrf-mesh); a test in mrf-app keeps it equal to the three mesh
 # quantity constants.
@@ -711,8 +761,9 @@ def _units_note() -> str:
             "parentheses after it."
         )
     return (
-        "Lengths are shown in millimeters; the exact SI value (meters) is in the "
-        "<code>data-si</code> attribute and the tooltip of each value."
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value."
     )
 
 
