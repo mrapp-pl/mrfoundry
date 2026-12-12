@@ -5,10 +5,12 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import json
+from typing import Any
 
 import numpy as np
 import pytest
 
+from mrfoundry.analysis import feeding as feeding_module
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
@@ -22,10 +24,11 @@ from mrfoundry.analysis.feeding import (
     feeding_routes,
 )
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
+from mrfoundry.analysis.hot_spots import _warning_to_dict as hot_spot_warning_record
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
 
 H = 0.0025
 """Grid spacing of the tests, in meters."""
@@ -368,6 +371,191 @@ def test_routes_are_deterministic_and_serializable() -> None:
     assert record["riser_zones"] == [1]
     assert record["riser_position"] == FEEDING_RISER_POSITION
     assert [route["status"] for route in record["routes"]] == ["fed", "fed"]
+    # The warnings are recorded with the shape of the hot spot provenance (rule 11).
+    assert record["warnings"] == [hot_spot_warning_record(w) for w in first.warnings]
+    assert [w["quantity"] for w in record["warnings"]] == [FEEDING_HEUVERS_DEFICIT_QUANTITY] * 2
+    for route, route_record in zip(first.routes, record["routes"], strict=True):
+        assert route_record["warnings"] == [hot_spot_warning_record(w) for w in route.warnings]
+        assert len(route_record["warnings"]) == 1
+
+
+def test_unfed_zone_warnings_are_recorded_in_the_provenance() -> None:
+    feeding = feeding_routes(_analyze(TWO_BODIES), {1})
+
+    record = feeding.to_provenance()
+    (warning,) = record["warnings"]
+    assert warning == {
+        "code": WarningCode.OUT_OF_RANGE.value,
+        "quantity": FEEDING_UNFED_ZONE_QUANTITY,
+        "value": feeding.warnings[0].value,
+        "message": feeding.warnings[0].message,
+    }
+    (route,) = record["routes"]
+    assert route["status"] == "unfed"
+    assert route["warnings"] == [warning]
+    assert json.loads(json.dumps(record)) == record
+
+
+def _reference_route_records(
+    analysis: HotSpotAnalysis, riser_zones: tuple[int, ...]
+) -> list[dict[str, Any]]:
+    """The route records of the first version of :func:`feeding_routes`, which built every
+    neck check of every route on its own, without the warnings: the reference that the
+    routes must still match."""
+    risers = feeding_module._riser_zone_labels(riser_zones, len(analysis.hot_spots))
+    radius = {spot.zone: spot.inscribed_radius_m for spot in analysis.hot_spots}
+    parent, tree = feeding_module._feeding_forest(analysis, risers)
+    grid = analysis.field.grid
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+
+    def center(index: tuple[int, int, int]) -> np.ndarray:
+        return np.asarray(origin + (np.asarray(index, dtype=np.float64) + 0.5) * spacing)
+
+    def triple(flat: int) -> tuple[int, int, int]:
+        i, j, k = np.unravel_index(flat, grid.shape)
+        return (int(i), int(j), int(k))
+
+    records: list[dict[str, Any]] = []
+    for zone in range(1, len(analysis.hot_spots) + 1):
+        if zone in risers:
+            continue
+        if zone not in parent:
+            records.append(
+                {
+                    "zone": zone,
+                    "status": "unfed",
+                    "riser_zone": None,
+                    "zones": [zone],
+                    "bottleneck_radius_m": None,
+                    "max_deficit_m": 0.0,
+                    "inversion": None,
+                    "inversion_m": 0.0,
+                    "necks": [],
+                }
+            )
+            continue
+        path = [zone]
+        while path[-1] not in risers:
+            path.append(parent[path[-1]])
+        necks: list[dict[str, Any]] = []
+        peak = path[0]
+        for far, near in itertools.pairwise(path):
+            if radius[far] > radius[peak] or (radius[far] == radius[peak] and far < peak):
+                peak = far
+            edge = (min(far, near), max(far, near))
+            (first, second) = feeding_module._neck_voxels(analysis, {edge: tree[edge]})[edge]
+            far_flat, near_flat = (first, second) if far < near else (second, first)
+            far_index, near_index = triple(far_flat), triple(near_flat)
+            midpoint = (center(far_index) + center(near_index)) / 2
+            necks.append(
+                {
+                    "near_zone": near,
+                    "far_zone": far,
+                    "neck_radius_m": tree[edge],
+                    "near_index": list(near_index),
+                    "far_index": list(far_index),
+                    "position_m": [float(v) for v in midpoint],
+                    "far_peak_zone": peak,
+                    "far_peak_radius_m": radius[peak],
+                    "deficit_m": max(0.0, radius[peak] - tree[edge]),
+                }
+            )
+        inversion, inversion_m = feeding_module._inversion(
+            tuple(path), radius, analysis.min_prominence_m
+        )
+        records.append(
+            {
+                "zone": zone,
+                "status": "fed",
+                "riser_zone": path[-1],
+                "zones": path,
+                "bottleneck_radius_m": min(n["neck_radius_m"] for n in necks),
+                "max_deficit_m": max(n["deficit_m"] for n in necks),
+                "inversion": None if inversion is None else list(inversion),
+                "inversion_m": inversion_m,
+                "necks": necks,
+            }
+        )
+    return records
+
+
+def _without_warnings(record: dict[str, Any]) -> dict[str, Any]:
+    routes = [{k: v for k, v in route.items() if k != "warnings"} for route in record["routes"]]
+    return {k: v for k, v in record.items() if k != "warnings"} | {"routes": routes}
+
+
+@pytest.mark.parametrize("mesh", [DUMBBELL, TWO_BODIES, CHAIN, TWO_WAYS, RING])
+def test_the_routes_match_the_reference_for_every_set_of_risers(mesh: SurfaceMesh) -> None:
+    """Sharing the neck checks between routes (#714) leaves every route record as it was:
+    only the warnings were added to the provenance."""
+    analysis = _analyze(mesh)
+    labels = range(1, len(analysis.hot_spots) + 1)
+    for size in range(len(labels) + 1):
+        for risers in itertools.combinations(labels, size):
+            record = _without_warnings(feeding_routes(analysis, risers).to_provenance())
+            assert record["routes"] == _reference_route_records(analysis, risers)
+            assert set(record) == {
+                "method",
+                "version",
+                "hot_spot_method",
+                "hot_spot_method_version",
+                "min_prominence_m",
+                "inversion_tolerance_m",
+                "riser_zones",
+                "riser_position",
+                "routes",
+            }
+
+
+CUBE_VOXELS = 5
+"""Edge of the cubes of :func:`_cube_chain`, in voxels."""
+
+
+def _cube_chain(cubes: int) -> HotSpotAnalysis:
+    """A row of ``cubes`` equal cubes joined by bars of one voxel section: one zone per
+    cube, numbered from the cube at ``x = 0``."""
+    bar = 2
+    mask = np.zeros(
+        (cubes * (CUBE_VOXELS + bar) - bar + 2, CUBE_VOXELS + 2, CUBE_VOXELS + 2), dtype=bool
+    )
+    middle = 1 + CUBE_VOXELS // 2
+    for cube in range(cubes):
+        start = 1 + cube * (CUBE_VOXELS + bar)
+        mask[start : start + CUBE_VOXELS, 1:-1, 1:-1] = True
+        mask[start + CUBE_VOXELS : start + CUBE_VOXELS + bar, middle, middle] = cube < cubes - 1
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
+    analysis = find_hot_spots(distance_field_m(grid))
+    assert len(analysis.hot_spots) == cubes
+    assert analysis.zones[middle, middle, middle] == 1
+    return analysis
+
+
+def test_routes_along_a_long_chain_share_their_neck_checks() -> None:
+    """#714: every route of a chain of zones passes the necks of all the shorter ones. The
+    routes share one neck check per neck and far peak, and the voxels and the position of
+    every neck are found once, so the work per neck does not grow with the routes through
+    it."""
+    cubes = 300
+    analysis = _cube_chain(cubes)
+    assert len({spot.inscribed_radius_m for spot in analysis.hot_spots}) == 1
+
+    # The riser on zone 1: the far peak of every neck is its far zone (ties go to the
+    # smaller label), so every neck has a single check shared by all the routes through it.
+    feeding = feeding_routes(analysis, {1})
+    necks = [neck for route in feeding.routes for neck in route.necks]
+    assert len(necks) == cubes * (cubes - 1) // 2
+    assert len({id(neck) for neck in necks}) == cubes - 1
+    for shorter, route in itertools.pairwise(feeding.routes):
+        assert all(a is b for a, b in zip(route.necks[1:], shorter.necks, strict=True))
+
+    # The riser on the last zone: the far peak is the fed zone of each route, so the checks
+    # differ, but they share the voxels and the position of their neck.
+    feeding = feeding_routes(analysis, {cubes})
+    necks = [neck for route in feeding.routes for neck in route.necks]
+    assert len({(n.far_zone, n.near_zone, n.far_peak_zone) for n in necks}) == len(necks)
+    for attribute in ("near_index", "far_index", "position_m"):
+        assert len({id(getattr(neck, attribute)) for neck in necks}) == cubes - 1
 
 
 @pytest.mark.parametrize(
