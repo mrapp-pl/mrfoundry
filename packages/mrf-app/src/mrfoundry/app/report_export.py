@@ -7,8 +7,10 @@ Qt) is imported only when a PDF is written.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
+import stat
 from pathlib import Path
 
 from mrfoundry.app.modulus_text import current_modulus_version
@@ -132,7 +134,21 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
 
 
 def write_report_bytes(output: Path, content: bytes) -> None:
-    """Write ``content`` to ``output`` through a temporary file in the same directory."""
+    """Write ``content`` to ``output`` through a temporary file in the same directory.
+
+    The folder of ``output`` is checked before the temporary file is created, so a missing
+    folder or a folder path that is a file gives an error naming ``output`` (its
+    ``filename``) and the folder, not the temporary file, and nothing is left behind.
+
+    Raises:
+        FileNotFoundError: the folder of ``output`` does not exist.
+        NotADirectoryError: the folder of ``output``, or a part of its path, is not a
+            directory.
+        OSError: the folder cannot be used for another reason, or the temporary file cannot
+            be written or moved into place. If the file system changes after the folder
+            check, the error may still name the temporary file, which is removed all the same.
+    """
+    _check_output_folder(output)
     handle, temporary = create_temp_file(output.parent, prefix=f".{output.name}.", suffix=".tmp")
     try:
         with os.fdopen(handle, "wb") as file:
@@ -141,3 +157,31 @@ def write_report_bytes(output: Path, content: bytes) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def _check_output_folder(output: Path) -> None:
+    """Raise an :class:`OSError` naming ``output`` if its folder cannot hold the report.
+
+    Mirrors the folder check of ``save_project``: checked before the temporary file is
+    created, not atomic with the write.
+    """
+    folder = output.parent
+    try:
+        info = os.stat(folder)
+    except OSError as error:
+        if error.errno == errno.ENOENT:
+            reason = f"its folder {str(folder)!r} does not exist"
+        elif error.errno == errno.ENOTDIR:
+            reason = f"a part of its folder path {str(folder)!r} is not a directory"
+        else:
+            reason = f"its folder {str(folder)!r} cannot be used: {error.strerror}"
+        # ``OSError`` with ``ENOENT`` or ``ENOTDIR`` creates the matching subclass.
+        raise OSError(
+            error.errno, f"cannot write the report: {reason}", os.fspath(output)
+        ) from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write the report: its folder {str(folder)!r} is not a directory",
+            os.fspath(output),
+        )
