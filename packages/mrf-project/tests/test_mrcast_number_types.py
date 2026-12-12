@@ -6,12 +6,11 @@ must be given as an int or a float.
 """
 
 import json
-import types
 import zipfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Union, get_args, get_origin
+from typing import Annotated, Any, get_args, get_origin
 
 import numpy as np
 import pytest
@@ -132,13 +131,13 @@ def _with(document: dict[str, Any], path: FieldPath, value: Any) -> dict[str, An
     return document
 
 
-def _model_scalar(annotation: Any) -> Any:
-    """``annotation`` without a ``None`` alternative."""
-    if get_origin(annotation) in (Union, types.UnionType):
-        rest = [arg for arg in get_args(annotation) if arg is not type(None)]
-        if len(rest) == 1:
-            return rest[0]
-    return annotation
+def _holds_float(annotation: Any) -> bool:
+    """Whether ``annotation`` is ``float`` or holds one (in a union, tuple, list or dict)."""
+    if annotation is float:
+        return True
+    if get_origin(annotation) is Annotated:
+        return _holds_float(get_args(annotation)[0])
+    return any(_holds_float(arg) for arg in get_args(annotation))
 
 
 @pytest.mark.parametrize("case", CASES, ids=_case_id)
@@ -195,10 +194,11 @@ def test_every_float_field_of_the_stored_models_is_covered() -> None:
     ]
     for model in models:
         for name, field in model.model_fields.items():
-            scalar = _model_scalar(field.annotation)
-            holds_float = scalar is float or float in get_args(scalar)
-            if holds_float:
+            if _holds_float(field.annotation):
                 assert (model, name) in covered, f"{model.__name__}.{name} is not tested"
+    # The guard sees floats inside containers, not only plain float fields.
+    assert _holds_float(AnalysisRecord.model_fields["spacing_m"].annotation)
+    assert _holds_float(AnalysisRecord.model_fields["timings_s"].annotation)
 
 
 def test_a_project_file_with_a_bool_parting_plane_offset_does_not_load(tmp_path: Path) -> None:
