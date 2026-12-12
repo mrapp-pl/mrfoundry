@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.gui
 
 _REASON_COLUMN = 2
+_TAB_PRESSES = 6
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
 _BLOCK_M = np.array([0.12, 0.08, 0.04])
@@ -273,6 +274,76 @@ def test_polish_texts_after_switching(window: "MainWindow", tmp_path: Path) -> N
 
     window.set_language("en")
     assert panel.row_texts(WorkflowStep.ORIENTATION) == ["2. Orientation", "Done", ""]
+
+
+def test_the_steps_list_is_in_the_tab_chain_and_the_arrow_keys_move_between_steps(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    steps = window.workflow_steps_panel.steps_list
+    policy = steps.focusPolicy()
+    assert policy & Qt.FocusPolicy.TabFocus == Qt.FocusPolicy.TabFocus
+
+    first = steps.topLevelItem(0)
+    second = steps.topLevelItem(1)
+    assert first is not None
+    assert second is not None
+    steps.setCurrentItem(first)
+    QTest.keyClick(steps, Qt.Key.Key_Down)
+    qapp.processEvents()
+    assert steps.currentItem() is second
+    QTest.keyClick(steps, Qt.Key.Key_Up)
+    assert steps.currentItem() is first
+    # Moving between steps selects nothing.
+    assert steps.selectedItems() == []
+
+
+def test_the_tab_key_reaches_the_steps_list(qapp: "QApplication") -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit, QMainWindow
+
+    from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
+
+    host = QMainWindow()
+    try:
+        field = QLineEdit(host)
+        host.setCentralWidget(field)
+        panel = WorkflowStepsPanel(host)
+        host.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, panel)
+        host.show()
+        host.activateWindow()
+        field.setFocus()
+        qapp.processEvents()
+        reached = []
+        for _press in range(_TAB_PRESSES):
+            widget = qapp.focusWidget()
+            assert widget is not None
+            QTest.keyClick(widget, Qt.Key.Key_Tab)
+            qapp.processEvents()
+            reached.append(qapp.focusWidget())
+        assert panel.steps_list in reached
+    finally:
+        host.close()
+        host.deleteLater()
+
+
+def test_the_steps_list_is_named_after_the_panel_in_both_languages(
+    window: "MainWindow", qapp: "QApplication"
+) -> None:
+    panel = window.workflow_steps_panel
+    assert panel.steps_list.accessibleName() == "Workflow steps"
+    assert panel.steps_list.accessibleName() == panel.windowTitle()
+
+    window.set_language("pl")
+    qapp.processEvents()
+    assert panel.steps_list.accessibleName() == "Kroki pracy"
+    assert panel.steps_list.accessibleName() == panel.windowTitle()
+
+    window.set_language("en")
+    assert panel.steps_list.accessibleName() == "Workflow steps"
 
 
 def _step_model_without_solid() -> LoadedProject:

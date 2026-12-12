@@ -1,9 +1,10 @@
 """Help > Keyboard shortcuts: a window that lists the keyboard shortcuts of the main window.
 
-The list is :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`, in table order: one row per
-action, with the action's menu text without its ``&`` mnemonic and its keys on this platform
-(:func:`~mrfoundry.app.shortcuts.key_sequences`) in the platform's native text. An action
-with no key on this platform says so instead of showing an empty cell.
+The list is :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` (or another table given to
+the dialog), in table order: one row per action, with the action's menu text without its
+``&`` mnemonic and its keys on this platform (:func:`~mrfoundry.app.shortcuts.key_sequences`)
+in the platform's native text. An action with no key on this platform says so instead of
+showing an empty cell.
 
 The dialog is not modal, so it can stay open next to the window. The menu texts are read
 from the window's actions, so they follow the window's language; the window calls
@@ -27,7 +28,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences, without_mnemonic
+from mrfoundry.app.shortcuts import (
+    WINDOW_SHORTCUTS,
+    Shortcut,
+    key_sequences,
+    without_mnemonic,
+)
 
 __all__ = ["ShortcutsDialog"]
 
@@ -39,18 +45,24 @@ _LIST_MIN_HEIGHT_PX: Final = 180
 class ShortcutsDialog(QDialog):
     """Non-modal dialog that lists the actions of ``actions`` with their keys.
 
-    ``actions`` maps each name of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` to the
-    window's action of that name. Every user-visible string is set in :meth:`retranslate_ui`.
+    ``actions`` maps each name of ``shortcuts`` (by default
+    :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS`) to the window's action of that name.
+    Every user-visible string is set in :meth:`retranslate_ui`.
     """
 
-    def __init__(self, actions: Mapping[str, QAction], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        actions: Mapping[str, QAction],
+        parent: QWidget | None = None,
+        shortcuts: Mapping[str, Shortcut] = WINDOW_SHORTCUTS,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("shortcutsDialog")
-        missing = [name for name in WINDOW_SHORTCUTS if name not in actions]
+        missing = [name for name in shortcuts if name not in actions]
         if missing:
             raise ValueError(f"no action for the shortcuts of {missing}")
-        self._actions = [actions[name] for name in WINDOW_SHORTCUTS]
-        self._keys = [key_sequences(shortcut) for shortcut in WINDOW_SHORTCUTS.values()]
+        self._actions = [actions[name] for name in shortcuts]
+        self._keys = [key_sequences(shortcut) for shortcut in shortcuts.values()]
 
         layout = QVBoxLayout(self)
         self.shortcut_list = QTreeWidget(self)
@@ -87,7 +99,9 @@ class ShortcutsDialog(QDialog):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Keyboard shortcuts"))
+        title = self.tr("Keyboard shortcuts")
+        self.setWindowTitle(title)
+        self.shortcut_list.setAccessibleName(title)
         self.shortcut_list.setHeaderLabels([self.tr("Action"), self.tr("Keys")])
         for index, (action, keys) in enumerate(zip(self._actions, self._keys, strict=True)):
             item = self.shortcut_list.topLevelItem(index)

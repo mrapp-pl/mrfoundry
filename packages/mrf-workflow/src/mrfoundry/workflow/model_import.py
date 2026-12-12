@@ -9,6 +9,7 @@ reader of ``mrfoundry.geometry`` and the STEP reader of ``mrfoundry.cad``.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import math
 import os
@@ -32,7 +33,11 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.project.build_identity import build_versions
-from mrfoundry.project.paths import INPUT_DIR, is_reserved_device_name
+from mrfoundry.project.paths import (
+    INPUT_DIR,
+    MAX_PATH_COMPONENT_BYTES,
+    is_reserved_device_name,
+)
 
 __all__ = [
     "IMPORT_STEP_NAME",
@@ -99,7 +104,9 @@ def import_casting_model(
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
     Raises:
-        FileNotFoundError: ``path`` is not a file.
+        FileNotFoundError: ``path`` does not exist.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
         mrfoundry.geometry.model_readers.UnsupportedFormatError: No reader in ``registry``
             handles the suffix; the message names the supported suffixes.
         mrfoundry.geometry.model_readers.ModelImportError: The file cannot be imported,
@@ -110,6 +117,10 @@ def import_casting_model(
     # The reader API takes a path, so the file is hashed before and after the read: the
     # recorded hash is then the hash of the bytes the reader imported, or the import fails.
     registry.reader_for(file_path)  # an unsupported suffix fails before the file is hashed
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "casting model path is a directory, not a file", str(file_path)
+        )
     if not file_path.is_file():
         raise FileNotFoundError(f"casting model file not found: {file_path}")
     digest = _sha256(file_path)
@@ -177,10 +188,16 @@ def create_project_from_import(
         The saved project.
 
     Raises:
+        IsADirectoryError: ``project_path`` is a directory, or a symbolic link to one,
+            whether or not ``overwrite`` is true; its ``filename`` is ``project_path``.
         FileExistsError: ``project_path`` exists and ``overwrite`` is false.
         ValueError: The model file changed since it was imported.
     """
     target = Path(project_path)
+    if target.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "project path is a directory, not a file", str(target)
+        )
     if target.exists() and not overwrite:
         raise FileExistsError(f"project file already exists: {target}")
     content = result.source_path.read_bytes()
@@ -277,13 +294,22 @@ def _safe_file_name(name: str) -> str:
     """Reduce ``name`` to characters that are safe in an archive entry on every system.
 
     A name that Windows reserves for a device (``CON.stl``, ``com1.stl``) gets an underscore
-    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``),
-    so the result is never rejected on save.
+    appended to its first dot-separated part (``CON_.stl``, ``CON_.tar.gz``). A long name
+    is shortened to fit ``MAX_PATH_COMPONENT_BYTES``: the stem is cut first, the suffix only
+    when it alone is too long. So the result is never rejected on save.
     """
     original = Path(name)
-    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The result is ASCII, so its length in characters is its length in UTF-8 bytes. One
+    # byte is kept free for the underscore that a reserved device name gets.
+    max_length = MAX_PATH_COMPONENT_BYTES - 1
     # The suffix selects the reader on re-import, so it must survive sanitizing.
-    safe = stem + _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)
+    suffix = _UNSAFE_FILE_NAME_CHARS.sub("_", original.suffix)[: max_length - 1].rstrip(".")
+    # The fallback comes before the cut, so the length budget also holds for the fallback.
+    stem = _UNSAFE_FILE_NAME_CHARS.sub("_", original.stem).strip("._") or "casting_model"
+    # The stem starts with a character other than "." or "_" and keeps at least one
+    # character, so it is never empty after the cut.
+    stem = stem[: max_length - len(suffix)].rstrip("._")
+    safe = stem + suffix
     if is_reserved_device_name(safe):
         head, dot, rest = safe.partition(".")
         safe = f"{head}_{dot}{rest}"

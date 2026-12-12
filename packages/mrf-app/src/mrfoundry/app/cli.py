@@ -127,6 +127,7 @@ from mrfoundry.app.modulus_text import (
     outdated_modulus_version,
 )
 from mrfoundry.app.parting_range import model_range_along_m, parting_height_in_range
+from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.report_export import (
     REPORT_FORMATS,
     PdfFontsMissingError,
@@ -374,7 +375,10 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     importer.add_argument(
-        "-o", "--output", required=True, help="the .mrcast project file to create"
+        "-o",
+        "--output",
+        required=True,
+        help="the .mrcast project file to create (.mrcast is added when missing)",
     )
     importer.add_argument(
         "--name", type=project_name, help="project name (default: the model file name)"
@@ -563,12 +567,17 @@ def _add_analysis_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    model, output = Path(args.model), Path(args.output)
+    model, given = Path(args.model), Path(args.output)
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
+    # The given name is checked before ``.mrcast`` is added (as the desktop app's Save as
+    # adds it), so that naming the model file as the output stays an error.
+    _require_output_folder(given)
+    output = project_output_path(given)
+    for path in (given, output):
+        if path.resolve() == model.resolve() or (path.exists() and os.path.samefile(path, model)):
+            raise ValueError(f"the project file must differ from the casting model file: {path}")
     _require_output_folder(output)
-    if output.resolve() == model.resolve() or (output.exists() and os.path.samefile(output, model)):
-        raise ValueError(f"the project file must differ from the casting model file: {output}")
     if output.exists() and not args.force:
         raise FileExistsError(f"project file already exists: {output} (use --force)")
     registry = build_registry()

@@ -29,7 +29,7 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 
 **`input/`**: `mrf-workflow` writes one member, the imported casting model, stored unchanged (the original bytes of the file, not converted).
 
-- Member name: `input/` plus the source file name, in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model` (`mrf-workflow`, `model_import.py`: `_UNSAFE_FILE_NAME_CHARS` line 46, `_safe_file_name` line 231, use at line 174). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`model_import.py:174-187`).
+- Member name: `input/` plus the source file name, in which every run of characters outside `A-Za-z0-9._-` is replaced by `_` in stem and suffix, and leading/trailing `.` and `_` are stripped from the stem; an empty stem becomes `casting_model`; then the stem (and, only if the suffix alone is too long, the suffix) is cut so that the name with a possible reserved-device underscore fits `MAX_PATH_COMPONENT_BYTES` (`mrf-workflow`, `model_import.py`: `_UNSAFE_FILE_NAME_CHARS` line 54, `_safe_file_name` line 293, use at line 208). It is the same path as `casting_model.path` and as `outputs` of the `import` provenance step (`model_import.py:208-221`).
 - Source formats: `build_reader_registry` (used by the desktop app and `mrf`, `cli.py:68`) registers two readers: STL (`.stl`, `StlReader`, `mrf-geometry` `model_readers.py:171`) and STEP (`.step`, `.stp`, `StepReader`, `mrf-cad` `step_reader.py:68`), see `mrf-app` `model_readers.py:46-47`. The suffix of the stored name selects the reader on re-import (`model_import.py:214-217`, comment at line 235). The reader registry itself accepts other formats if a reader is registered (`model_readers.py:106-130`); `mrf-project` does not check the format.
 
 **`results/`**: one file per stored analysis that was run with `store_field` (`distance_analysis.py:333-336`); an analysis without it has `results_file` null.
@@ -65,6 +65,7 @@ Properties of `save_project` (`archive.py`):
   - is empty;
   - cannot be encoded as UTF-8 (a lone surrogate);
   - is longer than `MAX_MEMBER_NAME_BYTES` (65 535) bytes in UTF-8, because the ZIP header stores the name length in 16 bits;
+  - has a `/`-separated path component longer than `MAX_PATH_COMPONENT_BYTES` (255) bytes in UTF-8, because common file systems refuse a longer file or folder name (ext4 allows 255 bytes per component, NTFS 255 UTF-16 code units, which a component of at most 255 UTF-8 bytes never exceeds), so the entry could not be extracted under its own name; the check applies on load and on save;
   - uses a backslash `\` as path separator (`/` is the only separator);
   - is absolute: starts with `/` or with a drive letter such as `C:`;
   - contains a NUL character;
@@ -75,6 +76,7 @@ Properties of `save_project` (`archive.py`):
   - has a component whose stem, the part before the first dot with trailing spaces removed, is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9` and the superscript forms `COM¹`-`COM³`, `LPT¹`-`LPT³`), in any letter case and with or without an extension, e.g. `input/nul.stl` (`is_reserved_device_name`);
   - has a component that ends in a dot or a space, such as `input/a.stl.` or `input /a.stl`: Windows strips these characters, so the entry would name another file.
 - `validate_member_names_distinct_case` rejects two different names in one archive that are equal after case folding (`str.casefold`), such as `input/A.stl` and `input/a.stl`: on a case-insensitive file system (Windows, the default macOS volume) they are the same file. Case folding is deliberately stricter than these file systems: it also folds `ß` to `ss`, so `input/Straße.stl` and `input/STRASSE.stl` are rejected too. Windows also strips trailing dots and spaces from each path component, so names that are equal after case folding and after removing trailing dots and spaces from each component, such as `input/a.stl` and `input/a.stl.`, are rejected as well. `validate_member_name` already rejects such a trailing dot or space; the collision check does not depend on it. The default macOS volume (APFS, and HFS+ before it) also treats the NFC and NFD forms of a name as the same file, for example `é` as U+00E9 and as `e` followed by U+0301, so names are compared after Unicode normalization as well (`unicodedata.normalize`: decomposed before case folding, as in Unicode canonical caseless matching, then composed to NFC): `cad/é.step` in NFC and in NFD are rejected as a pair, while a single name in either form is accepted. Names that are exactly equal are reported as a duplicate entry instead (section 6).
+- `validate_member_names_file_or_folder` rejects a file entry name that is also a folder of another entry name, such as `input/a.stl` next to `input/a.stl/b.stl`, or a file entry next to a directory entry of the same name (`input/a.stl` and `input/a.stl/`): no file system can extract both, because the path would have to be a file and a folder at once. Names are compared as in `validate_member_names_distinct_case` (Unicode normalization to NFC, case folding, trailing dots and spaces removed from each component), so `cad/a` next to `cad/A/x.step` is rejected as well. The error message names both entries.
 - A data file name (`validate_data_file_name`) must in addition name a file (no trailing `/`) under `input/`, `cad/` or `results/`; a CAD file name (`validate_cad_file_name`) a file under `cad/` (section 1).
 
 ## 3. `project.json`: `Project`
@@ -204,6 +206,8 @@ When both `valid_min` and `valid_max` are set, `valid_min` must not be greater t
 | `constants_hash` | str or null | null | Hash of the constants registry (placeholder until the registry exists, per the field description). |
 | `steps` | list of `ProvenanceStep` | `[]` | Workflow steps, in the order they ran. |
 
+When a program merges the project it holds in memory into the file on disk, `tool_versions` keeps the tools of both, and for a tool that both record the version held in memory wins.
+
 ### 4.1 `ProvenanceStep`
 
 | Field | Type | Default | Meaning |
@@ -253,13 +257,14 @@ All errors derive from `ProjectFileError` (`errors.py`). `load_project` (`archiv
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
 | `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
-| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
+| Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, not UTF-8, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name) | `UnsafeArchiveError` |
 | Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
+| A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | Total uncompressed size over `max_uncompressed_bytes` (default `DEFAULT_MAX_UNCOMPRESSED_BYTES`, 2 GiB, a software safety limit against ZIP bombs), checked on declared sizes and again while reading | `ArchiveTooLargeError` |
 
 The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance` and `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`).
 
-`save_project` raises `ValueError` for a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, in Unicode normalization or in trailing dots or spaces, both checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit.
+`save_project` raises `ValueError` for a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, in Unicode normalization or in trailing dots or spaces, and for a file path that is also a folder of another file path (section 2), all checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit.
 
 ## 7. Unclear or unspecified in the code
 

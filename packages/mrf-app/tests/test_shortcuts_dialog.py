@@ -184,3 +184,54 @@ def test_the_list_follows_a_language_switch(window: MainWindow, qapp: QApplicati
     window.set_language("en")
     assert dialog.windowTitle() == "Keyboard shortcuts"
     assert dialog.row_texts(0)[0] == "New project from model..."
+
+
+@pytest.mark.gui
+def test_the_list_is_named_after_the_dialog_in_both_languages(
+    window: MainWindow, qapp: QApplication
+) -> None:
+    window.show_keyboard_shortcuts()
+    dialog = window.shortcuts_dialog
+    assert dialog is not None
+    assert dialog.shortcut_list.accessibleName() == "Keyboard shortcuts"
+    assert dialog.shortcut_list.accessibleName() == dialog.windowTitle()
+    window.set_language("pl")
+    qapp.processEvents()  # the LanguageChange event that Qt posts too
+    assert dialog.shortcut_list.accessibleName() == "Skróty klawiszowe"
+    assert dialog.shortcut_list.accessibleName() == dialog.windowTitle()
+    window.set_language("en")
+    assert dialog.shortcut_list.accessibleName() == "Keyboard shortcuts"
+
+
+@pytest.mark.gui
+def test_an_entry_with_a_custom_key_is_listed_with_it(
+    window: MainWindow, qapp: QApplication
+) -> None:
+    from PySide6.QtGui import QKeySequence
+
+    from mrfoundry.app.shortcuts import Shortcut
+    from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+
+    # A table of the test, not the window's: no action of the window gets a new key here.
+    custom = "Ctrl+Shift+F12"
+    table = {
+        "save_project_action": WINDOW_SHORTCUTS["save_project_action"],
+        "user_guide_action": Shortcut(fallback=custom),
+    }
+    actions = {name: getattr(window, name) for name in table}
+    dialog = ShortcutsDialog(actions, window, shortcuts=table)
+    try:
+        assert dialog.row_count() == len(table)
+        assert dialog.row_texts(1) == ["User guide", _native([QKeySequence(custom)])[0]]
+        assert dialog.row_texts(0)[1].split("; ") == _native(
+            key_sequences(table["save_project_action"])
+        )
+        window.set_language("pl")
+        qapp.processEvents()  # the LanguageChange event that reaches the dialog
+        assert dialog.row_texts(1) == ["Podręcznik użytkownika", _native([QKeySequence(custom)])[0]]
+    finally:
+        dialog.deleteLater()
+    # The window's own shortcuts are unchanged.
+    assert window.user_guide_action.shortcuts() == key_sequences(
+        WINDOW_SHORTCUTS["user_guide_action"]
+    )
