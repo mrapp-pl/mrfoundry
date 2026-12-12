@@ -7,7 +7,7 @@ import pytest
 from mrfoundry.app import report_export
 from mrfoundry.app.report_export import write_report_bytes
 
-NAME_MAX_BYTES = 255  # the longest single file name ext4, APFS and NTFS accept
+NAME_MAX_BYTES = 255  # longest name in bytes on ext4 and APFS; NTFS allows 255 UTF-16 units
 
 
 def _name(stem_char: str, suffix: str = ".html") -> str:
@@ -42,3 +42,9 @@ def test_the_temporary_name_fits_and_keeps_the_random_part_and_suffix() -> None:
 
 def test_a_short_name_is_copied_whole() -> None:
     assert report_export._temp_prefix("report.html") == ".report.html."
+
+
+def test_a_233_byte_name_is_copied_whole_and_a_234_byte_name_loses_one_byte() -> None:
+    # 233 = 255 - len("." + "." + 16 hex digits + ".tmp")
+    assert report_export._temp_prefix("a" * 233) == "." + "a" * 233 + "."
+    assert report_export._temp_prefix("a" * 234) == "." + "a" * 233 + "."

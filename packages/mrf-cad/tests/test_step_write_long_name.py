@@ -11,7 +11,7 @@ from OCP.TopoDS import TopoDS_Shape
 from mrfoundry.cad import step_io, write_step
 
 EDGE_M = 0.1  # edge of the test box; any positive length works
-NAME_MAX_BYTES = 255  # the longest single file name ext4, APFS and NTFS accept
+NAME_MAX_BYTES = 255  # longest name in bytes on ext4 and APFS; NTFS allows 255 UTF-16 units
 
 
 def _box() -> TopoDS_Shape:
@@ -46,3 +46,9 @@ def test_the_temporary_name_fits_and_keeps_the_random_part_and_suffix() -> None:
 
 def test_a_short_name_is_copied_whole() -> None:
     assert step_io._temp_prefix("part.step") == ".part.step."
+
+
+def test_a_233_byte_name_is_copied_whole_and_a_234_byte_name_loses_one_byte() -> None:
+    # 233 = 255 - len("." + "." + 16 hex digits + ".tmp")
+    assert step_io._temp_prefix("a" * 233) == "." + "a" * 233 + "."
+    assert step_io._temp_prefix("a" * 234) == "." + "a" * 233 + "."
