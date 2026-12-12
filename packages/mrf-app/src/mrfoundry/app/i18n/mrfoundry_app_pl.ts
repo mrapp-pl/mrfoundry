@@ -130,8 +130,8 @@
         <translation>Ten format pliku nie jest obsługiwany.</translation>
     </message>
     <message>
-        <source>The file is damaged or is not a valid casting model.</source>
-        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+        <source>The casting model could not be imported. See the details.</source>
+        <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The file on disk now holds another casting model, so it was not overwritten.</source>
