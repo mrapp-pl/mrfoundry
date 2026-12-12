@@ -38,7 +38,8 @@ range, and so are the computed values: a subnormal input, or inputs at the edges
 floating-point range that make a result (or a partial product inside one formula) overflow,
 underflow to zero or become subnormal, raise :class:`ValueError` instead of returning it
 silently. A "positive finite number" in the Raises sections below is also a normal float:
-a subnormal one is rejected.
+a subnormal one is rejected. The ``ingate_count`` and ``filter_count`` arguments are at most
+:data:`MAX_COUNT`, a software resource limit, not a physical value.
 """
 
 import math
@@ -74,6 +75,7 @@ __all__ = [
     "INGATE_VELOCITY_QUANTITY",
     "LOSS_COEFFICIENT_LIMITS",
     "LOSS_COEFFICIENT_QUANTITY",
+    "MAX_COUNT",
     "MOLD_CLASS_QUANTITY",
     "POUR_TIME_CHART_MASS_QUANTITY",
     "POUR_TIME_CHART_QUANTITY",
@@ -251,7 +253,17 @@ RUNNER_TYPE_QUANTITY: Final = "runner_type"
 
 SPLIT_SUM_TOLERANCE: Final = 1e-9
 """Absolute tolerance on the sum of a split (fractions that must add up to 1). It only
-absorbs the rounding of floating-point addition; it is not a physical value."""
+absorbs the rounding of floating-point addition; it is not a physical value. An accepted
+split is scaled by its sum, so the parts add up to the whole to rounding."""
+
+MAX_COUNT: Final = 10_000
+"""Largest number of ingates or filters the rules accept. A software resource limit, not a
+physical value: :func:`gating_areas` builds one area per ingate, so its time and memory grow
+with the count, and one integer (for example in an assistant tool call) must not be able to
+exhaust them. A probe of :func:`gating_areas` on a 4-CPU machine measured a few ms and
+0.7 MB peak at this count (about 3 ms with an even split, 6 ms with an explicit one; about
+25 ms and 7 MB at ten times the count with an even split), well under a second. The
+limit is meant to be generous: it only stops counts that would cost time or memory."""
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +336,18 @@ def _count(value: int, *, name: str) -> int:
         raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
     if value < 1:
         raise ValueError(f"{name} = {value} must be at least 1")
+    # As check_finite: an integer beyond the float range raises OverflowError when a rule
+    # turns it into a float; report it as the ValueError of the Raises sections. The value
+    # is not printed, since a very long integer cannot even be turned into a string.
+    try:
+        float(value)
+    except OverflowError:
+        raise ValueError(f"{name} is too large for a float") from None
+    if value > MAX_COUNT:
+        raise ValueError(
+            f"{name} = {value} is above {MAX_COUNT}, the software limit of the rules on the "
+            "number of ingates or filters (MAX_COUNT)"
+        )
     return value
 
 
@@ -340,7 +364,11 @@ def _merge(*groups: SourceKeys) -> SourceKeys:
 
 
 def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[float, ...]:
-    """Return the fractions of a split into ``count`` parts: even, or the given ones."""
+    """Return the fractions of a split into ``count`` parts: even, or the given ones.
+
+    Given fractions whose sum is within :data:`SPLIT_SUM_TOLERANCE` of 1 are divided by
+    that sum, so they add up to 1 to rounding and the parts they give add up to the whole.
+    """
     if split is None:
         return tuple(1.0 / count for _ in range(count))
     if isinstance(split, str):
@@ -351,7 +379,12 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
-    return fractions
+    # A total above 1 can make a fraction near the smallest normal float subnormal; that
+    # fraction would pass its lost precision on to an area or a flow that is normal again.
+    return tuple(
+        _computed(fraction / total, name=f"{name}[{index}] scaled by the sum of {name}")
+        for index, fraction in enumerate(fractions)
+    )
 
 
 def _torricelli_speed_m_per_s(gravity_m_per_s2: float, head_m: float) -> float:
@@ -526,7 +559,9 @@ def pour_time_chart_s(
     Raises:
         ValueError: if ``m`` is not a positive finite number, the chart has other units or
             a time that is not positive or is subnormal, a mass basis is unknown, the two
-            mass bases differ, or a source key is invalid.
+            mass bases differ, a source key is invalid, or the interpolated time overflows
+            (chart points so far apart that the linear interpolation leaves the float
+            range).
         TypeError: if ``m`` is not a number or the source keys are a string.
     """
     mass = _positive(mass_kg, name="mass_kg")
@@ -542,6 +577,10 @@ def pour_time_chart_s(
     _check_mass_basis(mass_basis, chart_mass_basis)
     keys = check_source_keys(chart_source_keys, parameter="chart")
     result = chart.evaluate_result(mass, quantity=POUR_TIME_CHART_MASS_QUANTITY)
+    if result.value is not None:
+        # Between positive chart times the exact time is positive and finite, but the
+        # table's interpolation can overflow in a partial product; never return that.
+        _computed(result.value, name="pour_time_s")
     if not keys:
         result = result.with_warnings(
             RuleWarning(
@@ -795,7 +834,7 @@ def gating_areas(
         ratio: ``sprue_bottom : runner : ingate``.
         system_type: The preset's system type.
         ratio_source_keys: Source keys of the ratio (preset); ``()`` for a custom ratio.
-        ingate_count: Number of ingates, at least 1.
+        ingate_count: Number of ingates, from 1 to :data:`MAX_COUNT`.
         ingate_split: Fraction of the total ingate area per ingate, positive and adding up
             to 1 (within :data:`SPLIT_SUM_TOLERANCE`); ``None`` for an even split.
 
@@ -805,9 +844,10 @@ def gating_areas(
 
     Raises:
         ValueError: as :func:`choke_location`; also if ``A_ch`` is not a positive finite
-            number, ``ingate_count`` is below 1, the split does not match the count or
-            does not add up to 1, a source key is invalid, or an area or the scale
-            ``A_ch / r_choke`` overflows or underflows.
+            number, ``ingate_count`` is below 1 or above :data:`MAX_COUNT`, the split
+            does not match the count or does not add up to 1, a source key is invalid, or
+            an area, the scale ``A_ch / r_choke`` or a split fraction scaled by the sum of
+            the split overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     choke_area = _positive(choke_area_m2, name="choke_area_m2")
@@ -1000,8 +1040,8 @@ def ingate_velocities(
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
             are no areas, the split does not match them or does not add up to 1, a source
             key is invalid, the limit is stated verified without source keys, or a flow, a
-            velocity, an area-proportional fraction or the total area overflows or
-            underflows.
+            velocity, an area-proportional fraction, a split fraction scaled by the sum of
+            the split or the total area overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
@@ -1212,7 +1252,8 @@ def check_series_runner_split(*, runner_type: RunnerType | str, ingate_count: in
         ``"1"``.
 
     Raises:
-        ValueError: if the runner type is unknown or ``ingate_count`` is below 1.
+        ValueError: if the runner type is unknown, or ``ingate_count`` is below 1 or
+            above :data:`MAX_COUNT`.
         TypeError: if ``ingate_count`` is not an integer.
     """
     runner = _enum(RunnerType, runner_type, name="runner_type")
@@ -1291,7 +1332,7 @@ def filter_areas(
 
     Args:
         poured_mass_kg: Gross poured mass ``m`` through the filters.
-        filter_count: Number of filters ``n``, at least 1.
+        filter_count: Number of filters ``n``, from 1 to :data:`MAX_COUNT`.
         choke_area_m2: ``A_ch``, from :func:`choke_area_m2`.
         capacity_kg_per_m2: ``f_c``; ``None`` to skip this criterion.
         capacity_source_keys: Source keys of ``f_c``; ``()`` when it has none.
@@ -1307,7 +1348,8 @@ def filter_areas(
     Raises:
         ValueError: if neither criterion is given, source keys are given for a criterion
             that is not, an input is not a positive finite number, ``filter_count`` is
-            below 1, a source key is invalid, or an area overflows or underflows.
+            below 1 or above :data:`MAX_COUNT`, a source key is invalid, or an area
+            overflows or underflows.
         TypeError: if an input has the wrong type or source keys are a string.
     """
     mass = _positive(poured_mass_kg, name="poured_mass_kg")
