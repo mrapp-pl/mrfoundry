@@ -103,6 +103,9 @@ Warnings (rule 11)
   is every fed zone of a :func:`find_hot_spots` analysis): the message names the worst
   neck and its voxel, and the inversion, if any.
 
+The warnings are recorded in the provenance of every route and of the whole analysis, in the
+same form as those of :mod:`.hot_spots`.
+
 All quantities are SI.
 """
 
@@ -113,10 +116,9 @@ import math
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import numpy as np
-from numpy.typing import NDArray
 
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, HotSpotAnalysis
 from mrfoundry.core.validity import RuleWarning, WarningCode
@@ -217,7 +219,9 @@ class FeedingRoute:
         riser_zone: The riser zone at the end of the route; ``None`` when the zone is unfed.
         zones: The zones of the route from ``zone`` to ``riser_zone``, both included; only
             ``(zone,)`` when unfed.
-        necks: The checks at the necks of the route, from ``zone`` toward the riser.
+        necks: The checks at the necks of the route, from ``zone`` toward the riser. The
+            routes through a neck that see the same far peak share one check (the checks
+            are immutable), so the necks are located once however many routes pass them.
         bottleneck_radius_m: Radius of the narrowest neck of the route; ``None`` when
             unfed.
         max_deficit_m: Largest deficit of the necks (0 when unfed): the padding the route
@@ -252,7 +256,7 @@ class FeedingRoute:
         return self.inversion is None
 
     def to_provenance(self) -> dict[str, Any]:
-        """JSON-serializable record of the route."""
+        """JSON-serializable record of the route and its warnings."""
         return {
             "zone": self.zone,
             "status": "fed" if self.fed else "unfed",
@@ -263,6 +267,7 @@ class FeedingRoute:
             "inversion": None if self.inversion is None else list(self.inversion),
             "inversion_m": self.inversion_m,
             "necks": [neck.to_provenance() for neck in self.necks],
+            "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
 
 
@@ -301,7 +306,8 @@ class FeedingAnalysis:
         return next((route for route in self.routes if route.zone == zone), None)
 
     def to_provenance(self) -> dict[str, Any]:
-        """JSON-serializable record of the method, the parameters and the results."""
+        """JSON-serializable record of the method, the parameters, the results and the
+        warnings."""
         return {
             "method": FEEDING_METHOD,
             "version": FEEDING_METHOD_VERSION,
@@ -312,7 +318,18 @@ class FeedingAnalysis:
             "riser_zones": list(self.riser_zones),
             "riser_position": FEEDING_RISER_POSITION,
             "routes": [route.to_provenance() for route in self.routes],
+            "warnings": [_warning_to_dict(w) for w in self.warnings],
         }
+
+
+def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
+    """The record of a warning, as in the hot spot provenance (:mod:`.hot_spots`)."""
+    return {
+        "code": warning.code.value,
+        "quantity": warning.quantity,
+        "value": warning.value,
+        "message": warning.message,
+    }
 
 
 def _riser_zone_labels(riser_zones: Iterable[int], zone_count: int) -> tuple[int, ...]:
@@ -459,9 +476,54 @@ def _check_finite(analysis: HotSpotAnalysis) -> None:
             raise ValueError(f"{name} must be finite, got {value!r}")
 
 
-def _triple(flat_index: int, shape: tuple[int, ...]) -> tuple[int, int, int]:
-    i, j, k = np.unravel_index(flat_index, shape)
-    return (int(i), int(j), int(k))
+class _NeckGeometry(NamedTuple):
+    """The part of a :class:`NeckCheck` that depends only on the neck, not on the route."""
+
+    radius_m: float
+    near_index: tuple[int, int, int]
+    far_index: tuple[int, int, int]
+    position_m: tuple[float, float, float]
+
+
+def _neck_geometry(
+    analysis: HotSpotAnalysis,
+    parent: dict[int, int],
+    tree: dict[tuple[int, int], float],
+    voxels: dict[tuple[int, int], tuple[int, int]],
+    far_zones: list[int],
+) -> dict[int, _NeckGeometry]:
+    """For every zone of ``far_zones``, the neck to its parent on the feeding routes with its
+    voxels and position (module docstring, step 5). Every neck is located once, however many
+    routes pass it."""
+    if not far_zones:
+        return {}
+    far_flat: list[int] = []
+    near_flat: list[int] = []
+    for far in far_zones:
+        near = parent[far]
+        first, second = voxels[(min(far, near), max(far, near))]  # smaller label first
+        far_flat.append(first if far < near else second)
+        near_flat.append(second if far < near else first)
+    grid = analysis.field.grid
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    far_index = np.stack(np.unravel_index(np.array(far_flat, dtype=np.int64), grid.shape), axis=1)
+    near_index = np.stack(np.unravel_index(np.array(near_flat, dtype=np.int64), grid.shape), axis=1)
+    far_center = origin + (far_index.astype(np.float64) + 0.5) * spacing
+    near_center = origin + (near_index.astype(np.float64) + 0.5) * spacing
+    position = (far_center + near_center) / 2
+    geometry: dict[int, _NeckGeometry] = {}
+    for far, far_row, near_row, position_row in zip(
+        far_zones, far_index.tolist(), near_index.tolist(), position.tolist(), strict=True
+    ):
+        near = parent[far]
+        geometry[far] = _NeckGeometry(
+            radius_m=tree[(min(far, near), max(far, near))],
+            near_index=(near_row[0], near_row[1], near_row[2]),
+            far_index=(far_row[0], far_row[1], far_row[2]),
+            position_m=(position_row[0], position_row[1], position_row[2]),
+        )
+    return geometry
 
 
 def _inversion(
@@ -520,7 +582,8 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         while walk[-1] not in risers:
             walk.append(parent[walk[-1]])
         paths[zone] = tuple(walk)
-    used = {(min(a, b), max(a, b)) for path in paths.values() for a, b in itertools.pairwise(path)}
+    # The routes form a tree: every neck of a route joins a zone to its parent.
+    used = {(min(zone, parent[zone]), max(zone, parent[zone])) for zone in paths}
     voxels = _neck_voxels(analysis, {edge: tree[edge] for edge in sorted(used)})
     missing = sorted(used - voxels.keys())
     if missing:
@@ -530,14 +593,10 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             f"distance of any voxel pair on their boundary; the analysis does not match its "
             f"zones and distance field"
         )
-
-    grid = analysis.field.grid
-    shape = grid.shape
-    origin = np.asarray(grid.origin_m, dtype=np.float64)
-    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
-
-    def center(index: tuple[int, int, int]) -> NDArray[np.float64]:
-        return np.asarray(origin + (np.asarray(index, dtype=np.float64) + 0.5) * spacing)
+    geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
+    # One check per neck and far peak, shared by all the routes through that neck that see
+    # the same far peak (the checks are immutable).
+    checks_by_peak: dict[tuple[int, int], NeckCheck] = {}
 
     routes: list[FeedingRoute] = []
     all_warnings: list[RuleWarning] = []
@@ -572,31 +631,27 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         path = paths[zone]
         checks: list[NeckCheck] = []
         peak_zone = path[0]
-        for far, near in itertools.pairwise(path):
+        for far in path[:-1]:
             if radius[far] > radius[peak_zone] or (
                 radius[far] == radius[peak_zone] and far < peak_zone
             ):
                 peak_zone = far
-            edge = (min(far, near), max(far, near))
-            neck_m = tree[edge]
-            first, second = voxels[edge]
-            far_flat, near_flat = (first, second) if far < near else (second, first)
-            far_index, near_index = _triple(far_flat, shape), _triple(near_flat, shape)
-            midpoint = (center(far_index) + center(near_index)) / 2
-            deficit_m = max(0.0, radius[peak_zone] - neck_m)
-            checks.append(
-                NeckCheck(
-                    near_zone=near,
+            check = checks_by_peak.get((far, peak_zone))
+            if check is None:
+                neck = geometry[far]
+                check = NeckCheck(
+                    near_zone=parent[far],
                     far_zone=far,
-                    neck_radius_m=neck_m,
-                    near_index=near_index,
-                    far_index=far_index,
-                    position_m=(float(midpoint[0]), float(midpoint[1]), float(midpoint[2])),
+                    neck_radius_m=neck.radius_m,
+                    near_index=neck.near_index,
+                    far_index=neck.far_index,
+                    position_m=neck.position_m,
                     far_peak_zone=peak_zone,
                     far_peak_radius_m=radius[peak_zone],
-                    deficit_m=deficit_m,
+                    deficit_m=max(0.0, radius[peak_zone] - neck.radius_m),
                 )
-            )
+                checks_by_peak[(far, peak_zone)] = check
+            checks.append(check)
         inversion, inversion_m = _inversion(path, radius, inversion_tolerance_m)
         max_deficit_m = max(check.deficit_m for check in checks)
         warnings: list[RuleWarning] = []
