@@ -623,3 +623,26 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     # Focus moves on to the neck table instead of to the next cell of the zone table.
     assert QApplication.focusWidget() is panel.neck_table
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
+
+
+def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    assert [table.accessibleName() for table in tables] == [
+        "Feeding zones",
+        "Necks between touching zones",
+        "Feeding routes",
+    ]
+    analyzed.set_language("pl")
+    QApplication.processEvents()
+    assert [table.accessibleName() for table in tables] == [
+        "Strefy zasilania",
+        "Przewężenia między stykającymi się strefami",
+        "Drogi zasilania",
+    ]
+    analyzed.set_language("en")
+    QApplication.processEvents()
+    assert panel.neck_table.accessibleName() == "Necks between touching zones"
