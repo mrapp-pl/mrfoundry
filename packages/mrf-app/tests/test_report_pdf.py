@@ -1,6 +1,7 @@
 """The draft PDF report (``mrf report`` with a ``.pdf`` output, Qt ``QTextDocument``)."""
 
 import hashlib
+import html
 import re
 import subprocess
 import sys
@@ -364,3 +365,46 @@ def test_pdf_table_cells_keep_their_padding(project: Path, tmp_path: Path) -> No
     gap = _gap_between(document, "Applies to", "Assumption")
     assert gap >= 6, gap
     buffer.close()
+
+
+def _pdf_title(raw: bytes) -> str:
+    document, buffer = _open_pdf_bytes(raw)
+    assert document.status() == QPdfDocument.Status.Ready
+    title = str(document.metaData(QPdfDocument.MetaDataField.Title))
+    buffer.close()
+    return title
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_document_title_is_the_html_title_of_the_project(project: Path, tmp_path: Path) -> None:
+    # The HTML <title> is "<project name> - mrFOUNDRY report"; the PDF's document title (the
+    # viewer's window or tab, the file's properties) must be the same, not one fixed string.
+    output = tmp_path / "report.pdf"
+    assert cli.main(["report", str(project), "-o", str(output)]) == cli.EXIT_OK
+    assert _pdf_title(output.read_bytes()) == "PDF test block - mrFOUNDRY report"
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_document_title_keeps_markup_and_bidi_controls_of_the_name(tmp_path: Path) -> None:
+    # An unterminated right-to-left override and markup characters in the name: the PDF title
+    # is the HTML title as a browser reads it, with the name unescaped and the override closed.
+    now = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    reference = CastingModelRef(path="input/part.stl", original_units="mm", scale_to_m=0.001)
+    name = "Bracket <b>&amp; ‮A\"'"
+    stored = Project(name=name, casting_model=reference, created_at=now, modified_at=now)
+    source = tmp_path / "odd.mrcast"
+    save_project(stored, source, {"input/part.stl": b"solid x\nendsolid x\n"})
+    output = tmp_path / "odd.pdf"
+    assert cli.main(["report", str(source), "-o", str(output)]) == cli.EXIT_OK
+    html_output = tmp_path / "odd.html"
+    assert cli.main(["report", str(source), "-o", str(html_output)]) == cli.EXIT_OK
+    match = re.search(r"<title>(.*?)</title>", html_output.read_text(encoding="utf-8"), re.S)
+    assert match is not None
+    expected = html.unescape(match.group(1))
+    assert expected == name + "‬ - mrFOUNDRY report"
+    assert _pdf_title(output.read_bytes()) == expected
+
+
+def test_pdf_document_title_falls_back_without_an_html_title() -> None:
+    assert _pdf_title(html_to_pdf_bytes("<p>x</p>")) == "mrFOUNDRY report"
+    assert _pdf_title(html_to_pdf_bytes("<p>x</p>", title="Given")) == "Given"
