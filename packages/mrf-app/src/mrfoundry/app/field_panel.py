@@ -337,7 +337,9 @@ class FieldPanel(QDockWidget):
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
                     count=self.number(
                         voxels_across_wall_text(
-                            analysis.voxels_across_thinnest_wall, analysis.min_voxels_across_wall
+                            analysis.voxels_across_thinnest_wall,
+                            analysis.min_voxels_across_wall,
+                            analysis.warnings,
                         )
                     ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),

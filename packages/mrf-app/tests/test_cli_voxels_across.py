@@ -1,8 +1,12 @@
-"""``mrf analyze`` and ``mrf info`` never show a voxel count below the minimum as the minimum.
+"""``mrf analyze`` and ``mrf info`` never show a flagged voxel count as the minimum.
 
 A count of 3.996 voxels across the thinnest wall against a minimum of 4 would round to "4"
 with three significant digits and read "4 voxels across; at least 4 needed", although the
 grid is too coarse. The CLI uses the rule of the desktop app (:mod:`mrfoundry.app.wall_text`).
+
+The extra decimals belong to a count the analysis flags as too few. A given wall gets exactly
+the minimum across it; the layout rounding may leave a hair less (3.9999999), which the check
+accepts, so such a count reads "4", not "3.9999999" (issue #962).
 """
 
 import subprocess
@@ -13,7 +17,14 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app import cli, cli_analysis
-from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project, save_project
+from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import (
+    AnalysisInputRef,
+    AnalysisRecord,
+    AnalysisWarning,
+    Project,
+    save_project,
+)
 
 _MINIMUM = 4.0
 
@@ -26,7 +37,19 @@ _QT_PROBE = (
 )
 
 
-def _record(voxels: float) -> AnalysisRecord:
+def _too_few(voxels: float) -> AnalysisWarning:
+    """The warning of an analysis whose count failed the voxel-count check."""
+    return AnalysisWarning(
+        code="out_of_range",
+        message=f"only {voxels:.2f} voxels across the thinnest wall",
+        quantity=VOXELS_ACROSS_WALL_QUANTITY,
+        value=voxels,
+        valid_min=_MINIMUM,
+        unit="1",
+    )
+
+
+def _record(voxels: float, flagged: bool) -> AnalysisRecord:
     return AnalysisRecord(
         name="mrfoundry.analysis.distance_field",
         version="3",
@@ -41,61 +64,79 @@ def _record(voxels: float) -> AnalysisRecord:
         thinnest_wall_source="given",
         voxels_across_thinnest_wall=voxels,
         min_voxels_across_wall=_MINIMUM,
+        warnings=[_too_few(voxels)] if flagged else [],
     )
 
 
 def _analyze_output(
     voxels: float,
+    flagged: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> str:
     project = tmp_path / "block.mrcast"
-    monkeypatch.setattr(cli_analysis, "_run_analysis_step", lambda args: (project, _record(voxels)))
+    monkeypatch.setattr(
+        cli_analysis, "_run_analysis_step", lambda args: (project, _record(voxels, flagged))
+    )
     assert cli.main(["analyze", str(project)]) == cli.EXIT_OK
     return capsys.readouterr().out
 
 
-def _info_output(voxels: float, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> str:
+def _info_output(
+    voxels: float, flagged: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> str:
     path = tmp_path / "stored.mrcast"
     now = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
-    project = Project(name="Stored", created_at=now, modified_at=now, analyses=[_record(voxels)])
+    project = Project(
+        name="Stored", created_at=now, modified_at=now, analyses=[_record(voxels, flagged)]
+    )
     save_project(project, path, {})
     assert cli.main(["info", str(path)]) == cli.EXIT_OK
     return capsys.readouterr().out
 
 
 _CASES = [
-    # Below the minimum: decimals are added until the count reads as below it.
-    (3.996, "3.996 voxels across; at least 4 needed"),
-    (3.9996, "3.9996 voxels across; at least 4 needed"),
+    # Flagged as below the minimum: decimals are added until the count reads as below it.
+    (3.996, True, "3.996 voxels across; at least 4 needed"),
+    (3.9999, True, "3.9999 voxels across; at least 4 needed"),
+    (3.9999999996, True, "3.9999999996 voxels across; at least 4 needed"),
+    (3.9999999999999996, True, "3.9999999999999996 voxels across; at least 4 needed"),
     # Three significant digits that already read below the minimum are kept.
-    (3.5, "3.5 voxels across; at least 4 needed"),
-    (0.0034, "0.0034 voxels across; at least 4 needed"),
-    # At or above the minimum: three significant digits, as before.
-    (4.0, "4 voxels across; at least 4 needed"),
-    (6.25, "6.25 voxels across; at least 4 needed"),
-    (4.0004, "4 voxels across; at least 4 needed"),
+    (3.5, True, "3.5 voxels across; at least 4 needed"),
+    (0.0034, True, "0.0034 voxels across; at least 4 needed"),
+    # Passed the check (no warning): three significant digits, also a hair below the minimum.
+    (3.9999999, False, "4 voxels across; at least 4 needed"),
+    (3.9999999996, False, "4 voxels across; at least 4 needed"),
+    (3.9999999999999996, False, "4 voxels across; at least 4 needed"),
+    (4.0, False, "4 voxels across; at least 4 needed"),
+    (6.25, False, "6.25 voxels across; at least 4 needed"),
+    (4.0004, False, "4 voxels across; at least 4 needed"),
 ]
 
 
-@pytest.mark.parametrize(("voxels", "expected"), _CASES)
-def test_analyze_never_shows_a_count_below_the_minimum_as_the_minimum(
+@pytest.mark.parametrize(("voxels", "flagged", "expected"), _CASES)
+def test_analyze_never_shows_a_flagged_count_as_the_minimum(
     voxels: float,
+    flagged: bool,
     expected: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    out = _analyze_output(voxels, tmp_path, monkeypatch, capsys)
+    out = _analyze_output(voxels, flagged, tmp_path, monkeypatch, capsys)
     assert f"thinnest wall: 11.6 mm (given, {expected})" in out
 
 
-@pytest.mark.parametrize(("voxels", "expected"), _CASES)
-def test_info_never_shows_a_count_below_the_minimum_as_the_minimum(
-    voxels: float, expected: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(("voxels", "flagged", "expected"), _CASES)
+def test_info_never_shows_a_flagged_count_as_the_minimum(
+    voxels: float,
+    flagged: bool,
+    expected: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    out = _info_output(voxels, tmp_path, capsys)
+    out = _info_output(voxels, flagged, tmp_path, capsys)
     assert f"  thinnest wall: 11.6 mm (given, {expected})" in out
 
 
