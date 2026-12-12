@@ -11,13 +11,15 @@ The check fails (exit code 1) when:
   manifest is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or
   fails its schema (unknown ``schema_version``, a released profile without
   ``content_hash``, ...),
-- a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, so it would
-  not be loaded (rule 11),
-- a data file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML,
-  fails the schema of :mod:`mrfoundry.core.profile` (units, ranges, origin metadata and
-  confidence ceilings, preset ratio against its system type, ...) or holds an entry kind that
-  does not belong in its section (one error per data file of a section, however many checks
-  read it; a dataset outside the sections is reported by each parameter that points to it),
+- a ``*.toml`` file lies outside ``profile.toml``, the sections and ``materials/``, or lies
+  in a section but would not be loaded (a suffix not in lowercase, the bare name ``.toml``)
+  (rule 11),
+- a data file is not a regular file (a named pipe, ...; it is never opened), is not valid
+  UTF-8, starts with a UTF-8 byte order mark, is not valid TOML, fails the schema of
+  :mod:`mrfoundry.core.profile` (units, ranges, origin metadata and confidence ceilings,
+  preset ratio against its system type, ...) or holds an entry kind that does not belong in
+  its section (one error per data file of a section, however many checks read it; a
+  dataset outside the sections is reported by each parameter that points to it),
 - an entry id repeats, one parameter id is given in two units (or in another unit than the
   public constant of that id), or tables of one id differ in ``x_quantity`` or ``y_unit``,
 - the ADR 0010 materials checker fails on ``materials/`` (layered on the public materials),
@@ -43,10 +45,12 @@ The check fails (exit code 1) when:
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
 
-A draft profile passes with a warning. ``--release`` checks the profile, requires a changelog
-entry for its revision, then writes ``content_hash`` (at the top and in that changelog entry)
-and sets ``status = "released"`` in ``profile.toml``. A revision whose changelog entry already
-records another hash is not released again: changed content needs a new revision.
+A directory without ``profile.toml`` is one error and nothing else is checked, so a wrong
+``--path`` does not walk a whole tree. A draft profile passes with a warning. ``--release``
+checks the profile, requires a changelog entry for its revision, then writes ``content_hash``
+(at the top and in that changelog entry) and sets ``status = "released"`` in ``profile.toml``.
+A revision whose changelog entry already records another hash is not released again: changed
+content needs a new revision.
 
 Exit code 0 means the profile passed (and, with ``--release``, was released). Exit code 2 means
 wrong command-line arguments.
@@ -106,6 +110,7 @@ from mrfoundry.core.profile import (
     profile_data_files,
     read_profile_file,
     read_profile_refs,
+    unexpected_profile_path_message,
     unexpected_profile_paths,
 )
 from mrfoundry.core.validity import ValidityRange
@@ -155,12 +160,21 @@ class _Context:
     materials: MaterialRegistry | None
     files: list[tuple[Path, ProfileFile]]
     allow_todo: bool
+    _records: dict[str, object] | None = field(default=None, init=False, repr=False)
 
     def records(self) -> dict[str, object]:
-        return {record.id: record for _, parsed in self.files for record in parsed.records}
+        """Every record of the profile by id, built once (``files`` does not change)."""
+        if self._records is None:
+            self._records = _records_by_id(self.files)
+        return self._records
 
     def where(self, path: Path, entry_key: str) -> str:
         return f"{path}: {entry_key}"
+
+
+def _records_by_id(files: Sequence[tuple[Path, ProfileFile]]) -> dict[str, object]:
+    """Every record of ``files`` by id; of two records with one id, the later one."""
+    return {record.id: record for _, parsed in files for record in parsed.records}
 
 
 def check_profile(
@@ -172,6 +186,9 @@ def check_profile(
     allow_todo: bool = False,
 ) -> CheckReport:
     """Check a profile directory; every file is checked and every problem listed.
+
+    Without ``profile.toml`` the directory is most likely not a profile: that is the only
+    error, and nothing below the directory is read.
 
     Args:
         profile_dir: the profile directory.
@@ -189,6 +206,10 @@ def check_profile(
         report.manifest = load_manifest(profile_dir)
     except ProfileLoadError as error:
         report.errors.append(str(error))
+        if not (profile_dir / MANIFEST_FILE).exists():
+            # Most likely not a profile directory at all (a wrong --path): walking it could
+            # take minutes and bury this one error under many others.
+            return report
     public_keys: frozenset[str] | None = None
     try:
         public_bibtex = load_bibtex(bibtex_path)
@@ -199,7 +220,7 @@ def check_profile(
         report.errors.extend(bibtex_problem_error(bibtex_path, p) for p in public_bibtex.problems)
     profile_keys = _read_profile_keys(report, profile_dir)
     for path in unexpected_profile_paths(profile_dir):
-        report.errors.append(f"{path}: looks like profile data but is not in a profile section")
+        report.errors.append(f"{path}: {unexpected_profile_path_message(profile_dir, path)}")
 
     files: list[tuple[Path, ProfileFile]] = []
     for section, path in profile_data_files(profile_dir):
@@ -457,14 +478,14 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
         )
         return
     path = context.directory / relative
-    if not path.is_file():
+    if not path.exists() and not path.is_symlink():
         context.report.errors.append(f"{where}: dataset file {dataset.file!r} does not exist")
         return
     try:
         actual = canonical_file_hash(path)
     except ProfileLoadError as error:
         # A dataset that is a data file of the measurements section has had the same error
-        # reported by its loader already (a file that is not valid UTF-8, ...): one error per
+        # reported by its loader already (not valid UTF-8, a named pipe, ...): one error per
         # file. One outside the section is not loaded, so the parameter reports it here.
         if str(error) not in context.report.errors:
             context.report.errors.append(f"{where}: dataset: {error}")
