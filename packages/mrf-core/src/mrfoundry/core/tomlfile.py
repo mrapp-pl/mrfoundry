@@ -25,11 +25,18 @@ _UTF8_BOM = "\ufeff"
 def read_toml_text(path: Path, error_type: TomlErrorType) -> str:
     """The text of the TOML file at ``path``, decoded as strict UTF-8.
 
+    A path that exists but is neither a regular file nor a directory (a named pipe, a device,
+    a socket, or a symbolic link to one) is not opened, since reading it could wait forever:
+    it raises ``not a regular file``, as the foundry profile loader does for its ``refs.bib``.
+
     Raises:
         Exception: ``error_type(path, message)``, chained to the error behind it, if the file
-            cannot be read, is not valid UTF-8 (the message gives the reason and the offset of
-            the first bad byte), or starts with a UTF-8 byte order mark.
+            cannot be read, is not a regular file, is not valid UTF-8 (the message gives the
+            reason and the offset of the first bad byte), or starts with a UTF-8 byte order
+            mark.
     """
+    if path.exists() and not path.is_file() and not path.is_dir():
+        raise error_type(path, "not a regular file")
     try:
         data = path.read_bytes()
     except OSError as error:
