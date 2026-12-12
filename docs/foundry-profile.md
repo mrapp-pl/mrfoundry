@@ -70,7 +70,7 @@ Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checke
 
 - `source = "TODO(source)"` counts as given here; the checker then fails unless `--allow-todo` is given.
 - `sample_count` is at least 2. `dataset`, `sample_count` and `spread` are accepted only with `foundry_calibration` (`Parameter._check_parameter`, `profile.py:591`).
-- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:285`).
+- The checker requires the `bibtex_key` of a `vendor_document` entry's `source` to be in the profile's own `refs.bib`, not the public one (`_check_entries`, `profile_check.py:293`).
 
 An entry whose `source` is still `TODO(source)`, or that has low confidence or origin `default`, makes results carry `missing_source` or `low_confidence` warnings (`_Entry.provenance_warnings`, `profile.py:516`).
 
@@ -112,7 +112,9 @@ In a source checkout the same check runs as a tool:
 uv run python tools/check_profile.py --path DIR [--bib FILE] [--public-materials DIR] [--constants-dir DIR] [--allow-todo] [--release]
 ```
 
-Documented in its module docstring, `profile_check.py:1-44`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
+Documented in its module docstring, `profile_check.py:1-51`. It validates schema, references, `TODO(source)` (unless `--allow-todo`), `applies_to` conflicts and the released hash. A draft passes with a warning. `--release` writes `content_hash` and sets `status = "released"`; it needs a changelog entry for the revision and refuses changed content under an already released revision, and it does not combine with `--allow-todo`. Exit code 0 means passed, 1 means failed, 2 means wrong arguments.
+
+- A `foundry_calibration` parameter must agree with every pour of its dataset: the pour's `pour_time_definition` and its alloy, alloy family, system, mold type, mold class and filter against `applies_to`; at least `sample_count` agreeing pours must lie inside `input_domain` (`mass_kg` is the mass of the parameter's `mass_basis`, else the gross poured mass), and the value must lie inside `spread` (`_check_dataset`, `profile_check.py:434`). A parameter in `s/kg^0.5` must name a `sqrt_mass` pour time method, and a `mass_basis` must equal that of the method named (`_check_pour_time_method`, `profile_check.py:600`).
 
 CI (`.github/workflows/ci.yml`) runs `tools/check_profile.py` on both fictitious profiles, `tests/fixtures/profiles/fictitious_foundry_a` and `fictitious_foundry_b`. It also runs `tools/check_profile_locations.py`, which fails when a tracked `profile.toml` lies outside `tests/fixtures/profiles/`.
 

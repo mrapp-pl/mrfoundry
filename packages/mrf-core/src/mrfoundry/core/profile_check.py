@@ -27,7 +27,14 @@ The check fails (exit code 1) when:
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
 - a reference does not resolve: material ids, mold types, pour time methods and their chart
   tables (over ``mass_kg``, in ``s``), ladles, basins, filters, and calibration datasets with
-  their canonical hash and at least ``sample_count`` pours,
+  their canonical hash,
+- a calibrated parameter disagrees with its dataset (ADR 0017 section 6): a pour uses another
+  ``pour_time_definition`` or does not match its ``applies_to`` (alloy, alloy family, system,
+  mold type, mold class, filter), fewer than ``sample_count`` pours agree, fewer than
+  ``sample_count`` agreeing pours lie inside its ``input_domain``, or its value lies outside
+  its ``spread``,
+- a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass``, or a
+  parameter's ``mass_basis`` differs from that of the pour time method it names,
 - pour time methods that name one chart table state different ``mass_basis`` (a chart is
   valid for one mass basis),
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
@@ -75,6 +82,7 @@ from mrfoundry.core.profile import (
     MATERIALS_DIR,
     POUR_TIME_UNIT,
     REFS_FILE,
+    SQRT_MASS_COEFFICIENT_UNIT,
     AppliesTo,
     ChillRecord,
     Manifest,
@@ -427,6 +435,7 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     dataset = parameter.dataset
     if dataset is None:
         return
+    _check_spread(context, where, parameter)
     relative = Path(dataset.file)
     if relative.is_absolute() or ".." in relative.parts or relative.parts[:1] != ("measurements",):
         context.report.errors.append(
@@ -454,11 +463,165 @@ def _check_dataset(context: _Context, where: str, parameter: Parameter) -> None:
     parsed = next((item for file, item in context.files if file.resolve() == path.resolve()), None)
     if parsed is None:
         return  # the file did not load; that error is already reported
-    pours = sum(isinstance(record, PourRecord) for record in parsed.records)
-    if parameter.sample_count is not None and parameter.sample_count > pours:
+    agreeing: list[PourRecord] = []
+    for pour in (record for record in parsed.records if isinstance(record, PourRecord)):
+        problems = _pour_disagreements(context, parameter, pour)
+        context.report.errors.extend(
+            f"{where}: pour {pour.id} of dataset {dataset.file!r} {problem}" for problem in problems
+        )
+        if not problems:
+            agreeing.append(pour)
+    if parameter.sample_count is not None and parameter.sample_count > len(agreeing):
         context.report.errors.append(
-            f"{where}: sample_count {parameter.sample_count} is above the {pours} pour(s) in "
-            f"dataset {dataset.file!r}"
+            f"{where}: sample_count {parameter.sample_count} is above the {len(agreeing)} pour(s) "
+            f"in dataset {dataset.file!r} that use its pour_time_definition and agree with its "
+            "applies_to"
+        )
+    _check_input_domain(context, where, parameter, agreeing)
+
+
+def _check_spread(context: _Context, where: str, parameter: Parameter) -> None:
+    """The calibrated value lies inside its ``spread`` (ADR 0017 section 6).
+
+    The stored mu is the mean of the per-pour mu_i, and the stored s the least-squares fit
+    through the origin, sum(t_i * sqrt(m_i)) / sum(m_i), which is the mean of the per-pour s_i
+    weighted by m_i: either lies between the minimum and the maximum of the per-pour values.
+    """
+    spread = parameter.spread
+    if spread is not None and not spread.min <= parameter.value <= spread.max:
+        context.report.errors.append(
+            f"{where}: value {parameter.value} is outside its spread [{spread.min}, "
+            f"{spread.max}] (a mean or a least-squares fit through the origin lies between the "
+            "per-pour minimum and maximum)"
+        )
+
+
+def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecord) -> list[str]:
+    """How a pour of a calibrated parameter's dataset disagrees with the parameter.
+
+    The pour must use the parameter's ``pour_time_definition`` (a calibrated value is valid only
+    with the definition it was fitted with, ADR 0017 section 6) and match every ``applies_to``
+    key a pour record carries: ``alloy_id``, ``alloy_family`` (of the pour's alloy), ``system``,
+    ``mold_type``, ``mold`` (the class of the pour's mold type) and ``filter`` (a pour without
+    ``filter`` used none). ``mass_range_kg`` is not compared. A family or mold class that cannot
+    be looked up is not compared either: the missing material or record is reported by itself.
+    """
+    problems: list[str] = []
+    if pour.pour_time_definition != parameter.pour_time_definition:
+        problems.append(
+            f"uses pour_time_definition {pour.pour_time_definition!r}, not "
+            f"{parameter.pour_time_definition!r} (a calibrated value is valid only with the pour "
+            "time definition it was fitted with)"
+        )
+    applies_to = parameter.applies_to
+    family = _alloy_family(context, pour.alloy_id)
+    mold_class = _mold_class(context, pour.mold_type)
+    compared: tuple[tuple[str, object, object, str], ...] = (
+        ("alloy_id", applies_to.alloy_id, pour.alloy_id, ""),
+        (
+            "alloy_family",
+            applies_to.alloy_family,
+            None if family is None else family.value,
+            f" (alloy {pour.alloy_id!r})",
+        ),
+        ("system", applies_to.system, pour.system, ""),
+        ("mold_type", applies_to.mold_type, pour.mold_type, ""),
+        ("mold", applies_to.mold, mold_class, f" (mold_type {pour.mold_type!r})"),
+    )
+    for key, expected, actual, detail in compared:
+        if expected is None or actual is None:
+            continue
+        expected_text = getattr(expected, "value", expected)
+        if actual != expected_text:
+            problems.append(
+                f"has {key} {actual!r}{detail}, but applies_to says {key}={expected_text}"
+            )
+    if applies_to.filter == "required" and pour.filter is None:
+        problems.append("has no filter, but applies_to says filter=required")
+    elif applies_to.filter == "none" and pour.filter is not None:
+        problems.append(f"has filter {pour.filter!r}, but applies_to says filter=none")
+    return problems
+
+
+def _pour_inputs(parameter: Parameter, pour: PourRecord) -> dict[str, tuple[float | None, str]]:
+    """The ``input_domain`` quantities of a pour, each with a note for messages.
+
+    ``mass_kg`` is the mass of the parameter's ``mass_basis``; a parameter without one (the loss
+    coefficient mu) takes the gross poured mass, the m of mu_i = m/(rho*A*t*sqrt(2*g*H_eff))
+    (ADR 0017 section 6).
+    """
+    if parameter.mass_basis == "casting":
+        mass = (pour.casting_mass_kg, " (casting mass)")
+    else:
+        mass = (pour.gross_poured_mass_kg, " (gross poured mass)")
+    return {
+        "mass_kg": mass,
+        "h_eff_m": (pour.effective_head_m, ""),
+        "pouring_temperature_k": (pour.pouring_temperature_k, ""),
+    }
+
+
+def _check_input_domain(
+    context: _Context, where: str, parameter: Parameter, pours: Sequence[PourRecord]
+) -> None:
+    """At least ``sample_count`` of the agreeing pours lie inside ``input_domain``.
+
+    ``input_domain`` is the span of the pours the value was fitted on (ADR 0017 section 6). A
+    pour whose mu_i is outside (0, 1] is excluded from that fit and may lie outside the span,
+    so only fewer than ``sample_count`` pours inside is an error, reported for each pour outside.
+    """
+    domain = parameter.input_domain
+    dataset = parameter.dataset
+    if domain is None or dataset is None:
+        return
+    outside: list[str] = []
+    inside = 0
+    for pour in pours:
+        values = _pour_inputs(parameter, pour)
+        problems = []
+        for name, bounds in domain.items():
+            value, note = values[name]
+            if value is not None and not bounds.contains(value):
+                problems.append(
+                    f"{where}: pour {pour.id} of dataset {dataset.file!r} has {name} {value}"
+                    f"{bounds.unit_suffix()}{note} outside input_domain {bounds.format_bounds()}"
+                )
+        outside.extend(problems)
+        inside += not problems
+    required = len(pours) if parameter.sample_count is None else parameter.sample_count
+    if inside < required:
+        context.report.errors.extend(
+            f"{problem}; only {inside} of the {len(pours)} pour(s) that agree with the parameter "
+            f"lie inside it, fewer than sample_count {required}"
+            for problem in outside
+        )
+
+
+def _check_pour_time_method(context: _Context, where: str, parameter: Parameter) -> None:
+    """A parameter agrees with the pour time method record it names.
+
+    A parameter in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
+    method, and a parameter that states ``mass_basis`` the record's ``mass_basis``. A name that
+    is not a pour time method record is reported by the reference check.
+    """
+    record_id = parameter.pour_time_definition
+    record = context.records().get(record_id) if record_id is not None else None
+    if not isinstance(record, PourTimeMethodRecord):
+        return
+    if parameter.unit == SQRT_MASS_COEFFICIENT_UNIT and record.method != "sqrt_mass":
+        context.report.errors.append(
+            f"{where}: pour_time_definition {record_id!r} has method {record.method!r}; a "
+            f"parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
+        )
+    if parameter.mass_basis is not None and parameter.mass_basis != record.mass_basis:
+        stated = (
+            "states no mass_basis"
+            if record.mass_basis is None
+            else f"has mass_basis {record.mass_basis!r}"
+        )
+        context.report.errors.append(
+            f"{where}: mass_basis is {parameter.mass_basis!r}, but its pour_time_definition "
+            f"{record_id!r} {stated}"
         )
 
 
@@ -489,6 +652,7 @@ def _check_references(context: _Context) -> None:
                     entry.pour_time_definition,
                     "pour_time_method",
                 )
+                _check_pour_time_method(context, where, entry)
                 _check_dataset(context, where, entry)
             elif isinstance(entry, MoldRecord | SleeveRecord):
                 _check_material(context, where, entry.material_id, _MOLD)

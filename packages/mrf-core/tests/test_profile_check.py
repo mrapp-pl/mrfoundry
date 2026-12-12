@@ -18,6 +18,7 @@ from mrfoundry.core.bibtex import BibtexParse, bibtex_read_error, load_bibtex
 from mrfoundry.core.profile import (
     ProfileQuery,
     ProfileResolver,
+    canonical_file_hash,
     load_profile,
     profile_content_hash,
 )
@@ -991,3 +992,385 @@ def test_a_bad_dataset_outside_the_section_keeps_its_parameter_location(tmp_path
         f": dataset: {profile / nested}: not valid UTF-8 (invalid start byte at byte " in error
         for error in named
     ), named
+
+
+# ---------------------------------------------------------------------------
+# A calibrated parameter and the pours of its dataset (issue #709)
+# ---------------------------------------------------------------------------
+
+CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
+POUR_TIME = Path("process") / "pour_time.toml"
+
+
+def rehash_dataset(profile: Path) -> None:
+    """Point the calibrated loss coefficient at the edited pours (the hash check passes)."""
+    loss = profile / LOSS
+    text = loss.read_text(encoding="utf-8")
+    old = text.split('hash = "', 1)[1].split('"', 1)[0]
+    loss.write_text(text.replace(old, canonical_file_hash(profile / POURS)), encoding="utf-8")
+
+
+def edit_pour(profile: Path, pour_id: str, old: str, new: str) -> None:
+    """Replace ``old`` in the pour ``pour_id`` only, then rehash the dataset."""
+    path = profile / POURS
+    head, rest = path.read_text(encoding="utf-8").split(f'id = "{pour_id}"\n', 1)
+    body, sep, tail = rest.partition("[[records]]")
+    assert old in body, old
+    path.write_text(
+        f'{head}id = "{pour_id}"\n{body.replace(old, new, 1)}{sep}{tail}', encoding="utf-8"
+    )
+    rehash_dataset(profile)
+
+
+def calibrated_where(profile: Path) -> str:
+    return f"{profile / LOSS}: {CALIBRATED}"
+
+
+def dataset_pour(profile: Path, pour_id: str) -> str:
+    return f"{calibrated_where(profile)}: pour {pour_id} of dataset {POURS.as_posix()!r}"
+
+
+def sample_count_error(profile: Path, agreeing: int) -> str:
+    return (
+        f"{calibrated_where(profile)}: sample_count 2 is above the {agreeing} pour(s) in dataset "
+        f"{POURS.as_posix()!r} that use its pour_time_definition and agree with its applies_to"
+    )
+
+
+def add_alloy(profile: Path, alloy_id: str, family: str) -> None:
+    source = (profile / "materials" / "fictitious_steel_a.toml").read_text(encoding="utf-8")
+    text = source.replace('id = "fictitious_steel_a"', f'id = "{alloy_id}"', 1)
+    text = text.replace('family = "cast_steel"', f'family = "{family}"', 1)
+    (profile / "materials" / f"{alloy_id}.toml").write_text(text, encoding="utf-8")
+
+
+def test_rehashed_fixture_still_passes(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit_pour(profile, "a_pour_001", "pour_time_s = 11.1", "pour_time_s = 11.2")
+    assert check(profile) == []
+
+
+def test_pours_must_use_the_pour_time_definition_of_the_parameter(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for pour_id in ("a_pour_001", "a_pour_002"):
+        edit_pour(
+            profile,
+            pour_id,
+            'pour_time_definition = "a_sqrt_mass_stopper_to_riser"',
+            'pour_time_definition = "a_chart_stopper_to_riser"',
+        )
+    assert check(profile) == [
+        f"{dataset_pour(profile, pour_id)} uses pour_time_definition "
+        "'a_chart_stopper_to_riser', not 'a_sqrt_mass_stopper_to_riser' (a calibrated value is "
+        "valid only with the pour time definition it was fitted with)"
+        for pour_id in ("a_pour_001", "a_pour_002")
+    ] + [sample_count_error(profile, 0)]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        (
+            'system = "unpressurized"',
+            'system = "pressurized"',
+            "has system 'pressurized', but applies_to says system=unpressurized",
+        ),
+        (
+            'filter = "a_filter_1"\n',
+            "",
+            "has no filter, but applies_to says filter=required",
+        ),
+        (
+            'alloy_id = "fictitious_steel_a"',
+            'alloy_id = "fictitious_aluminum_b"',
+            "has alloy_family 'aluminum' (alloy 'fictitious_aluminum_b'), but applies_to says "
+            "alloy_family=cast_steel",
+        ),
+        (
+            'mold_type = "a_green_sand"',
+            'mold_type = "a_no_bake"',
+            "has mold_type 'a_no_bake', but applies_to says mold_type=a_green_sand",
+        ),
+    ],
+)
+def test_a_pour_must_agree_with_applies_to(
+    tmp_path: Path, old: str, new: str, problem: str
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_alloy(profile, "fictitious_aluminum_b", "aluminum")
+    equipment = profile / EQUIPMENT
+    no_bake = equipment.read_text(encoding="utf-8").split("[[records]]")[-1]
+    no_bake = no_bake.replace('id = "a_green_sand"', 'id = "a_no_bake"')
+    equipment.write_text(
+        equipment.read_text(encoding="utf-8") + "\n[[records]]" + no_bake, encoding="utf-8"
+    )
+    edit_pour(profile, "a_pour_001", old, new)
+    assert check(profile) == [
+        f"{dataset_pour(profile, 'a_pour_001')} {problem}",
+        sample_count_error(profile, 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        (
+            'alloy_family = "cast_steel", system',
+            'alloy_id = "fictitious_steel_a", alloy_family = "cast_steel", system',
+            "has alloy_id 'fictitious_steel_c', but applies_to says alloy_id=fictitious_steel_a",
+        ),
+        (
+            'filter = "required"',
+            'filter = "none"',
+            "has filter 'a_filter_1', but applies_to says filter=none",
+        ),
+        (
+            ', mold_type = "a_green_sand" }',
+            ', mold = "permanent" }',
+            "has mold 'sand' (mold_type 'a_green_sand'), but applies_to says mold=permanent",
+        ),
+    ],
+)
+def test_applies_to_must_agree_with_every_pour(
+    tmp_path: Path, old: str, new: str, problem: str
+) -> None:
+    # Here the parameter changes, so both pours disagree with it.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    add_alloy(profile, "fictitious_steel_c", "cast_steel")
+    edit_pour(profile, "a_pour_001", "fictitious_steel_a", "fictitious_steel_c")
+    edit_pour(profile, "a_pour_002", "fictitious_steel_a", "fictitious_steel_c")
+    if "alloy_id" not in old + new:
+        # Only the alloy_id case wants pours of another alloy than its applies_to.
+        edit_pour(profile, "a_pour_001", "fictitious_steel_c", "fictitious_steel_a")
+        edit_pour(profile, "a_pour_002", "fictitious_steel_c", "fictitious_steel_a")
+    edit(profile / LOSS, old, new)
+    errors = check(profile)
+    assert errors == [
+        f"{dataset_pour(profile, pour_id)} {problem}" for pour_id in ("a_pour_001", "a_pour_002")
+    ] + [sample_count_error(profile, 0)], errors
+
+
+def test_the_value_must_lie_inside_its_spread(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, "min = 0.115, max = 0.129", "min = 0.15, max = 0.19")
+    assert check(profile) == [
+        f"{calibrated_where(profile)}: value 0.122 is outside its spread [0.15, 0.19] (a mean "
+        "or a least-squares fit through the origin lies between the per-pour minimum and "
+        "maximum)"
+    ]
+
+
+def domain_error(
+    where: str, pour_id: str, value: str, bounds: str, inside: int, agreeing: int = 2
+) -> str:
+    return (
+        f"{where}: pour {pour_id} of dataset {POURS.as_posix()!r} has {value} outside "
+        f"input_domain {bounds}; only {inside} of the {agreeing} pour(s) that agree with the "
+        "parameter lie inside it, fewer than sample_count 2"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "errors"),
+    [
+        (
+            "mass_kg = { min = 50.0, max = 80.0 }",
+            "mass_kg = { min = 500.0, max = 800.0 }",
+            [
+                ("a_pour_001", "mass_kg 66.0 kg (gross poured mass)", "[500.0, 800.0] kg", 0),
+                ("a_pour_002", "mass_kg 77.0 kg (gross poured mass)", "[500.0, 800.0] kg", 0),
+            ],
+        ),
+        (
+            # Without mass_basis the mass is the gross poured mass (ADR 0017 section 6): the
+            # casting mass of the second pour, 60 kg, would lie inside.
+            "mass_kg = { min = 50.0, max = 80.0 }",
+            "mass_kg = { min = 50.0, max = 70.0 }",
+            [("a_pour_002", "mass_kg 77.0 kg (gross poured mass)", "[50.0, 70.0] kg", 1)],
+        ),
+        (
+            "h_eff_m = { min = 0.2, max = 0.3 }",
+            "h_eff_m = { min = 0.23, max = 0.3 }",
+            [("a_pour_002", "h_eff_m 0.222 m", "[0.23, 0.3] m", 1)],
+        ),
+        (
+            "h_eff_m = { min = 0.2, max = 0.3 }",
+            "h_eff_m = { min = 0.2, max = 0.3 }, "
+            "pouring_temperature_k = { min = 1880.0, max = 1900.0 }",
+            [("a_pour_002", "pouring_temperature_k 1877.0 K", "[1880.0, 1900.0] K", 1)],
+        ),
+    ],
+)
+def test_the_pours_must_lie_inside_input_domain(
+    tmp_path: Path, old: str, new: str, errors: list[tuple[str, str, str, int]]
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, old, new)
+    where = calibrated_where(profile)
+    assert check(profile) == [domain_error(where, *error) for error in errors]
+
+
+def test_pours_beyond_sample_count_may_lie_outside_input_domain(tmp_path: Path) -> None:
+    # A pour whose mu_i is outside (0, 1] is excluded from the fit, and input_domain is the
+    # span of the pours that were kept (ADR 0017 section 6), so the dataset may hold pours
+    # outside it as long as sample_count pours lie inside.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POURS
+    third = path.read_text(encoding="utf-8").split("[[records]]")[-1]
+    third = third.replace("a_pour_002", "a_pour_003").replace(
+        "FICTITIOUS-A-002", "FICTITIOUS-A-003"
+    )
+    third = third.replace("gross_poured_mass_kg = 77.0", "gross_poured_mass_kg = 555.0")
+    path.write_text(path.read_text(encoding="utf-8") + "\n[[records]]" + third, encoding="utf-8")
+    rehash_dataset(profile)
+    assert check(profile) == []
+    edit(profile / LOSS, "sample_count = 2", "sample_count = 3")
+    assert check(profile) == [
+        domain_error(
+            calibrated_where(profile),
+            "a_pour_003",
+            "mass_kg 555.0 kg (gross poured mass)",
+            "[50.0, 80.0] kg",
+            2,
+            3,
+        ).replace("sample_count 2", "sample_count 3")
+    ]
+
+
+SQRT_MASS_CASTING = """
+[[records]]
+kind = "pour_time_method"
+id = "a_sqrt_mass_casting"
+method = "sqrt_mass"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: metal shows in the riser"
+mass_basis = "casting"
+description = "FICTITIOUS pour time method of foundry A, in casting mass."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+
+[[parameters]]
+id = "pour_time_coefficient_s_per_kg0_5"
+entry_id = "a_pour_time_coefficient_calibrated"
+value = 1.44
+unit = "s/kg^0.5"
+mass_basis = "casting"
+pour_time_definition = "a_sqrt_mass_casting"
+valid_range = {{ min = 1.0, max = 2.0, unit = "s/kg^0.5" }}
+applies_to = {{ alloy_family = "cast_steel", system = "unpressurized" }}
+input_domain = {{ mass_kg = {{ min = {mass_min}, max = 65.0 }} }}
+description = "FICTITIOUS calibrated coefficient s, in casting mass."
+confidence = "medium"
+origin = "foundry_calibration"
+method = "sqrt_mass_least_squares"
+dataset = {{ file = "measurements/a_pours_fictitious.toml", hash = "{hash}" }}
+sample_count = 2
+spread = {{ std = 0.1, min = 1.4, max = 1.6 }}
+date = "2026-12-05"
+author = "FA"
+"""
+
+
+@pytest.mark.parametrize(("mass_min", "fails"), [(50.0, False), (58.0, True)])
+def test_a_coefficient_s_takes_the_mass_of_its_mass_basis(
+    tmp_path: Path, mass_min: float, fails: bool
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for pour_id in ("a_pour_001", "a_pour_002"):
+        edit_pour(profile, pour_id, '"a_sqrt_mass_stopper_to_riser"', '"a_sqrt_mass_casting"')
+    edit(profile / LOSS, '"a_sqrt_mass_stopper_to_riser"', '"a_sqrt_mass_casting"')
+    block = SQRT_MASS_CASTING.format(mass_min=mass_min, hash=canonical_file_hash(profile / POURS))
+    path = profile / POUR_TIME
+    path.write_text(path.read_text(encoding="utf-8") + block, encoding="utf-8")
+    expected = domain_error(
+        f"{path}: a_pour_time_coefficient_calibrated",
+        "a_pour_001",
+        "mass_kg 55.0 kg (casting mass)",
+        "[58.0, 65.0] kg",
+        1,
+    )
+    assert check(profile) == ([expected] if fails else [])
+
+
+# ---------------------------------------------------------------------------
+# A coefficient s and its pour time method record (issue #709)
+# ---------------------------------------------------------------------------
+
+S_WHERE = "a_pour_time_coefficient_steel"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problems"),
+    [
+        (
+            'mass_basis = "gross_poured"\npour_time_definition',
+            'mass_basis = "casting"\npour_time_definition',
+            [
+                "mass_basis is 'casting', but its pour_time_definition "
+                "'a_sqrt_mass_stopper_to_riser' has mass_basis 'gross_poured'"
+            ],
+        ),
+        (
+            'pour_time_definition = "a_sqrt_mass_stopper_to_riser"\nvalid_range',
+            'pour_time_definition = "a_chart_stopper_to_riser"\nvalid_range',
+            [
+                "pour_time_definition 'a_chart_stopper_to_riser' has method 'chart'; a "
+                "parameter in 's/kg^0.5' needs a 'sqrt_mass' method",
+                "mass_basis is 'gross_poured', but its pour_time_definition "
+                "'a_chart_stopper_to_riser' has mass_basis 'casting'",
+            ],
+        ),
+        (
+            'mass_basis = "gross_poured"\npour_time_definition = "a_sqrt_mass_stopper_to_riser"',
+            'mass_basis = "casting"\npour_time_definition = "a_chart_stopper_to_riser"',
+            [
+                "pour_time_definition 'a_chart_stopper_to_riser' has method 'chart'; a "
+                "parameter in 's/kg^0.5' needs a 'sqrt_mass' method",
+            ],
+        ),
+    ],
+    ids=["other_mass_basis", "chart_method_other_basis", "chart_method_same_basis"],
+)
+def test_a_coefficient_s_must_agree_with_its_method_record(
+    tmp_path: Path, old: str, new: str, problems: list[str]
+) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(path, old, new)
+    assert check(profile) == [f"{path}: {S_WHERE}: {problem}" for problem in problems]
+
+
+MANUAL_METHOD = """
+[[records]]
+kind = "pour_time_method"
+id = "a_manual"
+method = "manual"
+start_event = "FICTITIOUS: the ladle stopper opens"
+stop_event = "FICTITIOUS: metal shows in the riser"
+description = "FICTITIOUS manual pour time of foundry A."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test fixture value."
+"""
+
+
+def test_a_coefficient_s_needs_a_method_with_a_mass_basis(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    path.write_text(path.read_text(encoding="utf-8") + MANUAL_METHOD, encoding="utf-8")
+    edit(
+        path,
+        'pour_time_definition = "a_sqrt_mass_stopper_to_riser"\nvalid_range',
+        'pour_time_definition = "a_manual"\nvalid_range',
+    )
+    assert check(profile) == [
+        f"{path}: {S_WHERE}: pour_time_definition 'a_manual' has method 'manual'; a parameter "
+        "in 's/kg^0.5' needs a 'sqrt_mass' method",
+        f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
+        "'a_manual' states no mass_basis",
+    ]
