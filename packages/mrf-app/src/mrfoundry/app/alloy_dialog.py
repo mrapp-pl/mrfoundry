@@ -224,7 +224,9 @@ class AlloyDialog(QDialog):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Alloy of the project"))
+        title = self.tr("Alloy of the project")
+        self.setWindowTitle(title)
+        self.alloy_list.setAccessibleName(title)
         self.profile_label.setText(self._profile_text())
         notice = self.notice_text()
         self.notice_label.setText(notice)
