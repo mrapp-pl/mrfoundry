@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from OCP.BRep import BRep_Tool
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
@@ -46,7 +46,15 @@ def tessellate(
 
     Args:
         shape: The shape to triangulate, in meters. OCCT stores the triangulation on the
-            shape's faces, so an existing, finer triangulation may be reused.
+            shape's faces, so this changes ``shape``. A triangulation that records a linear
+            deflection is kept if OCCT finds that deflection fine enough for
+            ``linear_deflection_m`` (OCCT allows a small margin), and the face is
+            triangulated again otherwise. A triangulation that records no deflection (for
+            example one read from a file, such as an AP242 tessellation embedded in a STEP
+            file next to the B-rep) is removed from every face that has a surface, even if
+            meshing then fails, and replaced by one at the requested deflection. A face
+            without a surface (a tessellation-only file) cannot be triangulated again and
+            keeps its triangulation as it is.
         linear_deflection_m: Largest distance between a triangle and the exact surface.
         angular_deflection_rad: Largest angle between the normals of neighboring
             triangles on a curved face.
@@ -70,6 +78,7 @@ def tessellate(
         raise ValueError("cannot tessellate an empty shape")
 
     try:
+        _drop_unmeasured_triangulations(shape)
         mesher = BRepMesh_IncrementalMesh(
             shape, linear_deflection_m, False, angular_deflection_rad, False
         )
@@ -115,3 +124,26 @@ def tessellate(
     if not face_blocks:
         raise TessellationError("the shape has no faces")
     return Tessellation(vertices_m=np.concatenate(vertex_blocks), faces=np.concatenate(face_blocks))
+
+
+def _drop_unmeasured_triangulations(shape: TopoDS_Shape) -> None:
+    """Remove triangulations that record no deflection from the faces that have a surface.
+
+    OCCT reads a tessellation stored in a file onto the faces with a deflection of ``0.0``,
+    and ``BRepMesh_IncrementalMesh`` keeps such a triangulation as fine enough for any
+    requested deflection. A face without a surface has nothing to triangulate again, so it
+    keeps its triangulation.
+    """
+    builder = BRep_Builder()
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    while explorer.More():
+        face = _to_face(explorer.Current())
+        location = TopLoc_Location()
+        triangulation = BRep_Tool.Triangulation_s(face, location)
+        if (
+            triangulation is not None
+            and triangulation.Deflection() <= 0.0
+            and BRep_Tool.Surface_s(face, location) is not None
+        ):
+            builder.UpdateFace(face, None)
+        explorer.Next()
