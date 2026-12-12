@@ -37,6 +37,12 @@ _SLIDER_STEPS = 1000
 """Positions of the slider between the ends of the range (display resolution only)."""
 _SPIN_DECIMALS = PARTING_HEIGHT_DECIMALS
 _SPIN_STEP_MM = 1.0
+_NO_HEIGHT_TEXT = "\u2013"
+"""U+2013 EN DASH: what the spin box shows while no plane is on, instead of a height.
+
+Qt shows a spin box's special-value text at its minimum, and needs a non-empty one; a dash
+is the same in every UI language, so it is not translated.
+"""
 
 
 def mid_height_m(range_m: tuple[float, float]) -> float:
@@ -49,8 +55,9 @@ class PartingPlanePanel(QDockWidget):
     """Dock widget that switches the flat parting plane on and moves it.
 
     The window tells the panel the state with :meth:`set_state`; the panel reports what the
-    user chooses with :attr:`offset_chosen`. Every user-visible string is set in
-    :meth:`retranslate_ui`.
+    user chooses with :attr:`offset_chosen`. Every translated string is set in
+    :meth:`retranslate_ui`; the dash shown instead of a height while no plane is on
+    (``_NO_HEIGHT_TEXT``) is the same in every language and is set with the state.
     """
 
     offset_chosen = Signal(object)
@@ -163,13 +170,21 @@ class PartingPlanePanel(QDockWidget):
             for control in (self.offset_slider, self.offset_spin, self.mid_height_button):
                 control.setEnabled(on)
             controls = self._controls_range_mm()
-            if controls is not None:
-                self.offset_spin.setRange(*controls)
+            # Without a known range (no model or no mold top) the box keeps no range of a
+            # previous project either.
+            self.offset_spin.setRange(*(controls if controls is not None else (0.0, 0.0)))
             if on and self._offset_m is not None:
+                self.offset_spin.setSpecialValueText("")
                 self.offset_spin.setValue(
                     m_to_mm(display_zero(self._offset_m, LENGTH_ZERO_BELOW_M))
                 )
                 self.offset_slider.setValue(self._slider_position(self.offset_spin.value()))
+            else:
+                # No plane: show no height (not the one of a previous project) and put the
+                # slider at its start.
+                self.offset_spin.setSpecialValueText(_NO_HEIGHT_TEXT)
+                self.offset_spin.setValue(self.offset_spin.minimum())
+                self.offset_slider.setValue(self.offset_slider.minimum())
         finally:
             for widget in widgets:
                 widget.blockSignals(False)
