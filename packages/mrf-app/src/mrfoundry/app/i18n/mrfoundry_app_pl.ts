@@ -178,6 +178,10 @@
         <translation>Odmowa dostępu do pliku.</translation>
     </message>
     <message>
+        <source>The path is a folder, not a file.</source>
+        <translation>Ścieżka wskazuje folder, a nie plik.</translation>
+    </message>
+    <message>
         <source>A file operation failed (disk, permissions, or the file is in use).</source>
         <translation>Operacja na pliku nie powiodła się (dysk, uprawnienia lub plik jest używany).</translation>
     </message>
@@ -1212,6 +1216,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>{name} already exists. Do you want to replace it?</source>
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Folder exists</source>
+        <translation>Folder istnieje</translation>
+    </message>
+    <message>
+        <source>A folder named {name} already exists. Choose another name.</source>
+        <translation>Folder {name} już istnieje. Wybierz inną nazwę.</translation>
     </message>
     <message>
         <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
