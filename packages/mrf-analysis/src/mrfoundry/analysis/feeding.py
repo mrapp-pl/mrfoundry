@@ -120,6 +120,7 @@ from typing import Any, Final, NamedTuple
 
 import numpy as np
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, HotSpotAnalysis
 from mrfoundry.core.validity import RuleWarning, WarningCode
 
@@ -267,7 +268,7 @@ class FeedingRoute:
             "inversion": None if self.inversion is None else list(self.inversion),
             "inversion_m": self.inversion_m,
             "necks": [neck.to_provenance() for neck in self.necks],
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
@@ -318,18 +319,8 @@ class FeedingAnalysis:
             "riser_zones": list(self.riser_zones),
             "riser_position": FEEDING_RISER_POSITION,
             "routes": [route.to_provenance() for route in self.routes],
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    """The record of a warning, as in the hot spot provenance (:mod:`.hot_spots`)."""
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 def _riser_zone_labels(riser_zones: Iterable[int], zone_count: int) -> tuple[int, ...]:

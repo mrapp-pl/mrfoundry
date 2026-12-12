@@ -141,6 +141,7 @@ import numpy as np
 from scipy import ndimage
 from scipy.optimize import linear_sum_assignment
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
@@ -385,15 +386,6 @@ class UnmatchedHotSpot:
         }
 
 
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
-
-
 @dataclass(frozen=True, eq=False)
 class HotSpotComparison:
     """Result of :func:`compare_hot_spots`.
@@ -470,7 +462,7 @@ class HotSpotComparison:
                 "fine": [u.to_provenance() for u in self.unmatched_fine],
             },
             "agrees": self.agrees,
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
