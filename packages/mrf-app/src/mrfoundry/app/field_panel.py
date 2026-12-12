@@ -284,7 +284,7 @@ class FieldPanel(QDockWidget):
         self.setWindowTitle(self.tr("Distance field"))
         self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
-        # No label sits next to the slider, so screen readers get a name of its own.
+        # No label names the slider (the line below it shows the layer), so it gets its own.
         self.slider.setAccessibleName(self.tr("Slice layer"))
         self._update_position()
         self.info_label.setText(self.info_text())
