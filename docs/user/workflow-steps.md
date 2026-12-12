@@ -90,12 +90,12 @@ right when the code around them moves.
 6. **Risers:** feeding routes note `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`;
    riser sizing rules `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser`
    and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No source code
-   outside `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of other packages do.
+   outside `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
 7. **Gating system:** gating rules G1 to G9, listed in the module docstring of
    `packages/mrf-rules/src/mrfoundry/rules/gating.py`, for example
    `packages/mrf-rules/src/mrfoundry/rules/gating.py::choke_area_m2` and
    `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No source code outside
-   `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of other packages do.
+   `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
 8. **Yield:** no code in `packages/` computes the yield.
 9. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
    `app/main_window_step.py::export_step`; validity check and read-back check
