@@ -1,8 +1,12 @@
 """Piecewise-linear tables over one variable, in pure Python (no NumPy).
 
 A :class:`PiecewiseLinearTable` holds points ``(x_i, y_i)`` with ``x`` finite and strictly
-increasing and ``y`` finite. Between two points it interpolates linearly; at a point it returns
-that point's value exactly. It never extrapolates: outside ``[x_0, x_n]`` :meth:`evaluate`
+increasing and ``y`` finite. Points are ints or floats only: a bool, a string or any other type
+is rejected, not coerced. Consecutive ``x`` points must have a finite difference
+``x_{i+1} - x_i``, so the interpolation never divides by an overflowed width.
+
+Between two points the table interpolates linearly; at a point it returns that point's value
+exactly. It never extrapolates: outside ``[x_0, x_n]`` :meth:`evaluate`
 returns ``None``, and :meth:`evaluate_result` returns a :class:`~mrfoundry.core.validity.Result`
 without a value and with an ``out_of_range`` warning (rule 11 in AGENTS.md).
 
@@ -12,7 +16,7 @@ This is the reference evaluation for material tables (ADR 0010). Vectorized look
 
 import math
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -23,12 +27,33 @@ from mrfoundry.core.validity import Result, RuleWarning, ValidityRange, WarningC
 __all__ = ["PiecewiseLinearTable"]
 
 
+def _strict_points(values: object) -> object:
+    """Raise ``ValueError`` if an item of ``values`` is not an int or a float.
+
+    A bool is an int, so it is excluded by name; a string such as ``"2"`` is not coerced.
+    Any other iterable pydantic would accept as a tuple (a list, a generator) is turned into
+    a tuple first, so pydantic validates the very items checked here and a generator is read
+    only once. A str, bytes or a mapping is not split into items; pydantic rejects it.
+    """
+    if isinstance(values, str | bytes | bytearray | Mapping) or not isinstance(values, Iterable):
+        return values
+    try:
+        points = tuple(values)
+    except TypeError:  # e.g. a 0-d NumPy array: pydantic's error
+        return values
+    for index, value in enumerate(points):
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError(f"point {index} must be a number, not {value!r}")
+    return points
+
+
 class PiecewiseLinearTable(BaseModel):
     """Points of a function ``y(x)`` with linear interpolation and no extrapolation.
 
     Attributes:
-        x: abscissae in ``x_unit``, finite and strictly increasing, at least two.
-        y: ordinates in ``y_unit``, finite, as many as ``x``.
+        x: abscissae in ``x_unit``, ints or floats, finite and strictly increasing, at least
+            two; consecutive points have a finite difference.
+        y: ordinates in ``y_unit``, ints or floats, finite, as many as ``x``.
         x_unit: SI unit of ``x``, e.g. ``"K"``.
         y_unit: SI unit of ``y``, e.g. ``"W/(m*K)"``.
     """
@@ -39,6 +64,11 @@ class PiecewiseLinearTable(BaseModel):
     y: tuple[float, ...] = Field(min_length=2)
     x_unit: str
     y_unit: str
+
+    @field_validator("x", "y", mode="before")
+    @classmethod
+    def _numbers(cls, values: object) -> object:
+        return _strict_points(values)
 
     @field_validator("x", "y")
     @classmethod
@@ -64,6 +94,13 @@ class PiecewiseLinearTable(BaseModel):
                 raise ValueError(
                     f"x must be strictly increasing: point {index} ({self.x[index]}) does not "
                     f"exceed point {index - 1} ({self.x[index - 1]})"
+                )
+            if not math.isfinite(self.x[index] - self.x[index - 1]):
+                # The interpolation divides by this width; an overflow to inf would make
+                # every value in the interval y0 without a warning (rule 11).
+                raise ValueError(
+                    f"x points {index - 1} and {index} are too far apart: "
+                    f"{self.x[index]} - ({self.x[index - 1]}) is not a finite number"
                 )
         return self
 
@@ -110,9 +147,15 @@ class PiecewiseLinearTable(BaseModel):
     def evaluate_result(self, at: float, *, quantity: str) -> Result[float | None]:
         """Return ``y(at)`` as a :class:`Result`; outside the table: no value and a warning.
 
-        Finite points far apart (e.g. ``y`` from ``-1e308`` to ``1e308``) can interpolate to
-        an infinity or NaN; such a value comes with a ``non_finite`` warning (the contract of
-        :class:`~mrfoundry.core.validity.Result`).
+        Finite ``y`` points far apart (e.g. from ``-1e308`` to ``1e308``) can interpolate to
+        an infinity; such a value comes with a ``non_finite`` warning (the contract of
+        :class:`~mrfoundry.core.validity.Result`). This also happens when the exact value is
+        finite but the partial product ``(y1 - y0) * (at - x0)`` overflows (e.g. ``x`` and
+        ``y`` both from ``1`` to ``1e300``, at ``1e299``): the table keeps the plain formula
+        so that every finite value stays bit-identical, and reports the overflow instead of
+        rescaling it. Far-apart ``x`` points cannot cause this: a table whose consecutive
+        ``x`` points have no finite difference is rejected when it is built, and ``at - x0``
+        never exceeds ``x1 - x0``.
 
         Args:
             at: abscissa in :attr:`x_unit`.
