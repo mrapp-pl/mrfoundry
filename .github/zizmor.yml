@@ -1,0 +1,7 @@
+# Configuration for zizmor, the workflow security linter run by the zizmor job in
+# .github/workflows/workflow-lint.yml. Every rule turned off or ignored here gives its reason.
+rules:
+  self-repository:
+    # Style-only "help" finding: `uses: ./...` works the same; switching every local action and
+    # reusable workflow to the new syntax touches workflows that do not run on pull requests.
+    disable: true

@@ -51,7 +51,7 @@ Workflows in [`.github/workflows/`](.github/workflows/):
 | `STEP interop` | `step-interop.yml` | Pull requests that change the CAD, export, import, project or report code (paths listed in the file) or this workflow; weekly; on demand. | Opens the STEP files written by `mrf export-step` in FreeCAD (headless) and imports a FreeCAD STEP with `mrf import`; then builds a T0 project with its HTML report and adds the M1 acceptance table to the job summary (a progress meter, not a gate). |
 | `Build reproducibility` | `build-reproducibility.yml` | On demand (optionally seeded with `PYTHONHASHSEED` and `SOURCE_DATE_EPOCH`); pull requests that change this workflow, `tools/compare_bundles.py`, its test or `installer/mrfoundry.iss`. | Builds the onedir bundle and the unsigned setup twice on Windows and lists the files that differ (`tools/compare_bundles.py`). A measurement, not a gate. |
 | `golden-guard` | `golden-guard.yml` | Pull requests. | `tools/check_golden_pr.py`: a pull request that changes `tests/golden/` changes nothing else (rule 9 in [AGENTS.md](AGENTS.md)). |
-| `workflow-lint` | `workflow-lint.yml` | Pull requests and pushes to `main` that change `.github/workflows/`. | actionlint over the workflow files. |
+| `workflow-lint` | `workflow-lint.yml` | Pull requests and pushes to `main` that change `.github/workflows/`, `.github/actions/`, `dependabot.yml` or `zizmor.yml`. | actionlint and zizmor (security audit, offline, config in `.github/zizmor.yml`) over the workflow files. |
 
 CodeQL (Actions and Python) runs through GitHub's default setup, not a workflow file.
 

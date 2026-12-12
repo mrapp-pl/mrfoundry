@@ -5,11 +5,15 @@ on:
     paths:
       - ".github/workflows/**"
       - ".github/actions/**"
+      - ".github/dependabot.yml"
+      - ".github/zizmor.yml"
   push:
     branches: [main]
     paths:
       - ".github/workflows/**"
       - ".github/actions/**"
+      - ".github/dependabot.yml"
+      - ".github/zizmor.yml"
 
 permissions:
   contents: read
@@ -48,3 +52,32 @@ jobs:
           echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
       - name: Lint workflows
         run: actionlint -color
+
+  zizmor:
+    # Security lint of the workflows, local actions and dependabot.yml (template injection,
+    # unpinned actions, excessive permissions, persisted checkout credentials, ...).
+    # Rules turned off or ignored are listed with their reasons in .github/zizmor.yml.
+    # Offline audits only: no token is passed and nothing is uploaded.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ZIZMOR_VERSION: "1.33.1"
+      # SHA-256 of zizmor-1.33.1-py3-none-manylinux_2_28_x86_64.whl, from the "digests" field of
+      # https://pypi.org/pypi/zizmor/1.33.1/json (the official PyPI release, uploaded 2026-11-22).
+      # pip checks the downloaded wheel against it (--require-hashes); the wheel has no
+      # dependencies.
+      ZIZMOR_SHA256: "49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install zizmor (pinned, hash-verified)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/zizmor"
+          echo "zizmor==${ZIZMOR_VERSION} --hash=sha256:${ZIZMOR_SHA256}" > "$RUNNER_TEMP/zizmor.txt"
+          "$RUNNER_TEMP/zizmor/bin/pip" install --no-cache-dir --disable-pip-version-check \
+            --only-binary=:all: --no-deps --require-hashes -r "$RUNNER_TEMP/zizmor.txt"
+          echo "$RUNNER_TEMP/zizmor/bin" >> "$GITHUB_PATH"
+      - name: Audit workflows
+        run: zizmor --offline --color=always .github/
