@@ -993,7 +993,9 @@ def write_step(
     The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
     written to a temporary file in the target directory and moved into place with
     :func:`os.replace`, so a failure never leaves a partial file and never touches an
-    existing target.
+    existing target. If ``path`` is a symbolic link, the link is kept and the file it
+    points to is written (a dangling link gets its target created); the temporary file
+    then goes in that file's directory.
 
     The OCCT writer is configured through process-wide parameters. They are restored
     after the call; access to them is serialized with a module-level lock.
@@ -1013,7 +1015,8 @@ def write_step(
             written.
         NotADirectoryError: the parent of ``path`` exists but is not a directory. Nothing is
             written.
-        OSError: the temporary file cannot be created or moved into place (for example no
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``, naming ``path``),
+            or the temporary file cannot be created or moved into place (for example no
             permission).
     """
     if schema not in _OCCT_SCHEMA:
@@ -1040,18 +1043,39 @@ def write_step(
 
     file_path = Path(path)
     _check_target_path(file_path)
-    fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
+    target = _resolve_write_target(file_path)
+    fd, temp_name = create_temp_file(target.parent, prefix=f".{target.name}.", suffix=".tmp")
     os.close(fd)
     try:
         name = file_path.name if header_file_name is None else header_file_name
         _write_step_file(shape, Path(temp_name), schema, timestamp, name)
         if verify:
             verify_step_file(shape, temp_name)
-        os.replace(temp_name, file_path)
+        os.replace(temp_name, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
         raise
+
+
+def _resolve_write_target(file_path: Path) -> Path:
+    """Return the file a write to ``file_path`` must replace, following symbolic links.
+
+    ``os.replace`` replaces a symbolic link itself, so a write through a link would turn
+    the link into a regular file and leave the linked file unchanged. Writing to the
+    link's target instead keeps the link and updates the file it points to; a dangling
+    link gets its target created. The temporary file then goes in the target's
+    directory, so the rename stays on one file system and atomic. This is the rule
+    ``save_project`` in ``mrfoundry.project.archive`` follows.
+
+    Raises:
+        OSError: ``file_path`` is a symbolic link that loops (``errno.ELOOP``).
+    """
+    target = Path(os.path.realpath(file_path))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(file_path))
+    return target
 
 
 def _check_target_path(file_path: Path) -> None:
