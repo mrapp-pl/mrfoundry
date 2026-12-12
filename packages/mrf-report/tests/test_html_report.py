@@ -213,6 +213,18 @@ def test_default_html_is_the_screen_variant_not_the_print_one(tmp_path: Path) ->
     assert "printed in parentheses" not in report
 
 
+def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> None:
+    # The browser report shows areas in cm2 and volumes in cm3 too (#865), so its note must
+    # name them and the SI units of the data-si values, as the print note does.
+    path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
+    report = render_html(load_project(path), project_sha256="0" * 64)
+    assert (
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value." in report
+    )
+
+
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
@@ -309,7 +321,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the body style got ``overflow-wrap:anywhere`` and narrow screens a label
 # column of automatic width (#608): a diff of the rendered fixture against main showed those
 # two style lines as the only change.
-_DEFAULT_REPORT_SHA256 = "cab02efe8ee1565ba639c9eddf91cd671744c18e915b8b6ffa46df6f7ca90aaf"
+# Re-taken after the browser units note named cm2 and cm3 (#865): a diff of the rendered
+# fixture against main showed the note under the title as the only change.
+_DEFAULT_REPORT_SHA256 = "58c21371c5327f794506af57c97bedbd33214a88f1caa21db1240203279f597a"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:

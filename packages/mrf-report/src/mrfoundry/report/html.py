@@ -711,8 +711,9 @@ def _units_note() -> str:
             "parentheses after it."
         )
     return (
-        "Lengths are shown in millimeters; the exact SI value (meters) is in the "
-        "<code>data-si</code> attribute and the tooltip of each value."
+        "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
+        "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
+        "each value."
     )
 
 
