@@ -55,8 +55,9 @@ class PartingPlanePanel(QDockWidget):
     """Dock widget that switches the flat parting plane on and moves it.
 
     The window tells the panel the state with :meth:`set_state`; the panel reports what the
-    user chooses with :attr:`offset_chosen`. Every user-visible string is set in
-    :meth:`retranslate_ui`.
+    user chooses with :attr:`offset_chosen`. Every translated string is set in
+    :meth:`retranslate_ui`; the dash shown instead of a height while no plane is on
+    (``_NO_HEIGHT_TEXT``) is the same in every language and is set with the state.
     """
 
     offset_chosen = Signal(object)
