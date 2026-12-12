@@ -139,7 +139,33 @@ def test_the_sample_report_renders_every_optional_block(tmp_path: Path) -> None:
         assert title in titles
 
 
+def _named(title: str, doc: str) -> bool:
+    """Whether ``doc`` names ``title`` as a title, not only as a word in a sentence.
+
+    A title counts in a heading, in bold, in double quotes, or as a row of a table (alone in
+    its first cell or in a list such as ``| Created, Modified |``).
+    """
+    t = re.escape(title)
+    return any(
+        re.search(pattern, doc, re.M)
+        for pattern in (
+            rf"^#+ {t}$",
+            rf"\*\*{t}\*\*",
+            rf'"{t}( \(n\)| \(1\))?"',
+            rf"^\| (?:[^|]*, )?{t}(?:, [^|]*)? \|",
+        )
+    )
+
+
+def test_a_title_in_a_sentence_does_not_count() -> None:
+    assert _named("Alloy", "| Alloy | The alloy. |")
+    assert _named("Modified", "| Created, Modified | Times. |")
+    assert _named("Model hash differs", 'a box "Model hash differs (1)" appears')
+    assert not _named("Model", "| Model file | The model. |")
+    assert not _named("Alloy", "the alloy of the project and the Alloy of a part")
+
+
 def test_docs_report_md_names_every_title_of_the_report(tmp_path: Path) -> None:
     doc = REPORT_DOC.read_text(encoding="utf-8")
-    missing = sorted(t for t in _titles(_sample_report(tmp_path)) if t not in doc)
+    missing = sorted(t for t in _titles(_sample_report(tmp_path)) if not _named(t, doc))
     assert not missing, f"docs/report.md does not name: {missing}"

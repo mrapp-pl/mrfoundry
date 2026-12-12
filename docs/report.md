@@ -45,7 +45,7 @@ A table, row by row:
 | Alloy | The alloy of the project, or `not set` when the project has none. |
 | Stored analyses | The number of stored analyses. |
 | Warnings in all analyses | The **total number of warnings in all analyses**. A non-zero total is the quick signal to read the warning boxes below. |
-| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import". |
+| Import warnings | The number of warning codes the stored `import` step recorded. Shown only when there is at least one; the codes are in the "Import warnings" block of "Model import" (when the project has a casting model). |
 | Analyses with a different model hash | The number of analyses whose input model has the same path as the stored model but a different SHA-256. Shown only when there is at least one; each such analysis has a "Model hash differs" block. |
 
 A project without import warnings and without a different model hash has neither of the last
@@ -210,7 +210,7 @@ across the wall.
 | Project schema version | The schema version of the `.mrcast` file. |
 | Report generator (mrf-report) | The version of the report generator; `unknown` when it cannot be read. |
 | Build commit | The git commit of the build recorded in the project (with `(modified)` when tracked files had changes, `(modified state unknown)` when that could not be read; `unknown` when the commit could not be determined); `not recorded` for a project made before it was recorded. |
-| App version (mrf-app) | The app version recorded in the project; `not recorded` for a project made before it was recorded. |
+| App version (mrf-app) | The app version recorded in the project (`unknown` when it could not be determined); `not recorded` for a project made before it was recorded. |
 | Tool: ... | One row for each tool version recorded in the project, sorted by name, for example `numpy`, `scipy`, `trimesh`, `edt` and the mrFOUNDRY packages. |
 | Analysis N version | The name and version of analysis N. |
 
