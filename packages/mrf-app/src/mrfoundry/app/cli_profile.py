@@ -17,10 +17,10 @@ only read for the hash, and every other check is left to ``check``.
 ``tools/check_profile.py``, with the public layer (``data/materials`` and ``data/constants``)
 passed explicitly. Run from a source checkout, the public layer of that checkout is the default;
 a checkout is recognized by its ``packages/mrf-app/pyproject.toml``. A directory given with
-``--public-materials`` or ``--constants-dir`` must exist. The Windows bundle does not include
-``data/`` (``installer/mrfoundry.spec``), so there both directories must be given with
-``--public-materials`` and ``--constants-dir``; without them the command reports that the public
-layer is not bundled and fails. No other path is tried. The public bibliography is
+``--public-materials`` or ``--constants-dir`` must be an existing directory. The Windows bundle
+does not include ``data/`` (``installer/mrfoundry.spec``), so there both directories must be
+given with ``--public-materials`` and ``--constants-dir``; without them the command reports that
+the public layer is not bundled and fails. No other path is tried. The public bibliography is
 ``docs/theory/refs.bib``, which the bundle does include
 (:func:`mrfoundry.app.source_keys.refs_bib_path`).
 
