@@ -174,7 +174,9 @@ older project does not have reads `not recorded`.
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
-  found), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  found; `estimated, not determined`, without an uncertainty, when the analysis table reads
+  `not determined` because the grid does not resolve the whole solid),
+  **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
   `automatic`; `not recorded` for analyses stored without the grid generation record) and
   **Voxels required across the wall** (`min_voxels_across_wall`).
 
@@ -195,7 +197,8 @@ two separate notions:
 The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
 numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
 `mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
-documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+documented. A thinnest wall given by the user is an input, so it has no row; neither has one the
+analysis table reads as `not determined`. Source keys are
 looked up by quantity and a stable method identifier (name and version), not by the displayed
 label.
 
