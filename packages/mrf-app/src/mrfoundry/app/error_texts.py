@@ -78,8 +78,11 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
     if isinstance(error, UnsupportedFormatError):
         return QCoreApplication.translate("ErrorTexts", "This file format is not supported.")
     if isinstance(error, ModelImportError):
+        # Not only damaged files raise it: also an STL without a stated unit, a file that
+        # changed while it was read, an unreadable file or a re-import in another scale.
+        # The text must not blame the file; the reason is in "Show Details...".
         return QCoreApplication.translate(
-            "ErrorTexts", "The file is damaged or is not a valid casting model."
+            "ErrorTexts", "The casting model could not be imported. See the details."
         )
     if isinstance(error, ProjectMismatchError):
         return QCoreApplication.translate(
@@ -119,6 +122,8 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         )
     if isinstance(error, (zipfile.BadZipFile, EOFError)):
         return QCoreApplication.translate("ErrorTexts", "The file is damaged or incomplete.")
+    if isinstance(error, IsADirectoryError):
+        return QCoreApplication.translate("ErrorTexts", "The path is a folder, not a file.")
     if isinstance(error, FileExistsError):
         return QCoreApplication.translate("ErrorTexts", "The file already exists.")
     if isinstance(error, FileNotFoundError):

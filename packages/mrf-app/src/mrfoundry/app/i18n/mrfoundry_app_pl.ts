@@ -130,8 +130,8 @@
         <translation>Ten format pliku nie jest obsługiwany.</translation>
     </message>
     <message>
-        <source>The file is damaged or is not a valid casting model.</source>
-        <translation>Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.</translation>
+        <source>The casting model could not be imported. See the details.</source>
+        <translation>Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.</translation>
     </message>
     <message>
         <source>The file on disk now holds another casting model, so it was not overwritten.</source>
@@ -176,6 +176,10 @@
     <message>
         <source>Access to the file was denied.</source>
         <translation>Odmowa dostępu do pliku.</translation>
+    </message>
+    <message>
+        <source>The path is a folder, not a file.</source>
+        <translation>Ścieżka wskazuje folder, a nie plik.</translation>
     </message>
     <message>
         <source>A file operation failed (disk, permissions, or the file is in use).</source>
@@ -498,6 +502,10 @@
     <message>
         <source>Move the slice through the voxel grid</source>
         <translation>Przesuń przekrój przez siatkę wokselową</translation>
+    </message>
+    <message>
+        <source>Slice layer</source>
+        <translation>Warstwa przekroju</translation>
     </message>
     <message>
         <source>Layer {index} of {count}, {axis} = {position} mm</source>
@@ -1208,6 +1216,14 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>{name} already exists. Do you want to replace it?</source>
         <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Folder exists</source>
+        <translation>Folder istnieje</translation>
+    </message>
+    <message>
+        <source>A folder named {name} already exists. Choose another name.</source>
+        <translation>Folder {name} już istnieje. Wybierz inną nazwę.</translation>
     </message>
     <message>
         <source>STEP AP214 (*.step *.STEP *.stp *.STP)</source>
