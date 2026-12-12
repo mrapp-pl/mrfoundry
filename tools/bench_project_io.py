@@ -21,9 +21,15 @@ file by hand) and then measures, each in a fresh child process:
 * ``info``: ``mrf info``.
 
 For each it reports wall time (median of ``--repeat`` runs) and the peak memory of the
-whole child process, read from the operating system (peak working set on Windows, maximum
-resident set size elsewhere; see ``bench_edt.native_peak_memory``). The peak includes the
-interpreter and the imported libraries; the baseline after the imports is reported too.
+whole child process, read from the operating system: ``VmHWM`` of ``/proc/self/status`` on
+Linux, the peak working set on Windows and the maximum resident set size on macOS (see
+``bench_edt.native_peak_memory``). Linux does not use ``getrusage`` because a child's
+``ru_maxrss`` after fork and exec starts at the resident size of the parent at spawn time,
+so a light phase would report the peak of the parent (which imports the model itself);
+``VmHWM`` belongs to the child's own address space. When ``VmHWM`` cannot be read the peak
+is ``null`` ("n/a" in the table), never the inherited value. The peak includes the
+interpreter and the imported libraries; the baseline after the imports
+(``baseline_peak_bytes``) is the child's own peak at that point, measured the same way.
 The ``save`` row reports the peak after the project was loaded and the peak after it was
 saved, because the child has to load the project first.
 
@@ -165,7 +171,45 @@ def _load_bench_edt() -> ModuleType:
     return sys.modules[spec.name]
 
 
+PROC_STATUS = Path("/proc/self/status")
+"""Status file of the running process on Linux (holds ``VmHWM``)."""
+
+
+def linux_peak_rss_bytes(status_path: Path = PROC_STATUS) -> int | None:
+    """Peak resident set size (``VmHWM``) of the process in bytes, from a Linux status file.
+
+    Unlike ``getrusage(RUSAGE_SELF).ru_maxrss``, ``VmHWM`` belongs to the address space the
+    process got at ``exec``, so a child does not inherit the peak of its parent.
+
+    Args:
+        status_path: The ``/proc/<pid>/status`` file to read; this process by default.
+
+    Returns:
+        The peak in bytes, or ``None`` when the file cannot be read or has no ``VmHWM``
+        line in kB.
+    """
+    try:
+        text = status_path.read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("VmHWM:"):
+            fields = line.split()
+            if len(fields) == 3 and fields[2] == "kB" and fields[1].isdigit():
+                return int(fields[1]) * 1024
+            return None
+    return None
+
+
 def _peak_bytes() -> int | None:
+    """Peak memory of this process in bytes, or ``None`` when it cannot be measured.
+
+    On Linux it is ``VmHWM`` (see ``linux_peak_rss_bytes``) and there is no fallback to
+    ``ru_maxrss``, which would carry the peak of the parent. Elsewhere it is
+    ``bench_edt.native_peak_memory``.
+    """
+    if sys.platform.startswith("linux"):
+        return linux_peak_rss_bytes()
     peak, _source = _load_bench_edt().native_peak_memory()
     return int(peak) if peak is not None else None
 
