@@ -34,6 +34,19 @@ CREATED_AT = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
 MODIFIED_AT = datetime(2027, 1, 16, 14, 0, tzinfo=UTC)
 STL_BYTES = b"solid cube\nendsolid cube\n"
 STEP_BYTES = b"ISO-10303-21;\nEND-ISO-10303-21;\n"
+# A few kilobytes of repetitive text, so DEFLATE has real work to do and two zlib builds
+# that choose matches differently produce different bytes.
+LARGE_STL_BYTES = (
+    "solid strip\n"
+    + "".join(
+        f"facet normal 0 0 1\nouter loop\nvertex {i} 0 0\nvertex {i + 1} 0 0\n"
+        f"vertex {i} 1 0\nendloop\nendfacet\n"
+        for i in range(64)
+    )
+    + "endsolid strip\n"
+).encode("ascii")
+PINNED_SAVE_SHA256 = "62209b33a8351b2f060cb5643d617f3790c15cbf53bd3bc0458f7f794bda988a"
+"""SHA-256 of the archive saved by ``test_save_matches_the_pinned_digest``."""
 
 
 @pytest.fixture
@@ -180,6 +193,36 @@ def test_save_is_identical_on_every_platform(
         digests[platform] = hashlib.sha256(target.read_bytes()).hexdigest()
 
     assert digests["win32"] == digests["linux"]
+
+
+def test_save_matches_the_pinned_digest(
+    tmp_path: Path, project: Project, provenance: Provenance, files: dict[str, bytes]
+) -> None:
+    """The saved bytes are the same on every CI runner.
+
+    The comparison above runs in one process, so it cannot see a difference that
+    depends on the real platform, such as the DEFLATE output of the zlib build that
+    CPython links on Linux and on Windows. Pinning the digest makes the Linux and
+    Windows runners check each other.
+
+    This is a regression check of the archive writer, not a golden file. When an
+    intended change to the archive format (layout, JSON serialization, ZIP headers,
+    compression) moves the digest, update ``PINNED_SAVE_SHA256`` in the same PR and
+    say why in its description. If only one platform disagrees, do not pin a digest
+    per platform: report both digests and the ``zlib.ZLIB_RUNTIME_VERSION`` of each
+    runner.
+
+    A Python or dependency upgrade (for example pydantic, which writes the JSON, or a
+    CPython build that links another zlib) can move the digest on every platform.
+    Treat that like a format change: check that files saved before and after the
+    upgrade still load both ways, then update the digest and say why.
+    """
+    path = tmp_path / "bracket.mrcast"
+    save_project(
+        project, path, {**files, "input/strip.stl": LARGE_STL_BYTES}, provenance=provenance
+    )
+
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == PINNED_SAVE_SHA256
 
 
 def test_save_overwrites_and_leaves_no_temporary_files(
