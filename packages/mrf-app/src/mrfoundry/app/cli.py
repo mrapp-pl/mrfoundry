@@ -11,6 +11,7 @@ Commands::
     mrf set-alloy <project.mrcast> --alloy ID (--profile DIR | --materials DIR)
                   [--public-materials DIR]
     mrf hot-spots <project.mrcast> [--analysis N] [--min-prominence-mm X]
+                  [--convergence] [--riser-zone N ...]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]
@@ -102,7 +103,7 @@ import math
 import os
 import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO, cast
@@ -114,8 +115,8 @@ from mrfoundry.app.alloy_choice import (
     require_alloy,
 )
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
-from mrfoundry.app.cli_hot_spots import add_hot_spots_parser, run_hot_spots
-from mrfoundry.app.cli_profile import manifest_warnings, public_layer, run_profile
+from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
+from mrfoundry.app.cli_profile import manifest_warnings, public_layer
 from mrfoundry.app.cli_profile import register as add_profile_parser
 from mrfoundry.app.logging_setup import configure_cli_logging
 from mrfoundry.app.model_readers import build_reader_registry, model_format_for
@@ -199,6 +200,9 @@ EXIT_ERROR: Final = 1
 EXIT_USAGE: Final = 2
 EXIT_INTERRUPTED: Final = 130
 """Exit code after Ctrl-C: 128 plus the number of SIGINT, the convention of POSIX shells."""
+
+type CommandHandler = Callable[[argparse.Namespace, TextIO, TextIO], int]
+"""A command function: takes the parsed arguments, stdout and stderr; returns the exit code."""
 
 
 def build_registry() -> ReaderRegistry:
@@ -324,26 +328,24 @@ def _discard_stdout() -> None:
 
 
 def _dispatch(args: argparse.Namespace, out: TextIO) -> int:
-    """Run the chosen command, writing its output to ``out``, and return its exit code."""
-    if args.command == "import":
-        return _import(args, out, sys.stderr)
-    if args.command == "analyze":
-        return _analyze(args, out, sys.stderr)
-    if args.command == "run":
-        return _run(args, out, sys.stderr)
-    if args.command == "set-mold":
-        return _set_mold(args, out, sys.stderr)
-    if args.command == "set-alloy":
-        return _set_alloy(args, out, sys.stderr)
-    if args.command == "report":
-        return _report(args, out)
-    if args.command == "hot-spots":
-        return run_hot_spots(args, out, sys.stderr)
-    if args.command == "export-step":
-        return _export_step(args, out)
-    if args.command == "profile":
-        return run_profile(args, out, sys.stderr)
-    return _info(args, out, sys.stderr)
+    """Run the chosen command, writing its output to ``out``, and return its exit code.
+
+    Every subparser of :func:`_parser` names its command function with
+    ``set_defaults(handler=...)``; a subparser without one is a programming error, which
+    ``test_cli_dispatch`` catches.
+    """
+    handler = cast(CommandHandler, args.handler)
+    return handler(args, out, sys.stderr)
+
+
+def _report_command(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
+    """Run ``mrf report`` as a :data:`CommandHandler` (it writes nothing to stderr)."""
+    return _report(args, out)
+
+
+def _export_step_command(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
+    """Run ``mrf export-step`` as a :data:`CommandHandler` (it writes nothing to stderr)."""
+    return _export_step(args, out)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -386,6 +388,7 @@ def _parser() -> argparse.ArgumentParser:
     importer.add_argument(
         "--force", action="store_true", help="overwrite the project file if it exists"
     )
+    importer.set_defaults(handler=_import)
 
     analyze = commands.add_parser(
         "analyze",
@@ -397,6 +400,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     _add_analysis_options(analyze)
+    analyze.set_defaults(handler=_analyze)
 
     run = commands.add_parser(
         "run",
@@ -409,9 +413,11 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     _add_analysis_options(run)
+    run.set_defaults(handler=_run)
 
     info = commands.add_parser("info", help="show the content of a .mrcast project")
     info.add_argument("project", help="the .mrcast project file")
+    info.set_defaults(handler=_info)
 
     set_mold = commands.add_parser(
         "set-mold",
@@ -441,6 +447,7 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     plane.add_argument("--no-parting-plane", action="store_true", help="remove the parting plane")
+    set_mold.set_defaults(handler=_set_mold)
 
     set_alloy = commands.add_parser(
         "set-alloy",
@@ -470,6 +477,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help="the public data/materials (default: the one of the source checkout)",
     )
+    set_alloy.set_defaults(handler=_set_alloy)
 
     add_hot_spots_parser(commands)
 
@@ -493,6 +501,7 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument(
         "--force", action="store_true", help="overwrite the report file if it exists"
     )
+    report.set_defaults(handler=_report_command)
 
     export_step = commands.add_parser(
         "export-step",
@@ -535,7 +544,7 @@ def _parser() -> argparse.ArgumentParser:
         "--force", action="store_true", help="overwrite the STEP file if it exists"
     )
     # Bound here so _export_step reports a usage error as this subcommand, with its usage line.
-    export_step.set_defaults(usage_error=export_step.error)
+    export_step.set_defaults(usage_error=export_step.error, handler=_export_step_command)
 
     add_profile_parser(commands)
     return parser
