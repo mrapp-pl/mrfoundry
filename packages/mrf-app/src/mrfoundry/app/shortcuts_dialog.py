@@ -99,7 +99,9 @@ class ShortcutsDialog(QDialog):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Keyboard shortcuts"))
+        title = self.tr("Keyboard shortcuts")
+        self.setWindowTitle(title)
+        self.shortcut_list.setAccessibleName(title)
         self.shortcut_list.setHeaderLabels([self.tr("Action"), self.tr("Keys")])
         for index, (action, keys) in enumerate(zip(self._actions, self._keys, strict=True)):
             item = self.shortcut_list.topLevelItem(index)

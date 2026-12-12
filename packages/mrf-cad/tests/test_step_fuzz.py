@@ -19,6 +19,12 @@ The fuzz found inputs on which ``read_step`` segfaulted in OCCT
 are checked in a worker process like the fuzz, so a regression fails one test instead of
 taking pytest down.
 
+Since #830 :func:`read_step` itself runs OCCT in a separate process with a time limit, so a
+hang or a crash inside OCCT becomes a :class:`StepReadTimeoutError` or
+:class:`StepReadCrashError` (both :class:`StepError`). The worker reports them as outcomes of
+their own: the fuzz allows them, the known-crash tests do not (their inputs must still be
+rejected by the checks of #705 before OCCT reads them).
+
 Every STEP file is written to a temporary directory; no CAD files are committed.
 """
 
@@ -45,13 +51,21 @@ from hypothesis import event, given, settings
 from hypothesis import strategies as st
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 
-from mrfoundry.cad import StepError, read_step, write_step
+from mrfoundry.cad import (
+    StepError,
+    read_step,
+    write_step,
+)
 
 BOX_M = (0.1, 0.2, 0.3)
 
 # The exception types read_step may raise on a damaged file (the issue's contract).
 ALLOWED_ERRORS = (StepError, ValueError)
-ALLOWED_OUTCOMES = frozenset({"shape", "StepError", "ValueError"})
+# Outcomes of the worker: the read stopped by read_step's time limit and a crash of
+# read_step's own reader process are StepErrors too, reported separately.
+STOPPED_OUTCOMES = frozenset({"StepReadTimeoutError", "StepReadCrashError"})
+CHECKED_OUTCOMES = frozenset({"shape", "StepError", "ValueError"})
+ALLOWED_OUTCOMES = CHECKED_OUTCOMES | STOPPED_OUTCOMES
 
 # Number of fuzz examples. Each read of the mutated box takes milliseconds in a warm worker,
 # but a crash costs a new worker (about 2.5 s to import OCP), so 300 keeps the slow run
@@ -59,13 +73,19 @@ ALLOWED_OUTCOMES = frozenset({"shape", "StepError", "ValueError"})
 # kinds at many offsets.
 FUZZ_EXAMPLES = 300
 
+# Time limit passed to read_step (``timeout_s``) for every read in these tests. A read of the
+# mutated box takes about 10 ms in a warm reader process; the first read also starts that
+# process (about 1.3 s measured in a cloud container). 10 s leaves room for a slow CI
+# machine and still lets Hypothesis shrink an input that read_step stops (tens of reads)
+# within the 30-minute limit of the geometry workflow.
+STEP_TIMEOUT_S = 10.0
+
 # Hypothesis's per-example deadline is off: the first example and every example after a
 # crash include starting a new worker (seconds), which is not a property of the input.
-# Hangs are caught by this timeout on a single read instead. A read of the mutated box takes
-# about 10 ms in a warm worker; 10 s leaves room for a slow CI machine and still lets
-# Hypothesis shrink a hanging input (tens of reads) within the 30-minute limit of the
-# geometry workflow.
-READ_TIMEOUT_S = 10.0
+# A worker that does not answer within this timeout counts as a hang: read_step did not keep
+# its own time limit. It is STEP_TIMEOUT_S plus the start of a worker (about 2.5 s) plus a
+# margin for a slow machine.
+READ_TIMEOUT_S = 3 * STEP_TIMEOUT_S
 
 # Outcome of a read whose worker died of a segmentation fault: killed by SIGSEGV on POSIX,
 # exit status STATUS_ACCESS_VIOLATION (0xC0000005) on Windows.
@@ -83,13 +103,17 @@ _MARK = "@@mrf-step-fuzz@@ "
 _WORKER_SCRIPT = f"""
 import os
 import sys
-from mrfoundry.cad import StepError, read_step
+from mrfoundry.cad import StepError, StepReadCrashError, StepReadTimeoutError, read_step
 
 for line in sys.stdin.buffer:
     path = os.fsdecode(line.rstrip(b"\\n"))
     try:
-        read_step(path)
+        read_step(path, timeout_s={STEP_TIMEOUT_S!r})
         outcome = "shape"
+    except StepReadTimeoutError:
+        outcome = "StepReadTimeoutError"
+    except StepReadCrashError:
+        outcome = "StepReadCrashError"
     except StepError:
         outcome = "StepError"
     except ValueError:
@@ -416,7 +440,7 @@ def test_a_known_crash_input_returns_a_shape_or_an_allowed_error(
     path = tmp_path / "mutated.step"
     path.write_bytes(mutate(_box_step_bytes()))
     outcome = worker.read(path)
-    assert outcome in ALLOWED_OUTCOMES, f"read_step on {path}: {outcome}"
+    assert outcome in CHECKED_OUTCOMES, f"read_step on {path}: {outcome}"
 
 
 @functools.cache
@@ -443,4 +467,42 @@ def test_a_damaged_pcurve_returns_a_shape_or_an_allowed_error(
     path = tmp_path / "damaged_pcurve.step"
     path.write_bytes(data.replace(entity, b"#" + line.group(1) + b" = LE(", 1))
     outcome = worker.read(path)
-    assert outcome in ALLOWED_OUTCOMES, f"read_step on {path}: {outcome}"
+    assert outcome in CHECKED_OUTCOMES, f"read_step on {path}: {outcome}"
+
+
+# Found by the Nightly fuzz (#830): OCCT's parser hung on this input in some processes (no
+# answer within READ_TIMEOUT_S) and read it with a StepError in others; in a cloud container
+# it also segfaulted in the parse of _parsed_model. Insert offsets are modulo the length.
+_HANG_CHUNK = b"\x00v\xb1\x10\xeaS\x9c\xa1"
+KNOWN_HANG: tuple[Mutation, ...] = (
+    Insert(offset=5461, chunk=_HANG_CHUNK),
+    Insert(offset=5461, chunk=_HANG_CHUNK),
+    Flip(offset=2141, mask=1),
+    Insert(offset=5461, chunk=_HANG_CHUNK),
+)
+
+# Reads of the hang input per test run. Before #830 the hang came in 2 of 3 processes, after
+# up to 12 good reads; 20 reads were enough to see it.
+KNOWN_HANG_READS = 20
+
+# Time read_step may take beyond its own limit: stopping the reader process and starting the
+# next one (about 1.3 s measured in a cloud container).
+STOP_MARGIN_S = 5.0
+
+
+def test_the_known_hang_input_returns_a_shape_or_an_allowed_error_in_time(tmp_path: Path) -> None:
+    # In this process, not in the worker: read_step must keep its own time limit.
+    data = _mutated(_box_step_bytes(), KNOWN_HANG)
+    assert len(data) == 15506  # the input the Nightly reported
+    path = tmp_path / "known_hang.step"
+    path.write_bytes(data)
+    for attempt in range(KNOWN_HANG_READS):
+        start = time.monotonic()
+        try:
+            shape = read_step(path, timeout_s=STEP_TIMEOUT_S)
+        except ALLOWED_ERRORS:
+            pass
+        else:
+            assert not shape.IsNull()
+        elapsed = time.monotonic() - start
+        assert elapsed < STEP_TIMEOUT_S + STOP_MARGIN_S, f"read {attempt} took {elapsed:.1f} s"

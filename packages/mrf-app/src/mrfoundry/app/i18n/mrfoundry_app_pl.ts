@@ -221,6 +221,10 @@
         <translation>Strefy zasilania</translation>
     </message>
     <message>
+        <source>Necks between touching zones</source>
+        <translation>Przewężenia między stykającymi się strefami</translation>
+    </message>
+    <message>
         <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>
@@ -1526,8 +1530,8 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <translation>Płaszczyzna podziału</translation>
     </message>
     <message>
-        <source>Flat parting plane</source>
-        <translation>Płaska płaszczyzna podziału</translation>
+        <source>Flat &amp;parting plane</source>
+        <translation>Płaska płaszczyzna podz&amp;iału</translation>
     </message>
     <message>
         <source>A flat parting plane perpendicular to the mold-top direction</source>

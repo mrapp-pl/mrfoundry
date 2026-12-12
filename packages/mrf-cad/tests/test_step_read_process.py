@@ -1,0 +1,261 @@
+"""``read_step`` runs OCCT in a separate process with a time limit (#830).
+
+The shape comes back from that process without loss, its errors keep their types and
+messages, a read past the time limit is stopped, and a crash of the process is reported.
+"""
+
+from __future__ import annotations
+
+import gc
+import re
+import sys
+from pathlib import Path
+
+import pytest
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.TopoDS import TopoDS_Shape
+
+from mrfoundry.cad import (
+    STEP_READ_TIMEOUT_S,
+    StepError,
+    StepReadCrashError,
+    StepReadTimeoutError,
+    read_step,
+    read_step_with_unit,
+    shape_signature,
+    step_io,
+    write_step,
+)
+from mrfoundry.cad.step_io import _read_step_in_process, _StepReader
+
+# The context of the box's shape representation as write_step writes it, and the same
+# context without a length unit (see test_step_unit_contexts.py).
+_CONTEXT_RE = re.compile(
+    r"#345 = \( GEOMETRIC_REPRESENTATION_CONTEXT\(3\) *\n"
+    r"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT\(\(#349\)\) GLOBAL_UNIT_ASSIGNED_CONTEXT\n"
+    r"\(\(#346,#347,#348\)\) REPRESENTATION_CONTEXT\('Context #1',\n"
+    r"  '3D Context with UNIT and UNCERTAINTY'\) \);\n"
+)
+_CONTEXT_WITHOUT_UNIT = (
+    "#345 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) "
+    "REPRESENTATION_CONTEXT('Context #1','3D Context') );\n"
+)
+
+# A time limit no read can keep: the poll for the answer returns before the reader process
+# has even received the request.
+_IMPOSSIBLE_TIMEOUT_S = 1e-6
+
+
+def _box_with_hole() -> TopoDS_Shape:
+    box = BRepPrimAPI_MakeBox(0.1, 0.08, 0.05).Shape()
+    hole = BRepPrimAPI_MakeCylinder(
+        gp_Ax2(gp_Pnt(0.05, 0.04, -0.01), gp_Dir(0.0, 0.0, 1.0)), 0.015, 0.07
+    ).Shape()
+    return BRepAlgoAPI_Cut(box, hole).Shape()
+
+
+SHAPES = {
+    "box": lambda: BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape(),
+    "cylinder": lambda: BRepPrimAPI_MakeCylinder(0.02, 0.1).Shape(),
+    "box-with-hole": _box_with_hole,
+}
+
+
+def _written(tmp_path: Path, shape: TopoDS_Shape, name: str = "part.step") -> Path:
+    path = tmp_path / name
+    write_step(shape, path)
+    return path
+
+
+@pytest.mark.parametrize("make", SHAPES.values(), ids=SHAPES.keys())
+def test_the_shape_from_the_reader_process_equals_an_in_process_read(
+    tmp_path: Path, make: object
+) -> None:
+    assert callable(make)
+    path = _written(tmp_path, make())
+    shape, unit = read_step_with_unit(path)
+    local_shape, local_unit = _read_step_in_process(path, None)
+    got, want = shape_signature(shape), shape_signature(local_shape)
+    # The BRep transfer is lossless: the numbers are identical, not just close.
+    assert got.volume_m3 == want.volume_m3
+    assert got.area_m2 == want.area_m2
+    assert (got.solids, got.shells, got.faces) == (want.solids, want.shells, want.faces)
+    assert unit == local_unit
+
+
+def test_the_assumed_unit_reaches_the_reader_process(tmp_path: Path) -> None:
+    path = _unitless_box(tmp_path)
+    shape, unit = read_step_with_unit(path, assumed_unit="cm")
+    local_shape, local_unit = _read_step_in_process(path, "cm")
+    assert unit == local_unit
+    assert unit.name == "cm"
+    assert not unit.declared
+    assert shape_signature(shape).volume_m3 == shape_signature(local_shape).volume_m3
+
+
+def _unitless_box(tmp_path: Path) -> Path:
+    source = _written(tmp_path, BRepPrimAPI_MakeBox(0.12, 0.08, 0.04).Shape(), "source.step")
+    text, count = _CONTEXT_RE.subn(_CONTEXT_WITHOUT_UNIT, source.read_text(encoding="latin-1"))
+    assert count == 1
+    path = tmp_path / "no_unit.step"
+    path.write_text(text, encoding="latin-1", newline="")
+    return path
+
+
+def _error_of(call: object) -> Exception:
+    assert callable(call)
+    try:
+        call()
+    except Exception as error:
+        return error
+    raise AssertionError("no error was raised")
+
+
+def test_a_step_error_keeps_its_type_and_message(tmp_path: Path) -> None:
+    path = tmp_path / "broken.step"
+    path.write_text("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1 = BOGUS(;\nENDSEC;\n")
+    remote = _error_of(lambda: read_step(path))
+    local = _error_of(lambda: _read_step_in_process(path, None))
+    assert type(remote) is type(local)
+    assert isinstance(remote, StepError)
+    assert str(remote) == str(local)
+
+
+def test_a_value_error_for_an_unknown_assumed_unit_keeps_its_type_and_message(
+    tmp_path: Path,
+) -> None:
+    path = _unitless_box(tmp_path)
+    remote = _error_of(lambda: read_step_with_unit(path, assumed_unit="foot"))
+    local = _error_of(lambda: _read_step_in_process(path, "foot"))
+    assert type(remote) is ValueError
+    assert type(local) is ValueError
+    assert str(remote) == str(local)
+
+
+def test_a_relative_path_is_read_from_the_current_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The reader process may have started in another working directory.
+    assert not read_step(_written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())).IsNull()
+    other = tmp_path / "other"
+    other.mkdir()
+    _written(other, BRepPrimAPI_MakeBox(0.01, 0.02, 0.03).Shape(), "small.step")
+    monkeypatch.chdir(other)
+    shape = read_step(Path("small.step"))
+    assert shape_signature(shape).volume_m3 == pytest.approx(0.01 * 0.02 * 0.03)
+    Path("broken.step").write_text("ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n#1 = X(;\n")
+    with pytest.raises(StepError, match=r": broken\.step$"):
+        read_step(Path("broken.step"))
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows cannot delete a directory that is the working directory of a process",
+)
+def test_an_absolute_path_is_read_when_the_working_directory_was_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    assert not read_step(path).IsNull()  # leaves an idle reader
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    assert not read_step(path).IsNull()
+
+
+def test_a_crash_report_prints_nothing_later(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # The error is kept and collected later, as a caller would do with it.
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    reader = _StepReader()
+    try:
+        reader._process.kill()
+        reader._process.join()
+        with pytest.raises(StepReadCrashError) as caught:
+            reader.read(path, None, STEP_READ_TIMEOUT_S)
+        assert caught.value.__context__ is None
+    finally:
+        reader.close()
+    del caught
+    gc.collect()
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+
+
+def test_an_idle_reader_does_not_keep_the_callers_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows refuses to delete a directory that is a process's working directory, so the
+    # idle reader must not stay in the caller's.
+    work = tmp_path / "work"
+    work.mkdir()
+    _written(work, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    monkeypatch.chdir(work)
+    assert not read_step(Path("part.step")).IsNull()  # leaves an idle reader
+    monkeypatch.chdir(tmp_path)
+    (work / "part.step").unlink()
+    work.rmdir()
+    assert not work.exists()
+
+
+def test_a_missing_file_is_reported_as_before(tmp_path: Path) -> None:
+    path = tmp_path / "missing.step"
+    with pytest.raises(FileNotFoundError, match=r"^STEP file not found: "):
+        read_step(path)
+
+
+def test_a_read_past_the_time_limit_is_stopped_and_names_the_file(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    with pytest.raises(StepReadTimeoutError, match=r"could not be read within .* s") as caught:
+        read_step(path, timeout_s=_IMPOSSIBLE_TIMEOUT_S)
+    assert str(path) in str(caught.value)
+    assert isinstance(caught.value, StepError)
+    # The stopped reader is not reused: the next read starts a new one and succeeds.
+    assert not read_step(path).IsNull()
+
+
+def test_a_crashed_reader_process_is_reported_and_names_the_file(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    reader = _StepReader()
+    try:
+        reader._process.kill()  # what a segfault in OCCT looks like to the parent
+        reader._process.join()
+        with pytest.raises(StepReadCrashError, match=r"stopped unexpectedly") as caught:
+            reader.read(path, None, STEP_READ_TIMEOUT_S)
+        assert str(path) in str(caught.value)
+        assert isinstance(caught.value, StepError)
+    finally:
+        reader.close()
+
+
+def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    assert not read_step(path).IsNull()  # leaves an idle reader
+    with step_io._IDLE_STEP_READERS_LOCK:
+        idle = list(step_io._idle_step_readers)
+    assert idle
+    for reader in idle:
+        reader._process.kill()
+        reader._process.join()
+    assert not read_step(path).IsNull()
+
+
+@pytest.mark.parametrize("timeout_s", [0.0, -1.0, float("nan"), float("inf"), True])
+def test_an_invalid_time_limit_is_rejected(tmp_path: Path, timeout_s: float) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    with pytest.raises(ValueError, match=r"timeout_s must be a positive finite number"):
+        read_step(path, timeout_s=timeout_s)
+
+
+def test_a_stopped_read_prints_nothing(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    path = _written(tmp_path, BRepPrimAPI_MakeBox(0.1, 0.2, 0.3).Shape())
+    with pytest.raises(StepReadTimeoutError):
+        read_step(path, timeout_s=_IMPOSSIBLE_TIMEOUT_S)
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
