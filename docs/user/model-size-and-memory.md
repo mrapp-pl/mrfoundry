@@ -209,8 +209,8 @@ changes #377 and #378; [hot-spots.md](../measurements/hot-spots.md#windows-step-
   5 x 10^6 voxels. Both come from one loaded machine and are a rough guide.
 - The convergence check at h/2 (the whole check: grids and distance fields at h and h/2, the
   hot spots on both, the comparison) was measured too
-  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)).
-  In the re-measurement after #377 and #378 on the Windows machine of the first measurement
+  ([hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2);
+  the sizes and the threshold come from there). In the re-measurement after #377 and #378 on the Windows machine of the first measurement
   ([hot-spots.md](../measurements/hot-spots.md#windows---step-convergence)), at 1.0 x 10^6
   inside voxels at h it took 6.13 s (block) to 22.59 s (tilted plate) and added 485 to 900 MiB;
   the block at 3.0 x 10^6 took 20.73 s and added 1434 MiB. The question in the app gives 6.1 to

@@ -273,9 +273,10 @@ unfed zone shows an em dash in the last five columns.
 **A question before a large convergence check.** The check at h/2 builds a grid with about
 eight times as many voxels (the cube of the refinement factor, 2). Its time and memory were
 measured for the whole check (grids and distance fields at h and h/2, the hot spots on both,
-the comparison) in the table "Result: `--step convergence`" of
-[hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2). The
-app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
+the comparison), first in the table "Result: `--step convergence`" of
+[hot-spots.md](../measurements/hot-spots.md#convergence-step-h-vs-h2-and-feeding-routes-g2)
+(the sizes and the threshold below come from it) and again after #377 and #378 (the times and
+the memory below). The app first asks, in a dialog titled "Check convergence (h/2)" with Yes and No (No is the
 default), when the solid has at least 625 000 inside voxels at h (the same threshold as above,
 5 x 10^6 at h/2, divided by 8). The text gives: "At h/2 the solid has about N voxels: M at h
 times 8, the cube of the refinement factor of the check."; the time range, "The whole check
