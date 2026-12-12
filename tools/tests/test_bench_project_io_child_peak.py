@@ -48,7 +48,9 @@ def _load_tool() -> ModuleType:
     reason="ru_maxrss inherited across fork and exec is Linux behavior; /proc is Linux-only",
 )
 def test_child_peak_is_not_the_parent_peak() -> None:
-    import resource  # POSIX only; this test runs on Linux only
+    if sys.platform == "win32":  # lets mypy on Windows skip the POSIX-only code below
+        return
+    import resource
 
     buffer = bytearray(PARENT_BUFFER_BYTES)
     for offset in range(0, len(buffer), PAGE_BYTES):
