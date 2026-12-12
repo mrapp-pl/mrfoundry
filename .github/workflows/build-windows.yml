@@ -515,12 +515,13 @@ jobs:
           # The build environment has no dev group, so pytest is added for this one run only
           # (--with, nothing is installed into the project environment). Its version is the one
           # in uv.lock (the dev group's pytest, the same as every other test run and under the
-          # Dependabot cooldown), read from the lock file so that it cannot drift.
+          # Dependabot cooldown), read from the lock file so that it cannot drift. Only pytest is
+          # pinned: its own dependencies (pluggy, iniconfig, pygments, colorama) still resolve
+          # from the index for this run.
           $pytest = uv run --no-sync python -c "import tomllib; print(*[p['version'] for p in tomllib.load(open('uv.lock', 'rb'))['package'] if p['name'] == 'pytest'])"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($pytest -notmatch '^\d+(\.\d+)+$') {
-            Write-Error "expected one pytest version in uv.lock, got '$pytest'"
-            exit 1
+            throw "expected one pytest version in uv.lock, got '$pytest'"
           }
           $env:MRF_REQUIRE_PYINSTALLER = "1"
           uv run --no-sync --with "pytest==$pytest" pytest tools/tests/test_check_bundle_packages.py -rs

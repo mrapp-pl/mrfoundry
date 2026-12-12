@@ -93,8 +93,13 @@ def test_a_missing_pyinstaller_skips_by_default(monkeypatch: pytest.MonkeyPatch)
 def test_a_missing_pyinstaller_fails_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(REQUIRE_PYINSTALLER, "1")
     monkeypatch.setitem(sys.modules, WRITERS, None)
-    with pytest.raises(ImportError):
-        _pyinstaller_writers()
+    # A skip is a BaseException that pytest.raises(ImportError) would let through, and the test
+    # would then be reported as skipped: turn it into a failure.
+    try:
+        with pytest.raises(ImportError):
+            _pyinstaller_writers()
+    except pytest.skip.Exception:
+        pytest.fail(f"{REQUIRE_PYINSTALLER}=1 must turn the skip into an import error")
 
 
 def _write_exe(path: Path, modules: list[str], tmp_path: Path) -> None:
