@@ -11,7 +11,8 @@ returns ``None``, and :meth:`evaluate_result` returns a :class:`~mrfoundry.core.
 without a value and with an ``out_of_range`` warning (rule 11 in AGENTS.md).
 
 This is the reference evaluation for material tables (ADR 0010). Vectorized lookups elsewhere
-(for example in a solver) must give the same values on the same points.
+(for example in a solver) must give the same values on the same points, including the scaled
+step that :meth:`PiecewiseLinearTable.evaluate` uses when its product underflows to zero.
 """
 
 import math
@@ -133,7 +134,16 @@ class PiecewiseLinearTable(BaseModel):
         return self.x_min <= low <= high <= self.x_max
 
     def evaluate(self, at: float) -> float | None:
-        """Return ``y(at)`` by linear interpolation, or ``None`` outside the table or for NaN."""
+        """Return ``y(at)`` by linear interpolation, or ``None`` outside the table or for NaN.
+
+        The value is ``y0 + (y1 - y0) * (at - x0) / (x1 - x0)``. When the product
+        ``(y1 - y0) * (at - x0)`` underflows to zero from nonzero factors (e.g. ``x`` and ``y``
+        both from ``0`` to ``1e-300``, at ``5e-301``), the step is computed as
+        ``(y1 - y0) * ((at - x0) / (x1 - x0))`` instead, so it is not lost. That scaled
+        value is within one unit in the last place of the exact value, but it is not always
+        correctly rounded (for a ``y0`` below about ``1e-292`` it can differ from the plain
+        formula's correctly rounded ``y0`` by one unit in the last place).
+        """
         if not self.x_min <= at <= self.x_max:
             return None
         index = bisect_right(self.x, at)
@@ -144,7 +154,16 @@ class PiecewiseLinearTable(BaseModel):
         y0, y1 = self.y[left], self.y[index]
         if at == x0:
             return y0
-        return y0 + (y1 - y0) * (at - x0) / (x1 - x0)
+        rise = y1 - y0
+        step = rise * (at - x0)
+        if step == 0.0 and rise != 0.0:
+            # The product underflowed although both factors are nonzero (at > x0 here), and
+            # the plain formula would return a silent y0 (#941). Scaling first keeps the step.
+            # If the scaled step underflows too, the exact step is smaller than the smallest
+            # subnormal, so y0 is within one unit in the last place of the exact value. Only
+            # this branch differs from the plain formula, so every other value is unchanged.
+            return y0 + rise * ((at - x0) / (x1 - x0))
+        return y0 + step / (x1 - x0)
 
     def evaluate_result(self, at: float, *, quantity: str) -> Result[float | None]:
         """Return ``y(at)`` as a :class:`Result`; outside the table: no value and a warning.
@@ -158,7 +177,9 @@ class PiecewiseLinearTable(BaseModel):
         The table keeps the plain formula so that every finite value stays bit-identical, and
         reports the overflow instead of rescaling it. Far-apart ``x`` points cannot cause
         this: a table whose consecutive ``x`` points have no finite difference is rejected
-        when it is built, and ``at - x0`` never exceeds ``x1 - x0``.
+        when it is built, and ``at - x0`` never exceeds ``x1 - x0``. The formula is rescaled
+        only when the product underflows to zero (see :meth:`evaluate`), where it would
+        otherwise lose the whole step.
 
         Args:
             at: abscissa in :attr:`x_unit`.
