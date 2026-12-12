@@ -11,7 +11,8 @@ returns ``None``, and :meth:`evaluate_result` returns a :class:`~mrfoundry.core.
 without a value and with an ``out_of_range`` warning (rule 11 in AGENTS.md).
 
 This is the reference evaluation for material tables (ADR 0010). Vectorized lookups elsewhere
-(for example in a solver) must give the same values on the same points.
+(for example in a solver) must give the same values on the same points, including the scaled
+step that :meth:`PiecewiseLinearTable.evaluate` uses when its product underflows to zero.
 """
 
 import math
@@ -138,7 +139,10 @@ class PiecewiseLinearTable(BaseModel):
         The value is ``y0 + (y1 - y0) * (at - x0) / (x1 - x0)``. When the product
         ``(y1 - y0) * (at - x0)`` underflows to zero from nonzero factors (e.g. ``x`` and ``y``
         both from ``0`` to ``1e-300``, at ``5e-301``), the step is computed as
-        ``(y1 - y0) * ((at - x0) / (x1 - x0))`` instead, so it is not lost.
+        ``(y1 - y0) * ((at - x0) / (x1 - x0))`` instead, so it is not lost. That scaled
+        value is within one unit in the last place of the exact value, but it is not always
+        correctly rounded (for a ``y0`` below about ``1e-292`` it can differ from the plain
+        formula's correctly rounded ``y0`` by one unit in the last place).
         """
         if not self.x_min <= at <= self.x_max:
             return None
