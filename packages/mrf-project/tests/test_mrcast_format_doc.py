@@ -57,7 +57,7 @@ def test_doc_lists_every_model_and_field(model: type[BaseModel], doc_text: str) 
 # `_safe_file_name`, `create_project_from_import`)". `Class.attribute` names a class member.
 _SYMBOL_CITE = re.compile(r"`(?P<module>mrfoundry(?:\.\w+)+)`: (?P<names>`[\w.]+`(?:, `[\w.]+`)*)")
 # Line numbers go stale with every change of the cited file, so the page uses none.
-_LINE_CITE = re.compile(r"\.py`?:\d|\blines? \d")
+_LINE_CITE = re.compile(r"\.py`?:\d|\blines? \d|#?\bL\d", re.IGNORECASE)
 
 
 def _module_file(module: str) -> Path | None:
@@ -107,7 +107,7 @@ def test_doc_cites_symbols_that_exist(doc_text: str) -> None:
     """Every ``(`module`: `symbol`, ...)`` cite names a module that defines each symbol."""
     cites = _symbol_cites(doc_text)
     # A cite in another form would be skipped silently; section 1.1 has 16.
-    assert len(cites) >= 16
+    assert len(cites) >= 16, f"found {len(cites)} cites; lower the count if one was removed"
     problems: list[str] = []
     for module, names in cites:
         path = _module_file(module)
