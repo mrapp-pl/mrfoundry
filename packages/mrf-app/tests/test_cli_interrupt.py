@@ -202,7 +202,7 @@ def test_an_error_whose_chain_loops_is_still_unexpected(
 
 
 @posix_only
-def test_an_import_error_from_a_real_ctrl_c_ends_the_process_by_sigint() -> None:
+def test_an_import_error_from_ctrl_c_ends_the_program_by_sigint() -> None:
     result = _run([sys.executable, "-c", _INTERRUPTED_IMPORT_MRF])
     assert result.stderr == "error: interrupted\n"
     assert result.returncode == -signal.SIGINT
