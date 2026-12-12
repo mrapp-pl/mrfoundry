@@ -505,6 +505,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def _import(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     model, given = Path(args.model), Path(args.output)
+    # A folder gets its own error, as import_casting_model gives it one (worded "folder" like
+    # the other CLI errors); the project commands keep "not found" for a folder, see
+    # _require_project_file.
+    if model.is_dir():
+        raise IsADirectoryError(f"casting model path is a folder, not a file: {model}")
     if not model.is_file():
         raise FileNotFoundError(f"casting model file not found: {model}")
     # The given name is checked before ``.mrcast`` is added (as the desktop app's Save as
