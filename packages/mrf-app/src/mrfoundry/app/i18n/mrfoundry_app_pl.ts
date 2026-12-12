@@ -1581,6 +1581,10 @@ Uruchom analizę ponownie z mniejszą rozdzielczością analizy (większym rozmi
         <source>Undercuts are not checked yet.</source>
         <translation>Podcięcia nie są jeszcze sprawdzane.</translation>
     </message>
+    <message>
+        <source>The plane lies outside the model along the mold top: {low} to {high} mm.</source>
+        <translation>Płaszczyzna leży poza modelem w kierunku góry formy: od {low} do {high} mm.</translation>
+    </message>
 </context>
 <context>
     <name>ProjectPanel</name>

@@ -174,6 +174,81 @@ def test_hint_asks_for_the_mold_top_first(parting_panel: PartingPlanePanel) -> N
     assert parting_panel.hint_text() == "Undercuts are not checked yet."
 
 
+_OUTSIDE_HINT = (
+    "The plane lies outside the model along the mold top: -50.00 to 50.00 mm.\n"
+    "Undercuts are not checked yet."
+)
+
+
+def test_hint_warns_about_a_plane_stored_outside_the_model(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    # Issue #966: a 100 mm cube centered on the origin with a plane stored 500 mm up.
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == _OUTSIDE_HINT
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    # The plane is still shown where it is stored, not moved.
+    assert parting_panel.offset_m == pytest.approx(0.5)
+    assert parting_panel.offset_spin.value() == pytest.approx(500.0)
+
+
+def test_hint_warns_about_a_plane_stored_below_the_model(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.05, 0.05), -0.06, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == _OUTSIDE_HINT
+
+
+def test_outside_warning_uses_the_range_comparison_of_set_mold(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    # A float32 edge (49.999997 mm) rounds to the spin box's 50.00 mm and is inside.
+    parting_panel.set_state((-0.05, 0.049999997), 0.05, has_orientation=True, editable=True)
+    assert parting_panel.hint_text() == "Undercuts are not checked yet."
+
+
+def test_outside_warning_goes_away_when_the_plane_moves_inside_or_is_removed(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    parting_panel.set_ui_language("en")
+    parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    parting_panel.offset_spin.setValue(400.0)  # typed into the widened spin box
+    assert parting_panel.offset_m == pytest.approx(0.4)
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    parting_panel.offset_spin.setValue(20.0)
+    assert parting_panel.offset_m == pytest.approx(0.02)
+    assert parting_panel.hint_label.text() == "Undercuts are not checked yet."
+    parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+    assert parting_panel.hint_label.text() == _OUTSIDE_HINT
+    parting_panel.enabled_check.setChecked(False)
+    assert parting_panel.offset_m is None
+    assert parting_panel.hint_label.text() == "Undercuts are not checked yet."
+
+
+def test_outside_warning_in_polish_uses_the_decimal_comma(
+    qapp: QApplication, parting_panel: PartingPlanePanel
+) -> None:
+    from PySide6.QtCore import QCoreApplication, QTranslator
+
+    from mrfoundry.app.languages import translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(translation_binary("pl")))
+    QCoreApplication.installTranslator(translator)
+    try:
+        parting_panel.set_ui_language("pl")
+        parting_panel.set_state((-0.05, 0.05), 0.5, has_orientation=True, editable=True)
+        assert parting_panel.hint_text() == (
+            "Płaszczyzna leży poza modelem w kierunku góry formy: od -50,00 do 50,00 mm.\n"
+            "Podcięcia nie są jeszcze sprawdzane."
+        )
+    finally:
+        QCoreApplication.removeTranslator(translator)
+
+
 # -- project_panel ---------------------------------------------------------------------
 
 
