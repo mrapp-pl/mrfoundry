@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.scripts]
-mrf = "mrfoundry.app.cli:main"
+mrf = "mrfoundry.app.cli_entry:main"
 mrf-app = "mrfoundry.app.main:main"
 
 [build-system]
