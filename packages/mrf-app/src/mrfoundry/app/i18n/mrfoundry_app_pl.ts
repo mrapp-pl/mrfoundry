@@ -221,6 +221,10 @@
         <translation>Strefy zasilania</translation>
     </message>
     <message>
+        <source>Necks between touching zones</source>
+        <translation>Przewężenia między stykającymi się strefami</translation>
+    </message>
+    <message>
         <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>

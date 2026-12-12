@@ -83,6 +83,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         help="show or check a foundry profile directory",
         description="Show or check a foundry profile directory (ADR 0017).",
     )
+    parser.set_defaults(handler=run_profile)
     actions = parser.add_subparsers(dest="profile_command", required=True, metavar="ACTION")
     show = actions.add_parser(
         "show",
