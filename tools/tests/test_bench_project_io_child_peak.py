@@ -120,3 +120,31 @@ def test_other_platforms_keep_native_peak_memory(
     fake = SimpleNamespace(native_peak_memory=lambda: (123456, "fake"))
     monkeypatch.setattr(tool, "_load_bench_edt", lambda: fake)
     assert tool._peak_bytes() == 123456
+
+
+@pytest.mark.parametrize(
+    ("peaks", "expected"), [([None, None, None], None), ([None, 2048, 1024], 2048)]
+)
+def test_repeated_runs_merge_unmeasured_peaks(
+    monkeypatch: pytest.MonkeyPatch, peaks: list[int | None], expected: int | None
+) -> None:
+    tool = _load_tool()
+    counter = {"load": 0}
+
+    def spawn(args: list[str], timeout_s: float) -> dict[str, object]:
+        phase = args[1]
+        index = counter.get(phase, 0)
+        counter[phase] = index + 1
+        peak = peaks[index % len(peaks)] if phase != "analyze" else None
+        return {
+            "phase": phase,
+            "exit_code": 0,
+            "seconds": 0.25,
+            "peak_bytes": peak,
+            "baseline_peak_bytes": None,
+        }
+
+    monkeypatch.setattr(tool, "_spawn", spawn)
+    result = tool.bench_size(8, "cube", len(peaks), 10.0, lambda: None)
+    assert result.phases["load"]["peak_bytes"] == expected
+    assert tool.format_table([result])

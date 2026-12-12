@@ -22,7 +22,7 @@ file by hand) and then measures, each in a fresh child process:
 
 For each it reports wall time (median of ``--repeat`` runs) and the peak memory of the
 whole child process, read from the operating system: ``VmHWM`` of ``/proc/self/status`` on
-Linux, the peak working set on Windows and the maximum resident set size on macOS (see
+Linux, the peak working set on Windows and the maximum resident set size elsewhere (see
 ``bench_edt.native_peak_memory``). Linux does not use ``getrusage`` because a child's
 ``ru_maxrss`` after fork and exec starts at the resident size of the parent at spawn time,
 so a light phase would report the peak of the parent (which imports the model itself);
@@ -427,7 +427,7 @@ def bench_size(
             runs = [_spawn(["--worker", phase, *base], timeout_s) for _ in range(repeat)]
             merged = dict(runs[-1])
             merged["seconds"] = _median([r["seconds"] for r in runs])
-            merged["peak_bytes"] = max(r["peak_bytes"] for r in runs)
+            merged["peak_bytes"] = _max_or_none([r["peak_bytes"] for r in runs])
             phases[phase] = merged
             if merged.get("exit_code", 0) != 0:
                 raise RuntimeError(f"{phase} failed: {merged['stderr']}")
@@ -435,6 +435,12 @@ def bench_size(
         shape = _field_shape(project)
     voxels = math.prod(shape) if shape else grid_voxels([BOX_MM] * 3, spacing_mm)
     return SizeResult(edge_voxels, spacing_mm, shape, voxels, npz_bytes, mrcast_bytes, phases)
+
+
+def _max_or_none(values: Sequence[int | None]) -> int | None:
+    """Largest measured value, or ``None`` when no run could measure it."""
+    measured = [v for v in values if v is not None]
+    return max(measured) if measured else None
 
 
 def _field_shape(project: Path) -> list[int] | None:
