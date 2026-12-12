@@ -339,7 +339,13 @@ class FeedingZonePanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Feeding zones"))
+        title = self.tr("Feeding zones")
+        self.setWindowTitle(title)
+        # Screen readers name each table after the wording the panel shows near it: the
+        # panel title for the zones, the neck heading and the routes button.
+        self.zone_table.setAccessibleName(title)
+        self.neck_table.setAccessibleName(self.tr("Necks between touching zones"))
+        self.route_table.setAccessibleName(self.tr("Feeding routes"))
         self.method_label.setText(self.method_text())
         self.stored_label.setText(self.stored_text())
         self.markers_check.setText(self.tr("Show mar&kers in the 3D view"))
