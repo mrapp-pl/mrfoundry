@@ -404,6 +404,95 @@ def test_unloadable_parts_are_all_reported(tmp_path: Path) -> None:
         assert any(message in error for error in errors), (message, errors)
 
 
+def test_a_directory_without_profile_toml_is_one_error_and_is_not_walked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrong --path (a home directory, a repository) is not walked file by file (#710)."""
+    (tmp_path / "process").mkdir()
+    (tmp_path / "process" / "broken.toml").write_text("not toml [", encoding="utf-8")
+    (tmp_path / "stray.toml").write_text("x = 1\n", encoding="utf-8")
+
+    def must_not_walk(directory: Path) -> tuple[Any, ...]:
+        raise AssertionError(f"walked {directory}")
+
+    monkeypatch.setattr(profile_check, "unexpected_profile_paths", must_not_walk)
+    monkeypatch.setattr(profile_check, "profile_data_files", must_not_walk)
+    errors = check(tmp_path)
+    assert len(errors) == 1, errors
+    assert errors[0].startswith(f"{tmp_path / 'profile.toml'}: cannot read file: ")
+
+
+def test_a_section_file_named_only_toml_is_reported(tmp_path: Path) -> None:
+    """``Path(".toml").suffix`` is empty; the file is neither loaded nor hashed (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    before = profile_content_hash(profile)
+    bare = profile / "process" / ".toml"
+    shutil.copy(profile / LOSS, bare)
+    edit(bare, "0.122", "0.199")
+    assert check(profile) == [f"{bare}: looks like profile data but is not in a profile section"]
+    assert profile_content_hash(profile) == before
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize(
+    ("relative", "message"),
+    [
+        ("process/extra.toml", "not a regular file"),
+        ("materials/extra.toml", "not a regular file"),
+        ("stray.toml", "looks like profile data but is not in a profile section"),
+    ],
+)
+def test_a_named_pipe_toml_file_is_one_error_and_is_not_opened(
+    tmp_path: Path, relative: str, message: str
+) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened (#710)."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    pipe = profile / relative
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    reports: list[profile_check.CheckReport] = []
+    worker = threading.Thread(
+        target=lambda: reports.append(
+            check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "check_profile hangs on a named pipe"
+    assert [error for error in reports[0].errors if str(pipe) in error] == [f"{pipe}: {message}"], (
+        reports[0].errors
+    )
+
+
+def test_the_record_index_is_built_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every record reference looks up one index, so the check grows linearly (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    first_pour = (profile / POURS).read_text(encoding="utf-8").split("[[records]]")[1]
+    pour_count = 3000
+    (profile / "measurements" / "many_pours_fictitious.toml").write_text(
+        "".join(
+            "[[records]]" + first_pour.replace('"a_pour_001"', f'"a_extra_pour_{index:04d}"')
+            for index in range(pour_count)
+        ),
+        encoding="utf-8",
+    )
+    builds: list[int] = []
+    build = profile_check._records_by_id
+
+    def counting_build(files: Any) -> dict[str, object]:
+        records = build(files)
+        builds.append(len(records))
+        return records
+
+    monkeypatch.setattr(profile_check, "_records_by_id", counting_build)
+    report = check_profile(profile, PUBLIC_BIB, public_materials_dir=PUBLIC_MATERIALS)
+    assert report.ok, report.errors[:5]
+    assert report.entry_count > pour_count
+    assert len(builds) == 1
+    assert builds[0] > pour_count
+
+
 def test_missing_directory_and_bib(tmp_path: Path) -> None:
     assert check(tmp_path / "missing") == [
         f"{tmp_path / 'missing'}: profile directory does not exist"
