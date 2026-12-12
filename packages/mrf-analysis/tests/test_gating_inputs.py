@@ -7,6 +7,9 @@ masses are fictitious round numbers, not material data.
 
 import math
 import sys
+import warnings
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -210,6 +213,48 @@ def test_a_unit_vector_within_the_project_tolerance_is_accepted() -> None:
     assert result.value.casting_height_m == pytest.approx(0.3)
 
 
+NOT_NUMBER_COMPONENTS = "must hold int or float components"
+"""The start of the message of an up vector or ingate points that are not numbers."""
+
+
+@pytest.mark.parametrize(
+    "up",
+    [
+        [False, False, True],
+        np.array([False, False, True]),
+        [0.0, 0.0, True],
+        [0, 0, np.True_],
+        ["0", "0", "1"],
+        np.array(["0", "0", "1"]),
+        [b"0", b"0", b"1"],
+        [Fraction(0), Fraction(0), Fraction(1)],
+        [Decimal(0), Decimal(0), Decimal(1)],
+        [None, 0.0, 1.0],
+        [0j, 0j, 1 + 0j],
+    ],
+)
+def test_an_up_vector_that_is_not_numbers_is_rejected(up: object) -> None:
+    # A bool or a string is not converted to a number, as for the scalar levels.
+    with pytest.raises(TypeError, match=f"up {NOT_NUMBER_COMPONENTS}"):
+        casting_heights(_box(), up, parting_plane_offset_m=0.1)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "up",
+    [
+        [0, 0, 1],
+        (np.float64(0.0), np.float64(0.0), np.float64(1.0)),
+        np.array([0.0, 0.0, 1.0], dtype=np.float32),
+        np.array([0, 0, 1], dtype=np.int32),
+        np.array([0, 0, 1], dtype=np.uint8),
+    ],
+)
+def test_an_up_vector_of_ints_or_floats_is_accepted(up: object) -> None:
+    result = casting_heights(_box(), up, parting_plane_offset_m=0.1)  # type: ignore[arg-type]
+
+    assert result.value.casting_height_m == pytest.approx(0.3)
+
+
 def test_no_reference_level_is_an_error() -> None:
     with pytest.raises(ValueError, match="no reference gate level"):
         casting_heights(_box(), UP_Z)
@@ -227,6 +272,24 @@ def test_a_non_finite_level_is_rejected(name: str, bad: float) -> None:
 def test_a_level_that_is_not_a_number_is_rejected(bad: object) -> None:
     with pytest.raises(TypeError, match="must be a number"):
         casting_heights(_box(), UP_Z, gate_level_m=bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad", [np.float32(0.1), np.int64(0), np.bool_(True), Fraction(1, 10), Decimal("0.1")]
+)
+@pytest.mark.parametrize("name", ["parting_plane_offset_m", "gate_level_m"])
+def test_a_level_that_is_not_an_int_or_a_float_is_rejected(name: str, bad: object) -> None:
+    # The same policy as the rules' check_finite and the calibration statistics.
+    levels = {"parting_plane_offset_m": 0.1, name: bad}
+    with pytest.raises(TypeError, match=f"{name} must be a number"):
+        casting_heights(_box(), UP_Z, **levels)  # type: ignore[arg-type]
+
+
+def test_a_float64_level_is_accepted() -> None:
+    # np.float64 is a subclass of float.
+    result = casting_heights(_box(), UP_Z, gate_level_m=np.float64(0.1))
+
+    assert result.value.casting_height_above_gate_m == pytest.approx(0.2)
 
 
 def test_a_mesh_that_is_not_a_surface_mesh_is_rejected() -> None:
@@ -455,6 +518,68 @@ def test_invalid_ingate_points_are_rejected(points: object, match: str) -> None:
         snap_ingates(_box(), points)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "points",
+    [
+        [[True, False, False]],
+        np.array([[True, False, False]]),
+        [[0.0, 0.0, 0.0], [0.5, 0.0, True]],
+        [[0.5, 0.0, np.True_]],
+        [["0.0", "0.0", "1.0"]],
+        np.array([["0.0", "0.0", "1.0"]]),
+        [[Fraction(1), Fraction(0), Fraction(0)]],
+        [[None, 0.0, 0.0]],
+        [[1j, 0.0, 0.0]],
+    ],
+)
+def test_ingate_points_that_are_not_numbers_are_rejected(points: object) -> None:
+    with pytest.raises(TypeError, match=f"ingate points {NOT_NUMBER_COMPONENTS}"):
+        snap_ingates(_box(), points)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "points",
+    [
+        [[0, 0, 1]],
+        np.array([[0.0, 0.0, 1.0]], dtype=np.float32),
+        np.array([[0, 0, 1]], dtype=np.int64),
+        [(np.float64(0.0), np.float64(0.0), np.float64(1.0))],
+    ],
+)
+def test_ingate_points_of_ints_or_floats_are_accepted(points: object) -> None:
+    # The point (0, 0, 1) lies 0.7 m above the corner (0, 0, 0.3) of the box.
+    (snapped,) = snap_ingates(_box(), points).value  # type: ignore[arg-type]
+
+    assert snapped.snapped_point_m == pytest.approx((0.0, 0.0, 0.3))
+    assert snapped.snap_distance_m == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize(
+    "point", [(1e200, 0.0, 0.0), (0.0, 0.0, 1e155), (0.0, -1e200, 0.0), (-1e300, 1e300, 1e300)]
+)
+def test_an_ingate_point_whose_squared_distance_overflows_is_rejected(
+    point: tuple[float, float, float],
+) -> None:
+    # The squared distance to every triangle overflows to inf, so no triangle is nearer
+    # than another: the point is rejected, with no NumPy overflow warning on the way.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="too far from the surface mesh"):
+            snap_ingates(_box(), [(0.1, 0.05, 0.15), point])
+
+
+def test_a_far_ingate_point_whose_squared_distance_is_finite_still_snaps() -> None:
+    # 1e154 m above the corner (0, 0, 0.3): the squared distance, about 1e308, is finite.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        (snapped,) = snap_ingates(_box(), [(0.0, 0.0, 1e154)]).value
+
+    assert snapped.snapped_point_m == pytest.approx((0.0, 0.0, 0.3))
+    assert snapped.snap_distance_m == pytest.approx(1e154)
+    assert 0 <= snapped.triangle_index < len(_box().faces)
+    assert _on_triangle(_box(), snapped.triangle_index, snapped.snapped_point_m)
+
+
 # ---------------------------------------------------------------------------
 # Mass balance
 # ---------------------------------------------------------------------------
@@ -676,6 +801,28 @@ def test_inputs_of_the_wrong_type_are_rejected() -> None:
         )
     with pytest.raises(TypeError, match="SurfaceMesh"):
         enclosed_volume_m3(None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [np.float32(7000.0), np.int64(7000), Fraction(7000), Decimal(7000)])
+def test_a_density_that_is_not_an_int_or_a_float_is_rejected(bad: object) -> None:
+    with pytest.raises(TypeError, match="density_solid_kg_per_m3 must be a number"):
+        mass_balance(
+            _box(),
+            density_solid_kg_per_m3=bad,  # type: ignore[arg-type]
+            riser_volumes_m3=(),
+            gating_mass_kg=0.0,
+        )
+
+
+def test_float64_and_int_inputs_of_the_mass_balance_are_accepted() -> None:
+    balance = mass_balance(
+        _box(),
+        density_solid_kg_per_m3=np.float64(DENSITY),
+        riser_volumes_m3=[np.float64(0.001), 0.0005],
+        gating_mass_kg=7,
+    ).value
+
+    assert balance.gross_poured_mass_kg == pytest.approx(42.0 + 7.0 + 3.5 + 7.0)
 
 
 def test_a_gross_mass_beyond_the_float_range_is_rejected() -> None:
