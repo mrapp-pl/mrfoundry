@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_analysis
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, Project, save_project
 
 _MINIMUM = 4.0
@@ -51,7 +51,7 @@ def _analyze_output(
     capsys: pytest.CaptureFixture[str],
 ) -> str:
     project = tmp_path / "block.mrcast"
-    monkeypatch.setattr(cli, "_run_analysis_step", lambda args: (project, _record(voxels)))
+    monkeypatch.setattr(cli_analysis, "_run_analysis_step", lambda args: (project, _record(voxels)))
     assert cli.main(["analyze", str(project)]) == cli.EXIT_OK
     return capsys.readouterr().out
 

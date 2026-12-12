@@ -82,10 +82,11 @@ right when the code around them moves.
 5. **Modulus analysis:** menu `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/analysis_resolution.py::AnalysisResolutionDialog.retranslate_ui`; modulus stage
    `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py::analyze_casting_model`;
-   `mrf analyze` and `mrf run` `app/cli.py::_analyze` and `app/cli.py::_run`; `mrf hot-spots`
-   `app/cli_hot_spots.py::run_hot_spots`, with `--convergence` and `--riser-zone` in
-   `app/cli_hot_spots.py::add_hot_spots_parser`; not stored: the module docstring of
-   `app/cli_hot_spots.py` and `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
+   `mrf analyze` and `mrf run` `app/cli_analysis.py::_analyze` and
+   `app/cli_analysis.py::_run`; `mrf hot-spots` `app/cli_hot_spots.py::run_hot_spots`, with
+   `--convergence` and `--riser-zone` in `app/cli_hot_spots.py::add_hot_spots_parser`; not
+   stored: the module docstring of `app/cli_hot_spots.py` and
+   `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
 6. **Risers:** feeding routes note `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`;
    riser sizing rules `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser`
    and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No package
