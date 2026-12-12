@@ -250,6 +250,75 @@ def test_an_overflowing_y_product_with_a_finite_exact_value_is_a_non_finite_warn
     assert warning.code is WarningCode.NON_FINITE
 
 
+def _exact(t: PiecewiseLinearTable, at: float) -> Fraction:
+    """The exact interpolated value at ``at``, in rational arithmetic (the test's oracle)."""
+    index = next(i for i in range(1, len(t.x)) if at <= t.x[i])
+    x0, x1 = Fraction(t.x[index - 1]), Fraction(t.x[index])
+    y0, y1 = Fraction(t.y[index - 1]), Fraction(t.y[index])
+    return y0 + (y1 - y0) * (Fraction(at) - x0) / (x1 - x0)
+
+
+def test_the_issue_example_with_an_underflowing_product_interpolates() -> None:
+    # (y1 - y0) * (at - x0) = 1e-300 * 5e-301 underflowed to 0, so evaluate returned a
+    # silent 0.0 where the exact value is 5e-301 (#941).
+    t = PiecewiseLinearTable.from_points((0.0, 1e-300), (0.0, 1e-300), x_unit="m", y_unit="m")
+    assert t.evaluate(5e-301) == 5e-301
+    result = t.evaluate_result(5e-301, quantity="q")
+    assert result.value == 5e-301
+    assert not result.has_warnings
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "at"),
+    [
+        ((0.0, 1e-300), (1e-300, 0.0), 5e-301),
+        ((0.0, 1e-300), (-1e-300, 1e-300), 2.5e-301),
+        ((1e-300, 3e-300), (0.0, -1e-300), 2e-300),
+        ((0.0, 1e-300, 2e-300), (0.0, 1e-300, 3e-300), 1.5e-300),
+        ((-2.0e-300, -1.0e-300), (0.25, 0.25 + 2.0e-300), -1.5e-300),
+    ],
+)
+def test_an_underflowing_product_uses_the_scaled_step(
+    x: tuple[float, ...], y: tuple[float, ...], at: float
+) -> None:
+    # The product underflows to zero from two nonzero factors; the scaled form
+    # (y1 - y0) * ((at - x0) / (x1 - x0)) gives the value within one unit in the last place.
+    t = PiecewiseLinearTable.from_points(x, y, x_unit="m", y_unit="m")
+    exact = _exact(t, at)
+    value = t.evaluate(at)
+    assert value is not None
+    assert abs(Fraction(value) - exact) <= Fraction(math.ulp(float(exact)))
+    result = t.evaluate_result(at, quantity="q")
+    assert result.value == value
+    assert not result.has_warnings
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "at"),
+    [
+        ((0.0, 1.0), (0.0, 1e-320), 1e-10),
+        ((0.0, 1.0), (0.0, -1e-320), 1e-10),
+        ((0.0, 1.0), (1.0, 1.0 + 2.0**-52), 1e-310),
+        ((0.0, 1e300), (0.0, 0.25), 5e-324),
+    ],
+)
+def test_a_step_below_the_smallest_float_is_y0_within_one_ulp(
+    x: tuple[float, ...], y: tuple[float, ...], at: float
+) -> None:
+    # The scaled step underflows too. The exact step is then smaller than the smallest
+    # subnormal, so y0 is the exact value rounded to within one unit in the last place, not
+    # a wrong result, and it carries no warning. It is also the value the old formula gave.
+    t = PiecewiseLinearTable.from_points(x, y, x_unit="m", y_unit="m")
+    x0, x1 = x
+    y0, y1 = y
+    value = t.evaluate(at)
+    assert value is not None
+    assert math.copysign(1.0, value) == math.copysign(1.0, y0 + (y1 - y0) * (at - x0) / (x1 - x0))
+    assert value == y0 + (y1 - y0) * (at - x0) / (x1 - x0) == y0
+    assert abs(Fraction(value) - _exact(t, at)) < Fraction(math.ulp(y0))
+    assert not t.evaluate_result(at, quantity="q").has_warnings
+
+
 @pytest.mark.parametrize(
     ("x", "y"),
     [
