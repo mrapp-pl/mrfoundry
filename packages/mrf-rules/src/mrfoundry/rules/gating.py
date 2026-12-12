@@ -38,8 +38,8 @@ range, and so are the computed values: a subnormal input, or inputs at the edges
 floating-point range that make a result (or a partial product inside one formula) overflow,
 underflow to zero or become subnormal, raise :class:`ValueError` instead of returning it
 silently. A "positive finite number" in the Raises sections below is also a normal float:
-a subnormal one is rejected. A number of ingates or filters is at most :data:`MAX_COUNT`, a
-software resource limit, not a physical value.
+a subnormal one is rejected. The ``ingate_count`` and ``filter_count`` arguments are at most
+:data:`MAX_COUNT`, a software resource limit, not a physical value.
 """
 
 import math
@@ -260,8 +260,9 @@ MAX_COUNT: Final = 10_000
 """Largest number of ingates or filters the rules accept. A software resource limit, not a
 physical value: :func:`gating_areas` builds one area per ingate, so its time and memory grow
 with the count, and one integer (for example in an assistant tool call) must not be able to
-exhaust them. A probe of :func:`gating_areas` on a 4-CPU machine measured about 3 ms and
-0.7 MB peak at this count (about 25 ms and 7 MB at ten times it), well under a second. The
+exhaust them. A probe of :func:`gating_areas` on a 4-CPU machine measured a few ms and
+0.7 MB peak at this count (about 3 ms with an even split, 6 ms with an explicit one; about
+25 ms and 7 MB at ten times the count with an even split), well under a second. The
 limit is meant to be generous: it only stops counts that would cost time or memory."""
 
 
@@ -378,9 +379,12 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
-    # Every fraction is a normal float and the total is close to 1, so the quotients are
-    # normal floats too.
-    return tuple(fraction / total for fraction in fractions)
+    # A total above 1 can make a fraction near the smallest normal float subnormal; that
+    # fraction would pass its lost precision on to an area or a flow that is normal again.
+    return tuple(
+        _computed(fraction / total, name=f"{name}[{index}] scaled by the sum of {name}")
+        for index, fraction in enumerate(fractions)
+    )
 
 
 def _torricelli_speed_m_per_s(gravity_m_per_s2: float, head_m: float) -> float:
@@ -842,7 +846,8 @@ def gating_areas(
         ValueError: as :func:`choke_location`; also if ``A_ch`` is not a positive finite
             number, ``ingate_count`` is below 1 or above :data:`MAX_COUNT`, the split
             does not match the count or does not add up to 1, a source key is invalid, or
-            an area or the scale ``A_ch / r_choke`` overflows or underflows.
+            an area, the scale ``A_ch / r_choke`` or a split fraction scaled by the sum of
+            the split overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     choke_area = _positive(choke_area_m2, name="choke_area_m2")
@@ -1035,8 +1040,8 @@ def ingate_velocities(
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
             are no areas, the split does not match them or does not add up to 1, a source
             key is invalid, the limit is stated verified without source keys, or a flow, a
-            velocity, an area-proportional fraction or the total area overflows or
-            underflows.
+            velocity, an area-proportional fraction, a split fraction scaled by the sum of
+            the split or the total area overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")

@@ -1534,6 +1534,26 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
             "denominator of flow_m3_per_s",
             lambda: pour_flow_m3_per_s(1e-305, liquid_density_kg_per_m3=1e-160, pour_time_s=1e-155),
         ),
+        # A given split whose sum is inside SPLIT_SUM_TOLERANCE but above 1 is scaled by
+        # that sum: the smallest normal fraction becomes subnormal, while the area or flow
+        # it gives would be normal again.
+        (
+            "ingate_split\\[0\\] scaled by the sum of ingate_split",
+            lambda: gating_areas(
+                1e3,
+                ratio=(1.0, 2.0, 2.0),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=2,
+                ingate_split=(sys.float_info.min, 1.0 + 5e-10),
+            ),
+        ),
+        (
+            "flow_split\\[0\\] scaled by the sum of flow_split",
+            lambda: velocities(
+                (1e-3, 1e-3), flow=1e10, limit=1e20, split=(sys.float_info.min, 1.0 + 5e-10)
+            ),
+        ),
         ("velocity of ingate 1", lambda: velocities((1e10,), flow=1e-300)),
         # Area-proportional split: ingate 1 has a subnormal share of the total area.
         ("fraction of ingate 1", lambda: velocities((1e-300, 1e10), flow=1e10, limit=10.0)),
