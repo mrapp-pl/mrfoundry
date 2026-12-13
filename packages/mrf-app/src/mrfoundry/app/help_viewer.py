@@ -89,10 +89,16 @@ def classify_link(current: QUrl, link: QUrl, guide_dir: Path) -> tuple[LinkKind,
     resolved = current.resolved(link)
     if resolved.scheme() not in _LOCAL_SCHEMES or not resolved.isLocalFile():
         return LinkKind.EXTERNAL, link
-    target = Path(resolved.toLocalFile()).resolve()
-    if not target.is_relative_to(guide_dir.resolve()):
-        return LinkKind.OUTSIDE, resolved
-    if target.suffix.lower() != _PAGE_SUFFIX or not target.is_file():
+    # A path the system cannot resolve or check (an embedded NUL, a symlink loop, ...) is a
+    # page the guide does not have: the viewer shows the usual notice instead of raising.
+    try:
+        target = Path(resolved.toLocalFile()).resolve()
+        if not target.is_relative_to(guide_dir.resolve()):
+            return LinkKind.OUTSIDE, resolved
+        is_page = target.suffix.lower() == _PAGE_SUFFIX and target.is_file()
+    except (OSError, ValueError, RuntimeError):
+        return LinkKind.MISSING, resolved
+    if not is_page:
         return LinkKind.MISSING, resolved
     return LinkKind.PAGE, resolved
 
@@ -168,7 +174,7 @@ class _GuideBrowser(QTextBrowser):
         if resource_type == QTextDocument.ResourceType.MarkdownResource.value and url.isLocalFile():
             try:
                 text = Path(url.toLocalFile()).read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, ValueError):  # ValueError: not UTF-8, or a NUL in the path
                 return None
             return escape_angle_brackets(text)
         return super().loadResource(resource_type, name)
