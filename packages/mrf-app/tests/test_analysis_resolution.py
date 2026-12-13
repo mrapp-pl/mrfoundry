@@ -356,6 +356,7 @@ def test_last_resolution_reads_the_last_analysis_step() -> None:
         # A float in meters, but not once converted to mm.
         pytest.param(10**306, id="large-int"),
         pytest.param(1e306, id="large-float"),
+        pytest.param(None, id="null"),
         pytest.param(True, id="true"),
         pytest.param(False, id="false"),
         pytest.param("0.008", id="numeric-str"),
