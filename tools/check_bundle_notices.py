@@ -1,4 +1,4 @@
-"""Check that every distribution in the Windows bundle has an entry in THIRD-PARTY-NOTICES.
+"""Check that every distribution in the Windows (or Linux) bundle has a THIRD-PARTY-NOTICES entry.
 
 Refs #245 (coverage gaps, point 1). The build step that greps the notices file checks seven
 names only; ``tools/third_party_licenses.py --check`` checks the runtime closure of ``mrf-app``
@@ -10,7 +10,9 @@ packages), so the folder list alone is not enough. Two places hold the code, as 
 
 - ``_internal``: top-level folders and top-level ``*.pyd`` files (a ``*.dist-info`` folder
   counts as its distribution name);
-- the PYZ archive in ``mrfoundry.exe`` and ``mrf.exe`` (top-level module names).
+- the PYZ archive in ``mrfoundry.exe`` and ``mrf.exe`` (top-level module names); in a Linux
+  bundle the executables are ``mrfoundry`` and ``mrf``, found the same way as in
+  ``check_bundle_packages.py`` (``find_executables``).
 
 Each top-level name is mapped to its distribution(s) with
 ``importlib.metadata.packages_distributions()`` of the build environment, and every distribution
@@ -195,11 +197,10 @@ def check_bundle(bundle: Path) -> list[str]:
         return [f"{notices} does not exist"]
     problems: list[str] = []
     imports, dist_names = internal_top_levels(p.name for p in internal.iterdir())
-    for exe_name in packages_tool.EXECUTABLES:
-        exe = bundle / exe_name
-        if not exe.is_file():
-            problems.append(f"{exe} does not exist")
-            continue
+    executables, missing = packages_tool.find_executables(bundle)
+    problems.extend(missing)
+    for exe in executables:
+        exe_name = exe.name
         archives = packages_tool.pyz_modules(exe)
         if not archives:
             problems.append(f"{exe_name}: no PYZ archive found")
