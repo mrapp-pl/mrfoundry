@@ -21,7 +21,7 @@ A value that does not exist is shown as :data:`MISSING` (an em dash), never as `
 ``inf`` or ``None``: the prominence of the highest hot spot of a connected body, the modulus
 and the shape factor ``k`` of a zone without a modulus (a warning of the zone says why), and
 a value that is not finite, in SI or after the conversion to the shown unit (a length of
-``1e306`` meters is no finite number of millimeters).
+``1e306`` meters is not a finite number of millimeters).
 
 The modulus ``M`` is a column of its own because ordering the zones by inscribed radius is
 not ordering them by modulus (ADR 0011). ``k = r / M`` is a number for comparison only, not
