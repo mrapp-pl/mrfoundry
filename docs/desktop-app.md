@@ -160,6 +160,7 @@ and needs no dialog:
 | "Foundry profile: <name> (r<revision>)" | A released profile loaded. |
 | "DRAFT foundry profile: <name> (r<revision>), not released" | A draft profile loaded. A draft is never shown as a released profile. |
 | "Foundry profile directory not found: <directory>" | The chosen directory was moved, deleted or cannot be reached. |
+| "Foundry profile path is not a directory: <directory>" | The chosen path exists but is a file, not a directory, for example the profile's `profile.toml` instead of the directory that holds it. |
 | "Foundry profile cannot be loaded: <message>" | The directory is not a valid profile. The first line of the error is shown; the tool tip has all of it. |
 | "Foundry profile not loaded: this installation has no public materials" | The profile's materials load on top of the public materials of the source checkout, as for `mrf profile check` without `--public-materials`. The Windows installation and an installed package do not include them; the directory is then not checked either. |
 | "No foundry profile" | No directory is chosen. |
