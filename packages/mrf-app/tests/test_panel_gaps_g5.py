@@ -151,6 +151,61 @@ def test_switching_the_plane_on_off_and_to_mid_height(
     assert parting_panel.offset_m is None
 
 
+def test_no_plane_shows_no_height_and_no_range_of_a_previous_project(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    spin, slider = parting_panel.offset_spin, parting_panel.offset_slider
+    parting_panel.set_state((0.0, 0.1), 0.02, has_orientation=True, editable=True)
+    assert spin.text() == "20.00 mm"
+    assert slider.value() == 200
+
+    # Another project without a mold top: no range, no plane.
+    parting_panel.set_state(None, None, has_orientation=False, editable=True)
+
+    assert "20" not in spin.text()
+    assert spin.text() == spin.specialValueText()
+    assert (spin.minimum(), spin.maximum()) == (0.0, 0.0)
+    assert slider.value() == slider.minimum()
+
+    # A project with a mold top but no plane: the model's range, still no height.
+    parting_panel.set_state((-0.05, 0.05), None, has_orientation=True, editable=True)
+
+    assert spin.text() == spin.specialValueText()
+    assert (spin.minimum(), spin.maximum()) == pytest.approx((-50.0, 50.0))
+    assert slider.value() == slider.minimum()
+
+
+def test_committing_the_empty_height_chooses_no_plane(parting_panel: PartingPlanePanel) -> None:
+    chosen: list[object] = []
+    parting_panel.offset_chosen.connect(chosen.append)
+    parting_panel.set_state((-0.05, 0.05), None, has_orientation=True, editable=True)
+
+    parting_panel.commit_pending_input()
+
+    assert chosen == []
+    assert parting_panel.offset_m is None
+
+
+def test_a_plane_placed_after_none_starts_at_mid_height_and_shows_its_height(
+    parting_panel: PartingPlanePanel,
+) -> None:
+    spin = parting_panel.offset_spin
+    parting_panel.set_state((0.0, 0.1), 0.02, has_orientation=True, editable=True)
+    parting_panel.set_state((-0.05, 0.05), None, has_orientation=True, editable=True)
+
+    parting_panel.enabled_check.setChecked(True)
+
+    assert parting_panel.offset_m == pytest.approx(0.0)
+    assert spin.text() == "0.00 mm"
+    assert parting_panel.offset_slider.value() == 500
+
+    # A plane at the lowest point shows its height, not the empty text.
+    parting_panel.offset_slider.setValue(0)
+
+    assert parting_panel.offset_m == pytest.approx(-0.05)
+    assert spin.text() == "-50.00 mm"
+
+
 def test_the_slider_moves_the_spin_box(parting_panel: PartingPlanePanel) -> None:
     parting_panel.set_state((0.0, 0.1), 0.05, has_orientation=True, editable=True)
     parting_panel.offset_slider.setValue(250)
