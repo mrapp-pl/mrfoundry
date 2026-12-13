@@ -179,7 +179,7 @@ def test_a_missing_page_of_the_guide_is_reported(viewer: "HelpViewer") -> None:
 def test_a_link_with_a_nul_is_a_missing_page(viewer: "HelpViewer") -> None:
     _click(viewer, "a%00b.md")
     assert viewer.current_page() == _REPO_GUIDE / "README.md"
-    assert viewer.link_notice.text().startswith("This page of the user guide is missing: ")
+    assert viewer.link_notice.text() == "This page of the user guide is missing: a%00b.md"
 
 
 def test_a_path_that_cannot_be_checked_is_classified_missing(tmp_path: Path) -> None:
