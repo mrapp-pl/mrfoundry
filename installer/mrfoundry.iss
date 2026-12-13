@@ -118,7 +118,8 @@ Root: HKA; Subkey: "Software\Classes\mrFOUNDRY.Project\shell\open\command"; Valu
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}"; ValueType: none; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExeName}\SupportedTypes"; ValueType: string; ValueName: ".mrcast"; ValueData: ""
 ; All QSettings of the app (today the UI language, ui/language, the recent projects list,
-; files/recent_projects, and the window layout, window/geometry and window/state):
+; files/recent_projects, the foundry profile folder, profile/directory, and the window layout,
+; window/geometry and window/state):
 ; HKEY_CURRENT_USER\Software\<organization>\<application>
 ; (https://doc.qt.io/qt-6/qsettings.html), always HKCU (user scope), hence Root HKCU and not HKA.
 ; Only the application key is deleted (uninsdeletekey is meant for keys private to the app,
