@@ -29,6 +29,7 @@ PINS = (
 
 _JOB = re.compile(r"^  (?P<name>[\w-]+):[ \t]*$", re.MULTILINE)
 _JOB_ENV = re.compile(r"^    env:[ \t]*$", re.MULTILINE)
+_VALUE = r"""(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|(?P<bare>[^\s#]+))"""
 
 
 def job_block(text: str, name: str) -> str:
@@ -43,13 +44,17 @@ def job_block(text: str, name: str) -> str:
 
 
 def job_env(block: str) -> str:
-    """Return the lines of the job-level ``env:`` block (indented by six or more spaces)."""
+    """Return the lines of the job-level ``env:`` block (indented by six or more spaces).
+
+    Comment lines do not end the block, whatever their indent.
+    """
     match = _JOB_ENV.search(block)
     if match is None:
         raise ValueError("the job has no env block")
     lines = []
     for line in block[match.end() :].split("\n")[1:]:
-        if line.strip() and not line.startswith("      "):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and not line.startswith("      "):
             break
         lines.append(line)
     return "\n".join(lines)
@@ -58,21 +63,19 @@ def job_env(block: str) -> str:
 def pin_values(text: str) -> dict[str, str]:
     """Return the value of each pin set in the ``env`` block of job ``build``.
 
-    A value may be quoted or bare; a bare value ends at a trailing comment. A pin that is not
-    set is left out of the result.
+    A value may be double-quoted, single-quoted or bare; a bare value ends at a trailing
+    comment. A pin that is not set is left out of the result.
     """
     env = job_env(job_block(text, "build"))
     values = {}
     for key in PINS:
         match = re.search(
-            rf'^      {key}:[ \t]*(?:"(?P<quoted>[^"]*)"|(?P<bare>[^\s#]+))',
+            rf"^      {key}:[ \t]*{_VALUE}",
             env,
             re.MULTILINE,
         )
         if match is not None:
-            values[key] = (
-                match.group("quoted") if match.group("quoted") is not None else match.group("bare")
-            )
+            values[key] = next(g for g in match.group("double", "single", "bare") if g is not None)
     return values
 
 
@@ -92,6 +95,11 @@ def pin_problems(windows: str, reproducibility: str) -> list[str]:
                 f"but {theirs[key]!r} in {BUILD_REPRODUCIBILITY.name}"
             )
     return problems
+
+
+def problems_of(key: str, problems: list[str]) -> list[str]:
+    """Keep the messages about ``key``, so a self-test reports only the pin it changed."""
+    return [problem for problem in problems if problem.startswith(f"{key} ")]
 
 
 @pytest.fixture(scope="module")
@@ -120,7 +128,7 @@ def test_a_changed_value_is_caught(windows: str, reproducibility: str, key: str)
     line = re.compile(rf'^(      {key}:[ \t]*"?){re.escape(value)}', re.MULTILINE)
     changed, count = line.subn(lambda m: m.group(1) + value + "x", reproducibility)
     assert count == 1
-    assert pin_problems(windows, changed) == [
+    assert problems_of(key, pin_problems(windows, changed)) == [
         f"{key} is {value!r} in {BUILD_WINDOWS.name} "
         f"but {value + 'x'!r} in {BUILD_REPRODUCIBILITY.name}"
     ]
@@ -134,7 +142,7 @@ def test_a_missing_pin_is_caught(windows: str, reproducibility: str, key: str, w
     texts[which], count = line.subn("", texts[which])
     assert count == 1
     name = BUILD_WINDOWS.name if which == "windows" else BUILD_REPRODUCIBILITY.name
-    assert pin_problems(texts["windows"], texts["reproducibility"]) == [
+    assert problems_of(key, pin_problems(texts["windows"], texts["reproducibility"])) == [
         f"{key} is not set in {name}"
     ]
 
@@ -145,11 +153,27 @@ def test_a_pin_outside_the_job_env_does_not_count(windows: str, reproducibility:
     line = re.compile(r"^      INNOSETUP_VERSION:.*\n", re.MULTILINE)
     moved, count = line.subn("", reproducibility)
     assert count == 1
-    moved = moved.replace(
-        "    steps:\n",
-        f'    steps:\n      - run: echo\n        env:\n          INNOSETUP_VERSION: "{value}"\n',
-        1,
-    )
-    assert pin_problems(windows, moved) == [
+    build = job_block(moved, "build")
+    assert build.count("    steps:\n") == 1
+    step = f'    steps:\n      - run: echo\n        env:\n          INNOSETUP_VERSION: "{value}"\n'
+    moved = moved.replace(build, build.replace("    steps:\n", step))
+    assert problems_of("INNOSETUP_VERSION", pin_problems(windows, moved)) == [
         f"INNOSETUP_VERSION is not set in {BUILD_REPRODUCIBILITY.name}"
     ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '      UV_PYTHON: "3.13.17"\n',
+        "      UV_PYTHON: '3.13.17'\n",
+        "      UV_PYTHON: 3.13.17 # bare\n",
+    ],
+)
+def test_quoting_and_comments_do_not_change_the_value(line: str) -> None:
+    text = (
+        "on:\n  push:\njobs:\n  build:\n    env:\n"
+        f"      # A comment at the env indent.\n    # A comment at a smaller indent.\n{line}"
+        "    steps:\n      - run: echo\n"
+    )
+    assert pin_values(text) == {"UV_PYTHON": "3.13.17"}
