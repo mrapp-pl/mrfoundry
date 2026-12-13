@@ -146,6 +146,7 @@ from typing import Any, Final, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.mesh_cleanup import separate_touching_bodies
@@ -334,17 +335,8 @@ class RegionModulus:
             "unattributed_area_m2": self.unattributed_area_m2,
             "surface_area_m2": self.surface_area_m2,
             "internal_area_m2": self.internal_area_m2,
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 def shape_factor_modulus_m(inscribed_radius_m: float, shape: Shape) -> float:

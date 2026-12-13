@@ -5,6 +5,7 @@ measurement.
 """
 
 import hashlib
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -569,3 +570,88 @@ def test_a_point_in_a_decimal_comma_file_is_not_read_as_a_decimal_point() -> Non
         parse_k("t;T\n0;1.250\n1;1.249\n", decimal_mark=",", temperature_unit="degC")
     with pytest.raises(CsvFormatError, match=r"decimal_mark must be"):
         parse_k("t;T\n0;1250\n1;1249\n", decimal_mark="")
+
+
+def test_a_non_finite_cooling_rate_is_an_error() -> None:
+    # Issue #715: a subnormal time step is strictly increasing, so the curve is valid, but
+    # numpy.gradient overflows on it. The rate must not come back as -inf and NaN.
+    curve = CoolingCurve(np.array([0.0, 5e-324, 1.0]), np.array([1500.0, 1400.0, 1300.0]))
+    with pytest.raises(ValueError, match=r"cooling rate at point 0 \(0\.0 s\) is not finite"):
+        curve.cooling_rate()
+
+
+def test_a_non_finite_moving_average_is_an_error() -> None:
+    # Issue #977: the running sum of values near the largest float overflows. A direct call
+    # must not return inf and NaN, and no RuntimeWarning may leak. The message blames the
+    # running sum, which is where the overflow happens.
+    message = (
+        r"^the moving average at point 1 is not finite: the running sum of the values "
+        r"overflows floating point$"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=message):
+            moving_average(np.array([1.7e308] * 4), 3)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_non_finite_value_in_a_moving_average_is_an_error(value: float) -> None:
+    # Issue #977: the running sum carries a non-finite value into every later point, so the
+    # error names the value itself, not the first average it spoils.
+    values = np.array([1.0, 2.0, 3.0, value, 5.0, 6.0, 7.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"^values\[3\] is not a finite number$"):
+            moving_average(values, 3)
+
+
+def test_a_smoothed_cooling_rate_that_overflows_keeps_its_own_error() -> None:
+    # Issue #977: the check in moving_average does not replace the cooling-rate error.
+    curve = CoolingCurve(np.arange(4.0), np.array([1.7e308] * 4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"^the cooling rate at point 0 \(0\.0 s\) is not"):
+            curve.cooling_rate(smoothing_window=3)
+
+
+def test_milliseconds_that_collapse_in_seconds_are_a_csv_format_error(tmp_path: Path) -> None:
+    # Issue #715: two distinct times in ms underflow to the same time in s. The error names
+    # the line (and the file), like any other time that is not strictly increasing.
+    text = "t;T\n1e-322;1500\n2e-322;1499\n"
+    with pytest.raises(CsvFormatError, match=r"^line 3: time 2e-322 ms is .* in s"):
+        parse_k(text, time_unit="ms")
+    path = tmp_path / "tiny_ms.csv"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(CsvFormatError, match=r"^.*tiny_ms\.csv: line 3: time 2e-322 ms"):
+        read_cooling_curve_csv(
+            path,
+            separator=";",
+            decimal_mark=".",
+            temperature_unit="K",
+            time_column=0,
+            temperature_column=1,
+            time_unit="ms",
+        )
+
+
+@pytest.mark.parametrize("window", [np.int64(3), np.int32(5), np.uint8(3)])
+def test_numpy_integer_windows_are_accepted(window: np.integer) -> None:
+    # Issue #715: a window taken from a numpy array is an integer number of points.
+    values = np.array([1.0, 4.0, 2.0, 8.0, 5.0, 7.0, 3.0])
+    np.testing.assert_allclose(moving_average(values, window), moving_average(values, int(window)))
+    curve = quadratic_curve(np.linspace(0.0, 10.0, 11))
+    rate = curve.cooling_rate(smoothing_window=window)
+    assert rate.smoothing_window == int(window)
+    assert type(rate.smoothing_window) is int
+    np.testing.assert_allclose(
+        rate.rate_k_per_s, curve.cooling_rate(smoothing_window=int(window)).rate_k_per_s
+    )
+
+
+@pytest.mark.parametrize("window", [True, np.True_, 3.0, np.float64(3.0), "3"])
+def test_windows_that_are_not_integers_are_rejected(window: object) -> None:
+    with pytest.raises(ValueError, match="must be an integer number of points"):
+        moving_average(np.arange(7.0), window)  # type: ignore[arg-type]
+    curve = quadratic_curve(np.arange(7.0))
+    with pytest.raises(ValueError, match="must be an integer number of points"):
+        curve.cooling_rate(smoothing_window=window)  # type: ignore[arg-type]
