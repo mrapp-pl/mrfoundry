@@ -10,12 +10,18 @@ Units (rule 1): the result is in SI; the lengths (position, inscribed radius, pr
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
 areas in square centimeters, the units of :mod:`mrfoundry.app.modulus_text`. The conversions
 happen here and nowhere else. The numbers have four significant digits, as the modulus has
-there, and never an exponent (:func:`mrfoundry.core.units.format_significant`); the decimal
-separator is a parameter (:func:`mrfoundry.app.number_text.localize_number`).
+there, and are plain decimals without an exponent for a magnitude in the shown unit from
+:data:`~mrfoundry.core.units.PLAIN_DECIMAL_MIN` (1e-15) up to below
+:data:`~mrfoundry.core.units.PLAIN_DECIMAL_MAX` (1e15), and for zero; outside that range
+:func:`mrfoundry.core.units.format_significant` keeps the exponent (``2e+15``) rather than
+write hundreds of zeros. The decimal separator is a parameter
+(:func:`mrfoundry.app.number_text.localize_number`).
 
-A value that does not exist is shown as :data:`MISSING` (an em dash), never as ``nan`` or
-``None``: the prominence of the highest hot spot of a connected body, and the modulus and
-the shape factor ``k`` of a zone without a modulus (a warning of the zone says why).
+A value that does not exist is shown as :data:`MISSING` (an em dash), never as ``nan``,
+``inf`` or ``None``: the prominence of the highest hot spot of a connected body, the modulus
+and the shape factor ``k`` of a zone without a modulus (a warning of the zone says why), and
+a value that is not finite, in SI or after the conversion to the shown unit (a length of
+``1e306`` meters is no finite number of millimeters).
 
 The modulus ``M`` is a column of its own because ordering the zones by inscribed radius is
 not ordering them by modulus (ADR 0011). ``k = r / M`` is a number for comparison only, not
@@ -146,13 +152,16 @@ def _number(
     missing: str,
     zero_below: float = 0.0,
 ) -> str:
-    """``value`` converted for display, or ``missing`` for ``None`` and non-finite.
+    """``value`` converted for display, or ``missing`` for ``None`` and for a value that is
+    not finite before or after the conversion.
 
     ``zero_below`` is in the unit of ``value`` (SI): a smaller magnitude is shown as 0.
     """
     if value is None or not math.isfinite(value):
         return missing
     shown = convert(display_zero(value, zero_below))
+    if not math.isfinite(shown):
+        return missing
     return localize_number(format_significant(shown, _SIGNIFICANT_DIGITS), decimal_point)
 
 
