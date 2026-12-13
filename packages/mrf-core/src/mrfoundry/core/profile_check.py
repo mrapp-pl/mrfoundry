@@ -115,7 +115,13 @@ from mrfoundry.core.profile import (
 )
 from mrfoundry.core.validity import ValidityRange
 
-__all__ = ["CheckReport", "check_profile", "main", "release_profile"]
+__all__ = [
+    "CheckReport",
+    "check_profile",
+    "main",
+    "release_profile",
+    "unexpected_profile_path_message",
+]
 
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 MATERIALS_DIR_RELATIVE = Path("data") / "materials"

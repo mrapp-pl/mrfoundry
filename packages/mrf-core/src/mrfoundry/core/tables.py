@@ -142,7 +142,11 @@ class PiecewiseLinearTable(BaseModel):
         ``(y1 - y0) * ((at - x0) / (x1 - x0))`` instead, so it is not lost. That scaled
         value is within one unit in the last place of the exact value, but it is not always
         correctly rounded (for a ``y0`` below about ``1e-292`` it can differ from the plain
-        formula's correctly rounded ``y0`` by one unit in the last place).
+        formula's correctly rounded ``y0`` by one unit in the last place). A product that
+        underflows only partly, to a nonzero subnormal, is not scaled: the plain formula then
+        keeps only the subnormal's few significant bits and can lose about ``1e-5`` relative
+        precision (e.g. ``x`` from ``0`` to ``1e-300``, ``y`` from ``0`` to ``1e-20``, at
+        ``5e-301``), which is accepted because such inputs do not occur in foundry data.
         """
         if not self.x_min <= at <= self.x_max:
             return None
