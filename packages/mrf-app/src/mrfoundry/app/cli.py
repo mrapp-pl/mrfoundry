@@ -206,18 +206,49 @@ def main(argv: Sequence[str] | None = None) -> int:
         _discard_stdout()
         return code
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
+        if _caused_by_interrupt(exc):
+            return _interrupted(started_as_program=argv is None)
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_ERROR
     except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
-        print("error: interrupted", file=sys.stderr)
-        if argv is None:  # started as the program, not called from Python with arguments
-            _exit_by_sigint()
-        return EXIT_INTERRUPTED
+        return _interrupted(started_as_program=argv is None)
     except Exception as exc:
+        if _caused_by_interrupt(exc):  # e.g. OCP's ImportError raised from a Ctrl-C
+            return _interrupted(started_as_program=argv is None)
         _log.exception("unexpected error in 'mrf %s'", args.command)
         print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_ERROR
     return code
+
+
+def _caused_by_interrupt(exc: BaseException) -> bool:
+    """Return whether a ``KeyboardInterrupt`` is in the cause or context chain of ``exc``.
+
+    Some extension modules turn a Ctrl-C during their initialization into another exception:
+    OCP raises ``ImportError: initialization failed`` from the ``KeyboardInterrupt``. Such an
+    error is an interrupt, not an unexpected error.
+    """
+    pending: list[BaseException] = [exc]
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:  # a chain can loop back on itself
+            continue
+        seen.add(id(current))
+        if isinstance(current, KeyboardInterrupt):
+            return True
+        pending.extend(
+            link for link in (current.__cause__, current.__context__) if link is not None
+        )
+    return False
+
+
+def _interrupted(*, started_as_program: bool) -> int:
+    """Report a Ctrl-C and return ``EXIT_INTERRUPTED``; as the program, end by SIGINT on POSIX."""
+    print("error: interrupted", file=sys.stderr)
+    if started_as_program:  # not called from Python with arguments
+        _exit_by_sigint()
+    return EXIT_INTERRUPTED
 
 
 def _exit_by_sigint() -> None:

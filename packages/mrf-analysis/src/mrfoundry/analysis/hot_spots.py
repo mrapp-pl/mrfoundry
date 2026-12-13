@@ -223,6 +223,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import ndimage
 
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.modulus import (
     RegionModulus,
@@ -352,7 +353,7 @@ class HotSpot:
             "zone_voxel_count": self.zone_voxel_count,
             "zone_volume_m3": self.zone_volume_m3,
             "unresolved_saddle_m": self.unresolved_saddle_m,
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
@@ -416,17 +417,8 @@ class HotSpotAnalysis:
             "regional_maxima": self.regional_maxima,
             "hot_spots": [spot.to_provenance() for spot in self.hot_spots],
             "connections": [connection.to_provenance() for connection in self.connections],
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 class _UnionFind:
