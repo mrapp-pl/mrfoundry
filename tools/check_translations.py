@@ -51,18 +51,24 @@ class _CheckError(Exception):
     """A ``.ts`` file could not be checked; the message names the file and the reason."""
 
 
-def _parse(ts_path: Path) -> ET.Element:
-    """Return the root element of a ``.ts`` file; raise ``_CheckError`` when it is not XML."""
+def _parse(ts_path: Path, reported_as: str | None = None) -> ET.Element:
+    """Return the root element of a ``.ts`` file.
+
+    Raise ``_CheckError`` when it cannot be read or is not XML. The message starts with
+    ``reported_as`` when given (a temporary copy is reported under its source file).
+    """
     try:
         return ET.parse(ts_path).getroot()
     except ET.ParseError as error:
-        raise _CheckError(f"{ts_path}: is not valid XML: {error}") from error
+        raise _CheckError(f"{reported_as or ts_path}: is not valid XML: {error}") from error
+    except OSError as error:
+        raise _CheckError(f"{reported_as or ts_path}: cannot be read: {error}") from error
 
 
-def _messages(ts_path: Path) -> list[tuple[str, str, ET.Element]]:
+def _messages(ts_path: Path, reported_as: str | None = None) -> list[tuple[str, str, ET.Element]]:
     """Return ``(context, source, translation element)`` for every message of a ``.ts`` file."""
     result = []
-    for context in _parse(ts_path).iter("context"):
+    for context in _parse(ts_path, reported_as).iter("context"):
         name = context.findtext("name", default="")
         for message in context.iter("message"):
             translation = message.find("translation")
@@ -118,7 +124,10 @@ def _check_file(source: Path, code: list[Path], tmp_dir: Path) -> list[str]:
             problems.append(f"{source}: {context}: {text!r} has an empty translation")
     known = {(context, text): tr.get("type") for context, text, tr in _messages(source)}
     if code:
-        for context, text, translation in _messages(_updated_copy(source, code, tmp_dir)):
+        updated = _updated_copy(source, code, tmp_dir)
+        for context, text, translation in _messages(
+            updated, reported_as=f"{source}: the file written by pyside6-lupdate"
+        ):
             if (context, text) not in known:
                 problems.append(f"{source}: {context}: {text!r} is in the code but not in the file")
             elif translation.get("type") in _GONE and known[(context, text)] not in _GONE:

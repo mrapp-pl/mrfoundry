@@ -196,3 +196,31 @@ def test_a_directory_without_code_is_reported(tmp_path: Path) -> None:
         f"{i18n.parent}: no *.py files, so the tr() texts of the code were not compared"
     ]
     assert tool.main([str(i18n)]) == 1
+
+
+def test_a_broken_lupdate_output_is_reported_under_the_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+
+    def broken_copy(source: Path, _code: list[Path], tmp_dir: Path) -> Path:
+        updated = tmp_dir / source.name
+        updated.write_text("garbage\n", encoding="utf-8")
+        return updated
+
+    monkeypatch.setattr(tool, "_updated_copy", broken_copy)
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert problems[0].startswith(
+        f"{i18n / 'app_pl.ts'}: the file written by pyside6-lupdate: is not valid XML: "
+    )
+
+
+def test_a_ts_entry_that_cannot_be_read_is_reported(tmp_path: Path) -> None:
+    tool = _load_tool()
+    i18n = _app(tmp_path, COMPLETE)
+    (i18n / "app_de.ts").mkdir()
+    problems = tool.check_directory(i18n)
+    assert len(problems) == 1
+    assert problems[0].startswith(f"{i18n / 'app_de.ts'}: cannot be read: ")
