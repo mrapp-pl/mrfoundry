@@ -4,6 +4,7 @@ A sample report is rendered with every optional block switched on (import warnin
 model hash that differs, analysis warnings, a modulus, a CAD solid, workflow steps). Every
 heading, collapsed section and key/value row label it contains must appear in the user
 documentation, so a new section or row cannot be added to ``html.py`` without describing it.
+The example of the print variant in "PDF (draft)" must be the text that variant prints.
 """
 
 import hashlib
@@ -12,6 +13,7 @@ from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
 
+from mrfoundry.core.units import format_significant
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -50,7 +52,7 @@ _DATA_LABEL = (
 _GRID_TABLE = re.compile(r"(<summary>[^<]*</summary>).*?</details>", re.S)
 
 
-def _sample_report(tmp_path: Path) -> str:
+def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool = False) -> str:
     record = AnalysisRecord(
         name="mrfoundry.analysis.distance_field",
         version="4",
@@ -72,7 +74,7 @@ def _sample_report(tmp_path: Path) -> str:
         modulus=ModulusRecord(
             method="volume_over_area",
             version="1",
-            modulus_m=0.007,
+            modulus_m=modulus_m,
             volume_m3=2.0e-4,
             cooling_area_m2=2.8e-2,
             contact_area_m2=1.0e-3,
@@ -104,6 +106,7 @@ def _sample_report(tmp_path: Path) -> str:
     return render_html(
         load_project(path),
         project_sha256=hashlib.sha256(b"").hexdigest(),
+        for_print=for_print,
         current_modulus_version="2",
     )
 
@@ -169,3 +172,28 @@ def test_docs_report_md_names_every_title_of_the_report(tmp_path: Path) -> None:
     doc = REPORT_DOC.read_text(encoding="utf-8")
     missing = sorted(t for t in _titles(_sample_report(tmp_path)) if not _named(t, doc))
     assert not missing, f"docs/report.md does not name: {missing}"
+
+
+# The PDF section's example of a converted number with its stored SI value, and the
+# modulus of the example block that the analyses section states.
+_PDF_EXAMPLE = re.compile(r'printed inline after it.*?"(([0-9.]+) mm \(([0-9.]+) m\))"', re.S)
+_BLOCK_MODULUS = re.compile(r"The example block gives a modulus of ([0-9.]+) mm")
+
+
+def test_the_pdf_example_is_what_the_print_variant_prints(tmp_path: Path) -> None:
+    """The example in "PDF (draft)" is the print text of the block's stored modulus.
+
+    The print variant writes the stored value in full (its ``repr``), so the example must not
+    be a value rounded to the 6 significant digits of the shown number (#927).
+    """
+    doc = REPORT_DOC.read_text(encoding="utf-8")
+    example = _PDF_EXAMPLE.search(doc)
+    modulus = _BLOCK_MODULUS.search(doc)
+    assert example is not None, 'no "X mm (Y m)" example in the PDF section'
+    assert modulus is not None, "no modulus of the example block"
+    text, shown_mm, stored_m = example.groups()
+    assert shown_mm == modulus.group(1)
+    assert repr(float(stored_m)) == stored_m
+    assert format_significant(float(stored_m)) != stored_m, "the example SI value is rounded"
+    report = _sample_report(tmp_path, modulus_m=float(stored_m), for_print=True)
+    assert f"<td>{text}</td>" in report
