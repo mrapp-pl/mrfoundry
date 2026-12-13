@@ -248,22 +248,22 @@ def test_write_step_fails_when_occt_does_not_take_the_setting(
     STEPControl_Writer()
     real_set = Interface_Static.SetCVal_s
     original = Interface_Static.CVal_s(name)
-    if mode == "ignored":
-        # An ignored setting is only visible when the current value differs from the
-        # requested one, so move it away from the requested value first.
-        other = _other_valid_value(name)
-        assert other != _requested_value(name)
-        assert real_set(name, other)
-        assert Interface_Static.CVal_s(name) == other
-    before = Interface_Static.CVal_s(name)
-
-    def fake_set(param: str, value: str) -> bool:
-        if param != name:
-            return bool(real_set(param, value))
-        # "ignored" claims success but leaves the old value
-        return mode != "refused"
-
     try:
+        if mode == "ignored":
+            # An ignored setting is only visible when the current value differs from the
+            # requested one, so move it away from the requested value first.
+            other = _other_valid_value(name)
+            assert other != _requested_value(name)
+            assert real_set(name, other)
+            assert Interface_Static.CVal_s(name) == other
+        before = Interface_Static.CVal_s(name)
+
+        def fake_set(param: str, value: str) -> bool:
+            if param != name:
+                return bool(real_set(param, value))
+            # "ignored" claims success but leaves the old value
+            return mode != "refused"
+
         monkeypatch.setattr(Interface_Static, "SetCVal_s", staticmethod(fake_set), raising=False)
         path = tmp_path / "out.step"
         with pytest.raises(StepError, match=name):
