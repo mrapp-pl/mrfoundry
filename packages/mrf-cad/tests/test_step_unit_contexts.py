@@ -227,7 +227,8 @@ REPRESENTATION_CONTEXT('Context #2','3D Context') );
 def test_shapes_with_and_without_a_unit_are_reported_as_partly_declared(tmp_path: Path) -> None:
     path = _edited_box(tmp_path, "partly.step", extra=_SECOND_SHAPE_WITHOUT_UNIT)
     shape, unit = read_step_with_unit(path)
-    # Scaling is unchanged: the mm context is applied, the unit-less one is read as mm.
+    # The mm context is applied; the unit-less one is not converted (its numbers are taken
+    # as meters), but it holds only a placement, so the box keeps its millimeter extent.
     assert (unit.name, unit.declared, unit.consistent) == ("mm", True, True)
     assert unit.partly_declared
     _assert_extent(shape, 1.0)

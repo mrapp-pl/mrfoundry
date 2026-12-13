@@ -28,7 +28,7 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
   is chosen (2), a parting plane is set (3), an alloy is stored (4), at least one analysis is
   stored (5), a STEP solid is stored (9). The app stores a STEP solid only in a project made
   from a STEP model whose solid could be stored.
-- "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 5 and 9
+- "Not set": the project does not hold the result of the step yet, so steps 1, 2, 3, 4, 5 and 9
   show it until they are done. Some of them also give a reason:
   - Step 3 has the reason "The parting plane needs the mold top of step 2 first." while no mold
     top is chosen: the parting plane is measured along the mold top, so the app and `mrf set-mold`
@@ -82,19 +82,20 @@ right when the code around them moves.
 5. **Modulus analysis:** menu `app/main_window.py::MainWindow.retranslate_ui`; dialog
    `app/analysis_resolution.py::AnalysisResolutionDialog.retranslate_ui`; modulus stage
    `packages/mrf-workflow/src/mrfoundry/workflow/distance_analysis.py::analyze_casting_model`;
-   `mrf analyze` and `mrf run` `app/cli.py::_analyze` and `app/cli.py::_run`; `mrf hot-spots`
-   `app/cli_hot_spots.py::run_hot_spots`, with `--convergence` and `--riser-zone` in
-   `app/cli_hot_spots.py::add_hot_spots_parser`; not stored: the module docstring of
-   `app/cli_hot_spots.py` and `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
+   `mrf analyze` and `mrf run` `app/cli_analysis.py::_analyze` and
+   `app/cli_analysis.py::_run`; `mrf hot-spots` `app/cli_hot_spots.py::run_hot_spots`, with
+   `--convergence` and `--riser-zone` in `app/cli_hot_spots.py::add_hot_spots_parser`; not
+   stored: the module docstring of `app/cli_hot_spots.py` and
+   `app/feeding_zone_panel.py::FeedingZonePanel.stored_text`.
 6. **Risers:** feeding routes note `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`;
    riser sizing rules `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser`
-   and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No package
-   outside `packages/mrf-rules/` imports `mrfoundry.rules`.
+   and `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. No source code
+   outside `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
 7. **Gating system:** gating rules G1 to G9, listed in the module docstring of
    `packages/mrf-rules/src/mrfoundry/rules/gating.py`, for example
    `packages/mrf-rules/src/mrfoundry/rules/gating.py::choke_area_m2` and
-   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No package outside
-   `packages/mrf-rules/` imports `mrfoundry.rules`.
+   `packages/mrf-rules/src/mrfoundry/rules/gating.py::filter_areas`. No source code outside
+   `packages/mrf-rules/` imports `mrfoundry.rules`; only some tests of `mrf-analysis` do.
 8. **Yield:** no code in `packages/` computes the yield.
 9. **STEP:** menu `app/main_window.py::MainWindow.retranslate_ui`; export
    `app/main_window_step.py::export_step`; validity check and read-back check

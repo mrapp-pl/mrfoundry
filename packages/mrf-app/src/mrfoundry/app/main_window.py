@@ -134,6 +134,8 @@ from mrfoundry.app.notices import notices_file
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.profile_setting import ProfileSettingCheck
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
+from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.recent_projects import (
     add_recent_project,
@@ -176,9 +178,6 @@ STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). STL files
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
-
-PROJECT_SUFFIX: Final = ".mrcast"
-"""File name suffix of a project."""
 
 """Analysis > Analyze: the distance-field analysis."""
 JOB_IMPORT: Final = "import"
@@ -962,10 +961,12 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def project_output_path(target: Path) -> Path:
-        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
-        if target.suffix.lower() == PROJECT_SUFFIX:
-            return target
-        return target.with_name(target.name + PROJECT_SUFFIX)
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix.
+
+        The rule is :func:`mrfoundry.app.project_file_name.project_output_path`, shared with
+        ``mrf import -o``.
+        """
+        return project_output_path(target)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -1151,9 +1152,9 @@ class MainWindow(QMainWindow):
         """
         if self.is_busy:
             return False
-        if project.suffix.lower() != PROJECT_SUFFIX:
-            project = project.with_name(project.name + PROJECT_SUFFIX)
-            overwrite = False
+        target = project_output_path(project)
+        if target != project:
+            project, overwrite = target, False
         return self._start_job(
             JOB_CREATE_PROJECT,
             partial(
@@ -1396,8 +1397,9 @@ class MainWindow(QMainWindow):
         export).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
-        is cancelled or the user declines to replace an existing file that the added suffix
-        led to (see :meth:`_confirm_added_suffix_overwrite`).
+        is cancelled, the final path is an existing folder, or the user declines to replace
+        an existing file that the added suffix led to (see
+        :meth:`_confirm_added_suffix_overwrite`).
         """
         target, selected_filter = QFileDialog.getSaveFileName(
             self, title, str(start), ";;".join(filters)
@@ -1413,8 +1415,19 @@ class MainWindow(QMainWindow):
 
         The dialog confirms overwriting only the name the user typed. When a suffix was added
         afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
-        here; a name that was not changed needs no second question.
+        here; a name that was not changed needs no second question. When ``final`` is an
+        existing folder, nothing is offered for replacement: the user is told and the save
+        does not start.
         """
+        if final.is_dir():
+            QMessageBox.warning(
+                self,
+                self.tr("Folder exists"),
+                self.tr("A folder named {name} already exists. Choose another name.").format(
+                    name=final.name
+                ),
+            )
+            return False
         if final == chosen or not final.exists():
             return True
         answer = QMessageBox.question(

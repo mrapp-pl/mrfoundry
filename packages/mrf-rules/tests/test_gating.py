@@ -7,7 +7,7 @@ not literature or foundry values. The source keys are made up and are not real r
 
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import pytest
@@ -34,6 +34,7 @@ from mrfoundry.rules.gating import (
     GRAVITY_QUANTITY,
     INGATE_VELOCITY_QUANTITY,
     LOSS_COEFFICIENT_QUANTITY,
+    MAX_COUNT,
     MOLD_CLASS_QUANTITY,
     POUR_TIME_CHART_MASS_QUANTITY,
     POUR_TIME_CHART_QUANTITY,
@@ -352,6 +353,20 @@ def test_chart_rejects_wrong_units_and_times() -> None:
             )
 
 
+def test_a_chart_interpolation_that_overflows_is_rejected() -> None:
+    # The exact time at 1e299 kg is about 1e299 s, but the table's partial product
+    # (y1 - y0) (at - x0) overflows to inf; the rule raises instead of returning it.
+    chart = PiecewiseLinearTable.from_points((1.0, 1e300), (1.0, 1e300), x_unit="kg", y_unit="s")
+    with pytest.raises(ValueError, match="pour_time_s = inf is outside the normal"):
+        pour_time_chart_s(
+            1e299,
+            mass_basis=MassBasis.CASTING,
+            chart=chart,
+            chart_mass_basis=MassBasis.CASTING,
+            chart_source_keys=KEY,
+        )
+
+
 def test_chart_rejects_a_mass_on_another_basis() -> None:
     with pytest.raises(ValueError, match="gross_poured mass but"):
         pour_time_chart_s(
@@ -625,6 +640,133 @@ def test_gating_areas_reject_a_bool_count() -> None:
         )
 
 
+# Every rule that takes a number of ingates or filters, as a function of that number.
+COUNT_RULES: dict[str, Callable[[int], object]] = {
+    "gating_areas": lambda count: gating_areas(
+        1e-4,
+        ratio=(1.0, 2.0, 2.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=count,
+    ),
+    "check_series_runner_split": lambda count: check_series_runner_split(
+        runner_type=RunnerType.SERIES_ONE_SIDE, ingate_count=count
+    ),
+    "filter_areas_by_capacity": lambda count: filter_areas(
+        10.0, filter_count=count, choke_area_m2=1e-3, capacity_kg_per_m2=1e4
+    ),
+    "filter_areas_by_the_choke": lambda count: filter_areas(
+        10.0, filter_count=count, choke_area_m2=1e-3, filter_to_choke_ratio=2.0
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_count_beyond_the_float_range_is_a_value_error(rule: Callable[[int], object]) -> None:
+    # 10**400 is above the largest float: converting it raises OverflowError, which the
+    # rules report as the ValueError of their Raises sections.
+    with pytest.raises(ValueError, match="too large for a float"):
+        rule(10**400)
+
+
+@pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
+def test_a_count_above_the_software_limit_is_rejected(rule: Callable[[int], object]) -> None:
+    rule(MAX_COUNT)
+    with pytest.raises(ValueError, match=rf"= {MAX_COUNT + 1} is above {MAX_COUNT}, the software"):
+        rule(MAX_COUNT + 1)
+
+
+def test_the_count_limit_is_a_positive_integer() -> None:
+    assert isinstance(MAX_COUNT, int)
+    assert MAX_COUNT >= 1
+
+
+def test_the_count_limit_is_one_thousand() -> None:
+    # Issue #980: a software resource limit, not a physical value.
+    assert MAX_COUNT == 1_000
+
+
+def test_ingate_velocities_accept_areas_up_to_the_software_limit() -> None:
+    result = velocities((1e-3,) * MAX_COUNT)
+    assert len(result.value.ingates) == MAX_COUNT
+    with pytest.raises(
+        ValueError,
+        match=rf"len\(ingate_areas_m2\) = {MAX_COUNT + 1} is above {MAX_COUNT}, the software "
+        r"limit of the rules on the number of ingates or filters \(MAX_COUNT\)",
+    ):
+        velocities((1e-3,) * (MAX_COUNT + 1))
+
+
+def test_ingate_velocities_check_the_count_before_the_areas() -> None:
+    # Too many areas are rejected before each one is checked: the limit bounds the work.
+    with pytest.raises(ValueError, match="software limit"):
+        velocities((0.0,) * (MAX_COUNT + 1))
+
+
+class _UnreadableAreas(Sequence[float]):
+    """A sequence with a length but no readable areas: reading one fails the test."""
+
+    def __init__(self, length: int) -> None:
+        self._length = length
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: Any) -> Any:
+        pytest.fail("an area was read before the count was checked")
+
+
+def test_ingate_velocities_check_the_length_before_reading_the_areas() -> None:
+    # Too many areas are rejected from the length alone: none is read or copied.
+    with pytest.raises(
+        ValueError, match=rf"len\(ingate_areas_m2\) = {10 * MAX_COUNT} is above {MAX_COUNT}"
+    ):
+        velocities(_UnreadableAreas(10 * MAX_COUNT))  # type: ignore[arg-type]
+
+
+def test_ingate_velocities_read_at_most_one_area_past_the_limit_of_an_iterator() -> None:
+    read = 0
+
+    def areas() -> Iterator[float]:
+        # Far more areas than the limit; reading them all would be the unbounded work.
+        nonlocal read
+        for _ in range(100 * MAX_COUNT):
+            read += 1
+            yield 1e-3
+
+    with pytest.raises(
+        ValueError,
+        match=rf"len\(ingate_areas_m2\) is above {MAX_COUNT}, the software limit of the rules "
+        r"on the number of ingates or filters \(MAX_COUNT\)",
+    ):
+        velocities(areas())  # type: ignore[arg-type]
+    assert read == MAX_COUNT + 1
+
+
+def test_ingate_velocities_accept_an_iterator_of_areas_up_to_the_limit() -> None:
+    result = velocities(iter((1e-3,) * MAX_COUNT))  # type: ignore[arg-type]
+    assert len(result.value.ingates) == MAX_COUNT
+
+
+def test_an_accepted_ingate_split_is_renormalized() -> None:
+    # The fractions add up to 1 + 9e-10, inside SPLIT_SUM_TOLERANCE: accepted, and scaled
+    # so that the ingate areas add up to the total to rounding, not to 9e-10.
+    split = (0.5, 0.5 + 9e-10)
+    areas = gating_areas(
+        1e-3,
+        ratio=(1.0, 2.0, 2.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=2,
+        ingate_split=split,
+    ).value
+    assert math.fsum(areas.ingate_areas_m2) == pytest.approx(
+        areas.ingate_total_m2, rel=4 * sys.float_info.epsilon, abs=0.0
+    )
+    first, second = areas.ingate_areas_m2
+    assert second / first == pytest.approx(split[1] / split[0], rel=4 * sys.float_info.epsilon)
+
+
 # ---------------------------------------------------------------------------
 # G5. Sprue taper
 # ---------------------------------------------------------------------------
@@ -733,6 +875,17 @@ def test_given_flow_split_and_exceeded_limit_name_the_ingate() -> None:
     assert warning.value == second.velocity_m_per_s
     assert "ingate 2 of 2" in warning.message
     assert "Fixture2000" in warning.message
+
+
+def test_an_accepted_flow_split_is_renormalized() -> None:
+    # sum Q_i = Q to rounding (ADR 0016 section 9) for a split inside SPLIT_SUM_TOLERANCE.
+    split = (0.5, 0.5 + 9e-10)
+    result = velocities((1e-3, 1e-3), split=split).value
+    flows = [ingate.flow_m3_per_s for ingate in result.ingates]
+    assert math.fsum(flows) == pytest.approx(
+        result.flow_m3_per_s, rel=4 * sys.float_info.epsilon, abs=0.0
+    )
+    assert flows[1] / flows[0] == pytest.approx(split[1] / split[0], rel=4 * sys.float_info.epsilon)
 
 
 def test_a_velocity_at_the_limit_does_not_exceed_it() -> None:
@@ -1447,6 +1600,26 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
         (
             "denominator of flow_m3_per_s",
             lambda: pour_flow_m3_per_s(1e-305, liquid_density_kg_per_m3=1e-160, pour_time_s=1e-155),
+        ),
+        # A given split whose sum is inside SPLIT_SUM_TOLERANCE but above 1 is scaled by
+        # that sum: the smallest normal fraction becomes subnormal, while the area or flow
+        # it gives would be normal again.
+        (
+            "ingate_split\\[0\\] scaled by the sum of ingate_split",
+            lambda: gating_areas(
+                1e3,
+                ratio=(1.0, 2.0, 2.0),
+                system_type=SystemType.UNPRESSURIZED,
+                ratio_source_keys=KEY,
+                ingate_count=2,
+                ingate_split=(sys.float_info.min, 1.0 + 5e-10),
+            ),
+        ),
+        (
+            "flow_split\\[0\\] scaled by the sum of flow_split",
+            lambda: velocities(
+                (1e-3, 1e-3), flow=1e10, limit=1e20, split=(sys.float_info.min, 1.0 + 5e-10)
+            ),
         ),
         ("velocity of ingate 1", lambda: velocities((1e10,), flow=1e-300)),
         # Area-proportional split: ingate 1 has a subnormal share of the total area.

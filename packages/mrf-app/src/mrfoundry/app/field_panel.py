@@ -47,6 +47,7 @@ from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
     current_modulus_version,
+    deviation_percent,
     modulus_texts,
     outdated_modulus_version,
 )
@@ -284,6 +285,8 @@ class FieldPanel(QDockWidget):
         self.setWindowTitle(self.tr("Distance field"))
         self.axis_label.setText(self.tr("&Slice axis:"))
         self.slider.setToolTip(self.tr("Move the slice through the voxel grid"))
+        # No label names the slider (the line below it shows the layer), so it gets its own.
+        self.slider.setAccessibleName(self.tr("Slice layer"))
         self._update_position()
         self.info_label.setText(self.info_text())
         self.warnings_label.setText(self.warnings_text())
@@ -335,7 +338,9 @@ class FieldPanel(QDockWidget):
                 self.tr("Voxels across the thinnest wall: {count} (at least {minimum})").format(
                     count=self.number(
                         voxels_across_wall_text(
-                            analysis.voxels_across_thinnest_wall, analysis.min_voxels_across_wall
+                            analysis.voxels_across_thinnest_wall,
+                            analysis.min_voxels_across_wall,
+                            analysis.warnings,
                         )
                     ),
                     minimum=self.number(format_significant(analysis.min_voxels_across_wall)),
@@ -525,7 +530,7 @@ class FieldPanel(QDockWidget):
                 "volume of the model by {deviation} % (at most {limit} % allowed), and the "
                 "modulus carries this error. Give a finer voxel spacing."
             ).format(
-                deviation=self.number(f"{100.0 * warning.value:+.1f}"),
+                deviation=self.number(deviation_percent(warning.value, limit)),
                 limit=self.number(format_significant(100.0 * limit)) if limit is not None else "?",
             )
         if warning.quantity == ZONE_REFERENCE_VOLUME_QUANTITY:

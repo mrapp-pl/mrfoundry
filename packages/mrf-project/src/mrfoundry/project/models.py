@@ -47,8 +47,33 @@ CURRENT_SCHEMA_VERSION = 3
 """Schema version written by this version of mrFOUNDRY."""
 
 JsonScalar = str | int | float | bool | None
-_PositiveLength = Annotated[float, Field(gt=0.0)]
-_Duration = Annotated[float, Field(ge=0.0)]
+
+
+def _real_number(value: object) -> object:
+    # ``bool`` is a subclass of ``int``, and ``numpy.bool_`` and numeric strings are
+    # turned into floats by lax pydantic, so check the type before pydantic converts.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        msg = f"a number must be an int or a float, got {type(value).__name__}"
+        raise ValueError(msg)
+    return value
+
+
+_RealNumber = Annotated[float, BeforeValidator(_real_number)]
+"""A float stored in ``project.json`` that must be given as an int or a float.
+
+Lax pydantic would read a JSON ``true`` as ``1.0`` and ``"2.5"`` as ``2.5``, so a damaged
+file holding ``"offset_m": true`` would load as 1 m."""
+
+# A constraint must come before the validator in ``Annotated``: after it, pydantic cannot
+# put the constraint into the JSON schema (it writes ``gt`` instead of ``exclusiveMinimum``).
+_PositiveNumber = Annotated[float, Field(gt=0.0), BeforeValidator(_real_number)]
+"""A :data:`_RealNumber` greater than 0."""
+
+_NonNegativeNumber = Annotated[float, Field(ge=0.0), BeforeValidator(_real_number)]
+"""A :data:`_RealNumber` greater than or equal to 0."""
+
+_PositiveLength = _PositiveNumber
+_Duration = _NonNegativeNumber
 
 
 class _FiniteFrozenModel(BaseModel):
@@ -138,17 +163,7 @@ MoldUpAxis = Literal["+x", "-x", "+y", "-y", "+z", "-z"]
 Vector3 = tuple[float, float, float]
 
 
-def _real_number(value: object) -> object:
-    # ``bool`` is a subclass of ``int``, and ``numpy.bool_`` and numeric strings are
-    # turned into floats by lax pydantic, so check the type before pydantic converts.
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        msg = f"a vector component must be an int or a float, got {type(value).__name__}"
-        raise ValueError(msg)
-    return value
-
-
-_NumberComponent = Annotated[float, BeforeValidator(_real_number)]
-_CheckedVector3 = tuple[_NumberComponent, _NumberComponent, _NumberComponent]
+_CheckedVector3 = tuple[_RealNumber, _RealNumber, _RealNumber]
 """A :data:`Vector3` whose components must be ints or floats, never booleans or strings.
 
 Without the check, a damaged file holding ``[true, false, false]`` would load as the +x
@@ -222,7 +237,7 @@ class PartingPlane(_FiniteFrozenModel):
     only exists together with a mold orientation.
     """
 
-    offset_m: float = Field(
+    offset_m: _RealNumber = Field(
         description=(
             "Signed distance in meters from the model origin to the plane, along the "
             "mold-top direction."
@@ -237,8 +252,8 @@ class CastingModelRef(_FiniteFrozenModel):
     original_units: str = Field(
         min_length=1, description="Length unit the model was drawn in, e.g. 'mm'."
     )
-    scale_to_m: float = Field(
-        gt=0.0, description="Factor that converts the original model units to meters."
+    scale_to_m: _PositiveNumber = Field(
+        description="Factor that converts the original model units to meters."
     )
     mold_orientation: MoldOrientation | None = Field(
         default=None,
@@ -273,7 +288,7 @@ class AnalysisInputRef(_FiniteFrozenModel):
         pattern=r"^[0-9a-f]{64}$", description="SHA-256 of the model file, hex-encoded."
     )
     source_unit: str = Field(min_length=1, description="Length unit the model was read in.")
-    scale_to_m: float = Field(gt=0.0, description="Length of one source unit in meters.")
+    scale_to_m: _PositiveNumber = Field(description="Length of one source unit in meters.")
 
     @field_validator("path")
     @classmethod
@@ -290,9 +305,9 @@ class AnalysisWarning(_FiniteFrozenModel):
     code: str = Field(min_length=1, description="Machine-readable warning code.")
     message: str = Field(min_length=1, description="Human-readable explanation.")
     quantity: str | None = Field(default=None, description="Name of the checked quantity.")
-    value: float | None = Field(default=None, description="Value of the quantity (SI).")
-    valid_min: float | None = Field(default=None, description="Lower end of the valid range.")
-    valid_max: float | None = Field(default=None, description="Upper end of the valid range.")
+    value: _RealNumber | None = Field(default=None, description="Value of the quantity (SI).")
+    valid_min: _RealNumber | None = Field(default=None, description="Lower end of the valid range.")
+    valid_max: _RealNumber | None = Field(default=None, description="Upper end of the valid range.")
     unit: str | None = Field(default=None, description="SI unit of the value and the range.")
 
     @model_validator(mode="after")
@@ -317,23 +332,22 @@ class ModulusRecord(_FiniteFrozenModel):
     region: Literal["whole_casting"] = Field(
         default="whole_casting", description="The region the modulus is computed for."
     )
-    modulus_m: float | None = Field(
+    modulus_m: _PositiveNumber | None = Field(
         default=None,
-        gt=0.0,
         description="V/A; None when the region has no voxel or no cooling surface.",
     )
-    volume_m3: float = Field(ge=0.0, description="Voxel volume of the region.")
-    cooling_area_m2: float = Field(
-        ge=0.0, description="Area of the casting surface attributed to the region."
+    volume_m3: _NonNegativeNumber = Field(description="Voxel volume of the region.")
+    cooling_area_m2: _NonNegativeNumber = Field(
+        description="Area of the casting surface attributed to the region."
     )
-    contact_area_m2: float = Field(
-        default=0.0, ge=0.0, description="Contact area with neighboring regions (not cooling)."
+    contact_area_m2: _NonNegativeNumber = Field(
+        default=0.0, description="Contact area with neighboring regions (not cooling)."
     )
-    unattributed_area_m2: float = Field(
-        default=0.0, ge=0.0, description="Casting surface area with no region voxel near it."
+    unattributed_area_m2: _NonNegativeNumber = Field(
+        default=0.0, description="Casting surface area with no region voxel near it."
     )
-    reference_volume_m3: float | None = Field(
-        default=None, gt=0.0, description="Volume enclosed by the surface mesh, for the check."
+    reference_volume_m3: _PositiveNumber | None = Field(
+        default=None, description="Volume enclosed by the surface mesh, for the check."
     )
 
     def is_older_than(self, current_version: str) -> bool:
@@ -361,29 +375,27 @@ class AnalysisRecord(_FiniteFrozenModel):
     spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
         description="Voxel edge lengths along x, y and z."
     )
-    max_distance_m: float = Field(ge=0.0, description="Largest value of the distance field.")
-    thinnest_wall_m: float | None = Field(
+    max_distance_m: _NonNegativeNumber = Field(description="Largest value of the distance field.")
+    thinnest_wall_m: _PositiveNumber | None = Field(
         default=None,
-        gt=0.0,
         description="Thinnest-wall thickness used for the resolution check.",
     )
     thinnest_wall_source: Literal["given", "estimated"] | None = Field(
         default=None, description="Whether the thinnest wall was given or estimated."
     )
-    thinnest_wall_uncertainty_m: float | None = Field(
+    thinnest_wall_uncertainty_m: _NonNegativeNumber | None = Field(
         default=None,
-        ge=0.0,
         description=(
             "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a "
             "given wall, for an estimate of fewer than four voxels (not stated), and in "
             "analyses stored before it was recorded."
         ),
     )
-    voxels_across_thinnest_wall: float | None = Field(
-        default=None, gt=0.0, description="Thinnest wall over the largest voxel edge."
+    voxels_across_thinnest_wall: _PositiveNumber | None = Field(
+        default=None, description="Thinnest wall over the largest voxel edge."
     )
-    min_voxels_across_wall: float = Field(
-        gt=0.0, description="Voxels required across the thinnest wall."
+    min_voxels_across_wall: _PositiveNumber = Field(
+        description="Voxels required across the thinnest wall."
     )
     timings_s: dict[str, _Duration] = Field(
         default_factory=dict, description="Wall-clock time of each stage in seconds."

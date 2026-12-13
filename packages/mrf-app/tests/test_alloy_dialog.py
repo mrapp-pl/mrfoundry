@@ -366,6 +366,55 @@ def test_a_draft_profile_shows_the_draft_warning(
     assert loaded.project.alloy_id == ALLOY_B
 
 
+def test_the_dialog_checks_the_profile_again_when_it_opens(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A profile directory deleted (or back) while the app runs is seen when the dialog opens."""
+    import shutil
+
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    project = _block_project(tmp_path)
+    window = make_window()
+    assert window.set_profile_dir(profile) is not None
+    _open(window, project)
+    released = "Foundry profile: Fictitious Foundry A (test fixture) (r2)"
+
+    def status_text() -> str:
+        """The whole status bar text: the label may cut it, its tool tip starts with it."""
+        return window.profile_label.toolTip().splitlines()[0]
+
+    assert status_text() == released
+
+    shutil.rmtree(profile)  # deleted while the app runs
+    shown = _patch_exec(monkeypatch, None)
+    assert not window.choose_alloy_dialog()
+    dialog = shown[0]
+    not_found = f"Foundry profile directory not found: {profile}"
+    assert dialog.profile_label.text() == not_found
+    assert status_text() == not_found
+    assert dialog.offer.choices == ()
+    assert dialog.notice_label.text() == (
+        "There is no alloy to choose: no foundry profile is loaded. Choose one with "
+        "File > Foundry profile."
+    )
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.alloy_id is None
+    assert not window.is_modified
+
+    shutil.copytree(PROFILE_A, profile)  # back again, as a share that reconnects
+    shown = _patch_exec(monkeypatch, ALLOY_A)
+    assert window.choose_alloy_dialog()
+    assert shown[0].profile_label.text() == released
+    assert status_text() == released
+    loaded = window.loaded_project
+    assert loaded is not None
+    assert loaded.project.alloy_id == ALLOY_A
+
+
 @pytest.mark.parametrize("bundle", [False, True])
 def test_without_a_profile_or_public_materials_nothing_can_be_chosen(
     make_window: Callable[[], "MainWindow"],
@@ -452,6 +501,50 @@ def test_polish_texts(
     assert window.choose_alloy_dialog()
     assert shown[0].windowTitle() == "Stop projektu"
     assert f"Stop: {ALLOY_A}" in window.project_panel.info_text()
+
+
+def test_the_alloy_list_is_named_after_the_dialog_in_both_languages(
+    make_window: Callable[[], "MainWindow"],
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: "QApplication",
+    tmp_path: Path,
+) -> None:
+    project = _block_project(tmp_path)
+    window = make_window()
+    window.set_profile_dir(PROFILE_A)
+    _open(window, project)
+    shown = _patch_exec(monkeypatch, ALLOY_A)
+    assert window.choose_alloy_dialog()
+    dialog = shown[0]
+    assert dialog.alloy_list.accessibleName() == "Alloy of the project"
+    assert dialog.alloy_list.accessibleName() == dialog.windowTitle()
+
+    window.set_language("pl")
+    shown_pl = _patch_exec(monkeypatch, ALLOY_A)
+    assert window.choose_alloy_dialog()
+    assert shown_pl[0].alloy_list.accessibleName() == "Stop projektu"
+    assert shown_pl[0].alloy_list.accessibleName() == shown_pl[0].windowTitle()
+
+
+def test_the_alloy_list_name_follows_a_language_switch_of_an_open_dialog(
+    make_window: Callable[[], "MainWindow"],
+    qapp: "QApplication",
+) -> None:
+    from mrfoundry.app.alloy_dialog import AlloyDialog, AlloyOffer, AlloyProblem
+
+    window = make_window()
+    nothing = AlloyOffer((), AlloyProblem.NO_PROFILE, is_draft=False)
+    dialog = AlloyDialog(
+        nothing, profile_text=lambda: "profile", current_alloy_id=None, parent=window
+    )
+    try:
+        assert dialog.alloy_list.accessibleName() == "Alloy of the project"
+        window.set_language("pl")
+        qapp.processEvents()  # the LanguageChange event that reaches the dialog
+        assert dialog.alloy_list.accessibleName() == "Stop projektu"
+        assert dialog.alloy_list.accessibleName() == dialog.windowTitle()
+    finally:
+        dialog.deleteLater()
 
 
 def test_the_current_alloy_line_without_materials_or_with_a_blank_id(

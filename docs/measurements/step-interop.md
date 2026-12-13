@@ -1,7 +1,8 @@
 # STEP interoperability with FreeCAD (headless)
 
 Workflow: [`.github/workflows/step-interop.yml`](../../.github/workflows/step-interop.yml)
-(on pull requests that touch `packages/mrf-cad/**` or the check itself, weekly, and on demand).
+(on pull requests that touch the code it runs or the check itself, weekly, and on demand; the
+`pull_request` paths in the workflow file list what counts as that code).
 Script: [`tools/step_interop_freecad.py`](../../tools/step_interop_freecad.py), with the probe
 that runs inside FreeCAD, [`tools/step_interop_freecad_probe.py`](../../tools/step_interop_freecad_probe.py).
 
