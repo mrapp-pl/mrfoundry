@@ -1,6 +1,12 @@
-"""Tests for ``tools/check_bundle_notices.py`` on synthetic bundles and distributions."""
+"""Tests for ``tools/check_bundle_notices.py`` on synthetic bundles and distributions.
 
+The bundle tests write real PyInstaller archives: they are skipped without PyInstaller, unless
+``MRF_REQUIRE_PYINSTALLER=1`` is set (as in ``test_check_bundle_packages.py``).
+"""
+
+import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -8,6 +14,8 @@ from types import ModuleType
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "check_bundle_notices.py"
+WRITERS = "PyInstaller.archive.writers"
+REQUIRE_PYINSTALLER = "MRF_REQUIRE_PYINSTALLER"
 
 INSTALLED = {
     "numpy": [("numpy", "2.4.0")],
@@ -78,6 +86,24 @@ WINDOWS_NAMES = ("mrfoundry.exe", "mrf.exe")
 LINUX_NAMES = ("mrfoundry", "mrf")  # installer/mrfoundry.spec, built on Linux
 
 
+def _pyinstaller_writers() -> ModuleType:
+    """Return PyInstaller's archive writers; skip without them unless they are required."""
+    if os.environ.get(REQUIRE_PYINSTALLER) == "1":
+        return importlib.import_module(WRITERS)
+    writers: ModuleType = pytest.importorskip(WRITERS)
+    return writers
+
+
+def test_a_missing_pyinstaller_fails_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(REQUIRE_PYINSTALLER, "1")
+    monkeypatch.setitem(sys.modules, WRITERS, None)  # makes the import fail
+    try:
+        with pytest.raises(ImportError):
+            _pyinstaller_writers()
+    except pytest.skip.Exception:
+        pytest.fail(f"{REQUIRE_PYINSTALLER}=1 must turn the skip into an import error")
+
+
 def _empty_bundle(tmp_path: Path, notices: str) -> Path:
     bundle = tmp_path / "mrfoundry"
     (bundle / "_internal" / "numpy").mkdir(parents=True)
@@ -92,7 +118,7 @@ def _bundle(
     modules: list[str],
     executables: tuple[str, ...] = WINDOWS_NAMES,
 ) -> Path:
-    writers = pytest.importorskip("PyInstaller.archive.writers")
+    writers = _pyinstaller_writers()
     bundle = _empty_bundle(tmp_path, notices)
     for exe in executables:
         pyz = tmp_path / f"{exe}.pyz"

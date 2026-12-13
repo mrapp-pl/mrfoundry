@@ -14,6 +14,9 @@ packages), so the folder list alone is not enough. Two places hold the code, as 
   bundle the executables are ``mrfoundry`` and ``mrf``, found the same way as in
   ``check_bundle_packages.py`` (``find_executables``).
 
+In a Linux bundle only the PYZ half is complete: ``_internal`` is read for folders and Windows
+``*.pyd`` files, not for Linux extension modules (``*.so``) at its top level.
+
 Each top-level name is mapped to its distribution(s) with
 ``importlib.metadata.packages_distributions()`` of the build environment, and every distribution
 must have a line ``<name> <version>`` in ``licenses/THIRD-PARTY-NOTICES.txt`` of the bundle (the
