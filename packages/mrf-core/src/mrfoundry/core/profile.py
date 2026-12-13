@@ -54,8 +54,8 @@ from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
     bibtex_problem_message,
     bibtex_read_message,
+    bibtex_without_comments,
     parse_bibtex,
-    parse_bibtex_keys,
 )
 from mrfoundry.core.constants import TODO_SOURCE, Confidence, Constant, SourceRef
 from mrfoundry.core.materials import (
@@ -1147,7 +1147,13 @@ def read_profile_file(path: Path, section: str) -> ProfileFile:
 
 
 def profile_data_files(directory: Path) -> tuple[tuple[str, Path], ...]:
-    """The data files of a profile as ``(section, path)``, sorted by path."""
+    """The data files of a profile as ``(section, path)``, sorted by path.
+
+    These are the entries of a section directory whose name ends in ``.toml`` (lowercase)
+    after a non-empty stem. An entry that is not a regular file (a named pipe, ...) is listed
+    too, so that loading it reports it (``not a regular file``) without opening it
+    (:func:`mrfoundry.core.tomlfile.read_toml_text`).
+    """
     found: list[tuple[str, Path]] = []
     for section in SECTIONS:
         folder = directory / section
@@ -1163,13 +1169,16 @@ def profile_data_files(directory: Path) -> tuple[tuple[str, Path], ...]:
 def unexpected_profile_paths(directory: Path) -> tuple[Path, ...]:
     """Paths that look like profile data but would not be loaded (rule 11: never skipped).
 
-    These are ``*.toml`` files (in any letter case) outside ``profile.toml``, the section
-    directories and ``materials/``, and section files whose suffix is not lowercase. The
+    These are entries other than directories whose name ends in ``.toml`` in any letter case
+    (also a file named just ``.toml``): outside ``profile.toml``, the section directories and
+    ``materials/``, and in a section directory when :func:`profile_data_files` does not list
+    them (a suffix that is not lowercase, or the name ``.toml``). A named pipe or another
+    entry that is not a regular file is listed too; it is never opened here. The
     ``materials/`` directory is checked by the materials loader.
     """
     unexpected: list[Path] = []
     for path in sorted(directory.rglob("*")):
-        if not path.is_file() or path.suffix.lower() != ".toml":
+        if path.is_dir() or not path.name.lower().endswith(".toml"):
             continue
         relative = path.relative_to(directory)
         parent = relative.parent.as_posix()
@@ -1219,20 +1228,21 @@ def _sha256(text: str) -> str:
 def canonical_bibtex(text: str) -> str:
     """The canonical form of a ``refs.bib`` for the content hash.
 
-    Comment lines (first non-blank character ``%``, as in :mod:`mrfoundry.core.bibtex`) are
-    left out and every run of whitespace becomes one blank, as BibTeX itself reads it, so
-    re-indenting or re-wrapping does not change the hash. The order and text of the entries do.
+    The ``%`` comments outside entries are left out
+    (:func:`mrfoundry.core.bibtex.bibtex_without_comments`) and every run of whitespace becomes
+    one blank, as BibTeX itself reads it, so re-indenting, re-wrapping or editing such a comment
+    does not change the hash. The order and text of the entries do, including a line inside an
+    entry that starts with ``%``: there it is plain text that the parser reads.
     """
-    lines = (line for line in text.splitlines() if not line.lstrip().startswith("%"))
-    return " ".join(" ".join(lines).split())
+    return " ".join(bibtex_without_comments(text).split())
 
 
 def canonical_file_hash(path: Path) -> str:
     """SHA-256 of one TOML file in canonical JSON form (the ``hash`` of a ``dataset``).
 
     Raises:
-        ProfileLoadError: if the file cannot be read, is not valid UTF-8, starts with a UTF-8
-            byte order mark, or is not valid TOML.
+        ProfileLoadError: if the file cannot be read or is not a regular file (never opened),
+            is not valid UTF-8, starts with a UTF-8 byte order mark, or is not valid TOML.
     """
     return _sha256(canonical_json(load_toml_file(path, ProfileLoadError)))
 
@@ -1416,7 +1426,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
     """
     manifest = load_manifest(directory)
     for path in unexpected_profile_paths(directory):
-        raise ProfileLoadError(path, "looks like profile data but is not in a profile section")
+        raise ProfileLoadError(path, unexpected_profile_path_message(directory, path))
     files = [
         (path, read_profile_file(path, section)) for section, path in profile_data_files(directory)
     ]
@@ -1438,7 +1448,7 @@ def load_profile(directory: Path, *, public_materials_dir: Path) -> Profile:
             f"content_hash (content changed after release: increase the revision, set status "
             f'= "draft", then release again)',
         )
-    bibtex_keys = frozenset() if refs_text is None else parse_bibtex_keys(refs_text)
+    bibtex_keys = frozenset() if refs_text is None else parse_bibtex(refs_text).keys
     materials_dir = directory / MATERIALS_DIR
     try:
         materials = (
@@ -2242,3 +2252,15 @@ class ProfileResolver:
     def materials(self) -> MaterialRegistry | None:
         """The material registry: the profile's layered on the public one, or the public one."""
         return self._profile.materials if self._profile is not None else self._public_materials
+
+
+# A helper of the loader and the checker, not in __all__. It is at the end of the module so that
+# the line numbers that docs/foundry-profile.md cites stay put.
+def unexpected_profile_path_message(directory: Path, path: Path) -> str:
+    """Why ``path``, one of :func:`unexpected_profile_paths`, is not loaded (without the path)."""
+    if path.parent.relative_to(directory).as_posix() in SECTIONS:
+        return (
+            "is in a profile section but is not loaded "
+            "(a data file there is named <name>.toml, with the suffix in lowercase)"
+        )
+    return "looks like profile data but is not in a profile section"

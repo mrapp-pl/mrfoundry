@@ -183,10 +183,11 @@ titled "Find hot spots" with the buttons Yes and No (No is the default). The tex
 number of voxels ("The solid has N voxels."), the time range ("Finding hot spots took about
 L to H s on the measurement computer for grids of this size."), the memory estimate ("The memory
 estimate is about M GiB (the highest measured use per voxel, so it overestimates large
-models)."). Then one more sentence depends on the size: from 5 023 517 up to 10 091 250
+models)."). Then one more sentence depends on the size: above 5 023 517 and up to 10 091 250
 inside voxels, "Sizes like this were measured only on a plain block; shapes with many maxima
 need more time and memory."; above 10 091 250, "The solid is outside the measured sizes, so
-these figures are an extrapolation." It ends "The figures come from one computer only and are a rough
+these figures are an extrapolation."; from 5 x 10^6 up to 5 023 517 inside voxels there is no
+such sentence. It ends "The figures come from one computer only and are a rough
 guide. Continue?". The time range is 4.62 to 10.37 s and the memory is 88.2 bytes per inside
 voxel, both from the second measurement on the Windows machine
 ([measurements/hot-spots.md](../measurements/hot-spots.md#windows-step-find_hot_spots--zone_moduli)); the
@@ -242,8 +243,8 @@ result, and a new analysis or new zones drop them.
   converged is decided by the offset (the distance from the position at h to the nearest voxel
   center of the position region at h/2) against its limit (half the sum of the two voxel
   diagonals), not by the shift. Where the geometry does not fix one position, for example on
-  the mid-plane of a plate, the shift can be several voxels and the offset still within the
-  limit (for the T0 `l_junction` at h = 5 mm: shift 28.37 mm, offset 2.17 mm, limit 6.50 mm). The status bar shows the stage of the job.
+  the mid-plane of a plate, the shift can exceed the limit while the offset stays within it.
+  The status bar shows the stage of the job.
 - **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
   table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
   there is no default riser zone, and the button stays disabled with none chosen. The routes
@@ -251,8 +252,10 @@ result, and a new analysis or new zones drop them.
   [Feeding routes and the Heuvers check](#feeding-routes-and-the-heuvers-check). The panel shows
   a note ("Feeding routes for the riser zones ... (widest path on the zone graph, Heuvers
   check). A riser is assumed at the hot spot of its zone. The deficit is how much thinner a neck
-  is than the thickest hot spot it has to feed: a value, not a pass/fail check."), the counts
-  ("Zones without a riser: N. Unfed zones: M."), the route table and the warnings. When every
+  is than the thickest hot spot it has to feed: a value, not a pass/fail check."), the number of
+  zones without a riser and the labels of the unfed zones ("Zones without a riser: N. Unfed
+  zones: L.", where L lists the zone labels separated by commas, or is an em dash when no zone
+  is unfed), the route table and the warnings. When every
   zone carries a riser, it says "Every zone carries a riser, so there is no route to check." and
   shows no table.
 
@@ -283,10 +286,11 @@ tilted cylinder 18.39 s, tilted plate
 check is about G GiB (the highest measured use per voxel at h, for 1 million voxels and
 more)." (977 bytes per inside voxel
 at h, the highest figure from 1.0 x 10^6 inside voxels at h in the re-measurement after #377
-and #378: tilted plate at 1 009 714, 941 MiB); between 1 009 714 and 3 000 000 inside voxels at h "Sizes like this
+and #378: tilted plate at 1 009 714, 941 MiB); above 1 009 714 and up to 3 000 000 inside voxels at h "Sizes like this
 were measured only on a plain block; shapes with many maxima need more time and memory.", and
 above 3 000 000 "The solid is outside the measured sizes, so these figures are an
-extrapolation." (below 625 000 the app does not ask); and "The figures come from one computer only and
+extrapolation." (from 625 000 up to 1 009 714 there is no such sentence; below 625 000 the
+app does not ask); and "The figures come from one computer only and
 are a rough guide. Continue?". The convergence check was measured only up to 3 x 10^6 inside
 voxels at h (the block; the tilted shapes up to 10^6).
 
