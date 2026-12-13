@@ -10,9 +10,10 @@ the installed app lost ``mrf-core``, ``mrf-geometry``, ``mrf-project``, ``mrf-wo
 
 :data:`TRACKED_DISTRIBUTIONS` lists the names; ``installer/mrfoundry.spec`` collects their
 metadata from it (``copy_metadata``). This tool checks the built bundle for one
-``*.dist-info`` folder per name that holds a ``METADATA`` file: an empty folder, or a plain file
-with that name, gives ``importlib.metadata.version`` no version, so it does not count. The
-pure-Python check needs no PyInstaller.
+``*.dist-info`` folder per name that holds a ``METADATA`` file with a ``Version`` field: an empty
+folder, a plain file with that name, or a ``METADATA`` without a version gives
+``importlib.metadata.version`` no version, so it does not count. The pure-Python check needs
+no PyInstaller.
 
 Usage (from the repository root)::
 
@@ -24,6 +25,7 @@ Exit code 1 when a tracked distribution has no ``*.dist-info/METADATA`` in ``_in
 from __future__ import annotations
 
 import argparse
+import email.parser
 import re
 import sys
 from collections.abc import Iterable
@@ -56,16 +58,29 @@ def _normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).lower()
 
 
+def _has_version(dist_info: Path) -> bool:
+    """Whether ``dist_info/METADATA`` is a readable file with a non-empty ``Version`` field."""
+    metadata = dist_info / "METADATA"
+    if not metadata.is_file():
+        return False
+    try:
+        text = metadata.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    version = email.parser.HeaderParser().parsestr(text).get("Version")
+    return bool(version and version.strip())
+
+
 def missing_distributions(paths: Iterable[Path]) -> list[str]:
     """Return the tracked distributions with no ``*.dist-info/METADATA`` among ``paths``, sorted.
 
-    A ``*.dist-info`` counts only if its ``METADATA`` is a file: without it
-    ``importlib.metadata.version`` returns ``None`` and the provenance has no version.
+    A ``*.dist-info`` counts only if its ``METADATA`` is a file with a ``Version`` field:
+    otherwise ``importlib.metadata.version`` returns ``None`` and the provenance has no version.
     """
     present = set()
     for path in paths:
         match = _DIST_INFO.match(path.name)
-        if match and (path / "METADATA").is_file():
+        if match and _has_version(path):
             present.add(_normalize(match.group(1)))
     return sorted(d for d in TRACKED_DISTRIBUTIONS if _normalize(d) not in present)
 

@@ -31,7 +31,10 @@ def _bundle(tmp_path: Path, entries: list[str]) -> Path:
     for entry in entries:
         (internal / entry).mkdir()
         if entry.endswith(".dist-info"):
-            (internal / entry / "METADATA").write_text("Metadata-Version: 2.1\n", "utf-8")
+            name = entry.split("-", 1)[0]
+            (internal / entry / "METADATA").write_text(
+                f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", "utf-8"
+            )
     return tmp_path / "mrfoundry"
 
 
@@ -166,3 +169,22 @@ def test_missing_distributions_reads_the_metadata_of_each_path(
     internal = bundle / "_internal"
     (internal / "trimesh-1.0.dist-info" / "METADATA").unlink()
     assert tool.missing_distributions(internal.iterdir()) == ["trimesh"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "Metadata-Version: 2.1\nName: scipy\n", "Metadata-Version: 2.1\nVersion: \n"],
+    ids=["empty", "no-version", "blank-version"],
+)
+def test_a_metadata_without_a_version_does_not_count(
+    tool: ModuleType, tmp_path: Path, text: str
+) -> None:
+    bundle = _bundle(tmp_path, _all_dist_infos(tool))
+    (bundle / "_internal" / "scipy-1.0.dist-info" / "METADATA").write_text(text, "utf-8")
+    assert tool.check_bundle(bundle) == ["no *.dist-info/METADATA in _internal for: scipy"]
+
+
+def test_an_unreadable_metadata_does_not_count(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path, _all_dist_infos(tool))
+    (bundle / "_internal" / "edt-1.0.dist-info" / "METADATA").write_bytes(b"Version: \xff\xfe\n")
+    assert tool.check_bundle(bundle) == ["no *.dist-info/METADATA in _internal for: edt"]
