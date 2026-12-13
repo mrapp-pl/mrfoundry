@@ -174,7 +174,9 @@ older project does not have reads `not recorded`.
   for an unknown reader, the line reads `not recorded`.
 - For every analysis: **Thinnest wall: given or estimated** (`thinnest_wall_source`, with
   `thinnest_wall_uncertainty_m` for an estimate; `no thinnest wall determined` when none was
-  found), **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
+  found; `estimated, not determined`, without an uncertainty, when the analysis table reads
+  `not determined` because the grid does not resolve the whole solid),
+  **Voxel spacing source** (`grid.generation.spacing_mode`: `explicit (given)` or
   `automatic`; `not recorded` for analyses stored without the grid generation record) and
   **Voxels required across the wall** (`min_voxels_across_wall`).
 
@@ -195,7 +197,8 @@ two separate notions:
 The thinnest-wall estimate and its stated uncertainty are not literature: they are our own
 numerical method. Their literature column says so (it is not `TODO(source)`) and points to the
 `mrfoundry.mesh.resolution` module docstring, where the method and its stated uncertainty are
-documented. A thinnest wall given by the user is an input, so it has no row. Source keys are
+documented. A thinnest wall given by the user is an input, so it has no row; neither has one the
+analysis table reads as `not determined`. Source keys are
 looked up by quantity and a stable method identifier (name and version), not by the displayed
 label.
 
@@ -272,9 +275,10 @@ HTML report; the look is plainer. Known limitations:
 
 - The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
   not from the HTML file: the intro note says so, the exact stored SI value of every converted
-  number is printed inline after it (for example "10.9091 mm (0.0109091 m)"), the grid
-  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
-  a label column width that `QTextDocument` honors, so labels do not touch their values.
+  number is printed inline after it in full (for example the modulus of the example block,
+  "10.9091 mm (0.010909090909089954 m)"), the grid provenance has a normal heading instead of
+  `<details>`, and the tables use cell padding and a label column width that `QTextDocument`
+  honors, so labels do not touch their values.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;

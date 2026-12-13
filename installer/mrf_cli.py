@@ -6,6 +6,8 @@ import multiprocessing
 # executable, and freeze_support() runs that process's work instead of the program.
 multiprocessing.freeze_support()
 
-from mrfoundry.app.cli import main  # noqa: E402 - after freeze_support()
+# Imports only the standard library; it imports mrfoundry.app.cli itself and handles a Ctrl-C
+# during that import (mrfoundry.app.cli_entry).
+from mrfoundry.app.cli_entry import main  # noqa: E402 - after freeze_support()
 
 raise SystemExit(main())
