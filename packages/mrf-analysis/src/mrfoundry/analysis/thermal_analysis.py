@@ -331,12 +331,12 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
         result = _moving_average(data, window)
     bad = np.flatnonzero(~np.isfinite(data))
     if bad.size:
-        raise ValueError(f"values[{bad[0]}] is not a finite number")
+        raise ValueError(f"values[{int(bad[0])}] is not a finite number")
     not_finite = np.flatnonzero(~np.isfinite(result))
     if not_finite.size:
         raise ValueError(
-            f"the moving average at point {not_finite[0]} is not finite: the values are too "
-            "large for floating point"
+            f"the moving average at point {int(not_finite[0])} is not finite: the running sum "
+            "of the values overflows floating point"
         )
     return result
 

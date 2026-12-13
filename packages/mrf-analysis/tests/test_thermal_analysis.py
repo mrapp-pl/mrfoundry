@@ -582,10 +582,15 @@ def test_a_non_finite_cooling_rate_is_an_error() -> None:
 
 def test_a_non_finite_moving_average_is_an_error() -> None:
     # Issue #977: the running sum of values near the largest float overflows. A direct call
-    # must not return inf and NaN, and no RuntimeWarning may leak.
+    # must not return inf and NaN, and no RuntimeWarning may leak. The message blames the
+    # running sum, which is where the overflow happens.
+    message = (
+        r"^the moving average at point 1 is not finite: the running sum of the values "
+        r"overflows floating point$"
+    )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        with pytest.raises(ValueError, match=r"^the moving average at point 1 is not finite: "):
+        with pytest.raises(ValueError, match=message):
             moving_average(np.array([1.7e308] * 4), 3)
 
 
