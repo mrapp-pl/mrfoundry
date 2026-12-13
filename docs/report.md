@@ -276,9 +276,9 @@ HTML report; the look is plainer. Known limitations:
 - The PDF is rendered from a print variant of the report (`render_html(..., for_print=True)`),
   not from the HTML file: the intro note says so, the exact stored SI value of every converted
   number is printed inline after it in full (for example the modulus of the example block,
-  "10.9091 mm (0.010909090909089954 m)"), the grid
-  provenance has a normal heading instead of `<details>`, and the tables use cell padding and
-  a label column width that `QTextDocument` honors, so labels do not touch their values.
+  "10.9091 mm (0.010909090909089954 m)"), the grid provenance has a normal heading instead of
+  `<details>`, and the tables use cell padding and a label column width that `QTextDocument`
+  honors, so labels do not touch their values.
 - `max-width`, `word-break` and the report font are ignored; the default system font is used.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
 - The page background and the tooltips (`title`, `data-si`) of the HTML do not exist in a PDF;

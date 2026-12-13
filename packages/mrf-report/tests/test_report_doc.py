@@ -189,8 +189,8 @@ def test_the_pdf_example_is_what_the_print_variant_prints(tmp_path: Path) -> Non
     doc = REPORT_DOC.read_text(encoding="utf-8")
     example = _PDF_EXAMPLE.search(doc)
     modulus = _BLOCK_MODULUS.search(doc)
-    assert example is not None
-    assert modulus is not None
+    assert example is not None, "no \"X mm (Y m)\" example in the PDF section"
+    assert modulus is not None, "no modulus of the example block"
     text, shown_mm, stored_m = example.groups()
     assert shown_mm == modulus.group(1)
     assert repr(float(stored_m)) == stored_m
