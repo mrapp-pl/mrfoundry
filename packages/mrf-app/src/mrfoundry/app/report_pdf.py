@@ -33,10 +33,16 @@ from mrfoundry.app.report_export import PdfFontsMissingError
 __all__ = ["html_to_pdf_bytes"]
 
 _MARGIN_MM = 15.0
+_DEFAULT_TITLE = "mrFOUNDRY report"
 
 
-def html_to_pdf_bytes(html: str, *, title: str = "mrFOUNDRY report") -> bytes:
-    """Return the PDF (A4, portrait) of ``html``, rendered by ``QTextDocument``."""
+def html_to_pdf_bytes(html: str, *, title: str | None = None) -> bytes:
+    """Return the PDF (A4, portrait) of ``html``, rendered by ``QTextDocument``.
+
+    The PDF's document title is ``title`` when given; otherwise the ``<title>`` of ``html``
+    (the HTML report's "<project name> - mrFOUNDRY report"), so the PDF and the HTML report
+    carry the same title; "mrFOUNDRY report" only when ``html`` has no title.
+    """
     if QCoreApplication.instance() is None:
         headless = sys.platform.startswith("linux") and not (
             os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
@@ -53,10 +59,13 @@ def html_to_pdf_bytes(html: str, *, title: str = "mrFOUNDRY report") -> bytes:
     writer = QPdfWriter(buffer)
     writer.setPageSize(QPageSize(QPageSize.PageSizeId.A4))
     writer.setPageMargins(QMarginsF(*(_MARGIN_MM,) * 4), QPageLayout.Unit.Millimeter)
-    writer.setTitle(title)
-    writer.setCreator("mrFOUNDRY")
     document = QTextDocument()
     document.setHtml(html)
+    if title is None:
+        title = document.metaInformation(QTextDocument.MetaInformation.DocumentTitle)
+        title = title or _DEFAULT_TITLE
+    writer.setTitle(title)
+    writer.setCreator("mrFOUNDRY")
     document.print_(writer)
     buffer.close()
     data: QByteArray = buffer.data()
