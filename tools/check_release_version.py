@@ -115,7 +115,7 @@ def main(argv: list[str]) -> int:
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:
-        print(f"OK: tag {argv[0]} matches the app version {package_version(pyproject)}")
+        print(f"OK: tag {argv[0]} matches the app version {tag_version(argv[0])}")
     return 1 if problems else 0
 
 

@@ -146,14 +146,14 @@ def test_unusable_pyproject_prints_one_error_line(
     assert captured.out == ""
     lines = captured.err.splitlines()
     assert len(lines) == 1
-    assert lines[0].startswith(f"error: {path}: {reason}")
+    assert lines[0].startswith(f"error: {tool._display(path)}: {reason}")
 
 
 def test_unusable_pyproject_is_reported_by_check(tmp_path: Path) -> None:
     tool = _load_tool()
     path, _ = _bad_pyprojects(tmp_path)["missing"]
     assert tool.check("v0.1.0", path) == [
-        f"{path}: cannot read the file (No such file or directory)"
+        f"{tool._display(path)}: cannot read the file (No such file or directory)"
     ]
 
 
@@ -168,5 +168,5 @@ def test_missing_pyproject_from_the_command_line_has_no_traceback(tmp_path: Path
     assert result.returncode == 1
     assert result.stdout == ""
     assert result.stderr.splitlines() == [
-        f"error: {missing}: cannot read the file (No such file or directory)"
+        f"error: {_load_tool()._display(missing)}: cannot read the file (No such file or directory)"
     ]
