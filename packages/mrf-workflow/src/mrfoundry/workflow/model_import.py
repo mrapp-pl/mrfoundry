@@ -240,6 +240,10 @@ def import_casting_model_from_project(
         registry: Readers to choose from, as for :func:`import_casting_model`.
         now: Timestamp of the provenance step; the current UTC time when ``None``.
 
+    Returns:
+        The import. Its ``source_path`` is the temporary file the model was read from,
+        which is deleted when this function returns; only its ``name`` is meaningful.
+
     Raises:
         ValueError: The project has no casting model.
         mrfoundry.geometry.model_readers.ModelImportError: The stored model cannot be
