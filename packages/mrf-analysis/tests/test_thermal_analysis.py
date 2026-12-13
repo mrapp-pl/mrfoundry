@@ -5,6 +5,7 @@ measurement.
 """
 
 import hashlib
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -577,6 +578,40 @@ def test_a_non_finite_cooling_rate_is_an_error() -> None:
     curve = CoolingCurve(np.array([0.0, 5e-324, 1.0]), np.array([1500.0, 1400.0, 1300.0]))
     with pytest.raises(ValueError, match=r"cooling rate at point 0 \(0\.0 s\) is not finite"):
         curve.cooling_rate()
+
+
+def test_a_non_finite_moving_average_is_an_error() -> None:
+    # Issue #977: the running sum of values near the largest float overflows. A direct call
+    # must not return inf and NaN, and no RuntimeWarning may leak. The message blames the
+    # running sum, which is where the overflow happens.
+    message = (
+        r"^the moving average at point 1 is not finite: the running sum of the values "
+        r"overflows floating point$"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=message):
+            moving_average(np.array([1.7e308] * 4), 3)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_a_non_finite_value_in_a_moving_average_is_an_error(value: float) -> None:
+    # Issue #977: the running sum carries a non-finite value into every later point, so the
+    # error names the value itself, not the first average it spoils.
+    values = np.array([1.0, 2.0, 3.0, value, 5.0, 6.0, 7.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"^values\[3\] is not a finite number$"):
+            moving_average(values, 3)
+
+
+def test_a_smoothed_cooling_rate_that_overflows_keeps_its_own_error() -> None:
+    # Issue #977: the check in moving_average does not replace the cooling-rate error.
+    curve = CoolingCurve(np.arange(4.0), np.array([1.7e308] * 4))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"^the cooling rate at point 0 \(0\.0 s\) is not"):
+            curve.cooling_rate(smoothing_window=3)
 
 
 def test_milliseconds_that_collapse_in_seconds_are_a_csv_format_error(tmp_path: Path) -> None:

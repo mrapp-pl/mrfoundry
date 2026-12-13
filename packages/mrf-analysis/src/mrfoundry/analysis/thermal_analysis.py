@@ -285,7 +285,7 @@ class CoolingCurve:
         # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
             if window is not None:
-                temperature = moving_average(temperature, window)
+                temperature = _moving_average(temperature, window)
             rate = np.gradient(temperature, self.time_s, edge_order=1)
         not_finite = np.flatnonzero(~np.isfinite(rate))
         if not_finite.size:
@@ -321,8 +321,28 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
     ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
 
     Raises:
-        ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``.
+        ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``,
+            if a value is not finite, or if an average is not finite (values so large that
+            their running sum overflows).
     """
+    data = np.asarray(values, dtype=np.float64)
+    # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
+    with np.errstate(over="ignore", invalid="ignore"):
+        result = _moving_average(data, window)
+    bad = np.flatnonzero(~np.isfinite(data))
+    if bad.size:
+        raise ValueError(f"values[{int(bad[0])}] is not a finite number")
+    not_finite = np.flatnonzero(~np.isfinite(result))
+    if not_finite.size:
+        raise ValueError(
+            f"the moving average at point {int(not_finite[0])} is not finite: the running sum "
+            "of the values overflows floating point"
+        )
+    return result
+
+
+def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArray[np.float64]:
+    """``moving_average`` without the check for non-finite values and averages."""
     data = np.asarray(values, dtype=np.float64)
     window = _window_points(window)
     if window < 3 or window % 2 == 0:
