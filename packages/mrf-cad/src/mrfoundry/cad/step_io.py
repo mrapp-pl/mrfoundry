@@ -571,7 +571,7 @@ class _StepReader:
             if not ready:
                 raise StepReadTimeoutError(
                     f"STEP file could not be read within {format_significant(timeout_s)} s; "
-                    f"the reader was stopped (a large file may need a longer time limit): "
+                    f"the reader was stopped (export the file again from CAD): "
                     f"{file_path}"
                 )
             if self._connection not in ready and not self._connection.poll():

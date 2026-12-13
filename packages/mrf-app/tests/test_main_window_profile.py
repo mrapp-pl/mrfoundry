@@ -215,6 +215,25 @@ def test_a_broken_profile_shows_the_problem(
     assert check.message in window.profile_label.toolTip()
 
 
+def test_a_deeply_nested_profile_does_not_stop_the_window_from_starting(
+    make_window: Callable[[], "MainWindow"], tmp_path: Path
+) -> None:
+    from mrfoundry.app.profile_setting import ProfileProblem, save_profile_dir
+    from mrfoundry.core.profile import MANIFEST_FILE
+
+    nested = tmp_path / "nested"
+    shutil.copytree(PROFILE_A, nested)
+    (nested / MANIFEST_FILE).write_text("a = " + "[" * 200_000, encoding="utf-8")
+    save_profile_dir(_settings(tmp_path), nested)
+    window = make_window()  # the stored profile is checked while the window starts
+    check = window._profile_check
+    assert check is not None
+    assert check.problem is ProfileProblem.LOAD_ERROR
+    text = _label_text(window)
+    assert text.startswith("Foundry profile cannot be loaded: ")
+    assert text != "Foundry profile cannot be loaded: "
+
+
 def test_forgetting_clears_the_directory(
     make_window: Callable[[], "MainWindow"], tmp_path: Path
 ) -> None:
