@@ -214,6 +214,10 @@ def test_a_read_past_the_time_limit_is_stopped_and_names_the_file(tmp_path: Path
     with pytest.raises(StepReadTimeoutError, match=r"could not be read within .* s") as caught:
         read_step(path, timeout_s=_IMPOSSIBLE_TIMEOUT_S)
     assert str(path) in str(caught.value)
+    # The app and mrf cannot set a longer limit (#952), so the message names a remedy the
+    # user can act on instead.
+    assert "export the file again from CAD" in str(caught.value)
+    assert "longer time limit" not in str(caught.value)
     assert isinstance(caught.value, StepError)
     # The stopped reader is not reused: the next read starts a new one and succeeds.
     assert not read_step(path).IsNull()

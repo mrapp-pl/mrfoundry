@@ -7,7 +7,10 @@ uncaught ``UnicodeDecodeError`` or a misleading "invalid TOML". The shared reade
 here is fictitious, made up for the tests.
 """
 
+import os
 import shutil
+import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -115,6 +118,43 @@ def test_the_reader_reports_a_missing_file_and_invalid_toml(tmp_path: Path) -> N
     with pytest.raises(FixtureError, match=r"^.*: invalid TOML: "):
         load_toml_file(write_bytes(tmp_path, "a.toml", data), FixtureError)
     assert read_toml_text(tmp_path / "a.toml", FixtureError).endswith(UTF8_BOM.decode() + "\n")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize("through_symlink", [False, True])
+def test_the_reader_does_not_open_a_named_pipe(tmp_path: Path, through_symlink: bool) -> None:
+    """Reading a named pipe would wait for a writer forever (#710)."""
+    pipe = tmp_path / "pipe.toml"
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    path = pipe
+    if through_symlink:
+        path = tmp_path / "link.toml"
+        path.symlink_to(pipe)
+    errors: list[FixtureError] = []
+
+    def read_and_record() -> None:
+        for read in (read_toml_text, load_toml_file):
+            try:
+                read(path, FixtureError)
+            except FixtureError as error:
+                errors.append(error)
+
+    worker = threading.Thread(target=read_and_record, daemon=True)
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "the reader hangs on a named pipe"
+    assert [(error.path, error.message) for error in errors] == [
+        (path, "not a regular file"),
+        (path, "not a regular file"),
+    ]
+
+
+def test_the_reader_reports_a_directory_as_before(tmp_path: Path) -> None:
+    """A directory cannot make a read wait, so it keeps the operating system's message."""
+    with pytest.raises(FixtureError, match="cannot read file: ") as info:
+        read_toml_text(tmp_path, FixtureError)
+    assert isinstance(info.value.__cause__, OSError)
 
 
 # ---------------------------------------------------------------------------

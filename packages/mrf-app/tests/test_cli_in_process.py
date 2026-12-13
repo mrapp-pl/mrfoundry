@@ -112,6 +112,19 @@ def test_import_of_a_missing_file_is_one_error_line(
     assert len(err.strip().splitlines()) == 1
 
 
+def test_import_of_a_folder_says_it_is_a_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    model = tmp_path / "model.stl"
+    model.mkdir()
+    output = tmp_path / "o.mrcast"
+    code = cli.main(["import", str(model), "-o", str(output), "--unit", "mm"])
+    err = capsys.readouterr().err
+    assert code == cli.EXIT_ERROR
+    assert err == f"error: casting model path is a folder, not a file: {model}\n"
+    assert not output.exists()
+
+
 def test_import_of_an_unsupported_suffix_is_an_error_not_a_traceback(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

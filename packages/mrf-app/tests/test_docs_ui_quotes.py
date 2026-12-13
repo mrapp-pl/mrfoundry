@@ -68,7 +68,9 @@ ALLOWED: dict[str, str] = {
     "Windows protected your PC": "Windows SmartScreen dialog title, not an app string",
     "Run anyway": "Windows SmartScreen button, not an app string",
     "voxelization needs a watertight surface mesh; repair the model in CAD first": (
-        "error message of mrf-mesh (voxelize.py), shown as the reason, not a tr() string"
+        "English error message of mrf-mesh (voxelization.py, OpenSurfaceError): the dialog "
+        "shows the describe_error text as the reason, this message only under 'Show "
+        "Details...', in the log and after 'error:' of mrf; not a tr() string"
     ),
     "closed but its normals point inwards": (
         "mid-sentence fragment of the source 'The surface, or one of the separate bodies "
