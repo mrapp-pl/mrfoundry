@@ -162,3 +162,80 @@ def test_a_closed_pipe_prints_nothing_at_interpreter_shutdown(
     assert "error:" not in result.stderr
     assert "Exception ignored" not in result.stderr
     assert "BrokenPipeError" not in result.stderr
+
+
+def _run_with_stderr_closed(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run ``mrf`` as a program with file descriptor 2 closed, as ``mrf ... 2>&-`` does."""
+    # A small launcher closes descriptor 2 and replaces itself with ``mrf``: no preexec_fn,
+    # which is not safe when the test process has threads.
+    launcher = (
+        "import os, sys; os.close(2); "
+        "os.execv(sys.executable, [sys.executable, '-m', 'mrfoundry.app.cli', *sys.argv[1:]])"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", launcher, *argv],
+        stdout=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        timeout=CLI_TIMEOUT_S,
+        check=False,
+    )
+
+
+_STDERR_LINE_PREFIXES = ("warning:", "hint:", "note:", "error:")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="closes file descriptor 2 in the child")
+def test_with_stderr_closed_a_warning_stops_the_command_and_stays_off_stdout(
+    project: Path, tmp_path: Path
+) -> None:
+    """``mrf run ... 2>&-``: the warning cannot be printed, so the run fails with code 1.
+
+    Python sets ``sys.stderr`` to ``None`` when file descriptor 2 is closed, and
+    ``print(file=None)`` writes to stdout: the warning and its hint ended up in the result.
+    """
+    copy = tmp_path / project.name
+    copy.write_bytes(project.read_bytes())
+    # A voxel of 20 mm leaves only 2 voxels across the 40 mm wall of the block: a warning.
+    result = _run_with_stderr_closed(["run", str(copy), "--spacing-mm", "20", "--no-field"])
+    assert result.returncode == cli.EXIT_ERROR
+    assert not [
+        line for line in result.stdout.splitlines() if line.startswith(_STDERR_LINE_PREFIXES)
+    ]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="closes file descriptor 2 in the child")
+def test_with_stderr_closed_the_error_line_does_not_go_to_stdout(tmp_path: Path) -> None:
+    result = _run_with_stderr_closed(["info", str(tmp_path / "nope.mrcast")])
+    assert result.returncode == cli.EXIT_ERROR
+    assert result.stdout == ""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="closes file descriptor 2 in the child")
+def test_with_stderr_closed_a_command_without_warnings_still_succeeds(project: Path) -> None:
+    result = _run_with_stderr_closed(["info", str(project)])
+    assert result.returncode == cli.EXIT_OK
+    assert result.stdout.startswith("project: ")
+
+
+def test_main_prints_no_error_line_to_stdout_when_sys_stderr_is_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a stderr (``sys.stderr is None``) the ``error:`` line of ``main`` is lost."""
+    monkeypatch.setattr(sys, "stderr", None)
+    assert cli.main(["info", str(tmp_path / "nope.mrcast")]) == cli.EXIT_ERROR
+    assert "error:" not in capsys.readouterr().out
+
+
+def test_main_interrupted_with_sys_stderr_none_prints_nothing_to_stdout(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(args: object, out: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(cli, "_dispatch", interrupt)
+    assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_INTERRUPTED
+    assert "error:" not in capsys.readouterr().out

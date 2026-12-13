@@ -188,6 +188,8 @@ def build_registry() -> ReaderRegistry:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
+    if sys.stderr is None:  # started with stderr closed (``2>&-``)
+        sys.stderr = _ClosedStderr()
     use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
@@ -208,7 +210,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (OSError, ValueError, MemoryError, ModelImportError, ProjectFileError) as exc:
         if _caused_by_interrupt(exc):
             return _interrupted(started_as_program=argv is None)
-        print(f"error: {exc}", file=sys.stderr)
+        _print_error(f"error: {exc}")
         return EXIT_ERROR
     except KeyboardInterrupt:  # Ctrl-C: not an Exception, so it is caught on its own
         return _interrupted(started_as_program=argv is None)
@@ -216,9 +218,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if _caused_by_interrupt(exc):  # e.g. OCP's ImportError raised from a Ctrl-C
             return _interrupted(started_as_program=argv is None)
         _log.exception("unexpected error in 'mrf %s'", args.command)
-        print(f"error: unexpected {type(exc).__name__}: {exc}", file=sys.stderr)
+        _print_error(f"error: unexpected {type(exc).__name__}: {exc}")
         return EXIT_ERROR
     return code
+
+
+def _print_error(message: str) -> None:
+    """Print ``message`` on stderr; a closed or broken stderr loses it, never sends it to stdout."""
+    if sys.stderr is None:  # ``print(file=None)`` would write to stdout
+        return
+    with contextlib.suppress(OSError, ValueError):  # the exit code still says it failed
+        print(message, file=sys.stderr)
 
 
 def _caused_by_interrupt(exc: BaseException) -> bool:
@@ -245,7 +255,7 @@ def _caused_by_interrupt(exc: BaseException) -> bool:
 
 def _interrupted(*, started_as_program: bool) -> int:
     """Report a Ctrl-C and return ``EXIT_INTERRUPTED``; as the program, end by SIGINT on POSIX."""
-    print("error: interrupted", file=sys.stderr)
+    _print_error("error: interrupted")
     if started_as_program:  # not called from Python with arguments
         _exit_by_sigint()
     return EXIT_INTERRUPTED
@@ -269,6 +279,25 @@ def _exit_by_sigint() -> None:
             stream.flush()  # the default action of SIGINT does not flush Python's buffers
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGINT)
+
+
+class _ClosedStderr(io.TextIOBase):
+    """Stand in for ``sys.stderr`` when ``mrf`` was started with stderr closed (``2>&-``).
+
+    Python then sets ``sys.stderr`` to ``None``, and ``print(..., file=None)`` writes to
+    stdout, which would mix warnings and errors into the result. Every write here raises
+    ``BrokenPipeError`` instead, as a stderr whose reader has gone does: the command stops at
+    its first warning, hint or note, and ``main`` returns ``EXIT_ERROR`` without an
+    ``error:`` line, which has nowhere to go.
+    """
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, s: str) -> int:
+        if not s:
+            return 0
+        raise BrokenPipeError(errno.EPIPE, "stderr is closed")
 
 
 class _StdoutGuard(io.TextIOBase):

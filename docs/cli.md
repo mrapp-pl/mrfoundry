@@ -778,7 +778,10 @@ kept. The output that had no reader is lost. `mrf` normally keeps its short outp
 until the command has finished; with unbuffered output (`PYTHONUNBUFFERED`) the command stops at
 the write that failed, so what it would have done after that write (for example storing the
 solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
-not treated this way: the command stops with exit code 1.
+not treated this way: the command stops with exit code 1. This includes a stderr that is closed
+when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
+and no line meant for stderr, the `error:` line included, goes to stdout. A command that has
+nothing to write on stderr runs as usual.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
