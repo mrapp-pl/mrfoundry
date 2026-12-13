@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import cli
+from mrfoundry.app import cli, cli_entry
 
 BLOCK_M = np.array([0.12, 0.08, 0.04])
 CLI_TIMEOUT_S = 120
@@ -164,16 +164,20 @@ def test_a_closed_pipe_prints_nothing_at_interpreter_shutdown(
     assert "BrokenPipeError" not in result.stderr
 
 
+_CLOSE_STDERR_AND_RUN_MRF = (
+    "import os, sys; os.close(2); "
+    "os.execv(sys.executable, [sys.executable, '-m', 'mrfoundry.app.cli', *sys.argv[1:]])"
+)
+"""A launcher that closes descriptor 2 and replaces itself with ``mrf``.
+
+Used instead of ``preexec_fn``, which is not safe when the test process has threads.
+"""
+
+
 def _run_with_stderr_closed(argv: list[str]) -> subprocess.CompletedProcess[str]:
     """Run ``mrf`` as a program with file descriptor 2 closed, as ``mrf ... 2>&-`` does."""
-    # A small launcher closes descriptor 2 and replaces itself with ``mrf``: no preexec_fn,
-    # which is not safe when the test process has threads.
-    launcher = (
-        "import os, sys; os.close(2); "
-        "os.execv(sys.executable, [sys.executable, '-m', 'mrfoundry.app.cli', *sys.argv[1:]])"
-    )
     return subprocess.run(
-        [sys.executable, "-c", launcher, *argv],
+        [sys.executable, "-c", _CLOSE_STDERR_AND_RUN_MRF, *argv],
         stdout=subprocess.PIPE,
         stdin=subprocess.DEVNULL,
         text=True,
@@ -201,9 +205,35 @@ def test_with_stderr_closed_a_warning_stops_the_command_and_stays_off_stdout(
     # A voxel of 20 mm leaves only 2 voxels across the 40 mm wall of the block: a warning.
     result = _run_with_stderr_closed(["run", str(copy), "--spacing-mm", "20", "--no-field"])
     assert result.returncode == cli.EXIT_ERROR
+    assert "\nmodulus: " in result.stdout  # the result lines are still there
     assert not [
         line for line in result.stdout.splitlines() if line.startswith(_STDERR_LINE_PREFIXES)
     ]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="uses a shell pipeline")
+@pytest.mark.parametrize("unbuffered", ["1", ""], ids=["unbuffered", "buffered"])
+def test_with_stderr_closed_and_no_reader_of_stdout_the_exit_code_is_1(
+    project: Path, tmp_path: Path, unbuffered: str
+) -> None:
+    """``mrf run ... 2>&- | true``: the buffered result must not fail again at shutdown (120)."""
+    copy = tmp_path / project.name
+    copy.write_bytes(project.read_bytes())
+    argv = ["run", str(copy), "--spacing-mm", "20", "--no-field"]
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", _CLOSE_STDERR_AND_RUN_MRF, *argv],
+            stdout=write_end,
+            stdin=subprocess.DEVNULL,
+            env={**os.environ, "PYTHONUNBUFFERED": unbuffered},
+            timeout=CLI_TIMEOUT_S,
+            check=False,
+        )
+    finally:
+        os.close(write_end)
+    assert result.returncode in (cli.EXIT_OK, cli.EXIT_ERROR)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="closes file descriptor 2 in the child")
@@ -239,3 +269,33 @@ def test_main_interrupted_with_sys_stderr_none_prints_nothing_to_stdout(
     monkeypatch.setattr(cli, "_dispatch", interrupt)
     assert cli.main(["info", "unused.mrcast"]) == cli.EXIT_INTERRUPTED
     assert "error:" not in capsys.readouterr().out
+
+
+def test_main_leaves_sys_stderr_as_it_found_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    cli.main(["info", str(tmp_path / "nope.mrcast")])
+    assert sys.stderr is None
+
+
+def test_without_stdout_and_stderr_a_note_does_not_stop_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No console at all (``pythonw``): nothing can reach stdout, so the import runs to the end."""
+    stl = tmp_path / "block.stl"
+    trimesh.creation.box(extents=BLOCK_M).export(stl, file_type="stl")
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    target = tmp_path / "block.mrcast"
+    assert cli.main(["import", str(stl), "-o", str(target)]) == cli.EXIT_OK  # note: unit
+    assert target.is_file()
+
+
+def test_the_entry_prints_no_error_line_to_stdout_when_sys_stderr_is_none(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(cli_entry, "_exit_by_sigint", lambda: None)
+    assert cli_entry._interrupted() == cli_entry.EXIT_INTERRUPTED
+    assert capsys.readouterr().out == ""

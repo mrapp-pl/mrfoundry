@@ -188,8 +188,19 @@ def build_registry() -> ReaderRegistry:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return its exit code."""
-    if sys.stderr is None:  # started with stderr closed (``2>&-``)
+    # Started with stderr closed (``2>&-``): ``print(file=None)`` would write to stdout. Without
+    # a stdout either (no console at all) nothing can reach stdout, and the commands run as before.
+    if sys.stderr is None and sys.stdout is not None:
         sys.stderr = _ClosedStderr()
+        try:
+            return _main(argv)
+        finally:
+            sys.stderr = None
+    return _main(argv)
+
+
+def _main(argv: Sequence[str] | None) -> int:
+    """Run the CLI with the standard streams :func:`main` has set up."""
     use_utf8_when_redirected()
     parser = _parser()
     args = parser.parse_args(argv)
@@ -202,6 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             out.flush()  # a closed stdout fails here, not at interpreter shutdown
     except BrokenPipeError:
         if out is None or not out.reader_gone:  # another pipe (stderr) broke: a real error
+            _flush_or_discard(out)
             return EXIT_ERROR
         # Caught before OSError: the reader of stdout has gone, so there is no one to tell.
         # The command's own exit code stands when only the final flush failed.
@@ -221,6 +233,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         _print_error(f"error: unexpected {type(exc).__name__}: {exc}")
         return EXIT_ERROR
     return code
+
+
+def _flush_or_discard(out: _StdoutGuard | None) -> None:
+    """Flush stdout after stderr broke; if its reader has gone too, discard what is buffered.
+
+    Otherwise Python's last flush at shutdown fails and the process exits with code 120.
+    """
+    if out is None:
+        return
+    try:
+        out.flush()
+    except BrokenPipeError:
+        _discard_stdout()
+    except (OSError, ValueError):  # stdout fails in another way: nothing more to do
+        return
 
 
 def _print_error(message: str) -> None:

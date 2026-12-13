@@ -780,8 +780,10 @@ the write that failed, so what it would have done after that write (for example 
 solid of a STEP import, or printing the warnings of an analysis) is not done. A closed stderr is
 not treated this way: the command stops with exit code 1. This includes a stderr that is closed
 when `mrf` starts (`2>&-`): the command stops at its first `warning:`, `hint:` or `note:` line,
-and no line meant for stderr, the `error:` line included, goes to stdout. A command that has
-nothing to write on stderr runs as usual.
+so what it would have done after that line is not done (for example, `mrf import` of an STL file
+without `--unit` stops at its `note:` and creates no project). No line meant for stderr, the
+`error:` line included, goes to stdout. A command that has nothing to write on stderr runs as
+usual.
 
 When a command is interrupted with Ctrl-C, `mrf` prints the one line `error: interrupted` on
 stderr, without a Python traceback, and exits with code 130 (128 plus the number of SIGINT, the
