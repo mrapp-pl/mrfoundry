@@ -176,8 +176,10 @@ install 20.1 s (with SciPy: 150.7 s, 108.5 s and 15.6 s; first run: 104.9 s, 80.
   view renders. Replacing PySide6's `opengl32sw.dll` in the bundle with a current Mesa build
   would give users without a GPU driver a working, slow 3D view. That is a packaging decision
   (extra size, a third-party binary to track) for a new ADR; it is not done here.
-- The workflow downloads the latest mesa-dist-win release for the test, so the Mesa version
-  in that row can change between runs; the job summary records the archive name.
+- The workflow downloads a pinned mesa-dist-win release for the test: `MESA_TAG` in
+  `.github/workflows/build-windows.yml` names the release, and the step fails if the archive
+  does not match `MESA_SHA256`. The Mesa version in that row changes only when those two
+  variables are updated; the job summary records the archive name.
 
 ## Still to check on a real Windows PC
 
