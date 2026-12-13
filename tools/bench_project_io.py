@@ -51,8 +51,9 @@ and runs ``mrf analyze`` on a small project.
 sizes. ``--out`` writes the raw JSON of whichever mode ran.
 
 Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
-``--blob-mib`` must be at least 1, the ``--estimate-*`` values positive and finite, and the
-directory of ``--out`` must exist.
+``--blob-mib`` must be at least 1, the ``--estimate-*`` values and ``--timeout-s`` positive
+and finite, and the directory of ``--out`` must exist while ``--out`` itself is not a
+directory.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.

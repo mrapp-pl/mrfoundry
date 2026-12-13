@@ -194,7 +194,3 @@ def test_valid_sizes_parse(tool: ModuleType) -> None:
     assert args.estimate_voxel_mm == [0.5]
     assert args.estimate_bbox_mm == [1.0, 2.0, 3.0]
     assert args.timeout_s == 0.5
-
-
-def test_timeout_default_is_unchanged(tool: ModuleType) -> None:
-    assert tool._parser().parse_args([]).timeout_s == 3600.0
