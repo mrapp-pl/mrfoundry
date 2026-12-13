@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.numeric_input import DecimalSpinBox
-from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS
+from mrfoundry.app.parting_range import PARTING_HEIGHT_DECIMALS, parting_height_in_range
 from mrfoundry.app.shortcuts import without_mnemonic
 from mrfoundry.app.side_panel import fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, m_to_mm, mm_to_m
@@ -128,7 +128,8 @@ class PartingPlanePanel(QDockWidget):
         direction, or ``None`` when no model or mold top is known. ``editable`` is
         ``False`` while the window does not accept changes (for example during an
         analysis). A stored offset outside the range is shown as it is: the range of the
-        controls grows to include it rather than moving the plane.
+        controls grows to include it rather than moving the plane, and the hint warns that
+        the plane lies outside the model (AGENTS.md rule 11).
         """
         self._range_m = range_m
         self._offset_m = offset_m
@@ -187,6 +188,8 @@ class PartingPlanePanel(QDockWidget):
             return
         self._offset_m = offset_m
         self._sync_widgets()
+        self.hint_label.setText(self.hint_text())
+        fit_width_to_body(self.scroll_area)
         self.offset_chosen.emit(offset_m)
 
     def _on_enabled_toggled(self, checked: bool) -> None:
@@ -239,9 +242,30 @@ class PartingPlanePanel(QDockWidget):
         fit_width_to_body(self.scroll_area)
 
     def hint_text(self) -> str:
-        """Return what the user has to do next, or what the plane is not checked for."""
+        """Return what the user has to do next, or what the plane is not checked for.
+
+        A plane outside the model along the mold top (the comparison of ``mrf set-mold``,
+        :func:`parting_height_in_range`) is named first, with the model's range in mm.
+        """
         if not self._has_orientation:
             return self.tr("Choose the mold top first (Orientation menu).")
         # TODO(undercut-check, A): workflow step 3 has the program check the parting plane
         # for undercuts. That geometry analysis belongs to partner A; show its result here.
-        return self.tr("Undercuts are not checked yet.")
+        undercuts = self.tr("Undercuts are not checked yet.")
+        outside = self._outside_model_text()
+        return undercuts if outside is None else f"{outside}\n{undercuts}"
+
+    def _outside_model_text(self) -> str | None:
+        """Return the warning for a plane outside the model, or ``None`` when it is inside."""
+        if self._range_m is None or self._offset_m is None:
+            return None
+        low_m, high_m = self._range_m
+        if parting_height_in_range(self._offset_m, low_m, high_m):
+            return None
+        return self.tr(
+            "The plane lies outside the model along the mold top: {low} to {high} mm."
+        ).format(low=self._format_mm(low_m), high=self._format_mm(high_m))
+
+    def _format_mm(self, length_m: float) -> str:
+        """Return a length in meters as millimeters (no unit), as the spin box shows it."""
+        return self.offset_spin.textFromValue(m_to_mm(display_zero(length_m, LENGTH_ZERO_BELOW_M)))
