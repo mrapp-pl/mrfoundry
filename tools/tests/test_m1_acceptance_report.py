@@ -274,6 +274,16 @@ def test_unclassified_numbers_are_shown_but_do_not_decide(tmp_path: Path) -> Non
     assert "0 with TODO(source), 1 unclassified (class d, for information)" in check.evidence
 
 
+@pytest.mark.parametrize("text", ["", "<html><body><p>No numbers here.</p></body></html>"])
+def test_sources_not_done_when_the_report_has_no_numbers(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "empty.html"
+    path.write_text(text, encoding="utf-8")
+    check = tool.check_report_sources(path)
+    assert check.state is State.NOT_DONE, check.evidence
+    assert "0 numbers" in check.evidence
+    assert "the report has no numbers" in check.evidence
+
+
 def test_sources_not_done_when_the_project_is_damaged(tmp_path: Path) -> None:
     path = tmp_path / "broken.mrcast"
     path.write_bytes(b"not a zip archive")
