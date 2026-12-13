@@ -28,6 +28,7 @@ from mrfoundry.app.main_window_drop import (
     DropKind,
     DroppedFile,
     Refusal,
+    is_existing_file,
     open_dropped_file,
     refusal_text,
 )
@@ -144,16 +145,23 @@ def open_file_argument(window: MainWindow, file: DroppedFile) -> None:
     (:func:`mrfoundry.app.main_window_drop.open_dropped_file`). A model path that is not a
     file (missing, or a folder) is refused as a drop refuses it: the status bar says why and
     nothing is asked. The path is made absolute first, against the folder the app was
-    started in.
+    started in. A path that cannot be checked (an ``OSError``, for example a file name that
+    is too long) is refused in the same way, a project as well as a model.
     """
-    path = file.path.resolve()
-    if file.kind is DropKind.PROJECT:
-        window.open_project(path)
-    elif not path.is_file():
+    try:
+        path = file.path.resolve()
+    except OSError:
+        path = file.path
+        is_file = False
+    else:
+        is_file = file.kind is DropKind.PROJECT or is_existing_file(path)
+    if not is_file:
         mime_data = QMimeData()
         mime_data.setUrls([QUrl.fromLocalFile(str(path))])
-        _log.warning("the model given on the command line is not a file: %s", path)
+        _log.warning("the file given on the command line is not a file: %s", path)
         window.statusBar().showMessage(refusal_text(Refusal.NOT_A_FILE, mime_data))
+    elif file.kind is DropKind.PROJECT:
+        window.open_project(path)
     else:
         open_dropped_file(window, DroppedFile(path, DropKind.MODEL))
 

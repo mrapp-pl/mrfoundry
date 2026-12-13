@@ -169,3 +169,30 @@ def test_main_refuses_a_model_path_that_is_not_a_file(
     assert imported == []
     assert opened == []
     assert "missing.stl is not a file." in messages
+
+
+@pytest.mark.gui
+def test_main_refuses_a_model_path_that_cannot_be_checked(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
+) -> None:
+    from PySide6.QtWidgets import QMainWindow
+
+    # Too long for one path component: Path.is_file raises OSError (ENAMETOOLONG).
+    name = f"{'x' * 300}.stl"
+    messages: list[str] = []
+    real_status_bar = QMainWindow.statusBar
+
+    def status_bar(self: QMainWindow) -> object:
+        bar = real_status_bar(self)
+        monkeypatch.setattr(bar, "showMessage", lambda text, *_: messages.append(text))
+        return bar
+
+    monkeypatch.setattr(QMainWindow, "statusBar", status_bar)
+
+    opened, imported, _ = _run_main(
+        monkeypatch, tmp_path, qapp, ["mrfoundry", str(tmp_path / name)]
+    )
+
+    assert imported == []
+    assert opened == []
+    assert f"{name} is not a file." in messages
