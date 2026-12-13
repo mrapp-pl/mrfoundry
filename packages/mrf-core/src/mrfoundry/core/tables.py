@@ -144,9 +144,12 @@ class PiecewiseLinearTable(BaseModel):
         correctly rounded (for a ``y0`` below about ``1e-292`` it can differ from the plain
         formula's correctly rounded ``y0`` by one unit in the last place). A product that
         underflows only partly, to a nonzero subnormal, is not scaled: the plain formula then
-        keeps only the subnormal's few significant bits and can lose about ``1e-5`` relative
-        precision (e.g. ``x`` from ``0`` to ``1e-300``, ``y`` from ``0`` to ``1e-20``, at
-        ``5e-301``), which is accepted because such inputs do not occur in foundry data.
+        keeps only the subnormal's few significant bits and loses precision with no warning,
+        the more the closer the product is to the smallest subnormal. With ``x`` from ``0`` to
+        ``1e-300`` and ``y`` from ``0`` to ``1e-20`` the relative error is about ``1e-5`` at
+        ``5e-301``, about ``1e-2`` at ``1e-302`` and up to almost the whole value at
+        ``2.6e-304``, just above where the product rounds to zero and is scaled. This is
+        accepted because such inputs do not occur in foundry data.
         """
         if not self.x_min <= at <= self.x_max:
             return None

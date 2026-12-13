@@ -2254,8 +2254,8 @@ class ProfileResolver:
         return self._profile.materials if self._profile is not None else self._public_materials
 
 
-# A helper of the loader and the checker, not in __all__. It is at the end of the module so that
-# the line numbers that docs/foundry-profile.md cites stay put.
+# A helper of the loader and the checker, not in this module's __all__ (profile_check exports it).
+# It is at the end of the module so that the line numbers docs/foundry-profile.md cites stay put.
 def unexpected_profile_path_message(directory: Path, path: Path) -> str:
     """Why ``path``, one of :func:`unexpected_profile_paths`, is not loaded (without the path)."""
     if path.parent.relative_to(directory).as_posix() in SECTIONS:
