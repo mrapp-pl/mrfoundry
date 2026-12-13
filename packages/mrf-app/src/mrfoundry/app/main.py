@@ -145,8 +145,11 @@ def open_file_argument(window: MainWindow, file: DroppedFile) -> None:
     (:func:`mrfoundry.app.main_window_drop.open_dropped_file`). A model path that is not a
     file (missing, or a folder) is refused as a drop refuses it: the status bar says why and
     nothing is asked. The path is made absolute first, against the folder the app was
-    started in. A path that cannot be checked (an ``OSError``, for example a file name that
-    is too long) is refused in the same way, a project as well as a model.
+    started in. A model path that cannot be checked (an ``OSError`` from ``is_file``, for
+    example a file name that is too long) is refused in the same way. A path that cannot be
+    made absolute (an ``OSError`` from ``resolve``) is refused too, a project as well as a
+    model; any other project path goes to :meth:`MainWindow.open_project`, which reports a
+    project it cannot read.
     """
     try:
         path = file.path.resolve()
