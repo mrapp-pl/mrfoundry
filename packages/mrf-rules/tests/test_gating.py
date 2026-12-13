@@ -7,7 +7,7 @@ not literature or foundry values. The source keys are made up and are not real r
 
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 import pytest
@@ -682,8 +682,7 @@ def test_the_count_limit_is_a_positive_integer() -> None:
 
 
 def test_the_count_limit_is_one_thousand() -> None:
-    # Issue #980: a software resource limit, generous next to the ten or so ingates of a
-    # real gating system.
+    # Issue #980: a software resource limit, not a physical value.
     assert MAX_COUNT == 1_000
 
 
@@ -702,6 +701,51 @@ def test_ingate_velocities_check_the_count_before_the_areas() -> None:
     # Too many areas are rejected before each one is checked: the limit bounds the work.
     with pytest.raises(ValueError, match="software limit"):
         velocities((0.0,) * (MAX_COUNT + 1))
+
+
+class _UnreadableAreas(Sequence[float]):
+    """A sequence with a length but no readable areas: reading one fails the test."""
+
+    def __init__(self, length: int) -> None:
+        self._length = length
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: Any) -> Any:
+        pytest.fail("an area was read before the count was checked")
+
+
+def test_ingate_velocities_check_the_length_before_reading_the_areas() -> None:
+    # Too many areas are rejected from the length alone: none is read or copied.
+    with pytest.raises(
+        ValueError, match=rf"len\(ingate_areas_m2\) = {10 * MAX_COUNT} is above {MAX_COUNT}"
+    ):
+        velocities(_UnreadableAreas(10 * MAX_COUNT))  # type: ignore[arg-type]
+
+
+def test_ingate_velocities_read_at_most_one_area_past_the_limit_of_an_iterator() -> None:
+    read = 0
+
+    def areas() -> Iterator[float]:
+        # Far more areas than the limit; reading them all would be the unbounded work.
+        nonlocal read
+        for _ in range(100 * MAX_COUNT):
+            read += 1
+            yield 1e-3
+
+    with pytest.raises(
+        ValueError,
+        match=rf"len\(ingate_areas_m2\) is above {MAX_COUNT}, the software limit of the rules "
+        r"on the number of ingates or filters \(MAX_COUNT\)",
+    ):
+        velocities(areas())  # type: ignore[arg-type]
+    assert read == MAX_COUNT + 1
+
+
+def test_ingate_velocities_accept_an_iterator_of_areas_up_to_the_limit() -> None:
+    result = velocities(iter((1e-3,) * MAX_COUNT))  # type: ignore[arg-type]
+    assert len(result.value.ingates) == MAX_COUNT
 
 
 def test_an_accepted_ingate_split_is_renormalized() -> None:

@@ -43,8 +43,9 @@ number of ``ingate_areas_m2``, are at most :data:`MAX_COUNT`, a software resourc
 a physical value.
 """
 
+import itertools
 import math
-from collections.abc import Sequence
+from collections.abc import Sequence, Sized
 from enum import StrEnum
 from typing import Final, NamedTuple
 
@@ -1022,7 +1023,7 @@ def ingate_velocities(
 
     Args:
         flow_m3_per_s: Total flow ``Q``, from :func:`pour_flow_m3_per_s`.
-        ingate_areas_m2: Area of each ingate, at least one.
+        ingate_areas_m2: Area of each ingate, from 1 to :data:`MAX_COUNT` of them.
         velocity_limit_m_per_s: The ingate velocity limit.
         velocity_limit_source_keys: Source keys of the limit; ``()`` when it has none.
         velocity_limit_verified: Whether the limit has a verified source for this alloy
@@ -1052,11 +1053,18 @@ def ingate_velocities(
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
     if isinstance(ingate_areas_m2, str):
         raise TypeError("ingate_areas_m2 must be a sequence of areas, not a string")
-    raw_areas = tuple(ingate_areas_m2)
+    # The count is checked before any area is read or copied, so the limit bounds that
+    # work: a sized input by its length, any other iterable by reading one area past it.
+    if isinstance(ingate_areas_m2, Sized) and len(ingate_areas_m2) > MAX_COUNT:
+        _count(len(ingate_areas_m2), name="len(ingate_areas_m2)")
+    raw_areas = tuple(itertools.islice(ingate_areas_m2, MAX_COUNT + 1))
     if not raw_areas:
         raise ValueError("ingate_areas_m2 needs at least one ingate")
-    # The count is checked before the areas, so the limit also bounds that work.
-    _count(len(raw_areas), name="len(ingate_areas_m2)")
+    if len(raw_areas) > MAX_COUNT:
+        raise ValueError(
+            f"len(ingate_areas_m2) is above {MAX_COUNT}, the software limit of the rules on "
+            "the number of ingates or filters (MAX_COUNT)"
+        )
     areas = tuple(
         _positive(area, name=f"ingate_areas_m2[{index}]") for index, area in enumerate(raw_areas)
     )
