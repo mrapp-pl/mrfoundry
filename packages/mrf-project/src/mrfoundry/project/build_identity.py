@@ -68,8 +68,8 @@ BUILD_STAMP_PATH: Final = Path(__file__).resolve().with_name(BUILD_STAMP_FILE_NA
 _COMMIT_RE: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # SHA-1 or SHA-256 object names
 _GIT_TIMEOUT_S: Final = 10.0
 _CHECKOUT_PARENT_INDEX: Final = 5
-# Variables that point git at another repository, work tree or index. Git sets some of
-# them in hooks; inherited, they would make ``git -C root`` read a different repository.
+"""This module is in ``packages/mrf-project/src/mrfoundry/project``; its fifth parent is the
+root of the checkout."""
 _GIT_REPOSITORY_ENV_VARS: Final = (
     "GIT_DIR",
     "GIT_WORK_TREE",
@@ -78,8 +78,13 @@ _GIT_REPOSITORY_ENV_VARS: Final = (
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 )
-"""This module is in ``packages/mrf-project/src/mrfoundry/project``; its fifth parent is the
-root of the checkout."""
+"""Variables of the caller that :func:`_git` drops.
+
+They point git at another repository, work tree, index or object store; git sets some of
+them in hooks. This is the part of ``git rev-parse --local-env-vars`` that changes which
+commit or status git reads; the config, graft and replace variables stay, so a caller's
+``safe.directory`` given with ``-c`` still applies.
+"""
 
 Source = Literal["stamp", "git", "unknown"]
 

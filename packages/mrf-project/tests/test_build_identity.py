@@ -11,6 +11,7 @@ import pytest
 
 from mrfoundry.project import build_identity as bi
 from mrfoundry.project.build_identity import (
+    _GIT_REPOSITORY_ENV_VARS,
     APP_VERSION_KEY,
     BUILD_COMMIT_KEY,
     UNKNOWN,
@@ -27,20 +28,9 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
-# Variables that redirect git to another repository; the helper ignores them like the
-# module does, so the tests also run inside a git hook.
-_REDIRECTING_ENV_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-)
-
-
 def _git(root: Path, *args: str) -> str:
-    env = {key: value for key, value in os.environ.items() if key not in _REDIRECTING_ENV_VARS}
+    # Ignore the caller's repository like the module does, so the tests also run in a hook.
+    env = {key: value for key, value in os.environ.items() if key not in _GIT_REPOSITORY_ENV_VARS}
     completed = subprocess.run(
         ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
         capture_output=True,
@@ -126,12 +116,27 @@ def test_git_variables_of_the_caller_do_not_redirect_the_checkout(
 
 
 @needs_git
-@pytest.mark.parametrize("variable", ["GIT_DIR", "GIT_COMMON_DIR"])
-def test_a_git_directory_that_does_not_exist_is_ignored(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ],
+)
+@pytest.mark.parametrize("target", ["missing", "empty"])
+def test_each_redirecting_variable_is_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, target: str
 ) -> None:
+    """Each variable alone, pointing at a missing path or an empty directory, changes nothing."""
     root, commit = _repo(tmp_path)
-    monkeypatch.setenv(variable, str(tmp_path / "nonexistent" / ".git"))
+    path = tmp_path / "elsewhere"
+    if target == "empty":
+        path.mkdir()
+    monkeypatch.setenv(variable, str(path))
     assert read_git_identity(root) == BuildIdentity(commit=commit, modified=False, source="git")
 
 
