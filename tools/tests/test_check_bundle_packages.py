@@ -115,10 +115,16 @@ def _write_exe(path: Path, modules: list[str], tmp_path: Path) -> None:
     writers.CArchiveWriter(str(path), [("PYZ.pyz", str(pyz), False, "z")], "python313.dll")
 
 
-def _bundle(tmp_path: Path, modules: list[str]) -> Path:
+WINDOWS_NAMES = ("mrfoundry.exe", "mrf.exe")
+LINUX_NAMES = ("mrfoundry", "mrf")  # installer/mrfoundry.spec, built on Linux
+
+
+def _bundle(
+    tmp_path: Path, modules: list[str], executables: tuple[str, ...] = WINDOWS_NAMES
+) -> Path:
     bundle = tmp_path / "mrfoundry"
     (bundle / "_internal" / "PySide6").mkdir(parents=True)
-    for exe in ("mrfoundry.exe", "mrf.exe"):
+    for exe in executables:
         _write_exe(bundle / exe, modules, tmp_path)
     return bundle
 
@@ -132,6 +138,27 @@ def test_clean_bundle_passes(
     assert "mrfoundry.exe PYZ.pyz: 3 modules checked, forbidden: 0" in captured.out
     assert "mrf.exe PYZ.pyz: 3 modules checked, forbidden: 0" in captured.out
     assert captured.err == ""
+
+
+def test_clean_linux_bundle_passes(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = _bundle(tmp_path, ["mrfoundry", "mrfoundry.app", "numpy"], LINUX_NAMES)
+    assert tool.main([str(bundle)]) == 0
+    captured = capsys.readouterr()
+    assert "mrfoundry PYZ.pyz: 3 modules checked, forbidden: 0" in captured.out
+    assert "mrf PYZ.pyz: 3 modules checked, forbidden: 0" in captured.out
+    assert captured.err == ""
+
+
+def test_setuptools_in_a_linux_bundle_fails(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bundle = _bundle(tmp_path, ["mrfoundry", "setuptools"], LINUX_NAMES)
+    assert tool.main([str(bundle)]) == 1
+    err = capsys.readouterr().err
+    assert "error: mrfoundry PYZ.pyz: dev or build-only modules in the PYZ" in err
+    assert "error: mrf PYZ.pyz: dev or build-only modules in the PYZ" in err
 
 
 def test_setuptools_in_the_pyz_fails(
@@ -157,5 +184,36 @@ def test_missing_executable_fails(tool: ModuleType, tmp_path: Path) -> None:
     bundle = tmp_path / "mrfoundry"
     (bundle / "_internal").mkdir(parents=True)
     problems = tool.check_bundle(bundle)
-    assert any("mrfoundry.exe does not exist" in p for p in problems)
-    assert any("mrf.exe does not exist" in p for p in problems)
+    assert problems == [
+        f"{bundle / 'mrfoundry.exe'} does not exist, nor does {bundle / 'mrfoundry'}",
+        f"{bundle / 'mrf.exe'} does not exist, nor does {bundle / 'mrf'}",
+    ]
+    assert tool.main([str(bundle)]) == 1
+
+
+def test_find_executables_takes_the_windows_or_the_linux_name(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    # Placeholder files: find_executables only looks at the names, it does not read them.
+    windows = tmp_path / "windows"
+    windows.mkdir()
+    for name in WINDOWS_NAMES:
+        (windows / name).write_bytes(b"")
+    assert tool.find_executables(windows) == ([windows / n for n in WINDOWS_NAMES], [])
+
+    linux = tmp_path / "linux"
+    linux.mkdir()
+    for name in LINUX_NAMES:
+        (linux / name).write_bytes(b"")
+    assert tool.find_executables(linux) == ([linux / n for n in LINUX_NAMES], [])
+
+
+def test_find_executables_prefers_the_windows_name_and_skips_folders(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    (tmp_path / "mrfoundry.exe").write_bytes(b"")
+    (tmp_path / "mrfoundry").write_bytes(b"")
+    (tmp_path / "mrf").mkdir()  # a folder is not an executable
+    found, problems = tool.find_executables(tmp_path)
+    assert found == [tmp_path / "mrfoundry.exe"]
+    assert problems == [f"{tmp_path / 'mrf.exe'} does not exist, nor does {tmp_path / 'mrf'}"]
