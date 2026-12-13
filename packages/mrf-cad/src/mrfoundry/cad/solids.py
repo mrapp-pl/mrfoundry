@@ -66,6 +66,18 @@ def _require_normal(name: str, value: float) -> None:
         )
 
 
+def _is_finite(value: float) -> bool:
+    """Return ``math.isfinite(value)``, but ``False`` for an ``int`` beyond the float range.
+
+    ``math.isfinite`` converts an ``int`` to ``float`` and raises ``OverflowError`` for one
+    such as ``10**400``; this module reports that as its own ``ValueError`` instead.
+    """
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _require_positive(name: str, value: float) -> None:
     """Require a finite, positive, normal float (at least ``sys.float_info.min``).
 
@@ -73,7 +85,7 @@ def _require_positive(name: str, value: float) -> None:
     misleading error or does not return at all.
     """
     _require_number(name, value)
-    if not (math.isfinite(value) and value > 0.0):
+    if not (_is_finite(value) and value > 0.0):
         raise ValueError(f"{name} must be a finite positive number, got {value!r}")
     _require_normal(name, value)
 
@@ -81,7 +93,7 @@ def _require_positive(name: str, value: float) -> None:
 def _require_zero_or_positive(name: str, value: float) -> None:
     """Require ``0`` or a finite, positive, normal float (see :func:`_require_positive`)."""
     _require_number(name, value)
-    if not (math.isfinite(value) and value >= 0.0):
+    if not (_is_finite(value) and value >= 0.0):
         raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
     if value != 0.0:
         _require_normal(name, value)
@@ -89,7 +101,7 @@ def _require_zero_or_positive(name: str, value: float) -> None:
 
 def _require_finite_vector(name: str, vector: Vector3) -> None:
     if len(vector) != 3 or not all(
-        not isinstance(component, bool) and math.isfinite(component) for component in vector
+        not isinstance(component, bool) and _is_finite(component) for component in vector
     ):
         raise ValueError(f"{name} must be three finite numbers (not bools), got {vector!r}")
 
