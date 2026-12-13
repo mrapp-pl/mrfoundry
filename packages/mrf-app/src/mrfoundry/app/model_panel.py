@@ -6,6 +6,7 @@ shown in millimeters; they come in meters and are converted here, for display on
 
 from __future__ import annotations
 
+import html
 import math
 from collections.abc import Callable
 
@@ -54,6 +55,18 @@ a keyboard user can then reach the label, select its text and copy it.
 """
 
 
+def _plain_tool_tip(text: str) -> str:
+    """Return ``text`` as a tool tip that Qt shows literally, line by line.
+
+    Qt has no plain-text setting for tool tips and reads a text that looks like markup
+    (a file name such as ``a<b>c.stl``) as rich text. The text is therefore escaped and
+    kept in a paragraph that preserves its line breaks and spaces.
+    """
+    if not text:
+        return ""
+    return f'<p style="white-space:pre">{html.escape(text, quote=False)}</p>'
+
+
 def _make_selectable(label: QLabel) -> None:
     """Let the mouse and the keyboard select the text of ``label`` (Tab reaches it)."""
     label.setTextInteractionFlags(_SELECTABLE_TEXT)
@@ -80,10 +93,14 @@ class ModelPanel(QDockWidget):
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
         layout = QVBoxLayout(body)
         self.info_label = QLabel(body)
+        # A file name may contain "<" or "&": never read it as rich text.
+        self.info_label.setTextFormat(Qt.TextFormat.PlainText)
         self.info_label.setWordWrap(True)
         _make_selectable(self.info_label)
         layout.addWidget(self.info_label)
         self.warnings_label = QLabel(body)
+        # An untranslated warning falls back to its own text, which may name the file.
+        self.warnings_label.setTextFormat(Qt.TextFormat.PlainText)
         self.warnings_label.setWordWrap(True)
         _make_selectable(self.warnings_label)
         layout.addWidget(self.warnings_label)
@@ -114,7 +131,7 @@ class ModelPanel(QDockWidget):
             if self._result is not None
             else ""
         )
-        self.warnings_label.setToolTip(details)
+        self.warnings_label.setToolTip(_plain_tool_tip(details))
         fit_width_to_body(self.scroll_area)
 
     def info_text(self) -> str:
