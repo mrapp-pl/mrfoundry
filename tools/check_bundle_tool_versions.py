@@ -10,13 +10,15 @@ the installed app lost ``mrf-core``, ``mrf-geometry``, ``mrf-project``, ``mrf-wo
 
 :data:`TRACKED_DISTRIBUTIONS` lists the names; ``installer/mrfoundry.spec`` collects their
 metadata from it (``copy_metadata``). This tool checks the built bundle for one
-``*.dist-info`` per name. The pure-Python check needs no PyInstaller.
+``*.dist-info`` folder per name that holds a ``METADATA`` file: an empty folder, or a plain file
+with that name, gives ``importlib.metadata.version`` no version, so it does not count. The
+pure-Python check needs no PyInstaller.
 
 Usage (from the repository root)::
 
     uv run --no-sync python tools/check_bundle_tool_versions.py dist/mrfoundry
 
-Exit code 1 when a tracked distribution has no ``*.dist-info`` in ``_internal``.
+Exit code 1 when a tracked distribution has no ``*.dist-info/METADATA`` in ``_internal``.
 """
 
 from __future__ import annotations
@@ -54,12 +56,16 @@ def _normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).lower()
 
 
-def missing_distributions(names: Iterable[str]) -> list[str]:
-    """Return the tracked distributions with no ``*.dist-info`` among ``names``, sorted."""
+def missing_distributions(paths: Iterable[Path]) -> list[str]:
+    """Return the tracked distributions with no ``*.dist-info/METADATA`` among ``paths``, sorted.
+
+    A ``*.dist-info`` counts only if its ``METADATA`` is a file: without it
+    ``importlib.metadata.version`` returns ``None`` and the provenance has no version.
+    """
     present = set()
-    for name in names:
-        match = _DIST_INFO.match(name)
-        if match:
+    for path in paths:
+        match = _DIST_INFO.match(path.name)
+        if match and (path / "METADATA").is_file():
             present.add(_normalize(match.group(1)))
     return sorted(d for d in TRACKED_DISTRIBUTIONS if _normalize(d) not in present)
 
@@ -69,14 +75,14 @@ def check_bundle(bundle: Path) -> list[str]:
     internal = bundle / "_internal"
     if not internal.is_dir():
         return [f"{internal} does not exist"]
-    missing = missing_distributions(p.name for p in internal.iterdir())
+    missing = missing_distributions(internal.iterdir())
     have = len(TRACKED_DISTRIBUTIONS) - len(missing)
     print(
         f"_internal: {have} of {len(TRACKED_DISTRIBUTIONS)} tracked distributions have a "
-        f"dist-info, missing: {', '.join(missing) or 'none'}"
+        f"dist-info with METADATA, missing: {', '.join(missing) or 'none'}"
     )
     if missing:
-        return [f"no *.dist-info in _internal for: {', '.join(missing)}"]
+        return [f"no *.dist-info/METADATA in _internal for: {', '.join(missing)}"]
     return []
 
 
