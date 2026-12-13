@@ -162,6 +162,20 @@ def test_a_stored_directory_that_fails_to_load_gives_the_reason(tmp_path: Path) 
     assert not check.is_draft
 
 
+def test_a_deeply_nested_manifest_gives_a_load_error(tmp_path: Path) -> None:
+    # the TOML parser recurses once per "[", so this exceeds the recursion limit
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    (profile / MANIFEST_FILE).write_text("a = " + "[" * 200_000, encoding="utf-8")
+    settings = _settings(tmp_path)
+    save_profile_dir(settings, profile)
+    check = check_profile_setting(settings, public_materials_dir=PUBLIC_MATERIALS)
+    assert check.problem is ProfileProblem.LOAD_ERROR
+    assert check.profile is None
+    assert check.directory == profile.resolve()
+    assert check.message
+
+
 def test_a_released_profile_changed_after_release_gives_the_reason(tmp_path: Path) -> None:
     profile = tmp_path / "profile"
     shutil.copytree(PROFILE_A, profile)
