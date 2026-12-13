@@ -347,6 +347,58 @@ def test_last_resolution_reads_the_last_analysis_step() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        # Too large for a float: once raised OverflowError.
+        pytest.param(10**400, id="huge-int"),
+        pytest.param(-(10**400), id="huge-negative-int"),
+        # A float in meters, but not once converted to mm.
+        pytest.param(10**306, id="large-int"),
+        pytest.param(1e306, id="large-float"),
+        pytest.param(True, id="true"),
+        pytest.param(False, id="false"),
+        pytest.param("0.008", id="numeric-str"),
+        pytest.param("", id="empty-str"),
+        pytest.param(0, id="zero-int"),
+        pytest.param(0.0, id="zero-float"),
+        pytest.param(-0.0, id="negative-zero"),
+        pytest.param(-1, id="negative-int"),
+        pytest.param(-0.008, id="negative-float"),
+    ],
+)
+@pytest.mark.parametrize("which", ["requested_spacing_m", "given_thinnest_wall_m"])
+def test_last_resolution_ignores_a_stored_value_that_is_not_a_length(
+    which: str, stored: object
+) -> None:
+    """Any JSON scalar may be stored; one that is not a usable length leaves that option out."""
+    from datetime import UTC, datetime
+
+    from mrfoundry.app.analysis_resolution import AnalysisResolution, last_resolution
+    from mrfoundry.project import Provenance, ProvenanceStep
+    from mrfoundry.workflow import ANALYSIS_STEP_NAME
+
+    parameters: dict[str, Any] = {
+        "requested_spacing_m": _SPACING_MM / _MM_PER_M,
+        "given_thinnest_wall_m": _WALL_MM / _MM_PER_M,
+    }
+    parameters[which] = stored
+    step = ProvenanceStep(
+        name=ANALYSIS_STEP_NAME,
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters=parameters,
+    )
+
+    resolution = last_resolution(Provenance(steps=[step]))
+
+    other = (
+        AnalysisResolution(thinnest_wall_mm=_WALL_MM)
+        if which == "requested_spacing_m"
+        else AnalysisResolution(spacing_mm=_SPACING_MM)
+    )
+    assert resolution == other
+
+
 @pytest.mark.parametrize("bad", ["", "0", "-1", "nan", "inf", "abc"])
 @pytest.mark.parametrize("which", ["wall", "spacing"])
 def test_invalid_input_is_rejected(qapp: "QApplication", which: str, bad: str) -> None:
