@@ -1,6 +1,8 @@
 """Tests for ``tools/check_release_version.py``."""
 
 import importlib.util
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from types import ModuleType
@@ -103,3 +105,68 @@ def test_default_file_is_the_app_package_the_build_reads() -> None:
     data = tomllib.loads(tool.APP_PYPROJECT.read_text(encoding="utf-8"))
     assert data["project"]["name"] == "mrf-app"
     assert tool.VERSION_PATTERN.fullmatch(tool.package_version(tool.APP_PYPROJECT))
+
+
+def _bad_pyprojects(tmp_path: Path) -> dict[str, tuple[Path, str]]:
+    """Name -> (path, text expected after ``<path>: `` in the error line)."""
+    invalid = tmp_path / "invalid.toml"
+    invalid.write_text("[project\n", encoding="utf-8")
+    not_utf8 = tmp_path / "not_utf8.toml"
+    not_utf8.write_bytes(b'[project]\nversion = "\xff"\n')
+    no_version = tmp_path / "no_version.toml"
+    no_version.write_text('[project]\nname = "x"\ndynamic = ["version"]\n', encoding="utf-8")
+    not_a_table = tmp_path / "not_a_table.toml"
+    not_a_table.write_text('project = "x"\n', encoding="utf-8")
+    not_a_string = tmp_path / "not_a_string.toml"
+    not_a_string.write_text("[project]\nversion = 1\n", encoding="utf-8")
+    directory = tmp_path / "directory.toml"
+    directory.mkdir()
+    return {
+        "missing": (tmp_path / "nope.toml", "cannot read the file"),
+        "directory": (directory, "cannot read the file"),
+        "invalid": (invalid, "not valid TOML"),
+        "not_utf8": (not_utf8, "not valid TOML"),
+        "no_version": (no_version, "no static [project] version"),
+        "not_a_table": (not_a_table, "no static [project] version"),
+        "not_a_string": (not_a_string, "no static [project] version"),
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["missing", "directory", "invalid", "not_utf8", "no_version", "not_a_table", "not_a_string"],
+)
+def test_unusable_pyproject_prints_one_error_line(
+    case: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _load_tool()
+    path, reason = _bad_pyprojects(tmp_path)[case]
+    assert tool.main(["v0.1.0", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    lines = captured.err.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith(f"error: {path}: {reason}")
+
+
+def test_unusable_pyproject_is_reported_by_check(tmp_path: Path) -> None:
+    tool = _load_tool()
+    path, _ = _bad_pyprojects(tmp_path)["missing"]
+    assert tool.check("v0.1.0", path) == [
+        f"{path}: cannot read the file (No such file or directory)"
+    ]
+
+
+def test_missing_pyproject_from_the_command_line_has_no_traceback(tmp_path: Path) -> None:
+    missing = tmp_path / "nope.toml"
+    result = subprocess.run(
+        [sys.executable, str(TOOL), "v0.1.0", str(missing)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == [
+        f"error: {missing}: cannot read the file (No such file or directory)"
+    ]
