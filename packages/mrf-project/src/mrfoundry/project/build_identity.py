@@ -68,6 +68,16 @@ BUILD_STAMP_PATH: Final = Path(__file__).resolve().with_name(BUILD_STAMP_FILE_NA
 _COMMIT_RE: Final = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # SHA-1 or SHA-256 object names
 _GIT_TIMEOUT_S: Final = 10.0
 _CHECKOUT_PARENT_INDEX: Final = 5
+# Variables that point git at another repository, work tree or index. Git sets some of
+# them in hooks; inherited, they would make ``git -C root`` read a different repository.
+_GIT_REPOSITORY_ENV_VARS: Final = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
 """This module is in ``packages/mrf-project/src/mrfoundry/project``; its fifth parent is the
 root of the checkout."""
 
@@ -189,8 +199,10 @@ def _own_checkout() -> Path | None:
 
 def _git(root: Path, *args: str) -> str | None:
     """Output of ``git -C root <args>``, or ``None`` when git is missing or fails."""
+    # Git must find the repository from ``root`` alone, not from the caller's environment.
+    env = {key: value for key, value in os.environ.items() if key not in _GIT_REPOSITORY_ENV_VARS}
     # No optional locks: a status must not take the index lock of a working tree in use.
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
     # On Windows a GUI process started without a console would flash one for each git call.
     flags = 0
     if sys.platform == "win32":
