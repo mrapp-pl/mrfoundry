@@ -29,6 +29,9 @@ The first tolerance in the default list is ``DEFAULT_RELATIVE_LINEAR_DEFLECTION`
 Nothing here changes a default or a threshold, and nothing is validated: the dimensions of
 the cases are test geometry, not physical constants. The T1 and T4 parts are PLACEHOLDERs.
 The tool reports numbers only.
+
+An ``--out`` whose folder is missing or not a folder, or that is a directory, ends with exit
+code 2 before any case runs.
 """
 
 from __future__ import annotations

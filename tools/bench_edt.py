@@ -18,7 +18,8 @@ For every input the tool benchmarks two grid paths, each reported in its own row
 ``--paths`` selects the paths (default: both). For every case the tool reports the grid
 shape, the number of voxels, the grid time, the EDT time and the peak memory, and checks
 them against the decision thresholds for bringing in native code. Results are printed as a
-Markdown table and can be written to a JSON file with ``--out``.
+Markdown table and can be written to a JSON file with ``--out``. An ``--out`` whose folder is
+missing or not a folder, or that is a directory, ends with exit code 2 before any case runs.
 
 Inputs:
 
