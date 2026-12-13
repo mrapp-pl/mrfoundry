@@ -122,6 +122,8 @@ def describe_error(error: BaseException, *, automatic_spacing: bool = False) -> 
         )
     if isinstance(error, (zipfile.BadZipFile, EOFError)):
         return QCoreApplication.translate("ErrorTexts", "The file is damaged or incomplete.")
+    if isinstance(error, IsADirectoryError):
+        return QCoreApplication.translate("ErrorTexts", "The path is a folder, not a file.")
     if isinstance(error, FileExistsError):
         return QCoreApplication.translate("ErrorTexts", "The file already exists.")
     if isinstance(error, FileNotFoundError):
