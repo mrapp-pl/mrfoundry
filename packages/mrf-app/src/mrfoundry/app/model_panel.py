@@ -6,10 +6,10 @@ shown in millimeters; they come in meters and are converted here, for display on
 
 from __future__ import annotations
 
-import html
 import math
 from collections.abc import Callable
 
+from PySide6 import QtGui
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QVBoxLayout, QWidget
 
@@ -60,11 +60,11 @@ def _plain_tool_tip(text: str) -> str:
 
     Qt has no plain-text setting for tool tips and reads a text that looks like markup
     (a file name such as ``a<b>c.stl``) as rich text. The text is therefore escaped and
-    kept in a paragraph that preserves its line breaks and spaces.
+    its line breaks kept; long lines still wrap, as a plain-text tool tip does.
     """
     if not text:
         return ""
-    return f'<p style="white-space:pre">{html.escape(text, quote=False)}</p>'
+    return QtGui.Qt.convertFromPlainText(text, Qt.WhiteSpaceMode.WhiteSpaceNormal)
 
 
 def _make_selectable(label: QLabel) -> None:

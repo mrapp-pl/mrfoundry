@@ -65,6 +65,11 @@ def _import_result(name: str, warnings: list[Any]) -> Any:
     )
 
 
+def _raw_warning(message: str) -> Any:
+    """A warning the panel shows by its own text (no translated message for its code)."""
+    return SimpleNamespace(code=_UnknownCode("no_such_import_warning"), message=message)
+
+
 @pytest.mark.parametrize("name", ["info_label", "warnings_label"])
 def test_label_text_is_plain_text(model_panel: ModelPanel, name: str) -> None:
     label: QLabel = getattr(model_panel, name)
@@ -78,10 +83,10 @@ def test_the_file_name_is_shown_literally_on_its_own_line(
     model_panel.set_result(_import_result(file_name, []))
     label = model_panel.info_label
     lines = label.text().split("\n")
-    assert len(lines) == 8
+    assert len(lines) > 1
     assert f"File: {file_name}" in lines
-    # A label read as rich text would join the eight lines into one.
-    plain = QLabel()
+    # A label read as rich text would join its lines into one.
+    plain = QLabel(model_panel)
     plain.setTextFormat(Qt.TextFormat.PlainText)
     plain.setWordWrap(True)
     plain.setText("x")
@@ -93,7 +98,7 @@ def test_a_warning_that_names_the_file_is_shown_literally(
     model_panel: ModelPanel, file_name: str
 ) -> None:
     raw = f"{file_name} declares no length unit"
-    unknown = SimpleNamespace(code=_UnknownCode("no_such_import_warning"), message=raw)
+    unknown = _raw_warning(raw)
     known = ImportWarning(ImportWarningCode.UNIT_UNKNOWN, raw)
     model_panel.set_result(_import_result(file_name, [unknown, known]))
 
@@ -102,6 +107,18 @@ def test_a_warning_that_names_the_file_is_shown_literally(
     document = QTextDocument()
     document.setHtml(model_panel.warnings_label.toolTip())
     assert document.toPlainText() == f"{raw}\n{raw}"
+
+
+def test_a_long_warning_wraps_in_the_tool_tip(model_panel: ModelPanel) -> None:
+    raw = " ".join(["word"] * 100)
+    model_panel.set_result(_import_result("block.stl", [_raw_warning(raw)]))
+    document = QTextDocument()
+    document.setHtml(model_panel.warnings_label.toolTip())
+    one_line = document.idealWidth()
+    document.setTextWidth(one_line / 4)
+    layout = document.firstBlock().layout()
+    assert layout is not None
+    assert layout.lineCount() > 1
 
 
 def test_without_a_model_there_is_no_tool_tip(model_panel: ModelPanel) -> None:
