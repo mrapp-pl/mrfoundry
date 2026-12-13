@@ -83,7 +83,7 @@ class AlloyOffer:
 
 
 def alloy_offer(check: ProfileSettingCheck | None, *, has_public_materials: bool) -> AlloyOffer:
-    """The alloys of the profile check ``check`` (the window's last one), or why there are none.
+    """The alloys of the profile check ``check``, or why there are none.
 
     ``check`` is ``None`` when the window could not check the profile for lack of public
     materials; ``has_public_materials`` tells whether the public materials are there at all.
@@ -308,13 +308,20 @@ class AlloyDialog(QDialog):
 def choose_alloy_dialog(window: MainWindow) -> bool:
     """Show the alloy dialog for the open project and set the chosen alloy.
 
+    The stored profile directory is checked again first (as at start), so the dialog and the
+    status bar show the profile as it is now, not as it was at the last check.
+
     Returns whether an alloy was set: ``False`` without a project, while a background job
     runs, and when the dialog is cancelled or offers nothing.
     """
     loaded = window._loaded_project
     if loaded is None or window.is_busy:
         return False
-    offer = alloy_offer(window._profile_check, has_public_materials=public_layer() is not None)
+    # Read the profile again: its directory may have been moved, deleted or changed (or come
+    # back) since the last check, and the offer must match what `mrf set-alloy --profile`
+    # would load now. This also updates the status bar.
+    check = window.check_profile()
+    offer = alloy_offer(check, has_public_materials=public_layer() is not None)
     dialog = AlloyDialog(
         offer,
         profile_text=lambda: profile_status_text(window),

@@ -22,8 +22,10 @@ from mrfoundry.core.bibtex import (
     BIBTEX_READ_ERRORS,
     bibtex_problem_error,
     bibtex_read_error,
+    bibtex_without_comments,
     load_bibtex,
     load_bibtex_keys,
+    parse_bibtex,
 )
 from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, Confidence, Constant
 from mrfoundry.core.materials import AlloyFamily, MaterialKind, Origin
@@ -53,8 +55,10 @@ from mrfoundry.core.profile import (
     choke_element,
     load_profile,
     profile_content_hash,
+    profile_data_files,
     profile_source_key,
     read_profile_refs,
+    unexpected_profile_paths,
 )
 from mrfoundry.core.validity import WarningCode
 
@@ -63,6 +67,10 @@ FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
 PROFILE_A = FIXTURES / "fictitious_foundry_a"
 PROFILE_B = FIXTURES / "fictitious_foundry_b"
 PUBLIC_MATERIALS = REPO_ROOT / "data" / "materials"
+IN_SECTION_NOT_LOADED = (
+    "is in a profile section but is not loaded "
+    "(a data file there is named <name>.toml, with the suffix in lowercase)"
+)
 
 STEEL_A = "fictitious_steel_a"
 CALIBRATED = "a_loss_coefficient_steel_green_sand_filtered"
@@ -207,11 +215,60 @@ def test_content_hash_ignores_number_notation_and_bib_layout(tmp_path: Path) -> 
     edit(riser, "min = 100.0, max = inf", "min = 100, max = inf")
     refs = profile / "refs.bib"
     edit(refs, "@manual{Fixture2026a,\n  title", "@manual{Fixture2026a,\n\ttitle")
-    edit(refs, "  year = {2026},", "  % a comment\n      year   =   {2026},")
+    edit(refs, "  year = {2026},\n}\n", "      year   =   {2026},\n} % after the entry\n% end\n")
+    edit(refs, "% FICTITIOUS references", "  % FICTITIOUS, reworded: references")
     assert profile_content_hash(profile) == before
     assert not load(profile).is_draft
     edit(refs, "Catalog A}", "Catalog  B}")
     assert profile_content_hash(profile) != before
+
+
+def test_content_hash_covers_percent_lines_inside_a_refs_bib_entry(tmp_path: Path) -> None:
+    """Inside an entry a ``%`` line is text that BibTeX reads, so it is hashed (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a", draft=False)
+    before = profile_content_hash(profile)
+    edit(profile / "refs.bib", "  year = {2026},", "  % inside the entry\n  year = {2026},")
+    assert profile_content_hash(profile) != before
+    with pytest.raises(ProfileLoadError, match="does not match its content_hash"):
+        load(profile)
+
+
+def test_canonical_bibtex_changes_whenever_the_parser_reads_a_change() -> None:
+    """Only the ``%`` comments outside entries are left out, as the parser skips them (#710)."""
+    two_keys = "@misc{A,\n title = {t},\n%}\n@misc{B, title={u}}\n}\n"
+    one_key = two_keys.replace("%}", "%")
+    assert parse_bibtex(two_keys).keys == {"A", "B"}
+    assert parse_bibtex(one_key).keys == {"A"}
+    assert canonical_bibtex(two_keys) != canonical_bibtex(one_key)
+    field = "@misc{A,\n title = {1 2\n% 3\n},\n}\n"
+    assert canonical_bibtex(field) != canonical_bibtex(field.replace("% 3", "% 4"))
+    assert canonical_bibtex(field) == "@misc{A, title = {1 2 % 3 }, }"
+    # Comments outside entries, whole lines or after an entry, are left out.
+    commented = "% head\n@misc{A, t={x}} % tail\n  % line\n@misc{B, t={y}}\n% end"
+    assert canonical_bibtex(commented) == "@misc{A, t={x}} @misc{B, t={y}}"
+    # Right after "@misc" a comment keeps its "%": the "{" on the next line starts no entry.
+    hidden = "@misc % c\n{A, t={x}}\n"
+    assert parse_bibtex(hidden).keys == frozenset()
+    assert parse_bibtex("@misc\n{A, t={x}}\n").keys == {"A"}
+    assert canonical_bibtex(hidden) == "@misc % {A, t={x}}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "% head\n@misc{A, t={x}} % tail\n@misc{B, t={y}}\n% end",
+        "@misc{A,\n title = {t},\n%}\n@misc{B, title={u}}\n}\n",
+        "@misc % c\n{A, t={x}}\n@book{B,}",
+        "@misc%c\n  % d\n{A,}\n@book(B, t = {)})",
+        "% only a comment",
+        "@comment{% kept} % dropped\n@misc{A, t = {%}}\n@misc{Unclosed,\n% kept\n",
+    ],
+)
+def test_bibtex_without_comments_reads_as_the_text(text: str) -> None:
+    stripped = bibtex_without_comments(text)
+    assert parse_bibtex(stripped) == parse_bibtex(text)
+    assert stripped.count("\n") == text.count("\n")
+    assert bibtex_without_comments(stripped) == stripped
 
 
 def test_canonical_json_and_file_hash(tmp_path: Path) -> None:
@@ -245,7 +302,11 @@ def test_source_key_is_a_valid_bibtex_key(profile_a: Profile) -> None:
         ("stray.toml", "not in a profile section"),
         ("catalogs/extra.toml", "not in a profile section"),
         ("process/sub/extra.toml", "not in a profile section"),
-        ("process/EXTRA.TOML", "not in a profile section"),
+        ("process/EXTRA.TOML", "is in a profile section but is not loaded"),
+        ("process/extra.Toml", "is in a profile section but is not loaded"),
+        ("process/.toml", "is in a profile section but is not loaded"),
+        (".toml", "not in a profile section"),
+        ("catalogs/sleeves/.TOML", "is in a profile section but is not loaded"),
     ],
 )
 def test_files_that_would_not_load_are_errors(tmp_path: Path, relative: str, message: str) -> None:
@@ -255,6 +316,76 @@ def test_files_that_would_not_load_are_errors(tmp_path: Path, relative: str, mes
     path.write_text("# fictitious\n", encoding="utf-8")
     with pytest.raises(ProfileLoadError, match=message):
         load(profile)
+
+
+def test_a_section_file_named_only_toml_is_reported_not_skipped(tmp_path: Path) -> None:
+    """``Path(".toml").suffix`` is empty, yet the name ends in ``.toml`` (#710)."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    bare = profile / "process" / ".toml"
+    shutil.copy(profile / "process" / "loss_coefficient.toml", bare)
+    assert bare not in [path for _, path in profile_data_files(profile)]
+    assert unexpected_profile_paths(profile) == (bare,)
+
+
+def _load_in_thread(profile: Path) -> list[str]:
+    """The error of loading ``profile`` (none: loaded), failing if the load hangs."""
+    errors: list[str] = []
+
+    def load_and_record() -> None:
+        try:
+            load(profile)
+        except ProfileLoadError as error:
+            errors.append(str(error))
+
+    worker = threading.Thread(target=load_and_record, daemon=True)
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "load_profile hangs on a named pipe"
+    return errors
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+@pytest.mark.parametrize(
+    ("relative", "message"),
+    [
+        ("process/extra.toml", "not a regular file"),
+        ("profile.toml", "not a regular file"),
+        ("materials/extra.toml", "not a regular file"),
+        ("stray.toml", "looks like profile data but is not in a profile section"),
+        ("process/EXTRA.TOML", IN_SECTION_NOT_LOADED),
+    ],
+)
+def test_a_named_pipe_toml_file_fails_to_load_and_is_not_opened(
+    tmp_path: Path, relative: str, message: str
+) -> None:
+    """Opening a named pipe would wait for a writer forever, so it is not opened (#710)."""
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    pipe = profile / relative
+    pipe.unlink(missing_ok=True)
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    assert _load_in_thread(profile) == [f"{pipe}: {message}"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes (os.mkfifo)")
+def test_content_hash_does_not_open_a_named_pipe(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_B, tmp_path / "b")
+    pipe = profile / "process" / "extra.toml"
+    if sys.platform != "win32":  # skipped there; tells mypy os.mkfifo exists
+        os.mkfifo(pipe)
+    errors: list[str] = []
+
+    def hash_and_record() -> None:
+        try:
+            profile_content_hash(profile)
+        except ProfileLoadError as error:
+            errors.append(str(error))
+
+    worker = threading.Thread(target=hash_and_record, daemon=True)
+    worker.start()
+    worker.join(timeout=60)
+    assert not worker.is_alive(), "profile_content_hash hangs on a named pipe"
+    assert errors == [f"{pipe}: not a regular file"]
 
 
 def test_non_toml_files_are_ignored(tmp_path: Path) -> None:
