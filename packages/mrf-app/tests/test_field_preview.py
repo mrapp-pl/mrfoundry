@@ -113,12 +113,12 @@ def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis
 
 def _english_labels(window: "MainWindow") -> list[str]:
     """Return the legend's tick labels as the English UI draws them (with a dot)."""
-    from mrfoundry.app.legend_labels import legend_tick_texts
+    from mrfoundry.app.legend_labels import legend_label_format, legend_tick_texts
 
     actor = window.slice_actor
     assert actor is not None
     low_mm, high_mm = actor.mapper.scalar_range
-    return legend_tick_texts(low_mm, high_mm, 5, "%.1f")
+    return legend_tick_texts(low_mm, high_mm, 5, legend_label_format(low_mm, high_mm))
 
 
 def _text_actors_in_view(window: "MainWindow") -> list[str]:
