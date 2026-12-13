@@ -1,6 +1,12 @@
-"""Tests for ``tools/check_bundle_notices.py`` on synthetic bundles and distributions."""
+"""Tests for ``tools/check_bundle_notices.py`` on synthetic bundles and distributions.
 
+The bundle tests write real PyInstaller archives: they are skipped without PyInstaller, unless
+``MRF_REQUIRE_PYINSTALLER=1`` is set (as in ``test_check_bundle_packages.py``).
+"""
+
+import importlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -8,6 +14,8 @@ from types import ModuleType
 import pytest
 
 TOOL = Path(__file__).resolve().parents[1] / "check_bundle_notices.py"
+WRITERS = "PyInstaller.archive.writers"
+REQUIRE_PYINSTALLER = "MRF_REQUIRE_PYINSTALLER"
 
 INSTALLED = {
     "numpy": [("numpy", "2.4.0")],
@@ -74,13 +82,45 @@ def test_dist_info_without_import_name(tool: ModuleType) -> None:
     assert result.no_distribution == ["ghost (dist-info)"]
 
 
-def _bundle(tmp_path: Path, notices: str, modules: list[str]) -> Path:
-    writers = pytest.importorskip("PyInstaller.archive.writers")
+WINDOWS_NAMES = ("mrfoundry.exe", "mrf.exe")
+LINUX_NAMES = ("mrfoundry", "mrf")  # installer/mrfoundry.spec, built on Linux
+
+
+def _pyinstaller_writers() -> ModuleType:
+    """Return PyInstaller's archive writers; skip without them unless they are required."""
+    if os.environ.get(REQUIRE_PYINSTALLER) == "1":
+        return importlib.import_module(WRITERS)
+    writers: ModuleType = pytest.importorskip(WRITERS)
+    return writers
+
+
+def test_a_missing_pyinstaller_fails_when_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(REQUIRE_PYINSTALLER, "1")
+    monkeypatch.setitem(sys.modules, WRITERS, None)  # makes the import fail
+    try:
+        with pytest.raises(ImportError):
+            _pyinstaller_writers()
+    except pytest.skip.Exception:
+        pytest.fail(f"{REQUIRE_PYINSTALLER}=1 must turn the skip into an import error")
+
+
+def _empty_bundle(tmp_path: Path, notices: str) -> Path:
     bundle = tmp_path / "mrfoundry"
     (bundle / "_internal" / "numpy").mkdir(parents=True)
     (bundle / "licenses").mkdir()
     (bundle / "licenses" / "THIRD-PARTY-NOTICES.txt").write_text(notices, encoding="utf-8")
-    for exe in ("mrfoundry.exe", "mrf.exe"):
+    return bundle
+
+
+def _bundle(
+    tmp_path: Path,
+    notices: str,
+    modules: list[str],
+    executables: tuple[str, ...] = WINDOWS_NAMES,
+) -> Path:
+    writers = _pyinstaller_writers()
+    bundle = _empty_bundle(tmp_path, notices)
+    for exe in executables:
         pyz = tmp_path / f"{exe}.pyz"
         writers.ZlibArchiveWriter(str(pyz), [(m, None, "PYMODULE") for m in modules])
         writers.CArchiveWriter(
@@ -103,6 +143,36 @@ def test_main_passes_and_fails(
     bundle2 = _bundle(tmp_path / "b", "numpy 2.4.0\n", ["mrfoundry", "scipy.sparse"])
     assert tool.main([str(bundle2)]) == 1
     assert "error: scipy 1.16.0 is in the bundle but has no line" in capsys.readouterr().err
+
+
+def test_linux_bundle_is_read(
+    tool: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(tool, "installed_distributions", lambda: INSTALLED)
+    bundle = _bundle(tmp_path, NOTICES, ["mrfoundry", "scipy.sparse", "typing"], LINUX_NAMES)
+    assert tool.main([str(bundle)]) == 0
+    out = capsys.readouterr().out
+    # scipy and typing are only in the PYZ: they count only if the executables were read
+    assert "OK:" in out
+    assert "standard library: 1 modules" in out
+
+    bundle2 = _bundle(tmp_path / "b", "numpy 2.4.0\n", ["mrfoundry", "scipy.sparse"], LINUX_NAMES)
+    assert tool.main([str(bundle2)]) == 1
+    assert "error: scipy 1.16.0 is in the bundle but has no line" in capsys.readouterr().err
+
+
+def test_a_bundle_without_executables_fails(
+    tool: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool, "installed_distributions", lambda: INSTALLED)
+    bundle = _empty_bundle(tmp_path, NOTICES)
+    assert tool.check_bundle(bundle) == [
+        f"{bundle / 'mrfoundry.exe'} does not exist, nor does {bundle / 'mrfoundry'}",
+        f"{bundle / 'mrf.exe'} does not exist, nor does {bundle / 'mrf'}",
+    ]
 
 
 def test_shared_folder_dists_that_are_not_in_the_bundle_are_listed(tool: ModuleType) -> None:
