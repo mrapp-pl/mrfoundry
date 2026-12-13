@@ -78,6 +78,23 @@ def _is_finite(value: float) -> bool:
         return False
 
 
+def _safe_repr(value: object) -> str:
+    """Return ``repr(value)``, or a short form when ``repr`` itself raises ``ValueError``.
+
+    ``repr`` raises ``ValueError`` for an ``int`` with more digits than
+    ``sys.int_max_str_digits``. That error would hide this module's own message, which
+    names the argument.
+    """
+    try:
+        return repr(value)
+    except ValueError:
+        if isinstance(value, tuple | list):
+            return "(" + ", ".join(_safe_repr(item) for item in value) + ")"
+        if isinstance(value, int):
+            return f"<int with {value.bit_length()} bits>"
+        return f"<{type(value).__name__}>"
+
+
 def _require_positive(name: str, value: float) -> None:
     """Require a finite, positive, normal float (at least ``sys.float_info.min``).
 
@@ -86,7 +103,7 @@ def _require_positive(name: str, value: float) -> None:
     """
     _require_number(name, value)
     if not (_is_finite(value) and value > 0.0):
-        raise ValueError(f"{name} must be a finite positive number, got {value!r}")
+        raise ValueError(f"{name} must be a finite positive number, got {_safe_repr(value)}")
     _require_normal(name, value)
 
 
@@ -94,7 +111,7 @@ def _require_zero_or_positive(name: str, value: float) -> None:
     """Require ``0`` or a finite, positive, normal float (see :func:`_require_positive`)."""
     _require_number(name, value)
     if not (_is_finite(value) and value >= 0.0):
-        raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
+        raise ValueError(f"{name} must be a finite non-negative number, got {_safe_repr(value)}")
     if value != 0.0:
         _require_normal(name, value)
 
@@ -103,7 +120,9 @@ def _require_finite_vector(name: str, vector: Vector3) -> None:
     if len(vector) != 3 or not all(
         not isinstance(component, bool) and _is_finite(component) for component in vector
     ):
-        raise ValueError(f"{name} must be three finite numbers (not bools), got {vector!r}")
+        raise ValueError(
+            f"{name} must be three finite numbers (not bools), got {_safe_repr(vector)}"
+        )
 
 
 @contextmanager

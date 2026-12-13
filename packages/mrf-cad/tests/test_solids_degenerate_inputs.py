@@ -110,10 +110,14 @@ def test_box_rejects_subnormal_cylinder_dimension(field: str, value: float) -> N
         make_box_with_cylinder(**kwargs)
 
 
-BEYOND_FLOAT_INTS = [10**400, -(10**400)]
-"""Integers that ``float()`` cannot convert: it raises ``OverflowError``."""
+BEYOND_FLOAT_INTS = [10**400, -(10**400), 10**5000]
+"""Integers that ``float()`` cannot convert: it raises ``OverflowError``.
 
-BEYOND_FLOAT_IDS = ["10**400", "-10**400"]
+``10**5000`` also has more digits than the default ``sys.int_max_str_digits`` (4300), so
+``repr`` of it raises ``ValueError``; the message must still name the argument.
+"""
+
+BEYOND_FLOAT_IDS = ["10**400", "-10**400", "10**5000"]
 """Short test ids; the default id would print all 401 digits."""
 
 
