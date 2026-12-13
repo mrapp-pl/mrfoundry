@@ -672,13 +672,36 @@ def test_a_count_beyond_the_float_range_is_a_value_error(rule: Callable[[int], o
 @pytest.mark.parametrize("rule", list(COUNT_RULES.values()), ids=list(COUNT_RULES))
 def test_a_count_above_the_software_limit_is_rejected(rule: Callable[[int], object]) -> None:
     rule(MAX_COUNT)
-    with pytest.raises(ValueError, match="software limit"):
+    with pytest.raises(ValueError, match=rf"= {MAX_COUNT + 1} is above {MAX_COUNT}, the software"):
         rule(MAX_COUNT + 1)
 
 
 def test_the_count_limit_is_a_positive_integer() -> None:
     assert isinstance(MAX_COUNT, int)
     assert MAX_COUNT >= 1
+
+
+def test_the_count_limit_is_one_thousand() -> None:
+    # Issue #980: a software resource limit, generous next to the ten or so ingates of a
+    # real gating system.
+    assert MAX_COUNT == 1_000
+
+
+def test_ingate_velocities_accept_areas_up_to_the_software_limit() -> None:
+    result = velocities((1e-3,) * MAX_COUNT)
+    assert len(result.value.ingates) == MAX_COUNT
+    with pytest.raises(
+        ValueError,
+        match=rf"len\(ingate_areas_m2\) = {MAX_COUNT + 1} is above {MAX_COUNT}, the software "
+        r"limit of the rules on the number of ingates or filters \(MAX_COUNT\)",
+    ):
+        velocities((1e-3,) * (MAX_COUNT + 1))
+
+
+def test_ingate_velocities_check_the_count_before_the_areas() -> None:
+    # Too many areas are rejected before each one is checked: the limit bounds the work.
+    with pytest.raises(ValueError, match="software limit"):
+        velocities((0.0,) * (MAX_COUNT + 1))
 
 
 def test_an_accepted_ingate_split_is_renormalized() -> None:
