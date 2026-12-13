@@ -280,7 +280,7 @@ def test_sources_not_done_when_the_report_has_no_numbers(tmp_path: Path, text: s
     path.write_text(text, encoding="utf-8")
     check = tool.check_report_sources(path)
     assert check.state is State.NOT_DONE, check.evidence
-    assert "0 numbers" in check.evidence
+    assert ": 0 numbers," in check.evidence
     assert "the report has no numbers" in check.evidence
 
 
