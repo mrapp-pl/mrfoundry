@@ -18,6 +18,7 @@ __all__ = [
     "bibtex_problem_message",
     "bibtex_read_error",
     "bibtex_read_message",
+    "bibtex_without_comments",
     "load_bibtex",
     "load_bibtex_keys",
     "parse_bibtex",
@@ -27,6 +28,7 @@ __all__ = [
 _ENTRY_START_RE: Final = re.compile(r"@(?P<type>[A-Za-z]+)\s*(?P<open>[{(])")
 _KEY_RE: Final = re.compile(r"\s*(?P<key>[^,\s{}()]+)\s*(?P<after>[,})])")
 _TOP_LEVEL_TOKEN_RE: Final = re.compile(r"[@%]")
+_ENTRY_TYPE_BEFORE_RE: Final = re.compile(r"@[A-Za-z]+\s*\Z")
 _BODY_TOKEN_RE: Final = re.compile(r'[{}()"]')
 _NON_ENTRY_TYPES: Final = frozenset({"comment", "string", "preamble"})
 _CLOSING_DELIMITER: Final = {"{": "}", "(": ")"}
@@ -95,14 +97,46 @@ def parse_bibtex(text: str) -> BibtexParse:
     never closed, with the line it starts on, so a checker can name the real cause next to the
     keys it hides.
     """
+    return _scan(text)[0]
+
+
+def bibtex_without_comments(text: str) -> str:
+    """BibTeX ``text`` without the text of the ``%`` comments that :func:`parse_bibtex` skips.
+
+    A ``%`` outside every entry comments out the rest of its line; that comment is removed and
+    its line break stays. A ``%`` inside an entry is plain text and stays, as do ``@comment``
+    bodies and other text outside entries. A comment right after ``@type`` and blanks keeps
+    its ``%``: without it, a ``{`` on the next line would start an entry the parser does not
+    see. So :func:`parse_bibtex` finds the same keys in the result as in ``text``, and two
+    texts it reads differently stay different here.
+    """
+    kept: list[str] = []
+    position = 0
+    for start, end in _scan(text)[1]:
+        kept.append(text[position:start])
+        if _ENTRY_TYPE_BEFORE_RE.search(text, position, start) is not None:
+            kept.append("%")
+        position = end
+    kept.append(text[position:])
+    return "".join(kept)
+
+
+def _scan(text: str) -> tuple[BibtexParse, tuple[tuple[int, int], ...]]:
+    """:func:`parse_bibtex` and the ``(start, end)`` spans of the top-level ``%`` comments.
+
+    A span runs from the ``%`` to its line break (not included) or to the end of ``text``.
+    """
     keys: set[str] = set()
     problems: list[BibtexProblem] = []
+    comments: list[tuple[int, int]] = []
     position = 0
     while (token := _TOP_LEVEL_TOKEN_RE.search(text, position)) is not None:
         if token.group() == "%":
             newline = text.find("\n", token.end())
             if newline < 0:
+                comments.append((token.start(), len(text)))
                 break
+            comments.append((token.start(), newline))
             position = newline + 1
             continue
         start = _ENTRY_START_RE.match(text, token.start())
@@ -123,7 +157,7 @@ def parse_bibtex(text: str) -> BibtexParse:
             problems.append(BibtexProblem(line, start.group("type"), entry_key, closing))
             break
         position = end
-    return BibtexParse(frozenset(keys), tuple(problems))
+    return BibtexParse(frozenset(keys), tuple(problems)), tuple(comments)
 
 
 def _entry_end(text: str, body_start: int, closing: str, *, quotes: bool) -> int | None:

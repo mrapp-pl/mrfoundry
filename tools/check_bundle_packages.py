@@ -1,4 +1,4 @@
-"""Check that no dev or build-only Python package is in the Windows bundle.
+"""Check that no dev or build-only Python package is in the Windows (or Linux) bundle.
 
 The build environment has no ``dev`` group (``uv sync --no-dev`` in build-windows.yml) and the
 spec excludes setuptools, but a package can still reach the bundle by an optional import.
@@ -18,6 +18,10 @@ Two places are checked:
 A module counts when its top-level name is in :data:`FORBIDDEN` (``setuptools`` and
 ``setuptools._distutils`` both count for ``setuptools``). Names are compared case-insensitively,
 with ``-`` read as ``_`` (distribution names in ``*.dist-info``).
+
+The executables are ``mrfoundry.exe`` and ``mrf.exe`` in a Windows bundle and ``mrfoundry`` and
+``mrf`` in a Linux one (``installer/README.md``: the same spec also builds on Linux); for each
+of the two, the Windows name is taken if that file exists, else the Linux name.
 
 Usage (from the repository root, in the build environment)::
 
@@ -56,8 +60,10 @@ FORBIDDEN: tuple[str, ...] = (
     "PyInstaller",
 )
 
-# The executables of the bundle (installer/mrfoundry.spec: EXE name="mrfoundry" and "mrf").
+# The executables of the bundle (installer/mrfoundry.spec: EXE name="mrfoundry" and "mrf"), with
+# their Windows names. A Linux bundle has the same names without ".exe" (see find_executables).
 EXECUTABLES: tuple[str, ...] = ("mrfoundry.exe", "mrf.exe")
+WINDOWS_SUFFIX = ".exe"
 
 # A module every PYZ of the app must have: if it is missing, the archive read is not the app's.
 EXPECTED_TOP_LEVEL = "mrfoundry"
@@ -125,6 +131,25 @@ def pyz_modules(executable: Path) -> dict[str, list[str]]:
     return archives
 
 
+def find_executables(bundle: Path) -> tuple[list[Path], list[str]]:
+    """Return the executables found in ``bundle`` and a problem for each one that is missing.
+
+    For each name of :data:`EXECUTABLES` the Windows file (``mrf.exe``) is taken if it exists,
+    else the Linux file without the suffix (``mrf``). Only regular files count.
+    """
+    found: list[Path] = []
+    problems: list[str] = []
+    for windows_name in EXECUTABLES:
+        windows = bundle / windows_name
+        linux = bundle / windows_name.removesuffix(WINDOWS_SUFFIX)
+        exe = next((path for path in (windows, linux) if path.is_file()), None)
+        if exe is None:
+            problems.append(f"{windows} does not exist, nor does {linux}")
+        else:
+            found.append(exe)
+    return found, problems
+
+
 def check_bundle(bundle: Path) -> list[str]:
     """Check ``bundle`` (``dist/mrfoundry``); print what was checked, return the problems."""
     problems: list[str] = []
@@ -137,11 +162,10 @@ def check_bundle(bundle: Path) -> list[str]:
     if found:
         problems.append(f"dev or build-only packages in _internal: {', '.join(found)}")
 
-    for exe_name in EXECUTABLES:
-        exe = bundle / exe_name
-        if not exe.is_file():
-            problems.append(f"{exe} does not exist")
-            continue
+    executables, missing = find_executables(bundle)
+    problems.extend(missing)
+    for exe in executables:
+        exe_name = exe.name
         archives = pyz_modules(exe)
         if not archives:
             problems.append(f"{exe_name}: no PYZ archive found")
