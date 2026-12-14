@@ -266,7 +266,12 @@ class CoolingCurve:
 
         The derivative is the second-order central difference for non-uniform spacing inside
         the curve and a first-order one-sided difference at both ends (``numpy.gradient``
-        with ``edge_order=1``).
+        with ``edge_order=1``). Time steps below about ``1e-154`` s can make its coefficient
+        products underflow into subnormals. The rate then stays finite but loses precision with
+        no warning, and the error depends on the grid: for ``t = [0, h, 2h, 3.5h]`` s it is
+        about ``1e-5`` relative at ``h = 1e-160``, and at ``h = 1e-161`` an interior rate has
+        the wrong sign; only below about ``1.5e-162`` s does the rate overflow and raise. This
+        is accepted because such steps do not occur in thermal analysis data.
 
         Args:
             smoothing_window: odd number of points of the centered moving average applied to

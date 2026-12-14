@@ -22,6 +22,7 @@ from mrfoundry.core.profile import (
     canonical_file_hash,
     load_profile,
     profile_content_hash,
+    unexpected_profile_path_message,
 )
 from mrfoundry.core.profile_check import check_profile, main, release_profile
 
@@ -1625,3 +1626,9 @@ def test_a_coefficient_s_needs_a_method_with_a_mass_basis(tmp_path: Path) -> Non
         f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
         "'a_manual' states no mass_basis",
     ]
+
+
+def test_unexpected_profile_path_message_is_exported() -> None:
+    """The shared message helper is public API of the checker (issue #982)."""
+    exported = {name: getattr(profile_check, name) for name in profile_check.__all__}
+    assert exported.get("unexpected_profile_path_message") is unexpected_profile_path_message
