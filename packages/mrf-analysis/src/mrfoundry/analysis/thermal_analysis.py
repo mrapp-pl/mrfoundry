@@ -1,6 +1,6 @@
 """Thermal analysis (ATD) cooling curves: data model, CSV import and the first derivative.
 
-This is the skeleton from the proposed ADR 0010, section 6. It reads a cooling curve recorded in
+This is the skeleton from ADR 0010, section 6. It reads a cooling curve recorded in
 a thermal analysis cup, converts it to SI (time in s, temperature in K; rule 1 in AGENTS.md) and
 computes the cooling rate dT/dt.
 
