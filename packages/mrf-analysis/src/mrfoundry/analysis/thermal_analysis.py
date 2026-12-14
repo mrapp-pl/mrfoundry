@@ -34,11 +34,11 @@ import math
 import numbers
 import operator
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal, SupportsIndex
+from typing import Final, Literal, SupportsIndex, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -165,8 +165,10 @@ class CurveMetadata:
 
     - ``thermocouple_count``: the number of thermocouples in the cup, an integer of at least 1.
     - ``thermocouple_radial_positions_m``: the radial position of each thermocouple, in m, one
-      finite value >= 0 per thermocouple; it requires ``thermocouple_count``. Any sequence of
-      real numbers is accepted and stored as a tuple of ``float``.
+      finite value >= 0 per thermocouple, in thermocouple order; it requires
+      ``thermocouple_count``. An ordered sequence of real numbers (such as a list, a tuple or a
+      1-D NumPy array) is accepted and stored as a tuple of ``float``; sets, mappings and
+      iterators are refused.
     - ``sampling_interval_s``: the instrument's sampling interval, in s, finite and > 0.
 
     Raises:
@@ -229,14 +231,25 @@ def _real_number(value: object, name: str) -> float:
     """``value`` as a ``float``; any real number type except ``bool`` is accepted."""
     if _is_bool(value) or not isinstance(value, numbers.Real):
         raise ValueError(f"{name} must be a real number, got {value!r}")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be finite, got a value too large for a float") from None
 
 
 def _radial_positions_m(positions: object, count: int | None) -> tuple[float, ...]:
+    """The positions as a tuple of ``float``, in the given order (one per thermocouple).
+
+    Only ordered containers are accepted: a ``Sequence`` other than ``str``/``bytes``, or a 1-D
+    NumPy array. Sets, mappings and iterators are refused, so the order cannot change silently.
+    """
     name = "thermocouple_radial_positions_m"
-    if isinstance(positions, (str, bytes)) or not isinstance(positions, Iterable):
+    is_1d_array = isinstance(positions, np.ndarray) and positions.ndim == 1
+    is_sequence = isinstance(positions, Sequence) and not isinstance(positions, (str, bytes))
+    if not (is_1d_array or is_sequence):
         raise ValueError(f"{name} must be a sequence of numbers, got {positions!r}")
-    values = tuple(_real_number(value, f"{name}[{i}]") for i, value in enumerate(positions))
+    items = cast("np.ndarray | Sequence[object]", positions)
+    values = tuple(_real_number(value, f"{name}[{i}]") for i, value in enumerate(items))
     if count is None:
         raise ValueError(f"{name} requires thermocouple_count")
     if len(values) != count:
@@ -245,7 +258,8 @@ def _radial_positions_m(positions: object, count: int | None) -> tuple[float, ..
     for i, value in enumerate(values):
         if not (math.isfinite(value) and value >= 0.0):
             raise ValueError(f"{name}[{i}] must be finite and >= 0, got {value}")
-    return values
+    # Adding 0.0 turns -0.0 into 0.0, so the stored tuple never shows a negative zero.
+    return tuple(value + 0.0 for value in values)
 
 
 def _check_iso_8601(text: str) -> None:

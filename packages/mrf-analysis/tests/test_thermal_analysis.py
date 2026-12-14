@@ -5,6 +5,7 @@ measurement.
 """
 
 import hashlib
+import math
 import warnings
 from pathlib import Path
 
@@ -742,6 +743,21 @@ def test_thermocouple_and_sampling_fields_are_stored_in_si() -> None:
     hash(metadata)
 
 
+@pytest.mark.parametrize("positions", [[0.0, 0.012], (0.0, 0.012), np.array([0.0, 0.012])])
+def test_radial_positions_are_accepted_from_ordered_sequences(positions: object) -> None:
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=positions,  # type: ignore[arg-type]
+    )
+    assert metadata.thermocouple_radial_positions_m == (0.0, 0.012)
+
+
+def test_a_negative_zero_radial_position_is_stored_as_zero() -> None:
+    metadata = CurveMetadata(thermocouple_count=1, thermocouple_radial_positions_m=(-0.0,))
+    assert metadata.thermocouple_radial_positions_m is not None
+    assert math.copysign(1.0, metadata.thermocouple_radial_positions_m[0]) == 1.0
+
+
 @pytest.mark.parametrize("count", [np.int64(1), np.uint8(3)])
 def test_numpy_integer_thermocouple_counts_are_accepted(count: np.integer) -> None:
     metadata = CurveMetadata(thermocouple_count=count)  # type: ignore[arg-type]
@@ -767,8 +783,16 @@ def test_invalid_thermocouple_counts_are_rejected(count: object) -> None:
         (1, (float("inf"),), r"thermocouple_radial_positions_m\[0\] must be finite"),
         (1, (True,), r"thermocouple_radial_positions_m\[0\] must be a real number"),
         (1, ("0.01",), r"thermocouple_radial_positions_m\[0\] must be a real number"),
+        (1, (10**400,), r"thermocouple_radial_positions_m\[0\] must be finite"),
         (1, "0", "must be a sequence of numbers"),
+        (1, b"0", "must be a sequence of numbers"),
         (1, 0.01, "must be a sequence of numbers"),
+        # The order of the positions matters, so unordered and one-shot containers are refused.
+        (2, {0.01, 0.0}, "must be a sequence of numbers"),
+        (1, {0.01: "x"}, "must be a sequence of numbers"),
+        (1, iter((0.01,)), "must be a sequence of numbers"),
+        (1, np.array(0.01), "must be a sequence of numbers"),
+        (1, np.array([[0.01]]), "must be a sequence of numbers"),
     ],
 )
 def test_invalid_radial_positions_are_rejected(
@@ -782,7 +806,18 @@ def test_invalid_radial_positions_are_rejected(
 
 
 @pytest.mark.parametrize(
-    "interval", [0.0, -0.1, float("nan"), float("inf"), True, np.True_, "0.1", (0.1,)]
+    "interval",
+    [
+        0.0,
+        -0.1,
+        float("nan"),
+        float("inf"),
+        pytest.param(10**400, id="int-too-large-for-float"),
+        True,
+        np.True_,
+        "0.1",
+        (0.1,),
+    ],
 )
 def test_invalid_sampling_intervals_are_rejected(interval: object) -> None:
     with pytest.raises(ValueError, match="sampling_interval_s"):
