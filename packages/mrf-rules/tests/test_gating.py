@@ -44,6 +44,7 @@ from mrfoundry.rules.gating import (
     VELOCITY_REDUCER_QUANTITY,
     FilterCriterion,
     FilterPosition,
+    GatingAreas,
     GatingElement,
     GatingRatio,
     GatingType,
@@ -767,7 +768,7 @@ def test_an_accepted_ingate_split_is_renormalized() -> None:
     assert second / first == pytest.approx(split[1] / split[0], rel=4 * sys.float_info.epsilon)
 
 
-def _areas_with_split(split: Any) -> object:
+def _areas_with_split(split: Any) -> Result[GatingAreas]:
     return gating_areas(
         1e-3,
         ratio=(1.0, 2.0, 2.0),
@@ -778,7 +779,7 @@ def _areas_with_split(split: Any) -> object:
     )
 
 
-def _velocities_with_split(split: Any) -> object:
+def _velocities_with_split(split: Any) -> Result[IngateVelocities]:
     return velocities((1e-3, 1e-3), split=split)
 
 
@@ -838,12 +839,29 @@ def test_a_short_split_iterator_is_rejected_with_its_length(
         rule(iter((1.0,)))
 
 
-@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
-def test_a_split_iterator_of_the_right_length_is_accepted(
-    rule: Callable[[Any], object], name: str
+def _ingate_areas(split: Any) -> tuple[float, ...]:
+    return _areas_with_split(split).value.ingate_areas_m2
+
+
+def _ingate_flows(split: Any) -> tuple[float, ...]:
+    return tuple(ingate.flow_m3_per_s for ingate in _velocities_with_split(split).value.ingates)
+
+
+@pytest.mark.parametrize(
+    ("per_ingate", "expected"),
+    [
+        # ingate_total_m2 = 2 * 1e-3 m2 for the ratio 1:2:2 on a 1e-3 m2 sprue.
+        pytest.param(_ingate_areas, (0.5e-3, 1.5e-3), id="gating_areas"),
+        # The total flow of velocities() is 1e-3 m3/s.
+        pytest.param(_ingate_flows, (0.25e-3, 0.75e-3), id="ingate_velocities"),
+    ],
+)
+def test_a_split_iterator_of_the_right_length_is_used_in_order(
+    per_ingate: Callable[[Any], tuple[float, ...]], expected: tuple[float, ...]
 ) -> None:
-    del name
-    rule(iter((0.25, 0.75)))
+    # The fractions read from an iterator are the ones applied, in their order.
+    assert per_ingate(iter((0.25, 0.75))) == pytest.approx(expected, rel=1e-14)
+    assert per_ingate(iter((0.25, 0.75))) == pytest.approx(per_ingate((0.25, 0.75)), rel=1e-15)
 
 
 @pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
