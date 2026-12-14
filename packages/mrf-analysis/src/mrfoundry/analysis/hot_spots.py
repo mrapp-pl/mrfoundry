@@ -198,16 +198,16 @@ leaves out gives no warning here, and neither does it in the generator: the esti
 ridges only, so a thin rib that is short and ends in a thicker section is not counted as a
 wall (:mod:`mrfoundry.mesh.resolution`, "Hidden ridges" and "Limitations"). Measured on a
 cube of 40 voxels with a rib of 3 voxels across on one face, at voxels of 1 to 5 mm: a rib
-up to 5 or 6 voxels long gives no warning (the estimate is the cube, a hidden ridge of
-4 voxels, or 4 voxels), from 7 voxels on it gives one of 3 voxels. A strict xfail test
-records this gap (follow-up of issue #983). On
-walls oblique to the grid axes and on curved walls the estimate can be more than a voxel too
-small (:mod:`mrfoundry.mesh.resolution`, "Measured accuracy"), so a wall slightly thicker
-than the required count can warn as well: of the 120 random solids of the threshold
-measurement (see "Threshold"), two tilted cylinders of 5.0 and 4.6 voxels diameter do, with
-estimates of 3.97 and 3.65 voxels. A wall that holds a hot spot and is also the thinnest
-gives both warnings, one about the hot spot and one about the wall. The warning belongs to
-the analysis, not to a hot spot, because the estimate gives no place.
+up to 5 or 6 voxels long gives no warning (the estimate is either the cube, with a hidden
+ridge of 4 voxels, or 4 voxels), a longer one gives one of 3 voxels. A strict xfail test
+records this gap (follow-up of issue #983). On walls oblique to the grid axes and on curved
+walls the estimate can be more than a voxel too small (:mod:`mrfoundry.mesh.resolution`,
+"Measured accuracy"), so a wall slightly thicker than the required count can warn as well:
+of the 120 random solids of the threshold measurement (see "Threshold"), two tilted
+cylinders of 5.0 and 4.6 voxels diameter do, with estimates of 3.97 and 3.65 voxels. A wall
+that holds a hot spot and is also the thinnest gives both warnings, one about the hot spot
+and one about the wall. The warning belongs to the analysis, not to a hot spot, because the
+estimate gives no place.
 
 A maximum whose prominence is larger than :data:`UNRESOLVED_PROMINENCE_FRACTION` (one half)
 of ``min_prominence_m`` but not larger than ``min_prominence_m`` is not a hot spot. With the
