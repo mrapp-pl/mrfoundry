@@ -307,12 +307,13 @@ CONFIDENCE_CEILINGS: Final[Mapping[Origin, Confidence]] = {
     Origin.CALPHAD: Confidence.MEDIUM,
     Origin.LITERATURE: Confidence.HIGH,
     Origin.DEFAULT: Confidence.LOW,
-    Origin.FOUNDRY_CALIBRATION: Confidence.HIGH,
+    Origin.FOUNDRY_CALIBRATION: Confidence.MEDIUM,
     Origin.VENDOR_DOCUMENT: Confidence.MEDIUM,
     Origin.FOUNDRY_PRACTICE: Confidence.MEDIUM,
 }
 """Highest confidence an origin allows (ADR 0010 section 3, ADR 0017 section 2). A reviewer
-judges within it."""
+judges within it. ``foundry_calibration`` stays at medium, like ``foundry_practice``, until a
+criterion on sample count and spread is set (issue #1056)."""
 
 
 def confidence_exceeds(confidence: Confidence, ceiling: Confidence) -> bool:
