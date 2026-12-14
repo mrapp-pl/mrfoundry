@@ -2,7 +2,7 @@
 
 Material and thermophysical data for alloys, mold materials and metal-mold interfaces. The loader is `mrfoundry.core.materials.load_materials`; the checker is `tools/check_materials.py`.
 
-This directory is the **public layer**. It may hold only values with a full reference: author, edition and page, through a key in [docs/theory/refs.bib](../../docs/theory/refs.bib) (rules 2 and 4 in [AGENTS.md](../../AGENTS.md)). Foundry measurements, calibration data, handbook tables and anything derived from licensed databases stay in a **user layer**, a separate directory with the same format that the caller passes explicitly. A user layer may add materials and override public ones property by property.
+This directory is the **public layer**. It may hold only values with a full reference: author, edition and page, through a key in [docs/theory/refs.bib](../../docs/theory/refs.bib) (rules 2 and 4 in [AGENTS.md](../../AGENTS.md)). Foundry measurements, calibration data, handbook tables, CALPHAD calculations and anything derived from licensed databases stay in a **user layer**, a separate directory with the same format that the caller passes explicitly. A user layer may add materials and override public ones property by property.
 
 No material has its values yet. The sources still needed are tracked in a GitHub issue.
 
@@ -82,7 +82,26 @@ All units are SI (rule 1) and must be given exactly as listed. Temperatures are 
 | `thermal_conductivity_w_per_m_k` | `W/(m*K)` | table | alloy, mold | |
 | `heat_transfer_coefficient_w_per_m2_k` | `W/(m2*K)` | scalar or table | interface | |
 
-Some values are impossible by definition and are rejected: composition, `moisture_mass_fraction`, `binder_mass_fraction`, `critical_liquid_fraction` and `solid_fraction` lie from 0 to 1; temperatures, densities, specific heat, latent heat, conductivity, viscosity and the heat transfer coefficient are above 0; the solidus is not above the liquidus. Enthalpy, shrinkage (a graphitic iron may expand), pattern allowance and carbon equivalent have no such bound. Plausible ranges for a grade need a source and are not checked.
+Some values are impossible by definition and are rejected: composition, `moisture_mass_fraction`, `binder_mass_fraction`, `critical_liquid_fraction` and `solid_fraction` lie from 0 to 1; `solidification_shrinkage` lies from 0 (included) to 1 (excluded); temperatures, densities, specific heat, latent heat, conductivity, viscosity and the heat transfer coefficient are above 0; the solidus is not above the liquidus. Enthalpy, pattern allowance and carbon equivalent have no such bound. Plausible ranges for a grade need a source and are not checked.
+
+The mass fractions of a composition should not sum above 1. A sum above 1 is never an error, because a rounded analysis may exceed 1 slightly, but every `composition` result of that material carries an `out_of_range` warning with the sum, and the checker reports it. A sum well above 1 usually means a value entered in wt% instead of as a mass fraction.
+
+### Solidification shrinkage
+
+`solidification_shrinkage` is the relative volume change on solidification, written with the solid density ρ_s and the liquid density ρ_l. It is positive for contraction. The `definition` qualifier names the formula:
+
+| `definition` | Formula |
+|---|---|
+| `relative_to_liquid_density` | β_liquid = (ρ_s − ρ_l) / ρ_l |
+| `relative_to_solid_density` | β_solid = (ρ_s − ρ_l) / ρ_s |
+
+A volume shrinkage given in a source as (V_l − V_s) / V_l equals (ρ_s − ρ_l) / ρ_s, so it is `relative_to_solid_density`. Both forms must lie from 0 (included) to 1 (excluded): a value typed in percent (`3.0` for 3 %) is rejected. A negative shrinkage (expansion, as in some graphitic irons) is rejected by the same range for now; allowing it needs a separate decision.
+
+### Heat transfer coefficient
+
+The heat transfer coefficient (IHTC) of a metal-mold pair is a calibrated parameter. A value with origin `literature` has its confidence capped at `low` until the foundry calibrates it, so every result that uses it carries a `low_confidence` warning. A foundry measurement or calibration on a trial casting (`foundry_measurement`) keeps its own ceiling.
+
+TODO(source): which temperature the axis of an IHTC table refers to (the casting surface, the mold surface or the interface) is not settled yet and needs a source.
 
 A property with the same qualifiers may appear only once in a material. Riser and gating factors (for example the modulus factor k) are not material properties: they live in [data/constants](../constants/README.md) or in rule sets.
 
@@ -100,8 +119,8 @@ Every number (`value`, `valid_range` bounds, table points, `at_temperature_k`, `
 |---|---|---|---|
 | `foundry_measurement` | measured in this foundry, or calibrated on a trial casting | `method`, `instrument`, `date`, `sample_reference` | high |
 | `lab_measurement` | DSC, LFA, DTA, dilatometry or the casting method on the foundry's material | `method`, `laboratory`, `instrument`, `date` | high |
-| `calphad` | CALPHAD or Scheil calculation from the composition | `software`, `software_version`, `database`, `database_version`, `license`, `composition_reference` | medium; low for `gray_iron` and `ductile_iron` |
-| `literature` | peer-reviewed literature or a handbook | `source` | high |
+| `calphad` | CALPHAD or Scheil calculation from the composition; user layers only | `software`, `software_version`, `database`, `database_version`, `license`, `composition_reference` | medium; low for `gray_iron` and `ductile_iron` |
+| `literature` | peer-reviewed literature or a handbook | `source` | high; low for `heat_transfer_coefficient_w_per_m2_k` |
 | `default` | a default value | `source`, `reason` | low |
 | `vendor_document` | a manufacturer catalog, leaflet or data sheet; only for `mold` materials (sleeves and chills, ADR 0017) | `manufacturer`, `document_title`, `source`, and `document_version` or `date` | medium |
 
@@ -109,7 +128,7 @@ The origins `foundry_calibration` and `foundry_practice` (ADR 0017) are for foun
 
 Optional fields: `cup_type`, `notes`, and any of the above. `date` is an ISO 8601 calendar date, `YYYY-MM-DD`: a string (`date = "2026-01-31"`) or a TOML date (`date = 2026-01-31`). Other forms (a date and time, week dates, `20260131`, `31.01.2026`) are rejected.
 
-Measurements (`foundry_measurement`, `lab_measurement`) and vendor documents (`vendor_document`) belong to a foundry and are accepted only in a user layer (rule 7).
+Measurements (`foundry_measurement`, `lab_measurement`) and vendor documents (`vendor_document`) belong to a foundry and are accepted only in a user layer (rule 7). CALPHAD values (`calphad`) are also accepted only in a user layer, until the license question is settled (see Licenses).
 
 A result that uses a value of `low` confidence or of `default` origin carries a `low_confidence` warning; a value whose source is still `TODO(source)` carries `missing_source`. The confidence of a result is the lowest confidence of its inputs.
 
@@ -118,6 +137,8 @@ A result that uses a value of `low` confidence or of `default` origin carries a 
 A user layer may add materials and override public ones. For a material in both layers:
 
 - Entries are matched by `property` and its qualifiers. The user entry replaces the public one and keeps its form (scalar or table); the resolved entry records the public entry it overrode.
+- `element`, `basis`, `refers_to` and `feeding_mode` identify an entry: a user entry with another value (for example another element) is a new entry next to the public ones. A density's `at_temperature_k` and the shrinkage `definition` do not: a user entry for a property the public material has, with another `at_temperature_k` or another `definition`, is an error. Use the public qualifier, or give the material a new id.
+- `moisture_mass_fraction` and `binder_mass_fraction` of a mold may be repeated unchanged, but not changed: the mold's tables depend on them. A sand with another moisture or binder fraction is another material with its own id and its own (or explicitly copied) tables.
 - `kind`, `family`, `alloy_id` and `mold_id` must be the same in both layers.
 - `description`, `designation` and `standard` are taken from the user layer when it gives them; otherwise the public values stay.
 - `binder` may be left out in the user layer (the public value stays) or added, but not changed: a mold with another binder is another material with its own id.
@@ -133,7 +154,7 @@ Never invent a value or a source (rule 4). A value whose source is not known yet
 
 ## Licenses
 
-The public layer accepts no entry that declares a data `license`. Values computed from open databases under share-alike licenses (for example ODbL) stay in a user layer until the license question is settled.
+The public layer accepts no entry that declares a data `license` and no entry with origin `calphad`, whatever the database's license. Values computed from open databases under share-alike licenses (for example ODbL) and all CALPHAD values stay in a user layer until the license question is settled.
 
 ## Checking
 
@@ -143,4 +164,4 @@ uv run python tools/check_materials.py --path DIR --user-layer       # a user/fo
 uv run python tools/check_materials.py --path DIR --user-layer --public-path PUBLIC_DIR
 ```
 
-The public-layer check runs in CI next to the constants check. In the public layer every entry needs a source, no entry may be a measurement and no entry may declare a data license. A user layer is checked merged on top of the public layer (`--public-path`, default `data/materials`), so the layering rules and interface pairs above are checked too.
+The public-layer check runs in CI next to the constants check. In the public layer every entry needs a source, no entry may be a measurement or a CALPHAD value and no entry may declare a data license. A composition whose mass fractions sum above 1 is a warning, not an error. A user layer is checked merged on top of the public layer (`--public-path`, default `data/materials`), so the layering rules and interface pairs above are checked too.
