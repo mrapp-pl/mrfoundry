@@ -194,7 +194,13 @@ points of the whole field instead of over the tops of the hot spots; the count a
 rounding tolerance are those of :func:`mrfoundry.mesh.resolution.wall_resolution_check`.
 So this warning agrees with the thinnest-wall warning of the grid generator when the
 generator estimates the wall (it computes the same field). A section that the estimate
-leaves out (a hidden ridge, see :mod:`mrfoundry.mesh.resolution`) gives no warning here. On
+leaves out gives no warning here, and neither does it in the generator: the estimate takes
+ridges only, so a thin rib that is short and ends in a thicker section is not counted as a
+wall (:mod:`mrfoundry.mesh.resolution`, "Hidden ridges" and "Limitations"). Measured on a
+cube of 40 voxels with a rib of 3 voxels across on one face, at voxels of 1 to 5 mm: a rib
+up to 5 or 6 voxels long gives no warning (the estimate is the cube, a hidden ridge of
+4 voxels, or 4 voxels), from 7 voxels on it gives one of 3 voxels. A strict xfail test
+records this gap (follow-up of issue #983). On
 walls oblique to the grid axes and on curved walls the estimate can be more than a voxel too
 small (:mod:`mrfoundry.mesh.resolution`, "Measured accuracy"), so a wall slightly thicker
 than the required count can warn as well: of the 120 random solids of the threshold
@@ -222,7 +228,9 @@ the field has many spurious maxima (about 70 bytes per inside voxel on a tilted 
 one maximum per thousand voxels). The thinnest-wall estimate of the warning above (see
 "Warnings") runs before the loops; it needs about 9 bytes per grid cell (measured on a
 sphere and a plate of 80^3 cells) plus 16 bytes per local maximum of the field, and 8 bytes
-per grid cell more for a field that is not 0 outside the solid, less than the loops.
+per grid cell more for a field that is not 0 outside the solid, less than the loops. It
+adds about 10 to 20 % to the time of :func:`find_hot_spots` (0.08 to 0.15 s of 0.66 to
+0.75 s, measured on a block, a plate and a block with a fin of 160^3 cells).
 
 Feeding-zone moduli
 -------------------
@@ -728,8 +736,8 @@ def find_hot_spots(
     Raises:
         TypeError: If ``field`` is not a :class:`~.edt_field.DistanceField`.
         ValueError: If ``min_prominence_m`` is negative or not finite, the grid has no
-            voxel inside the solid, or a field value inside the solid is negative or not
-            finite.
+            voxel inside the solid, or a field value inside the solid is negative, not
+            finite or larger than the diagonal of the grid.
     """
     if not isinstance(field, DistanceField):
         raise TypeError(f"find_hot_spots takes a DistanceField, got {type(field).__name__}")
@@ -758,6 +766,17 @@ def find_hot_spots(
     values = np.asarray(field.values_m[grid.mask], dtype=np.float64)
     if not (np.all(np.isfinite(values)) and np.all(values >= 0.0)):
         raise ValueError("the distance field must be finite and >= 0 inside the solid")
+    # No inside voxel center is farther than the grid diagonal from an outside voxel center
+    # (the grid is padded with outside voxels), so a larger value is not a distance field of
+    # this grid; the thinnest-wall estimate would size its windows from it.
+    grid_diagonal_m = math.sqrt(
+        sum((size * step) ** 2 for size, step in zip(grid.shape, grid.spacing_m, strict=True))
+    )
+    if float(values.max()) > grid_diagonal_m:
+        raise ValueError(
+            f"the distance field exceeds the grid diagonal ({float(values.max()):.6g} m > "
+            f"{grid_diagonal_m:.6g} m), so it is not a distance field of this grid"
+        )
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     # Before the steps below, so its working memory does not add to theirs.
     wall_warnings = _thin_wall_warnings(field, values)

@@ -827,6 +827,39 @@ def test_a_wall_too_thin_for_the_grid_warns_beside_its_hot_spot() -> None:
     assert wall_warning.value == pytest.approx(spot_warning.value)
 
 
+def _block_with_short_rib(rib_voxels: int) -> DistanceField:
+    # A cube of 40 voxels of H with a rib of 3 voxels across, 40 wide and `rib_voxels` long
+    # on one face.
+    mask = np.zeros((44 + rib_voxels, 44, 44), dtype=bool)
+    mask[2:42, 2:42, 2:42] = True
+    mask[42 : 42 + rib_voxels, 2:42, 20:23] = True
+    return distance_field_m(VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)))
+
+
+def test_a_long_rib_too_thin_for_the_grid_warns() -> None:
+    # From 7 voxels length on, the thinnest-wall estimate sees the 3-voxel rib.
+    analysis = find_hot_spots(_block_with_short_rib(7))
+    (warning,) = analysis.warnings
+    assert warning.quantity == VOXELS_ACROSS_WALL_QUANTITY
+    assert warning.value == pytest.approx(3.0)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=ValueError,
+    reason=(
+        "follow-up of issue #983: the thinnest-wall estimate takes ridges only, so a 3-voxel "
+        "rib up to 5 or 6 voxels long on a thicker section is not counted as a wall (module "
+        "docstring, 'Warnings'); how to measure it needs a decision"
+    ),
+)
+@pytest.mark.parametrize("rib_voxels", [3, 5])
+def test_a_short_rib_too_thin_for_the_grid_warns(rib_voxels: int) -> None:
+    analysis = find_hot_spots(_block_with_short_rib(rib_voxels))
+    (warning,) = (w for w in analysis.warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY)
+    assert warning.value == pytest.approx(3.0)
+
+
 def test_voxels_across_use_the_largest_edge() -> None:
     # 3 voxels of 5 mm across the plate, along the finest axis of an anisotropic grid
     # whose largest edge is 7.5 mm: 2 voxels of the largest edge.
@@ -856,6 +889,21 @@ def test_invalid_field_values_are_rejected(bad: float) -> None:
     mask[1, 1, 1] = False
     outside = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
     assert find_hot_spots(DistanceField(grid=outside, values_m=values)).hot_spots
+
+
+def test_a_field_larger_than_its_grid_is_rejected() -> None:
+    # No voxel center inside the grid is farther than the grid diagonal from the nearest
+    # outside voxel center. A larger value is not a distance field of this grid; the
+    # thinnest-wall estimate ran out of memory on such a field (1e12 m on a 1 mm grid).
+    grid = VoxelGrid(
+        mask=np.ones((4, 4, 4), dtype=bool), origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H)
+    )
+    diagonal_m = math.sqrt(3.0) * 4 * H
+    values = np.full(grid.shape, H)
+    assert find_hot_spots(DistanceField(grid=grid, values_m=values)).hot_spots
+    values[1, 1, 1] = 1.01 * diagonal_m
+    with pytest.raises(ValueError, match="grid diagonal"):
+        find_hot_spots(DistanceField(grid=grid, values_m=values))
 
 
 SPHERE_COARSE_H = 0.1 / 6
