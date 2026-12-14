@@ -138,7 +138,7 @@ A user layer may add materials and override public ones. For a material in both 
 
 - Entries are matched by `property` and its qualifiers. The user entry replaces the public one and keeps its form (scalar or table); the resolved entry records the public entry it overrode.
 - `element`, `basis`, `refers_to` and `feeding_mode` identify an entry: a user entry with another value (for example another element) is a new entry next to the public ones. A density's `at_temperature_k` and the shrinkage `definition` do not: a user entry for a property the public material has, with another `at_temperature_k` or another `definition`, is an error. Use the public qualifier, or give the material a new id.
-- `moisture_mass_fraction` and `binder_mass_fraction` of a mold may be repeated unchanged, but not changed: the mold's tables depend on them. A sand with another moisture or binder fraction is another material with its own id and its own (or explicitly copied) tables.
+- `moisture_mass_fraction` and `binder_mass_fraction` of a mold may be repeated unchanged, but not changed: the mold's tables depend on them. A sand with another moisture or binder fraction is another material with its own id and its own (or explicitly copied) tables. A fraction the public mold does not give may still be added for now, and the public tables then stay in use; whether that also needs a new id is open (issue #720).
 - `kind`, `family`, `alloy_id` and `mold_id` must be the same in both layers.
 - `description`, `designation` and `standard` are taken from the user layer when it gives them; otherwise the public values stay.
 - `binder` may be left out in the user layer (the public value stays) or added, but not changed: a mold with another binder is another material with its own id.

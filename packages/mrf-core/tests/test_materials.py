@@ -1403,3 +1403,61 @@ def test_user_override_that_pushes_the_composition_above_one_warns(tmp_path: Pat
     result = alloy.scalar("composition", element="Fe")
     sums = [w for w in result.warnings if w.code is WarningCode.OUT_OF_RANGE]
     assert [w.value for w in sums] == [pytest.approx(1.27)]
+
+
+def test_user_layer_may_not_add_a_density_at_a_further_temperature(tmp_path: Path) -> None:
+    # Pins the current reading of decision 1 (issue #720): the check is per property, so a user
+    # density at another at_temperature_k is rejected even next to an exact override of the
+    # public one. Allowing it needs a decision by the physics owner.
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY)
+    write(user, ALLOY_FILE, USER_HEADER + liquid_density(1000.0) + liquid_density(1100.0))
+    with pytest.raises(MaterialLoadError, match=r"at_temperature_k = 1100\.0"):
+        load_materials(public, user)
+
+
+def solid_density(temperature_k: float) -> str:
+    entry = liquid_density(temperature_k)
+    entry = replace(entry, "density_liquid_kg_per_m3", "density_solid_kg_per_m3")
+    return replace(entry, "value = 5000.0", "value = 5200.0")
+
+
+def test_user_solid_density_at_another_temperature_is_an_error(tmp_path: Path) -> None:
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    write(public, ALLOY_FILE, ALLOY + solid_density(1000.0))
+    write(user, ALLOY_FILE, USER_HEADER + solid_density(900.0))
+    with pytest.raises(MaterialLoadError, match="density_solid_kg_per_m3 with at_temperature_k"):
+        load_materials(public, user)
+
+    write(user, ALLOY_FILE, USER_HEADER + solid_density(1000.0))
+    alloy = load_materials(public, user)["example_fictitious_alloy"]
+    density = alloy.find("density_solid_kg_per_m3", at_temperature_k=1000.0)
+    assert density is not None
+    assert density.layer is Layer.USER
+
+
+@pytest.mark.parametrize("prop", ["moisture_mass_fraction", "binder_mass_fraction"])
+def test_user_layer_may_add_a_fraction_the_public_mold_lacks(tmp_path: Path, prop: str) -> None:
+    # Pins the current reading of decision 2 (issue #720): only a change of a public fraction is
+    # rejected. A fraction the public mold does not give may be added, and the public tables stay
+    # in use. Whether that should also need a new material id is open for the physics owner.
+    public = tmp_path / "public"
+    user = tmp_path / "user"
+    public_mold = mold(description="Public.", binder=None)
+    public_header = public_mold[: public_mold.index("[[properties]]")]
+    write(public, MOLD_FILE, public_header + MOLD_SPECIFIC_HEAT.format(low=800.0, high=1100.0))
+    if prop == "moisture_mass_fraction":
+        added = mold(description="User.", binder=None, moisture=0.2)
+    else:
+        user_mold = mold(description="User.", binder=None)
+        user_header = user_mold[: user_mold.index("[[properties]]")]
+        added = user_header + BINDER_FRACTION.format(value=0.2)
+    write(user, MOLD_FILE, added)
+    sand = load_materials(public, user)["example_fictitious_sand"]
+    assert sand.scalar(prop).value == 0.2
+    assert sand.at_temperature("specific_heat_j_per_kg_k", 650.0).value == 950.0
+    table = sand.find("specific_heat_j_per_kg_k")
+    assert table is not None
+    assert table.layer is Layer.PUBLIC
