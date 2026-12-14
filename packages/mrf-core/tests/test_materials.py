@@ -1048,7 +1048,8 @@ def test_profile_only_origins_are_rejected_in_material_data(tmp_path: Path, orig
 
 
 def test_new_origins_have_their_ceilings_and_metadata() -> None:
-    assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_CALIBRATION] is Confidence.HIGH
+    # medium until a criterion on sample count and spread is set (issue #1056).
+    assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_CALIBRATION] is Confidence.MEDIUM
     assert CONFIDENCE_CEILINGS[Origin.VENDOR_DOCUMENT] is Confidence.MEDIUM
     assert CONFIDENCE_CEILINGS[Origin.FOUNDRY_PRACTICE] is Confidence.MEDIUM
     assert set(REQUIRED_METADATA) == set(Origin)

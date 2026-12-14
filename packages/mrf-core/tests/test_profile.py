@@ -675,6 +675,10 @@ CALIBRATION = {
         ({**CALIBRATION, "sample_count": 2.0}, "sample_count"),
         ({**CALIBRATION, "spread": {"std": -1.0, "min": 0.0, "max": 1.0}}, "must not be negative"),
         ({**CALIBRATION, "dataset": {"file": "x", "hash": "abc"}}, "hash"),
+        (
+            {**CALIBRATION, "confidence": "high"},
+            "confidence 'high' is above the ceiling 'medium' for origin 'foundry_calibration'",
+        ),
     ],
 )
 def test_invalid_parameters_are_rejected(changes: dict[str, object], message: str) -> None:
@@ -701,7 +705,7 @@ def test_parameter_outside_its_own_range_message(changes: dict[str, object], mes
 
 
 def test_valid_parameter_forms() -> None:
-    calibrated = Parameter.model_validate(parameter(**CALIBRATION, confidence="high"))
+    calibrated = Parameter.model_validate(parameter(**CALIBRATION, confidence="medium"))
     assert calibrated.origin is Origin.FOUNDRY_CALIBRATION
     assert calibrated.input_domain is not None
     assert calibrated.input_domain["mass_kg"].unit == "kg"
