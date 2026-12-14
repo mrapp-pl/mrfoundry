@@ -31,13 +31,14 @@ import csv
 import hashlib
 import io
 import math
+import numbers
 import operator
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Final, Literal, SupportsIndex
+from typing import Final, Literal, SupportsIndex, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -154,13 +155,25 @@ class CsvFormatError(ValueError):
 class CurveMetadata:
     """What is known about a recorded cooling curve. Every field is optional.
 
-    Every field is free text except ``recorded_at``, which is an ISO 8601 calendar date in the
-    extended format (``2026-03-14``), optionally with a time and a UTC offset
+    The text fields are free text except ``recorded_at``, which is an ISO 8601 calendar date in
+    the extended format (``2026-03-14``), optionally with a time and a UTC offset
     (``2026-03-14T09:30:00+01:00``). ``source_file`` and ``source_sha256`` are filled by
     :func:`read_cooling_curve_csv`.
 
+    The numeric fields (ADR 0010, section 6) are stored as given; nothing is computed from them
+    yet:
+
+    - ``thermocouple_count``: the number of thermocouples in the cup, an integer of at least 1.
+    - ``thermocouple_radial_positions_m``: the radial position of each thermocouple, in m, one
+      finite value >= 0 per thermocouple, in thermocouple order; it requires
+      ``thermocouple_count``. An ordered sequence of real numbers (such as a list, a tuple or a
+      1-D NumPy array) is accepted and stored as a tuple of ``float``; sets, mappings and
+      iterators are refused.
+    - ``sampling_interval_s``: the instrument's sampling interval, in s, finite and > 0.
+
     Raises:
-        ValueError: on construction, if ``recorded_at`` is not such a date or date and time.
+        ValueError: on construction, if ``recorded_at`` is not such a date or date and time, or
+            if a numeric field breaks the rules above.
     """
 
     sample_id: str | None = None
@@ -175,10 +188,78 @@ class CurveMetadata:
     source_file: str | None = None
     source_sha256: str | None = None
     notes: str | None = None
+    thermocouple_count: int | None = None
+    thermocouple_radial_positions_m: tuple[float, ...] | None = None
+    sampling_interval_s: float | None = None
 
     def __post_init__(self) -> None:
         if self.recorded_at is not None:
             _check_iso_8601(self.recorded_at)
+        count = self.thermocouple_count
+        if count is not None:
+            count = _thermocouple_count(count)
+            object.__setattr__(self, "thermocouple_count", count)
+        if self.thermocouple_radial_positions_m is not None:
+            positions = _radial_positions_m(self.thermocouple_radial_positions_m, count)
+            object.__setattr__(self, "thermocouple_radial_positions_m", positions)
+        if self.sampling_interval_s is not None:
+            interval = _real_number(self.sampling_interval_s, "sampling_interval_s")
+            if not (math.isfinite(interval) and interval > 0.0):
+                raise ValueError(f"sampling_interval_s must be finite and > 0, got {interval}")
+            object.__setattr__(self, "sampling_interval_s", interval)
+
+
+def _is_bool(value: object) -> bool:
+    return isinstance(value, (bool, np.bool_))
+
+
+def _thermocouple_count(count: object) -> int:
+    """The thermocouple count as an ``int``; any integer type except ``bool`` is accepted."""
+    message = f"thermocouple_count must be an integer of at least 1, got {count!r}"
+    if _is_bool(count):
+        raise ValueError(message)
+    try:
+        value = operator.index(count)  # type: ignore[arg-type]
+    except TypeError:
+        raise ValueError(message) from None
+    if value < 1:
+        raise ValueError(message)
+    return value
+
+
+def _real_number(value: object, name: str) -> float:
+    """``value`` as a ``float``; any real number type except ``bool`` is accepted."""
+    if _is_bool(value) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{name} must be a real number, got {value!r}")
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be finite, got a value too large for a float") from None
+
+
+def _radial_positions_m(positions: object, count: int | None) -> tuple[float, ...]:
+    """The positions as a tuple of ``float``, in the given order (one per thermocouple).
+
+    Only ordered containers are accepted: a ``Sequence`` other than ``str``/``bytes``, or a 1-D
+    NumPy array. Sets, mappings and iterators are refused, so the order cannot change silently.
+    """
+    name = "thermocouple_radial_positions_m"
+    is_1d_array = isinstance(positions, np.ndarray) and positions.ndim == 1
+    is_sequence = isinstance(positions, Sequence) and not isinstance(positions, (str, bytes))
+    if not (is_1d_array or is_sequence):
+        raise ValueError(f"{name} must be a sequence of numbers, got {positions!r}")
+    items = cast("np.ndarray | Sequence[object]", positions)
+    values = tuple(_real_number(value, f"{name}[{i}]") for i, value in enumerate(items))
+    if count is None:
+        raise ValueError(f"{name} requires thermocouple_count")
+    if len(values) != count:
+        plural = "value" if len(values) == 1 else "values"
+        raise ValueError(f"{name} has {len(values)} {plural} but thermocouple_count is {count}")
+    for i, value in enumerate(values):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise ValueError(f"{name}[{i}] must be finite and >= 0, got {value}")
+    # Adding 0.0 turns -0.0 into 0.0, so the stored tuple never shows a negative zero.
+    return tuple(value + 0.0 for value in values)
 
 
 def _check_iso_8601(text: str) -> None:

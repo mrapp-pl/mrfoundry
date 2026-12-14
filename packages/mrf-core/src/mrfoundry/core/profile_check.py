@@ -37,10 +37,10 @@ The check fails (exit code 1) when:
   outside its ``spread``; a coefficient in ``s/kg^0.5``, fitted on every agreeing pour, also
   fails when ``sample_count`` is below their number, when one of them lies outside its
   ``input_domain`` or when its ``input_domain`` is wider than their span,
-- a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass``, or a
-  parameter's ``mass_basis`` differs from that of the pour time method it names,
+- a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass`` or that
+  states another ``mass_basis`` (the mass of mu is the gross poured mass, whatever the method),
 - pour time methods that name one chart table state different ``mass_basis`` (a chart is
-  valid for one mass basis),
+  valid for one mass basis), or the chart table states another ``mass_basis`` than they do,
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
@@ -629,9 +629,10 @@ def _pour_disagreements(context: _Context, parameter: Parameter, pour: PourRecor
 def _pour_inputs(parameter: Parameter, pour: PourRecord) -> dict[str, tuple[float | None, str]]:
     """The ``input_domain`` quantities of a pour, each with a note for messages.
 
-    ``mass_kg`` is the mass of the parameter's ``mass_basis``; a parameter without one (the loss
-    coefficient mu) takes the gross poured mass, the m of mu_i = m/(rho*A*t*sqrt(2*g*H_eff))
-    (ADR 0017 section 6).
+    ``mass_kg`` is the mass of the parameter's ``mass_basis``; a parameter without one takes the
+    gross poured mass. The loss coefficient mu states ``gross_poured`` or nothing (an entry
+    written before ``mass_basis`` was required): its mass is the m of
+    mu_i = m/(rho*A*t*sqrt(2*g*H_eff)) (ADR 0017 section 6).
     """
     if parameter.mass_basis == "casting":
         mass = (pour.casting_mass_kg, " (casting mass)")
@@ -711,19 +712,22 @@ def _check_pour_time_method(context: _Context, where: str, parameter: Parameter)
     """A parameter agrees with the pour time method record it names.
 
     A parameter in ``s/kg^0.5`` (the coefficient s of tau = s * sqrt(m)) needs a ``sqrt_mass``
-    method, and a parameter that states ``mass_basis`` the record's ``mass_basis``. A name that
-    is not a pour time method record is reported by the reference check.
+    method with its ``mass_basis``. Any other parameter (mu, or one with ``mass_basis`` for a
+    mass range) keeps its own basis. A name that is not a pour time method record is reported
+    by the reference check.
     """
     record_id = parameter.pour_time_definition
     record = context.records().get(record_id) if record_id is not None else None
     if not isinstance(record, PourTimeMethodRecord):
         return
-    if parameter.unit == SQRT_MASS_COEFFICIENT_UNIT and record.method != "sqrt_mass":
+    if parameter.unit != SQRT_MASS_COEFFICIENT_UNIT:
+        return
+    if record.method != "sqrt_mass":
         context.report.errors.append(
             f"{where}: pour_time_definition {record_id!r} has method {record.method!r}; a "
             f"parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs a 'sqrt_mass' method"
         )
-    if parameter.mass_basis is not None and parameter.mass_basis != record.mass_basis:
+    if parameter.mass_basis != record.mass_basis:
         stated = (
             "states no mass_basis"
             if record.mass_basis is None
@@ -748,6 +752,12 @@ def _check_references(context: _Context) -> None:
         for table in parsed.tables
         if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
+    table_bases = [
+        (table.id, table.entry_key, table.mass_basis)
+        for _, parsed in context.files
+        for table in parsed.tables
+        if table.mass_basis is not None
+    ]
     chart_methods: dict[str, PourTimeMethodRecord] = {}
     for path, parsed in context.files:
         for entry in parsed.entries:
@@ -785,6 +795,15 @@ def _check_references(context: _Context) -> None:
                         f"with mass_basis {first.mass_basis!r}, but this method has mass_basis "
                         f"{entry.mass_basis!r}; the methods of one chart need one mass_basis"
                     )
+                context.report.errors.extend(
+                    f"{where}: chart table {entry.table!r} ({key}) states mass_basis {basis!r}, "
+                    f"but this method has mass_basis {entry.mass_basis!r}; a chart table states "
+                    "the mass_basis of its methods"
+                    for table_id, key, basis in table_bases
+                    if table_id == entry.table
+                    and entry.mass_basis is not None
+                    and basis != entry.mass_basis
+                )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)
                 refs = (
