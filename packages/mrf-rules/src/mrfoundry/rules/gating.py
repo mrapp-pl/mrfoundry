@@ -378,9 +378,17 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
         return tuple(1.0 / count for _ in range(count))
     if isinstance(split, str):
         raise TypeError(f"{name} must be a sequence of fractions, not a string")
-    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(split))
-    if len(fractions) != count:
-        raise ValueError(f"{name} has {len(fractions)} fractions for {count} ingates")
+    # The length is checked before any fraction is read or copied, so the count (at most
+    # MAX_COUNT) bounds that work: a sized split by its length, any other iterable by
+    # reading one fraction past the count.
+    if isinstance(split, Sized) and len(split) != count:
+        raise ValueError(f"{name} has {len(split)} fractions for {count} ingates")
+    parts = tuple(itertools.islice(split, count + 1))
+    if len(parts) > count:
+        raise ValueError(f"{name} has more than {count} fractions for {count} ingates")
+    if len(parts) < count:
+        raise ValueError(f"{name} has {len(parts)} fractions for {count} ingates")
+    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(parts))
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
