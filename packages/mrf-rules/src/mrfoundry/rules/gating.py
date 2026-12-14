@@ -364,6 +364,19 @@ def _enum[E: StrEnum](kind: type[E], value: E | str, *, name: str) -> E:
         raise ValueError(f"{name} must be one of {allowed}, got {value!r}") from None
 
 
+# A binary sequence iterates as integers (b"ab" as 97 and 98), so it is rejected as a
+# sequence input like a string is, and not read as numbers nobody meant.
+_BINARY_TYPES: Final = (bytes, bytearray, memoryview)
+
+
+def _reject_text(value: object, *, name: str, items: str) -> None:
+    """Raise TypeError if a sequence input is a string or a binary sequence."""
+    if isinstance(value, str):
+        raise TypeError(f"{name} must be a sequence of {items}, not a string")
+    if isinstance(value, _BINARY_TYPES):
+        raise TypeError(f"{name} must be a sequence of {items}, not {type(value).__name__}")
+
+
 def _merge(*groups: SourceKeys) -> SourceKeys:
     return tuple(dict.fromkeys(key for group in groups for key in group))
 
@@ -376,8 +389,7 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
     """
     if split is None:
         return tuple(1.0 / count for _ in range(count))
-    if isinstance(split, str):
-        raise TypeError(f"{name} must be a sequence of fractions, not a string")
+    _reject_text(split, name=name, items="fractions")
     # The length is checked before any fraction is read or copied, so the count (at most
     # MAX_COUNT) bounds that work: a sized split by its length, any other iterable by
     # reading one fraction past the count.
@@ -748,7 +760,7 @@ _EXPECTED_CHOKE: Final = {
 
 
 def _ratio(ratio: GatingRatio | tuple[float, float, float]) -> GatingRatio:
-    if isinstance(ratio, str) or len(ratio) != 3:
+    if isinstance(ratio, (str, *_BINARY_TYPES)) or len(ratio) != 3:
         raise ValueError("a gating ratio has three numbers: sprue_bottom, runner, ingate")
     names = GatingRatio._fields
     return GatingRatio(
@@ -1059,8 +1071,7 @@ def ingate_velocities(
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
-    if isinstance(ingate_areas_m2, str):
-        raise TypeError("ingate_areas_m2 must be a sequence of areas, not a string")
+    _reject_text(ingate_areas_m2, name="ingate_areas_m2", items="areas")
     # The count is checked before any area is read or copied, so the limit bounds that
     # work: a sized input by its length, any other iterable by reading one area past it.
     if isinstance(ingate_areas_m2, Sized) and len(ingate_areas_m2) > MAX_COUNT:

@@ -641,6 +641,59 @@ def test_gating_areas_reject_a_bool_count() -> None:
         )
 
 
+# Every sequence input of the gating rules: the word its messages use for one item, and
+# the rule as a function of that input. A string or a binary sequence (bytes, bytearray,
+# memoryview) iterates as characters or integers, so it would be read as numbers that
+# nobody meant; each one is rejected by its type instead.
+SEQUENCE_INPUTS: dict[str, tuple[str, Callable[[object], object]]] = {
+    "ingate_split": (
+        "fractions",
+        lambda value: gating_areas(
+            1e-4,
+            ratio=(1.0, 2.0, 2.0),
+            system_type=SystemType.UNPRESSURIZED,
+            ratio_source_keys=KEY,
+            ingate_count=2,
+            ingate_split=value,  # type: ignore[arg-type]
+        ),
+    ),
+    "ingate_areas_m2": ("areas", lambda value: velocities(value)),  # type: ignore[arg-type]
+    "flow_split": (
+        "fractions",
+        lambda value: velocities((1e-3, 1e-3), split=value),  # type: ignore[arg-type]
+    ),
+}
+BINARY_TYPES: dict[str, Callable[[bytes], object]] = {
+    "bytes": bytes,
+    "bytearray": bytearray,
+    "memoryview": memoryview,
+}
+
+
+@pytest.mark.parametrize("name", list(SEQUENCE_INPUTS))
+def test_a_string_sequence_input_is_rejected(name: str) -> None:
+    items, rule = SEQUENCE_INPUTS[name]
+    with pytest.raises(TypeError, match=rf"^{name} must be a sequence of {items}, not a string$"):
+        rule("ab")
+
+
+@pytest.mark.parametrize("kind", list(BINARY_TYPES))
+@pytest.mark.parametrize("name", list(SEQUENCE_INPUTS))
+def test_a_binary_sequence_input_is_rejected(name: str, kind: str) -> None:
+    # b"ab" would otherwise be read as the numbers 97 and 98.
+    items, rule = SEQUENCE_INPUTS[name]
+    with pytest.raises(TypeError, match=rf"^{name} must be a sequence of {items}, not {kind}$"):
+        rule(BINARY_TYPES[kind](b"ab"))
+
+
+@pytest.mark.parametrize("kind", ["str", *BINARY_TYPES])
+def test_a_string_or_binary_ratio_is_rejected(kind: str) -> None:
+    # Three characters or bytes have the length of a ratio; b"abc" would be read as 97:98:99.
+    ratio = "abc" if kind == "str" else BINARY_TYPES[kind](b"abc")
+    with pytest.raises(ValueError, match="a gating ratio has three numbers"):
+        choke_location(ratio, system_type=SystemType.UNPRESSURIZED)  # type: ignore[arg-type]
+
+
 # Every rule that takes a number of ingates or filters, as a function of that number.
 COUNT_RULES: dict[str, Callable[[int], object]] = {
     "gating_areas": lambda count: gating_areas(
