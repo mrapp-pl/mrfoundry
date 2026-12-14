@@ -500,9 +500,10 @@ def effective_head_m(
             ),
         )
     if head < clamped:
+        given = "" if clamped == above else f" (clamped from {above} m)"
         raise ValueError(
             f"the metal head H = {head} m is below the casting height above the gate level "
-            f"P = {clamped} m (C = {height} m): the metal level is below the top of the "
+            f"P = {clamped} m{given} (C = {height} m): the metal level is below the top of the "
             "casting, so it cannot fill"
         )
     if riser_top is not None and not head > riser_top:

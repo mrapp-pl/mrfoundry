@@ -786,6 +786,10 @@ def preset(**changes: object) -> dict[str, object]:
         ({"applies_to": {"system": "unpressurized"}}, "states its system in system_type"),
         ({"system_type": "semi_pressurized"}, "system_type"),
         ({"origin": "foundry_calibration"}, "accepted on parameters only"),
+        # An unpressurized ratio must grow downstream of the sprue bottom (issue #718).
+        ({"ratio": [1.0, 1.0, 1.0]}, "an unpressurized system needs a runner and an ingate"),
+        ({"ratio": [1.0, 1.0, 2.0]}, "an unpressurized system needs a runner and an ingate"),
+        ({"ratio": [1.0, 2.0, 1.0]}, "an unpressurized system needs a runner and an ingate"),
     ],
 )
 def test_invalid_presets_are_rejected(changes: dict[str, object], message: str) -> None:
@@ -796,6 +800,7 @@ def test_invalid_presets_are_rejected(changes: dict[str, object], message: str) 
 def test_presets_of_every_system_type() -> None:
     assert Preset.model_validate(preset()).ratio == (1.0, 1.1, 1.2)
     assert Preset.model_validate(preset(system_type="naturally_pressurized", ratio=[1, 1, 1]))
+    assert Preset.model_validate(preset(system_type="naturally_pressurized", ratio=[1, 1, 2]))
     assert Preset.model_validate(preset(system_type="pressurized", ratio=[1.6, 1.3, 1.0]))
 
 

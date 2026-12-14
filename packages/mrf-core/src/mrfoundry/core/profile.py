@@ -648,6 +648,9 @@ _SYSTEM_CHOKE: Final[Mapping[str, ChokeElement]] = {
 class Preset(_Entry):
     """A gating ratio preset in the schema of ADR 0016: ``ratio = [sprue_bottom, runner, ingate]``.
 
+    An unpressurized preset also needs runner and ingate numbers both strictly larger than
+    the sprue bottom, so ``[1, 1, 1]`` can only be naturally pressurized.
+
     The choke of the ratio must agree with ``system_type``: the sprue bottom for unpressurized
     and naturally pressurized systems, the ingates for pressurized ones; otherwise the preset
     fails validation. ``applies_to`` takes no ``system`` key: a query's ``system`` is matched
@@ -670,6 +673,15 @@ class Preset(_Entry):
                 f"the choke of ratio {list(self.ratio)} is the {choke.replace('_', ' ')}, but a "
                 f"{self.system_type.replace('_', ' ')} system needs it at the "
                 f"{expected.replace('_', ' ')} (ADR 0016)"
+            )
+        sprue_bottom, runner, ingate = self.ratio
+        if self.system_type == "unpressurized" and not (
+            runner > sprue_bottom and ingate > sprue_bottom
+        ):
+            raise ValueError(
+                f"ratio {list(self.ratio)} does not grow downstream of the sprue bottom, but an "
+                "unpressurized system needs a runner and an ingate both larger than the sprue "
+                "bottom"
             )
         return self
 
@@ -812,11 +824,8 @@ class PourRecord(_Record):
                 f"(P = {self.height_above_ingate_m} m): the metal level is below the top of the "
                 "casting, so it cannot fill"
             )
-        if self.effective_head_m is not None and not self.effective_head_m > 0.0:
-            raise ValueError(
-                "the effective head H - P^2/(2*C) of sprue_height_m, height_above_ingate_m and "
-                f"casting_height_m is {self.effective_head_m} m; it must be above 0 (ADR 0016)"
-            )
+        # No separate check that H - P^2/(2*C) is above 0: with P <= C and P <= H it is at
+        # least H / 2, and h_eff_m is a positive number.
         return self
 
     @property

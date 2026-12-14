@@ -6,6 +6,7 @@ not literature or foundry values. The source keys are made up and are not real r
 """
 
 import math
+import re
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
@@ -271,8 +272,11 @@ def test_the_metal_level_is_checked_against_the_clamped_p() -> None:
     assert result.value == pytest.approx(0.21 - 0.1, rel=1e-15)
     (warning,) = result.warnings
     assert warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY
-    with pytest.raises(ValueError, match="below the top of the casting"):
+    # The error names the given P next to the clamped one, as the warning is lost with it.
+    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (clamped from 0.25 m)")):
         effective_head_m(0.15, casting_height_above_gate_m=0.25, casting_height_m=0.2)
+    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (C = 0.2 m)")):
+        effective_head_m(0.15, casting_height_above_gate_m=0.2, casting_height_m=0.2)
 
 
 @pytest.mark.parametrize("riser_top_m", [0.35, 0.3, math.nextafter(0.3, 1.0)])
@@ -313,12 +317,17 @@ def test_effective_head_lies_between_h_minus_c_over_2_and_h(
     head: float, fraction: float, height: float
 ) -> None:
     above = fraction * height
-    if head < above:
-        return  # the metal level is below the top of the casting (issue #718)
     if 0.0 < above < sys.float_info.min:
         return  # a subnormal P is rejected (issue #504)
+    if head < above:
+        # The metal level is below the top of the casting (issue #718).
+        with pytest.raises(ValueError, match="below the top of the casting"):
+            effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height)
+        return
     value = effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height).value
     assert head - height / 2.0 - 1e-12 * head <= value <= head
+    # With P <= H and P <= C, H_eff >= H / 2 (up to rounding).
+    assert value >= head / 2.0 * (1.0 - 1e-15)
 
 
 # ---------------------------------------------------------------------------
@@ -1933,10 +1942,10 @@ def test_a_zero_casting_height_above_gate_is_still_allowed() -> None:
     assert result.warnings == ()
 
 
-def test_a_subnormal_p_over_c_keeps_the_effective_head_accurate() -> None:
-    # P / C = 1e-308 is subnormal, and H_eff = 1 - 1 / (2e308) = 1 to rounding. C is at
-    # most the largest float, so a subnormal P / C needs P < 4 and its absolute error is
-    # then at most one step of the smallest normal float: H_eff stays accurate.
+def test_a_subnormal_p_over_c_is_accepted() -> None:
+    # P / C = 1e-308 is subnormal and may underflow without an error. With H >= P required
+    # (issue #718) the term P (P / C) / 2, about 5e-309, is far below one step of H, so this
+    # only checks that the underflow is accepted and H_eff equals H.
     result = effective_head_m(1.0, casting_height_above_gate_m=1.0, casting_height_m=1e308)
     assert result.value == pytest.approx(1.0, rel=1e-15)
 
