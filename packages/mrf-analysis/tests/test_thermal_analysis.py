@@ -5,6 +5,7 @@ measurement.
 """
 
 import hashlib
+import math
 import warnings
 from pathlib import Path
 
@@ -718,3 +719,129 @@ def test_windows_that_are_not_integers_are_rejected(window: object) -> None:
     curve = quadratic_curve(np.arange(7.0))
     with pytest.raises(ValueError, match="must be an integer number of points"):
         curve.cooling_rate(smoothing_window=window)  # type: ignore[arg-type]
+
+
+def test_thermocouple_and_sampling_fields_default_to_none() -> None:
+    # Issue #721: metadata built without the new fields keeps working unchanged.
+    metadata = CurveMetadata(sample_id="synthetic-1", thermocouple_type="fictitious")
+    assert metadata.thermocouple_count is None
+    assert metadata.thermocouple_radial_positions_m is None
+    assert metadata.sampling_interval_s is None
+
+
+def test_thermocouple_and_sampling_fields_are_stored_in_si() -> None:
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=[0.0, np.float64(0.012)],  # type: ignore[arg-type]
+        sampling_interval_s=np.float64(0.25),
+    )
+    assert metadata.thermocouple_count == 2
+    assert metadata.thermocouple_radial_positions_m == (0.0, 0.012)
+    assert all(type(r) is float for r in metadata.thermocouple_radial_positions_m)
+    assert metadata.sampling_interval_s == 0.25
+    assert type(metadata.sampling_interval_s) is float
+    hash(metadata)
+
+
+@pytest.mark.parametrize("positions", [[0.0, 0.012], (0.0, 0.012), np.array([0.0, 0.012])])
+def test_radial_positions_are_accepted_from_ordered_sequences(positions: object) -> None:
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=positions,  # type: ignore[arg-type]
+    )
+    assert metadata.thermocouple_radial_positions_m == (0.0, 0.012)
+
+
+def test_a_negative_zero_radial_position_is_stored_as_zero() -> None:
+    metadata = CurveMetadata(thermocouple_count=1, thermocouple_radial_positions_m=(-0.0,))
+    assert metadata.thermocouple_radial_positions_m is not None
+    assert math.copysign(1.0, metadata.thermocouple_radial_positions_m[0]) == 1.0
+
+
+@pytest.mark.parametrize("count", [np.int64(1), np.uint8(3)])
+def test_numpy_integer_thermocouple_counts_are_accepted(count: np.integer) -> None:
+    metadata = CurveMetadata(thermocouple_count=count)  # type: ignore[arg-type]
+    assert metadata.thermocouple_count == int(count)
+    assert type(metadata.thermocouple_count) is int
+
+
+@pytest.mark.parametrize("count", [0, -1, True, np.True_, 2.0, "2"])
+def test_invalid_thermocouple_counts_are_rejected(count: object) -> None:
+    with pytest.raises(ValueError, match="thermocouple_count"):
+        CurveMetadata(thermocouple_count=count)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("count", "positions", "message"),
+    [
+        (None, (0.0,), "requires thermocouple_count"),
+        (2, (0.0,), "has 1 value but thermocouple_count is 2"),
+        (1, (0.0, 0.01), "has 2 values but thermocouple_count is 1"),
+        (1, (), "has 0 values but thermocouple_count is 1"),
+        (1, (-0.001,), r"thermocouple_radial_positions_m\[0\] must be finite and >= 0"),
+        (2, (0.0, float("nan")), r"thermocouple_radial_positions_m\[1\] must be finite"),
+        (1, (float("inf"),), r"thermocouple_radial_positions_m\[0\] must be finite"),
+        (1, (True,), r"thermocouple_radial_positions_m\[0\] must be a real number"),
+        (1, ("0.01",), r"thermocouple_radial_positions_m\[0\] must be a real number"),
+        (1, (10**400,), r"thermocouple_radial_positions_m\[0\] must be finite"),
+        (1, "0", "must be a sequence of numbers"),
+        (1, b"0", "must be a sequence of numbers"),
+        (1, 0.01, "must be a sequence of numbers"),
+        # The order of the positions matters, so unordered and one-shot containers are refused.
+        (2, {0.01, 0.0}, "must be a sequence of numbers"),
+        (1, {0.01: "x"}, "must be a sequence of numbers"),
+        (1, iter((0.01,)), "must be a sequence of numbers"),
+        (1, np.array(0.01), "must be a sequence of numbers"),
+        (1, np.array([[0.01]]), "must be a sequence of numbers"),
+    ],
+)
+def test_invalid_radial_positions_are_rejected(
+    count: int | None, positions: object, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        CurveMetadata(
+            thermocouple_count=count,
+            thermocouple_radial_positions_m=positions,  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "interval",
+    [
+        0.0,
+        -0.1,
+        float("nan"),
+        float("inf"),
+        pytest.param(10**400, id="int-too-large-for-float"),
+        True,
+        np.True_,
+        "0.1",
+        (0.1,),
+    ],
+)
+def test_invalid_sampling_intervals_are_rejected(interval: object) -> None:
+    with pytest.raises(ValueError, match="sampling_interval_s"):
+        CurveMetadata(sampling_interval_s=interval)  # type: ignore[arg-type]
+
+
+def test_thermocouple_and_sampling_fields_survive_a_file_read(tmp_path: Path) -> None:
+    path = tmp_path / "synthetic_curve.csv"
+    path.write_text(SEMICOLON_DEGC, encoding="utf-8")
+    metadata = CurveMetadata(
+        thermocouple_count=2,
+        thermocouple_radial_positions_m=(0.0, 0.01),
+        sampling_interval_s=0.5,
+    )
+    curve = read_cooling_curve_csv(
+        path,
+        separator=";",
+        decimal_mark=",",
+        temperature_unit="degC",
+        time_column=0,
+        temperature_column=1,
+        metadata=metadata,
+    )
+    assert curve.metadata.thermocouple_count == 2
+    assert curve.metadata.thermocouple_radial_positions_m == (0.0, 0.01)
+    assert curve.metadata.sampling_interval_s == 0.5
+    assert curve.metadata.source_file == "synthetic_curve.csv"
