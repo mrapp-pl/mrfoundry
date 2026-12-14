@@ -46,7 +46,7 @@ An array or record kind in the wrong section fails to load (`read_profile_file`,
 
 Entries are `[[parameters]]`, `[[presets]]`, `[[records]]` and `[[tables]]`. Every entry has `description`, `confidence`, `origin` and optionally `source` (a table `{ bibtex_key, page }`, `SourceRef` in `constants.py:62`, or the string `"TODO(source)"`), plus the metadata its origin requires (`_Entry`, `profile.py:459`).
 
-The enum of origins is `Origin` (`materials.py:88`). The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:196`):
+The enum of origins is `Origin` (`materials.py:90`). The origins a profile entry may have are `PROFILE_ORIGINS` (`profile.py:196`):
 
 - `foundry_measurement`
 - `literature`
@@ -57,7 +57,7 @@ The enum of origins is `Origin` (`materials.py:88`). The origins a profile entry
 
 `lab_measurement` and `calphad` describe material properties and belong in `materials/`; a profile entry with them is rejected (`_Entry._check_provenance`, `profile.py:481`).
 
-Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checked by `missing_metadata` (`materials.py:289`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:304`). For the profile origins:
+Required metadata per origin is `REQUIRED_METADATA` (`materials.py:281`), checked by `missing_metadata` (`materials.py:317`) when an entry is validated. Confidence may not exceed the origin's ceiling (`CONFIDENCE_CEILINGS`, `materials.py:332`). For the profile origins:
 
 | Origin | Required metadata | Highest `confidence` |
 |---|---|---|
