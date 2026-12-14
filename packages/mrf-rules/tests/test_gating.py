@@ -44,6 +44,7 @@ from mrfoundry.rules.gating import (
     VELOCITY_REDUCER_QUANTITY,
     FilterCriterion,
     FilterPosition,
+    GatingAreas,
     GatingElement,
     GatingRatio,
     GatingType,
@@ -765,6 +766,111 @@ def test_an_accepted_ingate_split_is_renormalized() -> None:
     )
     first, second = areas.ingate_areas_m2
     assert second / first == pytest.approx(split[1] / split[0], rel=4 * sys.float_info.epsilon)
+
+
+def _areas_with_split(split: Any) -> Result[GatingAreas]:
+    return gating_areas(
+        1e-3,
+        ratio=(1.0, 2.0, 2.0),
+        system_type=SystemType.UNPRESSURIZED,
+        ratio_source_keys=KEY,
+        ingate_count=2,
+        ingate_split=split,
+    )
+
+
+def _velocities_with_split(split: Any) -> Result[IngateVelocities]:
+    return velocities((1e-3, 1e-3), split=split)
+
+
+SPLIT_RULES = [
+    pytest.param(_areas_with_split, "ingate_split", id="gating_areas"),
+    pytest.param(_velocities_with_split, "flow_split", id="ingate_velocities"),
+]
+
+
+class _UnreadableSplit(Sequence[float]):
+    """A split with a length but no readable fractions: reading one fails the test."""
+
+    def __init__(self, length: int) -> None:
+        self._length = length
+
+    def __len__(self) -> int:
+        return self._length
+
+    def __getitem__(self, index: Any) -> Any:
+        pytest.fail("a fraction was read before the length of the split was checked")
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_a_split_is_rejected_from_its_length_before_a_fraction_is_read(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    # Far more fractions than ingates: checking each one would be work the count does not
+    # bound, so the length alone rejects the split.
+    with pytest.raises(
+        ValueError, match=rf"^{name} has {100 * MAX_COUNT} fractions for 2 ingates$"
+    ):
+        rule(_UnreadableSplit(100 * MAX_COUNT))
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_a_split_iterator_is_read_at_most_one_fraction_past_the_count(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    read = 0
+
+    def split() -> Iterator[float]:
+        nonlocal read
+        for _ in range(100 * MAX_COUNT):
+            read += 1
+            yield 0.5
+
+    with pytest.raises(ValueError, match=rf"^{name} has more than 2 fractions for 2 ingates$"):
+        rule(split())
+    assert read == 3
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_a_short_split_iterator_is_rejected_with_its_length(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"^{name} has 1 fractions for 2 ingates$"):
+        rule(iter((1.0,)))
+
+
+def _ingate_areas(split: Any) -> tuple[float, ...]:
+    return _areas_with_split(split).value.ingate_areas_m2
+
+
+def _ingate_flows(split: Any) -> tuple[float, ...]:
+    return tuple(ingate.flow_m3_per_s for ingate in _velocities_with_split(split).value.ingates)
+
+
+@pytest.mark.parametrize(
+    ("per_ingate", "expected"),
+    [
+        # ingate_total_m2 = 2 * 1e-3 m2 for the ratio 1:2:2 on a 1e-3 m2 sprue.
+        pytest.param(_ingate_areas, (0.5e-3, 1.5e-3), id="gating_areas"),
+        # The total flow of velocities() is 1e-3 m3/s.
+        pytest.param(_ingate_flows, (0.25e-3, 0.75e-3), id="ingate_velocities"),
+    ],
+)
+def test_a_split_iterator_of_the_right_length_is_used_in_order(
+    per_ingate: Callable[[Any], tuple[float, ...]], expected: tuple[float, ...]
+) -> None:
+    # The fractions read from an iterator are the ones applied, in their order.
+    assert per_ingate(iter((0.25, 0.75))) == pytest.approx(expected, rel=1e-14)
+    assert per_ingate(iter((0.25, 0.75))) == pytest.approx(per_ingate((0.25, 0.75)), rel=1e-15)
+
+
+@pytest.mark.parametrize(("rule", "name"), SPLIT_RULES)
+def test_the_length_of_a_split_is_checked_before_its_fractions(
+    rule: Callable[[Any], object], name: str
+) -> None:
+    # A bad fraction in a split of the wrong length: the length is reported.
+    with pytest.raises(ValueError, match=rf"^{name} has 3 fractions for 2 ingates$"):
+        rule((0.0, 0.5, 0.5))
 
 
 # ---------------------------------------------------------------------------

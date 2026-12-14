@@ -105,7 +105,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | współczynnik zagęszczenia siatki | refinement factor | `REFINEMENT_FACTOR` | Ratio of the two voxel spacings, 2 (h to h/2). The voxel count grows with its cube. |
 | dopasowana para | matched pair | `HotSpotMatch` | A hot spot at h and one at h/2 that can be the same hot spot, as far as the two grids can tell. |
 | przesunięcie | shift | `shift_m` | Distance between the positions of a matched pair on the two grids. Not what decides convergence: where the geometry does not fix one position (the mid-plane of a plate) it can be several voxels. |
-| obszar położenia | position region | `POSITION_REGION_DEPTH_DIAGONALS` | Of a hot spot: the connected set of voxels of its feeding zone, containing the peak, whose distance is at least the peak distance minus one voxel diagonal. |
+| obszar położenia | position region | `POSITION_REGION_DEPTH_DIAGONALS` | Of a hot spot: the connected set of voxels of its feeding zone, containing the peak, whose distance is at least the peak distance minus one voxel diagonal and, like the hot spot core, above the highest saddle of an unresolved maximum of the zone (`HotSpot.unresolved_saddle_m`). Without that cut the region would reach past the saddle into the other maximum, which may be a separate hot spot the grid does not resolve. |
 | odsunięcie | offset | `offset_m` | Distance from the position at h to the nearest voxel center of the position region at h/2. |
 | granica (odsunięcia) | offset limit | `offset_limit_m` | Half the sum of the two voxel diagonals. The position counts as converged when the offset is within it. Not the cell limit of the voxel grid ("limit liczby komórek"). |
 
