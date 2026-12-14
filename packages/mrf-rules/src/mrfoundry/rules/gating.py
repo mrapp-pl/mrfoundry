@@ -38,12 +38,14 @@ range, and so are the computed values: a subnormal input, or inputs at the edges
 floating-point range that make a result (or a partial product inside one formula) overflow,
 underflow to zero or become subnormal, raise :class:`ValueError` instead of returning it
 silently. A "positive finite number" in the Raises sections below is also a normal float:
-a subnormal one is rejected. The ``ingate_count`` and ``filter_count`` arguments are at most
-:data:`MAX_COUNT`, a software resource limit, not a physical value.
+a subnormal one is rejected. The ``ingate_count`` and ``filter_count`` arguments, and the
+number of ``ingate_areas_m2``, are at most :data:`MAX_COUNT`, a software resource limit, not
+a physical value.
 """
 
+import itertools
 import math
-from collections.abc import Sequence
+from collections.abc import Sequence, Sized
 from enum import StrEnum
 from typing import Final, NamedTuple
 
@@ -256,14 +258,17 @@ SPLIT_SUM_TOLERANCE: Final = 1e-9
 absorbs the rounding of floating-point addition; it is not a physical value. An accepted
 split is scaled by its sum, so the parts add up to the whole to rounding."""
 
-MAX_COUNT: Final = 10_000
-"""Largest number of ingates or filters the rules accept. A software resource limit, not a
-physical value: :func:`gating_areas` builds one area per ingate, so its time and memory grow
-with the count, and one integer (for example in an assistant tool call) must not be able to
-exhaust them. A probe of :func:`gating_areas` on a 4-CPU machine measured a few ms and
-0.7 MB peak at this count (about 3 ms with an even split, 6 ms with an explicit one; about
-25 ms and 7 MB at ten times the count with an even split), well under a second. The
-limit is meant to be generous: it only stops counts that would cost time or memory."""
+MAX_COUNT: Final = 1_000
+"""Largest number of ingates or filters the rules accept (``ingate_count``, ``filter_count``,
+and the number of ``ingate_areas_m2`` of :func:`ingate_velocities`). A software resource
+limit, not a physical value: it is not an engineering threshold, gives no warning and has
+no entry in ``data/constants/``. :func:`gating_areas` builds one area per ingate and
+:func:`ingate_velocities` one flow per area, so their time and memory grow with the count,
+and one input (for example in an assistant tool call) must not be able to exhaust them. An
+earlier probe of :func:`gating_areas` on a 4-CPU machine measured a few ms and 0.7 MB peak
+at ten times this limit (about 3 ms with an even split, 6 ms with an explicit one). The
+limit is meant to be generous next to the number of ingates of a real gating system: it
+only stops counts that would cost time or memory."""
 
 
 # ---------------------------------------------------------------------------
@@ -373,9 +378,17 @@ def _split(split: Sequence[float] | None, *, count: int, name: str) -> tuple[flo
         return tuple(1.0 / count for _ in range(count))
     if isinstance(split, str):
         raise TypeError(f"{name} must be a sequence of fractions, not a string")
-    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(split))
-    if len(fractions) != count:
-        raise ValueError(f"{name} has {len(fractions)} fractions for {count} ingates")
+    # The length is checked before any fraction is read or copied, so the count (at most
+    # MAX_COUNT) bounds that work: a sized split by its length, any other iterable by
+    # reading one fraction past the count.
+    if isinstance(split, Sized) and len(split) != count:
+        raise ValueError(f"{name} has {len(split)} fractions for {count} ingates")
+    parts = tuple(itertools.islice(split, count + 1))
+    if len(parts) > count:
+        raise ValueError(f"{name} has more than {count} fractions for {count} ingates")
+    if len(parts) < count:
+        raise ValueError(f"{name} has {len(parts)} fractions for {count} ingates")
+    fractions = tuple(_positive(part, name=f"{name}[{index}]") for index, part in enumerate(parts))
     total = _sum(fractions, name=f"the sum of {name}")
     if abs(total - 1.0) > SPLIT_SUM_TOLERANCE:
         raise ValueError(f"the fractions of {name} add up to {total}, not 1")
@@ -1018,7 +1031,7 @@ def ingate_velocities(
 
     Args:
         flow_m3_per_s: Total flow ``Q``, from :func:`pour_flow_m3_per_s`.
-        ingate_areas_m2: Area of each ingate, at least one.
+        ingate_areas_m2: Area of each ingate, from 1 to :data:`MAX_COUNT` of them.
         velocity_limit_m_per_s: The ingate velocity limit.
         velocity_limit_source_keys: Source keys of the limit; ``()`` when it has none.
         velocity_limit_verified: Whether the limit has a verified source for this alloy
@@ -1038,21 +1051,31 @@ def ingate_velocities(
 
     Raises:
         ValueError: if ``Q``, an area or the limit is not a positive finite number, there
-            are no areas, the split does not match them or does not add up to 1, a source
-            key is invalid, the limit is stated verified without source keys, or a flow, a
-            velocity, an area-proportional fraction, a split fraction scaled by the sum of
-            the split or the total area overflows or underflows.
+            are no areas or more than :data:`MAX_COUNT` of them, the split does not match
+            them or does not add up to 1, a source key is invalid, the limit is stated
+            verified without source keys, or a flow, a velocity, an area-proportional
+            fraction, a split fraction scaled by the sum of the split or the total area
+            overflows or underflows.
         TypeError: if an input has the wrong type or the source keys are a string.
     """
     flow = _positive(flow_m3_per_s, name="flow_m3_per_s")
     if isinstance(ingate_areas_m2, str):
         raise TypeError("ingate_areas_m2 must be a sequence of areas, not a string")
-    areas = tuple(
-        _positive(area, name=f"ingate_areas_m2[{index}]")
-        for index, area in enumerate(ingate_areas_m2)
-    )
-    if not areas:
+    # The count is checked before any area is read or copied, so the limit bounds that
+    # work: a sized input by its length, any other iterable by reading one area past it.
+    if isinstance(ingate_areas_m2, Sized) and len(ingate_areas_m2) > MAX_COUNT:
+        _count(len(ingate_areas_m2), name="len(ingate_areas_m2)")
+    raw_areas = tuple(itertools.islice(ingate_areas_m2, MAX_COUNT + 1))
+    if not raw_areas:
         raise ValueError("ingate_areas_m2 needs at least one ingate")
+    if len(raw_areas) > MAX_COUNT:
+        raise ValueError(
+            f"len(ingate_areas_m2) is above {MAX_COUNT}, the software limit of the rules on "
+            "the number of ingates or filters (MAX_COUNT)"
+        )
+    areas = tuple(
+        _positive(area, name=f"ingate_areas_m2[{index}]") for index, area in enumerate(raw_areas)
+    )
     limit = _positive(velocity_limit_m_per_s, name="velocity_limit_m_per_s")
     if not isinstance(velocity_limit_verified, bool):
         raise TypeError("velocity_limit_verified must be a bool")
