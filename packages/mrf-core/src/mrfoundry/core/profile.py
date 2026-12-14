@@ -145,7 +145,7 @@ FilterUse = Literal["required", "none"]
 """Whether a filter is used. In ``applies_to``, ``"any"`` is the same as leaving the key out."""
 
 MassBasis = Literal["casting", "gross_poured"]
-"""Which mass a pour time coefficient s refers to (ADR 0016)."""
+"""Which mass s (ADR 0016), a ``mass_range_kg`` or a mass ``input_domain`` refers to."""
 
 ProfileStatus = Literal["draft", "released"]
 """Released: the content hash must match. Draft: each value resolved with the profile warns."""
@@ -189,8 +189,8 @@ INPUT_QUANTITIES: Final[Mapping[str, str]] = {
 """Query inputs an ``input_domain`` or a table may refer to, with their SI units.
 
 ``mass_kg`` is also what ``mass_range_kg`` in ``applies_to`` is matched against. The mass basis
-(casting or gross poured) is stated by the entry, e.g. ``mass_basis`` of a pour time
-coefficient. New quantities are added by PR.
+(casting or gross poured) is stated by the entry in ``mass_basis`` and checked against the
+query's. New quantities are added by PR.
 """
 
 PROFILE_ORIGINS: Final = frozenset(
@@ -402,10 +402,10 @@ class ProfileQuery(_Model):
     select a ``mass_range_kg`` and are the abscissa of a table. Every input is above 0.
 
     ``mass_basis`` says which mass ``mass_kg`` is (casting or gross poured) and
-    ``pour_time_definition`` names the pour time method record the calculation uses. A
-    parameter that states either (the pour time coefficient s, a calibrated value) and a
-    mass-time chart (a table named by pour time method records) are checked against them: a
-    mismatch is an error, a missing one an ``out_of_range`` warning.
+    ``pour_time_definition`` names the pour time method record the calculation uses. An entry
+    or override that states either (s, mu, a calibrated value, an entry with ``mass_range_kg``
+    or a mass ``input_domain``) and a mass-time chart are checked against them: a mismatch is
+    an error, a missing one an ``out_of_range`` warning.
     """
 
     alloy_id: EntryId | None = None
@@ -543,6 +543,16 @@ class _Entry(_Model):
 # ---------------------------------------------------------------------------
 
 
+_LOSS_COEFFICIENT_ID: Final = "loss_coefficient"
+"""The parameter id of the loss coefficient mu of the choke formula (``process/loss_coefficient``,
+ADR 0017 section 1). Its mass is the gross poured mass (ADR 0017 section 6)."""
+
+_MU_MASS_BASIS: Final = (
+    f"the mass of the loss coefficient mu ({_LOSS_COEFFICIENT_ID}) is the gross poured mass, so "
+    "its mass_basis is 'gross_poured' (ADR 0017 section 6)"
+)
+
+
 def _input_domain(value: object) -> object:
     if not isinstance(value, Mapping):
         return value
@@ -570,6 +580,12 @@ class Parameter(_Entry):
     ``input_domain`` and ``pour_time_definition`` (the id of the pour time method record whose
     definition the pours used). ``dataset``, ``sample_count`` and ``spread`` are accepted only for
     that origin. A parameter in ``s/kg^0.5`` (the pour time coefficient s) needs ``mass_basis``.
+
+    A parameter with ``mass_range_kg`` in ``applies_to`` or ``mass_kg`` in ``input_domain``
+    states in ``mass_basis`` which mass that is (casting or gross poured). One without it,
+    written before this was required (the fixture profiles at revision 2), still loads, and
+    every value resolved from it carries an ``out_of_range`` warning that names it. The mass of
+    the loss coefficient mu (id ``loss_coefficient``) is the gross poured mass.
     """
 
     _allows_calibration: ClassVar[bool] = True
@@ -607,10 +623,9 @@ class Parameter(_Entry):
         is_s = self.unit == SQRT_MASS_COEFFICIENT_UNIT
         if is_s and self.mass_basis is None:
             raise ValueError(f"a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs mass_basis")
-        if not is_s and self.mass_basis is not None:
-            raise ValueError(
-                f"mass_basis is accepted only for a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r}"
-            )
+        _check_mass_basis(self, accepted=is_s)
+        if self.id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (None, "gross_poured"):
+            raise ValueError(_MU_MASS_BASIS)
         return self
 
     @property
@@ -651,18 +666,20 @@ class Preset(_Entry):
     The choke of the ratio must agree with ``system_type``: the sprue bottom for unpressurized
     and naturally pressurized systems, the ingates for pressurized ones; otherwise the preset
     fails validation. ``applies_to`` takes no ``system`` key: a query's ``system`` is matched
-    against ``system_type``.
+    against ``system_type``. With ``mass_range_kg`` it states ``mass_basis``, as a parameter does.
     """
 
     id: EntryId
     ratio: tuple[PositiveNumber, PositiveNumber, PositiveNumber]
     system_type: SystemType
     applies_to: AppliesTo = AppliesTo()
+    mass_basis: MassBasis | None = None
 
     @model_validator(mode="after")
     def _check_preset(self) -> Self:
         if self.applies_to.system is not None:
             raise ValueError("a preset states its system in system_type, not in applies_to")
+        _check_mass_basis(self)
         choke = choke_element(self.ratio)
         expected = _SYSTEM_CHOKE[self.system_type]
         if choke != expected:
@@ -931,7 +948,8 @@ class ProfileTable(_Entry):
     ``x_quantity`` names the query input it is evaluated at (one of :data:`INPUT_QUANTITIES`),
     which also fixes the unit of ``x``. Between points the value is interpolated linearly;
     outside the span nothing is extrapolated and the result has an ``out_of_range`` warning.
-    Like parameters, several tables may share an ``id`` with different ``applies_to``.
+    Like parameters, several tables may share an ``id`` with different ``applies_to``; with
+    ``mass_range_kg`` a table states ``mass_basis``, as a parameter does.
     """
 
     id: EntryId
@@ -941,6 +959,7 @@ class ProfileTable(_Entry):
     y: tuple[Number, ...] = Field(min_length=2)
     y_unit: SiUnit
     applies_to: AppliesTo = AppliesTo()
+    mass_basis: MassBasis | None = None
 
     @field_validator("x_quantity")
     @classmethod
@@ -952,6 +971,7 @@ class ProfileTable(_Entry):
     @model_validator(mode="after")
     def _check_table(self) -> Self:
         self.table()
+        _check_mass_basis(self)
         return self
 
     @property
@@ -1626,6 +1646,12 @@ class ProjectOverride(_Model):
     ``valid_range`` of the profile entry or public constant it overrides carries
     ``out_of_range`` (rule 11). ``confidence`` is the engineer's own statement: ADR 0017 sets no
     origin and so no confidence ceiling for overrides (an open question for a human).
+
+    ``mass_basis`` and ``pour_time_definition`` are checked against the query like those of a
+    profile entry. An override of the pour time coefficient s (a value in ``s/kg^0.5``) or of
+    the loss coefficient mu (id ``loss_coefficient``) states both; without one, each value it
+    gives carries an ``out_of_range`` warning that says it was not checked. The mass of mu is
+    the gross poured mass.
     """
 
     parameter_id: EntryId
@@ -1636,6 +1662,22 @@ class ProjectOverride(_Model):
     date: IsoDate
     confidence: Confidence
     source: SourceRef | None = None
+    mass_basis: MassBasis | None = None
+    pour_time_definition: EntryId | None = None
+
+    @model_validator(mode="after")
+    def _check_override(self) -> Self:
+        if self.parameter_id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (
+            None,
+            "gross_poured",
+        ):
+            raise ValueError(_MU_MASS_BASIS)
+        return self
+
+    @property
+    def needs_pour_time_basis(self) -> bool:
+        """Whether it overrides s or mu, so needs ``mass_basis`` and ``pour_time_definition``."""
+        return self.unit == SQRT_MASS_COEFFICIENT_UNIT or self.parameter_id == _LOSS_COEFFICIENT_ID
 
 
 Candidate = Parameter | Constant | ProjectOverride | Preset | ProfileTable
@@ -1877,12 +1919,10 @@ class ProfileResolver:
         override = self._overrides.get(parameter_id)
         if override is not None:
             candidates.append((ResolutionLayer.PROJECT_OVERRIDE, override))
+        of_id: list[Parameter] = []
         if self._profile is not None:
-            matched = [
-                entry
-                for entry in self._profile.parameters
-                if entry.id == parameter_id and self._matches(entry.applies_to, expanded)
-            ]
+            of_id = [entry for entry in self._profile.parameters if entry.id == parameter_id]
+            matched = [entry for entry in of_id if self._matches(entry.applies_to, expanded)]
             if matched:
                 chosen, rest = self._most_specific(matched)
                 candidates.extend((ResolutionLayer.PROFILE, entry) for entry in (chosen, *rest))
@@ -1901,6 +1941,10 @@ class ProfileResolver:
         if isinstance(entry, ProjectOverride) and len(candidates) > 1:
             result = result.with_warnings(
                 *self._override_range_warnings(parameter_id, entry, candidates[1])
+            )
+        if layer is ResolutionLayer.PUBLIC:
+            result = result.with_warnings(
+                *self._missing_input_warnings(parameter_id, of_id, expanded)
             )
         result = result.with_warnings(*self._draft_warnings(parameter_id))
         return Resolved(
@@ -2002,6 +2046,121 @@ class ProfileResolver:
             ),
         )
 
+    @staticmethod
+    def _missing_basis_warnings(
+        quantity: str, entry: Parameter | Preset | ProfileTable
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` for an entry with a mass key but no ``mass_basis`` (written before
+        it was required, e.g. the fixture profiles at revision 2): the basis is not checked."""
+        keys = _mass_keys(entry)
+        if not keys or entry.mass_basis is not None:
+            return ()
+        return (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=quantity,
+                message=(
+                    f"{quantity} ({entry.entry_key}) has {' and '.join(keys)} but states no "
+                    "mass_basis (casting or gross_poured), so the query's mass basis was not "
+                    "checked against it"
+                ),
+            ),
+        )
+
+    @classmethod
+    def _entry_basis_warnings(
+        cls, quantity: str, entry: Preset | ProfileTable, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check the ``mass_basis`` of a preset or table with ``mass_range_kg`` against the query.
+
+        Raises:
+            ProfileResolutionError: if the query states another basis.
+        """
+        basis = entry.mass_basis
+        stated = () if basis is None else (basis,)
+        return (
+            *cls._missing_basis_warnings(quantity, entry),
+            *cls._basis_warnings(
+                quantity, entry.entry_key, (("mass_basis", stated, query.mass_basis),)
+            ),
+        )
+
+    @classmethod
+    def _override_basis_warnings(
+        cls, parameter_id: str, override: ProjectOverride, query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """Check an override's ``mass_basis`` and ``pour_time_definition`` against the query;
+        an override of s or mu without one warns that it was not checked.
+
+        Raises:
+            ProfileResolutionError: if the query states another basis or definition.
+        """
+        checks = [
+            (name, () if stated is None else (stated,), given)
+            for name, stated, given in (
+                ("mass_basis", override.mass_basis, query.mass_basis),
+                ("pour_time_definition", override.pour_time_definition, query.pour_time_definition),
+            )
+        ]
+        found = list(cls._basis_warnings(parameter_id, "project override", checks))
+        if override.needs_pour_time_basis:
+            found.extend(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=parameter_id,
+                    message=(
+                        f"{parameter_id} is a project override of the pour time coefficient s "
+                        f"or the loss coefficient mu without {name}, so the {name} of the query "
+                        "was not checked"
+                    ),
+                )
+                for name, stated, _ in checks
+                if not stated
+            )
+        return tuple(found)
+
+    def _missing_input_warnings(
+        self, parameter_id: str, entries: Sequence[Parameter], query: ProfileQuery
+    ) -> tuple[RuleWarning, ...]:
+        """``out_of_range`` for a public value used because profile entries of the id need an
+        input the query does not give (e.g. ``mass_kg`` for ``mass_range_kg``).
+
+        An entry counts when every key the query gives agrees with it (after implications):
+        it could then apply with the missing input given.
+        """
+        needing: list[str] = []
+        inputs: list[str] = []
+        for entry in entries:
+            missing = self._missing_inputs(entry.applies_to, query)
+            if missing:
+                needing.append(entry.entry_key)
+                inputs.extend(name for name in missing if name not in inputs)
+        if not needing:
+            return ()
+        verb = "was" if len(inputs) == 1 else "were"
+        return (
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=parameter_id,
+                message=(
+                    f"{parameter_id}: {self._where()} has values for it ({', '.join(needing)}) "
+                    f"that need {', '.join(inputs)}, which {verb} not given; the public value "
+                    "is used"
+                ),
+            ),
+        )
+
+    def _missing_inputs(self, applies_to: AppliesTo, query: ProfileQuery) -> tuple[str, ...]:
+        """The query inputs ``applies_to`` needs and the query lacks, or ``()`` when the query
+        contradicts a key of it (it then does not apply whatever the inputs)."""
+        if applies_to.mass_range_kg is None or "mass_kg" in query.inputs:
+            return ()
+        for key, value in _implied_values(applies_to, self.implications).items():
+            given = getattr(query, key)
+            if value is not None and given is not None and given != value:
+                return ()
+        return ("mass_kg",)
+
     def _chart_basis_warnings(
         self, table_id: str, chosen: ProfileTable, query: ProfileQuery
     ) -> tuple[RuleWarning, ...]:
@@ -2081,6 +2240,7 @@ class ProfileResolver:
                         message=f"{parameter_id} is a project override of low confidence",
                     )
                 )
+            warnings.extend(self._override_basis_warnings(parameter_id, entry, query))
             keys = (entry.source.bibtex_key,) if entry.source is not None else ()
             result = Result[float](
                 value=entry.value, unit=entry.unit, warnings=tuple(warnings), source_keys=keys
@@ -2095,6 +2255,7 @@ class ProfileResolver:
             *entry.provenance_warnings(parameter_id),
             *self._domain_warnings(entry.input_domain, query, parameter_id),
             *self._parameter_basis_warnings(parameter_id, entry, query),
+            *self._missing_basis_warnings(parameter_id, entry),
         ]
         result = Result[float](
             value=entry.value,
@@ -2108,6 +2269,8 @@ class ProfileResolver:
 
     def _preset_applies(self, preset: Preset, query: ProfileQuery) -> bool:
         if query.system is not None and query.system != preset.system_type:
+            return False
+        if preset.mass_basis is not None and query.mass_basis not in (None, preset.mass_basis):
             return False
         return self._matches(preset.applies_to, query)
 
@@ -2130,7 +2293,10 @@ class ProfileResolver:
         if not candidates:
             return None
         layer, chosen = candidates[0]
-        warnings = list(chosen.provenance_warnings(preset_id))
+        warnings = [
+            *chosen.provenance_warnings(preset_id),
+            *self._entry_basis_warnings(preset_id, chosen, expanded),
+        ]
         if not self._preset_applies(chosen, expanded):
             warnings.append(
                 RuleWarning(
@@ -2226,6 +2392,7 @@ class ProfileResolver:
             result = chosen.table().evaluate_result(at, quantity=table_id)
         result = result.with_warnings(
             *self._chart_basis_warnings(table_id, chosen, expanded),
+            *self._entry_basis_warnings(table_id, chosen, expanded),
             *chosen.provenance_warnings(table_id),
             *self._draft_warnings(table_id),
         ).with_source_keys(self._profile.source_key(chosen.entry_key), *chosen.source_keys)
@@ -2264,3 +2431,26 @@ def unexpected_profile_path_message(directory: Path, path: Path) -> str:
             "(a data file there is named <name>.toml, with the suffix in lowercase)"
         )
     return "looks like profile data but is not in a profile section"
+
+
+def _mass_keys(entry: Parameter | Preset | ProfileTable) -> tuple[str, ...]:
+    """The keys of an entry that refer to a mass, so need its ``mass_basis``."""
+    keys: list[str] = []
+    if entry.applies_to.mass_range_kg is not None:
+        keys.append("mass_range_kg")
+    if isinstance(entry, Parameter) and "mass_kg" in (entry.input_domain or {}):
+        keys.append("input_domain mass_kg")
+    return tuple(keys)
+
+
+def _check_mass_basis(entry: Parameter | Preset | ProfileTable, *, accepted: bool = False) -> None:
+    """Accept ``mass_basis`` only on an entry with a mass key (or when ``accepted``, for s).
+
+    Raises:
+        ValueError: if the entry states ``mass_basis`` it has no use for.
+    """
+    if entry.mass_basis is not None and not accepted and not _mass_keys(entry):
+        raise ValueError(
+            f"mass_basis is accepted only for a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} or "
+            "an entry with mass_range_kg in applies_to or mass_kg in input_domain"
+        )

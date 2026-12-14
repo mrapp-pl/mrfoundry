@@ -1177,7 +1177,11 @@ def test_most_specific_entry_wins(profile_a: Profile) -> None:
     )
     assert resolved is not None
     assert resolved.result.value == 0.122
-    assert resolved.result.warnings == ()
+    # Only that the r2 fixture entry states no mass_basis for its mass input_domain (#719).
+    assert [w.message for w in resolved.result.warnings] == [
+        f"loss_coefficient ({CALIBRATED}) has input_domain mass_kg but states no mass_basis "
+        "(casting or gross_poured), so the query's mass basis was not checked against it"
+    ]
     assert resolved.result.source_keys == (profile_a.source_key(CALIBRATED),)
     assert resolved.layer is ResolutionLayer.PROFILE
     assert resolved.confidence is Confidence.MEDIUM
@@ -1243,12 +1247,13 @@ def test_input_domain_gives_out_of_range(profile_a: Profile) -> None:
     )
     assert outside is not None
     assert outside.result.value == 0.122
-    assert [w.code for w in outside.result.warnings] == [WarningCode.OUT_OF_RANGE]
+    # The second warning: the r2 fixture entry states no mass_basis (#719).
+    assert [w.code for w in outside.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
     assert outside.result.warnings[0].value == 90.0
     assert "input_domain" in outside.result.warnings[0].message
     unknown = resolver.parameter("loss_coefficient", steel_query(mass_kg=60.0), unit="1")
     assert unknown is not None
-    assert [w.code for w in unknown.result.warnings] == [WarningCode.OUT_OF_RANGE]
+    assert [w.code for w in unknown.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
     assert unknown.result.warnings[0].message == (
         "loss_coefficient is valid for h_eff_m in [0.2, 0.3] m; "
         "h_eff_m was not given, so this was not checked"
@@ -1326,6 +1331,9 @@ def test_resolution_order(profile_a: Profile) -> None:
     assert public.layer is ResolutionLayer.PUBLIC
     assert public.result.value == 1.44
     assert public.result.source_keys == ("Fixture2000",)
+    # The profile has values for the id that need mass_kg: the public value warns (issue #719).
+    assert [w.code for w in public.result.warnings] == [WarningCode.OUT_OF_RANGE]
+    assert "need mass_kg, which was not given" in public.result.warnings[0].message
 
     public_query = ProfileQuery(inputs={"mass_kg": 10.0})
     no_profile = ProfileResolver(None, constants=constants).parameter(
@@ -1335,6 +1343,297 @@ def test_resolution_order(profile_a: Profile) -> None:
     assert no_profile.layer is ResolutionLayer.PUBLIC
 
     assert ProfileResolver(None).parameter("riser_modulus_margin", public_query, unit="1") is None
+
+
+# ---------------------------------------------------------------------------
+# Mass basis of mass ranges, mass input domains and overrides (issue #719)
+# ---------------------------------------------------------------------------
+
+RISER = Path("process") / "riser_practice.toml"
+LIGHT, HEAVY = "a_riser_margin_light", "a_riser_margin_heavy"
+
+
+def with_riser_basis(tmp_path: Path, basis: str) -> Profile:
+    """Profile A as a draft whose riser margins (by mass range) state ``mass_basis``."""
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for entry in (LIGHT, HEAVY):
+        edit(
+            profile / RISER,
+            f'entry_id = "{entry}"\n',
+            f'entry_id = "{entry}"\nmass_basis = "{basis}"\n',
+        )
+    return load(profile)
+
+
+def margin_query(mass_kg: float, basis: str | None) -> ProfileQuery:
+    return ProfileQuery.model_validate(
+        {"alloy_id": STEEL_A, "mass_basis": basis, "inputs": {"mass_kg": mass_kg}}
+    )
+
+
+def basis_warnings(resolved: Resolved[Any] | None) -> list[str]:
+    assert resolved is not None
+    return [w.message for w in resolved.result.warnings if "mass_basis" in w.message]
+
+
+def test_a_mass_range_is_checked_against_the_query_mass_basis(tmp_path: Path) -> None:
+    resolver = ProfileResolver(with_riser_basis(tmp_path, "casting"))
+    same = resolver.parameter("riser_modulus_margin", margin_query(95.0, "casting"), unit="1")
+    assert same is not None
+    assert same.result.value == 1.11
+    assert basis_warnings(same) == []
+    # The same casting with its gating, 105 kg gross poured: the range is of casting masses.
+    with pytest.raises(
+        ProfileResolutionError,
+        match=re.escape(
+            f"riser_modulus_margin ({HEAVY}) is valid only with mass_basis 'casting', but the "
+            "query has 'gross_poured'"
+        ),
+    ):
+        resolver.parameter("riser_modulus_margin", margin_query(105.0, "gross_poured"), unit="1")
+    unknown = resolver.parameter("riser_modulus_margin", margin_query(95.0, None), unit="1")
+    assert basis_warnings(unknown) == [
+        "riser_modulus_margin is valid only with mass_basis 'casting'; mass_basis was not "
+        "given, so this was not checked"
+    ]
+
+
+def test_an_r2_entry_without_mass_basis_loads_and_warns(profile_a: Profile) -> None:
+    # The fixture profiles stay at r2, written before mass_basis was required with a mass
+    # range or a mass input_domain: they load, and every value from such an entry says so.
+    resolver = ProfileResolver(profile_a)
+    margin = resolver.parameter("riser_modulus_margin", margin_query(95.0, "casting"), unit="1")
+    assert basis_warnings(margin) == [
+        f"riser_modulus_margin ({LIGHT}) has mass_range_kg but states no mass_basis (casting "
+        "or gross_poured), so the query's mass basis was not checked against it"
+    ]
+    assert [w.code for w in margin.result.warnings] == [WarningCode.OUT_OF_RANGE]  # type: ignore[union-attr]
+    mu = resolver.parameter(
+        "loss_coefficient",
+        steel_query(mass_kg=60.0, h_eff_m=0.25).model_copy(update={"mass_basis": "gross_poured"}),
+        unit="1",
+    )
+    assert basis_warnings(mu) == [
+        f"loss_coefficient ({CALIBRATED}) has input_domain mass_kg but states no mass_basis "
+        "(casting or gross_poured), so the query's mass basis was not checked against it"
+    ]
+
+
+def test_mass_basis_is_accepted_with_a_mass_range_or_a_mass_input_domain() -> None:
+    by_range = Parameter.model_validate(
+        parameter(
+            id="riser_modulus_margin",
+            mass_basis="casting",
+            applies_to={"mass_range_kg": {"min": 0.0, "max": 100.0}},
+        )
+    )
+    assert by_range.mass_basis == "casting"
+    calibrated = Parameter.model_validate(
+        parameter(**CALIBRATION, mass_basis="gross_poured", confidence="medium")
+    )
+    assert calibrated.mass_basis == "gross_poured"
+    domain = {"h_eff_m": {"min": 0.1, "max": 0.2}}
+    with pytest.raises(ValueError, match="mass_basis is accepted only"):
+        Parameter.model_validate(parameter(mass_basis="casting", input_domain=domain))
+    # The mass of mu is the gross poured mass (ADR 0017 section 6).
+    with pytest.raises(ValueError, match="the mass of the loss coefficient mu"):
+        Parameter.model_validate(parameter(**CALIBRATION, mass_basis="casting"))
+    ranged = {"mass_range_kg": {"min": 0.0, "max": 100.0}}
+    assert Preset.model_validate(preset(applies_to=ranged, mass_basis="casting")).mass_basis
+    with pytest.raises(ValueError, match="mass_basis is accepted only"):
+        Preset.model_validate(preset(mass_basis="casting"))
+    table = {"id": "t", "x_quantity": "h_eff_m", "x": [1.0, 2.0], "y": [3.0, 4.0], "y_unit": "s"}
+    assert ProfileTable.model_validate(
+        {**table, **PRACTICE, "applies_to": ranged, "mass_basis": "gross_poured"}
+    ).mass_basis
+    with pytest.raises(ValueError, match="mass_basis is accepted only"):
+        ProfileTable.model_validate({**table, **PRACTICE, "mass_basis": "gross_poured"})
+
+
+def test_presets_and_tables_with_a_mass_range_check_the_mass_basis(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    process = profile / "process"
+    (process / "by_mass.toml").write_text(
+        """
+[[presets]]
+id = "a_ranged_preset"
+ratio = [1.0, 2.0, 2.0]
+system_type = "unpressurized"
+applies_to = { mass_range_kg = { min = 0.0, max = 100.0 } }
+mass_basis = "casting"
+description = "FICTITIOUS preset by casting mass."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS."
+
+[[presets]]
+id = "a_ranged_preset_r2"
+ratio = [1.0, 2.0, 2.0]
+system_type = "unpressurized"
+applies_to = { mass_range_kg = { min = 0.0, max = 100.0 } }
+description = "FICTITIOUS preset by mass, no mass_basis."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS."
+
+[[tables]]
+id = "a_ranged_table"
+x_quantity = "h_eff_m"
+x = [0.1, 0.5]
+y = [1.0, 2.0]
+y_unit = "s"
+applies_to = { mass_range_kg = { min = 0.0, max = 100.0 } }
+mass_basis = "gross_poured"
+description = "FICTITIOUS table by gross poured mass."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS."
+""",
+        encoding="utf-8",
+    )
+    resolver = ProfileResolver(load(profile))
+
+    def query(basis: str | None) -> ProfileQuery:
+        return ProfileQuery.model_validate(
+            {"mass_basis": basis, "inputs": {"mass_kg": 50.0, "h_eff_m": 0.3}}
+        )
+
+    assert basis_warnings(resolver.preset("a_ranged_preset", query("casting"))) == []
+    with pytest.raises(ProfileResolutionError, match="valid only with mass_basis 'casting'"):
+        resolver.preset("a_ranged_preset", query("gross_poured"))
+    assert "a_ranged_preset" in {p.id for p in resolver.presets(query("casting"))}
+    assert "a_ranged_preset" not in {p.id for p in resolver.presets(query("gross_poured"))}
+    assert basis_warnings(resolver.preset("a_ranged_preset_r2", query("casting"))) == [
+        "a_ranged_preset_r2 (a_ranged_preset_r2) has mass_range_kg but states no mass_basis "
+        "(casting or gross_poured), so the query's mass basis was not checked against it"
+    ]
+    table = resolver.table_value("a_ranged_table", query("gross_poured"), unit="s")
+    assert table is not None
+    assert table.result.value == pytest.approx(1.5)
+    assert basis_warnings(table) == []
+    with pytest.raises(ProfileResolutionError, match="valid only with mass_basis 'gross_poured'"):
+        resolver.table_value("a_ranged_table", query("casting"), unit="s")
+
+
+S_ID, S_UNIT = "pour_time_coefficient_s_per_kg0_5", "s/kg^0.5"
+
+
+def s_override(**changes: object) -> ProjectOverride:
+    data: dict[str, object] = {
+        "parameter_id": S_ID,
+        "value": 1.15,
+        "unit": S_UNIT,
+        "reason": "FICTITIOUS engineer's choice.",
+        "author": "FX",
+        "date": "2026-12-08",
+        "confidence": Confidence.MEDIUM,
+        "source": {"bibtex_key": "Fixture2000", "page": "2"},
+    }
+    data.update(changes)
+    return ProjectOverride.model_validate(data)
+
+
+def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
+    profile_a: Profile,
+) -> None:
+    steel = ProfileQuery(alloy_id=STEEL_A, pour_time_definition=METHOD_A)
+    casting = steel.model_copy(update={"mass_basis": "casting"})
+    # Without a stated basis and definition, the override says that it was not checked.
+    bare = ProfileResolver(profile_a, overrides=[s_override()]).parameter(
+        S_ID, casting, unit=S_UNIT
+    )
+    assert bare is not None
+    assert bare.layer is ResolutionLayer.PROJECT_OVERRIDE
+    assert [w.message for w in bare.result.warnings] == [
+        f"{S_ID} is a project override of the pour time coefficient s or the loss coefficient "
+        f"mu without {name}, so the {name} of the query was not checked"
+        for name in ("mass_basis", "pour_time_definition")
+    ]
+    stated = s_override(mass_basis="gross_poured", pour_time_definition=METHOD_A)
+    resolver = ProfileResolver(profile_a, overrides=[stated])
+    with pytest.raises(
+        ProfileResolutionError,
+        match=re.escape(
+            f"{S_ID} (project override) is valid only with mass_basis 'gross_poured', but the "
+            "query has 'casting'"
+        ),
+    ):
+        resolver.parameter(S_ID, casting, unit=S_UNIT)
+    with pytest.raises(ProfileResolutionError, match="valid only with pour_time_definition"):
+        resolver.parameter(
+            S_ID,
+            steel.model_copy(
+                update={"mass_basis": "gross_poured", "pour_time_definition": CHART_A}
+            ),
+            unit=S_UNIT,
+        )
+    fine = resolver.parameter(
+        S_ID, steel.model_copy(update={"mass_basis": "gross_poured"}), unit=S_UNIT
+    )
+    assert fine is not None
+    assert fine.result.value == 1.15
+    assert fine.result.warnings == ()
+    mu = ProjectOverride(
+        parameter_id="loss_coefficient",
+        value=0.15,
+        unit="1",
+        reason="FICTITIOUS.",
+        author="FX",
+        date="2026-12-08",
+        confidence=Confidence.MEDIUM,
+        source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
+    )
+    unchecked = ProfileResolver(profile_a, overrides=[mu]).parameter(
+        "loss_coefficient", steel_query(), unit="1"
+    )
+    assert unchecked is not None
+    assert [w.message for w in unchecked.result.warnings] == [
+        "loss_coefficient is a project override of the pour time coefficient s or the loss "
+        f"coefficient mu without {name}, so the {name} of the query was not checked"
+        for name in ("mass_basis", "pour_time_definition")
+    ]
+    # The mass of mu is the gross poured mass.
+    with pytest.raises(ValueError, match="the mass of the loss coefficient mu"):
+        s_override(parameter_id="loss_coefficient", unit="1", value=0.15, mass_basis="casting")
+    # Another parameter needs neither.
+    other = s_override(parameter_id="riser_modulus_margin", unit="1", value=1.2)
+    plain = ProfileResolver(None, overrides=[other]).parameter(
+        "riser_modulus_margin", ProfileQuery(), unit="1"
+    )
+    assert plain is not None
+    assert plain.result.warnings == ()
+
+
+def test_the_public_value_names_the_input_a_profile_entry_needs(profile_a: Profile) -> None:
+    constants = {FICTITIOUS_CONSTANT.id: FICTITIOUS_CONSTANT}
+    resolver = ProfileResolver(profile_a, constants=constants)
+    public = resolver.parameter("riser_modulus_margin", ProfileQuery(alloy_id=STEEL_A), unit="1")
+    assert public is not None
+    assert public.layer is ResolutionLayer.PUBLIC
+    assert public.result.value == 1.44
+    assert [w.message for w in public.result.warnings] == [
+        "riser_modulus_margin: foundry profile 'fictitious_foundry_a' r2 has values for it "
+        f"({LIGHT}, {HEAVY}) that need mass_kg, which was not given; the public value is used"
+    ]
+    # Entries the query rules out by a key it gives do not apply whatever their mass.
+    aluminum = resolver.parameter(
+        "riser_modulus_margin", ProfileQuery(alloy_family=AlloyFamily.ALUMINUM), unit="1"
+    )
+    assert aluminum is not None
+    assert aluminum.result.warnings == ()
+    # Without a public value there is still nothing (ADR 0012).
+    assert (
+        ProfileResolver(profile_a).parameter(
+            "riser_modulus_margin", ProfileQuery(alloy_id=STEEL_A), unit="1"
+        )
+        is None
+    )
 
 
 def test_override_with_source_and_duplicate_overrides() -> None:
@@ -1352,7 +1651,10 @@ def test_override_with_source_and_duplicate_overrides() -> None:
         "loss_coefficient", ProfileQuery(), unit="1"
     )
     assert resolved is not None
-    assert resolved.result.warnings == ()
+    # No missing_source; an override of mu without mass_basis and pour_time_definition says
+    # that they were not checked (#719).
+    assert [w.code for w in resolved.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
+    assert all("was not checked" in w.message for w in resolved.result.warnings)
     assert resolved.result.source_keys == ("Fixture2000",)
     with pytest.raises(ProfileResolutionError, match="overridden more than once"):
         ProfileResolver(None, overrides=[override, override])
@@ -1369,9 +1671,11 @@ def test_override_outside_the_overridden_range_warns(profile_a: Profile) -> None
             date="2026-12-08",
             confidence=Confidence.MEDIUM,
             source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
+            mass_basis="gross_poured",
+            pour_time_definition=METHOD_A,
         )
 
-    query = ProfileQuery(alloy_id=STEEL_A)
+    query = ProfileQuery(alloy_id=STEEL_A, mass_basis="gross_poured", pour_time_definition=METHOD_A)
     for value in (5.0, -1.0):
         resolved = ProfileResolver(profile_a, overrides=[override(value)]).parameter(
             "loss_coefficient", query, unit="1"
@@ -1390,9 +1694,9 @@ def test_override_outside_the_overridden_range_warns(profile_a: Profile) -> None
     constant = FICTITIOUS_CONSTANT.model_copy(update={"id": "loss_coefficient"})
     public = ProfileResolver(
         None, constants={"loss_coefficient": constant}, overrides=[override(5.0)]
-    ).parameter("loss_coefficient", ProfileQuery(), unit="1")
+    ).parameter("loss_coefficient", ProfileQuery(mass_basis="gross_poured"), unit="1")
     assert public is not None
-    assert "public value it overrides" in public.result.warnings[0].message
+    assert "public value it overrides" in public.result.warnings[-1].message
 
 
 def test_unit_must_match(profile_a: Profile) -> None:
