@@ -77,6 +77,47 @@ def test_moving_average_keeps_a_straight_line() -> None:
     np.testing.assert_allclose(moving_average(values, 5), values)
 
 
+def test_a_huge_value_does_not_spoil_later_windows() -> None:
+    # Issue #989: with a running sum, an average is the difference of two large partial sums,
+    # so a huge value cancels the small ones in every later window without any error.
+    values = np.array([1e300, 1.0, 1.0, 1.0, 1.0])
+    smoothed = moving_average(values, 3)
+    np.testing.assert_allclose(smoothed, [1e300, (1e300 + 2.0) / 3.0, 1.0, 1.0, 1.0])
+    reversed_smoothed = moving_average(values[::-1], 3)
+    np.testing.assert_allclose(reversed_smoothed, smoothed[::-1])
+
+
+def test_each_average_depends_only_on_its_window() -> None:
+    # Issue #989: values outside a window must not change its average, not even in the last
+    # bits, wherever they are and however large they are.
+    rng = np.random.default_rng(989)
+    values = rng.uniform(1400.0, 1500.0, size=41)
+    window = 7
+    half = window // 2
+    smoothed = moving_average(values, window)
+    for point in range(values.size):
+        reach = min(point, values.size - 1 - point, half)
+        disturbed = values.copy()
+        outside = np.ones(values.size, dtype=bool)
+        outside[point - reach : point + reach + 1] = False
+        disturbed[outside] = rng.uniform(-1e300, 1e300, size=int(outside.sum()))
+        assert moving_average(disturbed, window)[point] == smoothed[point]
+
+
+@pytest.mark.parametrize(
+    ("count", "window"), [(3, 3), (4, 3), (5, 3), (5, 5), (8, 5), (51, 51), (52, 51), (200, 51)]
+)
+def test_moving_average_matches_a_direct_mean(count: int, window: int) -> None:
+    # Issue #989: every average, at the ends and inside, is the mean of its shrunken window.
+    values = np.random.default_rng(count * 100 + window).uniform(-10.0, 10.0, size=count)
+    half = window // 2
+    expected = []
+    for point in range(count):
+        reach = min(point, count - 1 - point, half)
+        expected.append(np.mean(values[point - reach : point + reach + 1]))
+    np.testing.assert_allclose(moving_average(values, window), expected, rtol=1e-12, atol=1e-12)
+
+
 @pytest.mark.parametrize("window", [1, 2, 4, 0, -3, 9])
 def test_invalid_windows_are_rejected(window: int) -> None:
     with pytest.raises(ValueError, match="smoothing window"):
@@ -581,11 +622,11 @@ def test_a_non_finite_cooling_rate_is_an_error() -> None:
 
 
 def test_a_non_finite_moving_average_is_an_error() -> None:
-    # Issue #977: the running sum of values near the largest float overflows. A direct call
-    # must not return inf and NaN, and no RuntimeWarning may leak. The message blames the
-    # running sum, which is where the overflow happens.
+    # Issue #977: the sum of a window of values near the largest float overflows. A direct
+    # call must not return inf and NaN, and no RuntimeWarning may leak. The message blames the
+    # sum of the window, which is where the overflow happens (a running sum before #989).
     message = (
-        r"^the moving average at point 1 is not finite: the running sum of the values "
+        r"^the moving average at point 1 is not finite: the sum of the values in its window "
         r"overflows floating point$"
     )
     with warnings.catch_warnings():
@@ -596,8 +637,8 @@ def test_a_non_finite_moving_average_is_an_error() -> None:
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
 def test_a_non_finite_value_in_a_moving_average_is_an_error(value: float) -> None:
-    # Issue #977: the running sum carries a non-finite value into every later point, so the
-    # error names the value itself, not the first average it spoils.
+    # Issue #977: a non-finite value spoils every average whose window holds it, so the error
+    # names the value itself, not the first average it spoils.
     values = np.array([1.0, 2.0, 3.0, value, 5.0, 6.0, 7.0])
     with warnings.catch_warnings():
         warnings.simplefilter("error")
