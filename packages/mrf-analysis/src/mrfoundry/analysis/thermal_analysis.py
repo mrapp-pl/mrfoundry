@@ -316,14 +316,15 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
     """Centered moving average over ``window`` points (odd).
 
     Near the ends the window shrinks symmetrically, so every average stays centered on its
-    point and the first and last values are kept as they are.
+    point and the first and last values are kept as they are. Each average is computed from
+    the values inside its window only, so a value outside it cannot change the result.
 
     ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
 
     Raises:
-        ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``,
-            if a value is not finite, or if an average is not finite (values so large that
-            their running sum overflows).
+        ValueError: if ``values`` is not one-dimensional, if ``window`` is not an odd integer of
+            at least 3 and at most ``len(values)``, if a value is not finite, or if an average
+            is not finite (values so large that the sum of a window overflows).
     """
     data = np.asarray(values, dtype=np.float64)
     # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
@@ -335,8 +336,8 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
     not_finite = np.flatnonzero(~np.isfinite(result))
     if not_finite.size:
         raise ValueError(
-            f"the moving average at point {int(not_finite[0])} is not finite: the running sum "
-            "of the values overflows floating point"
+            f"the moving average at point {int(not_finite[0])} is not finite: the sum of the "
+            "values in its window overflows floating point"
         )
     return result
 
@@ -344,16 +345,41 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
 def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArray[np.float64]:
     """``moving_average`` without the check for non-finite values and averages."""
     data = np.asarray(values, dtype=np.float64)
+    if data.ndim != 1:
+        raise ValueError("values must be one-dimensional")
     window = _window_points(window)
     if window < 3 or window % 2 == 0:
         raise ValueError(f"the smoothing window must be an odd number of at least 3, not {window}")
     if window > data.size:
         raise ValueError(f"the smoothing window ({window}) is longer than the curve ({data.size})")
     half = window // 2
-    cumulative = np.concatenate(([0.0], np.cumsum(data)))
-    index = np.arange(data.size)
-    reach = np.minimum(np.minimum(index, data.size - 1 - index), half)
-    sums = cumulative[index + reach + 1] - cumulative[index - reach]
+    count = data.size
+    # Each window is summed on its own, never as the difference of two running sums: such a
+    # difference lets a huge value outside the window cancel the small ones inside it (#989).
+    sums = np.empty(count, dtype=np.float64)
+    # Points with a full window. The curve is cut into blocks of ``window`` points, and each
+    # block gets its partial sums from the left and from the right. A full window either is
+    # one block or reaches from inside one block into the next, so its sum is the sum from its
+    # start to the end of the first block plus the sum from the start of the next block to its
+    # end. Both hold only values inside the window, and the cost does not grow with the window.
+    blocks = -(-count // window)
+    padded = np.zeros(blocks * window, dtype=np.float64)
+    padded[:count] = data
+    grid = padded.reshape(blocks, window)
+    from_left = np.cumsum(grid, axis=1).ravel()
+    from_right = np.cumsum(grid[:, ::-1], axis=1)[:, ::-1].ravel()
+    start = np.arange(count - 2 * half)
+    interior = from_right[start]
+    split = start % window != 0
+    interior[split] += from_left[start[split] + window - 1]
+    sums[half : count - half] = interior
+    # Near the ends the window shrinks symmetrically, so it always starts at the first point
+    # (or ends at the last one): its sum is a partial sum of that end, of an odd length.
+    edge = 2 * half - 1
+    sums[:half] = np.cumsum(data[:edge])[::2]
+    sums[count - half :] = np.cumsum(data[::-1][:edge])[::2][::-1]
+    index = np.arange(count)
+    reach = np.minimum(np.minimum(index, count - 1 - index), half)
     result: NDArray[np.float64] = sums / (2 * reach + 1)
     return result
 
