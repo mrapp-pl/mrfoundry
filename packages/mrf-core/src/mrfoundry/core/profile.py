@@ -547,6 +547,9 @@ _LOSS_COEFFICIENT_ID: Final = "loss_coefficient"
 """The parameter id of the loss coefficient mu of the choke formula (``process/loss_coefficient``,
 ADR 0017 section 1). Its mass is the gross poured mass (ADR 0017 section 6)."""
 
+_MU_BASIS: Final[MassBasis] = "gross_poured"
+"""The mass basis of the loss coefficient mu (ADR 0017 section 6)."""
+
 _MU_MASS_BASIS: Final = (
     f"the mass of the loss coefficient mu ({_LOSS_COEFFICIENT_ID}) is the gross poured mass, so "
     "its mass_basis is 'gross_poured' (ADR 0017 section 6)"
@@ -585,7 +588,9 @@ class Parameter(_Entry):
     states in ``mass_basis`` which mass that is (casting or gross poured). One without it,
     written before this was required (the fixture profiles at revision 2), still loads, and
     every value resolved from it carries an ``out_of_range`` warning that names it. The mass of
-    the loss coefficient mu (id ``loss_coefficient``) is the gross poured mass.
+    the loss coefficient mu (id ``loss_coefficient``) is the gross poured mass: a mu with a mass
+    key and no ``mass_basis`` is checked as one that states ``gross_poured``
+    (:attr:`checked_mass_basis`).
     """
 
     _allows_calibration: ClassVar[bool] = True
@@ -624,9 +629,17 @@ class Parameter(_Entry):
         if is_s and self.mass_basis is None:
             raise ValueError(f"a parameter in {SQRT_MASS_COEFFICIENT_UNIT!r} needs mass_basis")
         _check_mass_basis(self, accepted=is_s)
-        if self.id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (None, "gross_poured"):
+        if self.id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (None, _MU_BASIS):
             raise ValueError(_MU_MASS_BASIS)
         return self
+
+    @property
+    def checked_mass_basis(self) -> MassBasis | None:
+        """The mass basis a query is checked against: ``mass_basis``, or for a loss coefficient
+        mu with a mass key that states none, the gross poured mass."""
+        if self.mass_basis is None and self.id == _LOSS_COEFFICIENT_ID and _mass_keys(self):
+            return _MU_BASIS
+        return self.mass_basis
 
     @property
     def entry_key(self) -> str:
@@ -1649,9 +1662,9 @@ class ProjectOverride(_Model):
 
     ``mass_basis`` and ``pour_time_definition`` are checked against the query like those of a
     profile entry. An override of the pour time coefficient s (a value in ``s/kg^0.5``) or of
-    the loss coefficient mu (id ``loss_coefficient``) states both; without one, each value it
-    gives carries an ``out_of_range`` warning that says it was not checked. The mass of mu is
-    the gross poured mass.
+    the loss coefficient mu (id ``loss_coefficient``) must state both, or it fails validation.
+    The mass of mu is the gross poured mass. With a profile, ``pour_time_definition`` must be a
+    pour time method record of it (checked by :class:`ProfileResolver`).
     """
 
     parameter_id: EntryId
@@ -1667,11 +1680,30 @@ class ProjectOverride(_Model):
 
     @model_validator(mode="after")
     def _check_override(self) -> Self:
-        if self.parameter_id == _LOSS_COEFFICIENT_ID and self.mass_basis not in (
-            None,
-            "gross_poured",
-        ):
+        is_mu = self.parameter_id == _LOSS_COEFFICIENT_ID
+        if is_mu and self.mass_basis not in (None, _MU_BASIS):
             raise ValueError(_MU_MASS_BASIS)
+        if not self.needs_pour_time_basis:
+            return self
+        missing = [
+            name
+            for name, stated in (
+                ("mass_basis", self.mass_basis),
+                ("pour_time_definition", self.pour_time_definition),
+            )
+            if stated is None
+        ]
+        if missing:
+            what = (
+                f"the loss coefficient mu ({_LOSS_COEFFICIENT_ID})"
+                if is_mu
+                else f"the pour time coefficient s (a value in {SQRT_MASS_COEFFICIENT_UNIT!r})"
+            )
+            verb = "is" if len(missing) == 1 else "are"
+            raise ValueError(
+                f"a project override of {what} states mass_basis and pour_time_definition; "
+                f"{' and '.join(missing)} {verb} missing"
+            )
         return self
 
     @property
@@ -1718,6 +1750,11 @@ class ProfileResolver:
         public_presets: the public gating ratio presets (ADR 0016 ``data/rulesets``).
         public_materials: the public material registry, used when ``profile`` is ``None``.
         overrides: the project's overrides.
+
+    Raises:
+        ProfileResolutionError: if a parameter is overridden more than once, or, with a
+            profile, an override names a ``pour_time_definition`` that is not a pour time
+            method record of it (as :meth:`expand` refuses for a query).
     """
 
     def __init__(
@@ -1740,6 +1777,16 @@ class ProfileResolver:
                     f"parameter {override.parameter_id!r} is overridden more than once"
                 )
             by_id[override.parameter_id] = override
+            definition = override.pour_time_definition
+            if (
+                profile is not None
+                and definition is not None
+                and not isinstance(profile.record(definition), PourTimeMethodRecord)
+            ):
+                raise ProfileResolutionError(
+                    f"the project override of {override.parameter_id} has pour_time_definition "
+                    f"{definition!r}, which is not a pour time method record of {self._where()}"
+                )
         self._overrides = by_id
 
     @property
@@ -2027,12 +2074,13 @@ class ProfileResolver:
     def _parameter_basis_warnings(
         cls, parameter_id: str, entry: Parameter, query: ProfileQuery
     ) -> tuple[RuleWarning, ...]:
-        """Check the parameter's ``mass_basis`` and ``pour_time_definition`` against the query.
+        """Check the parameter's ``mass_basis`` (:attr:`Parameter.checked_mass_basis`) and
+        ``pour_time_definition`` against the query.
 
         Raises:
             ProfileResolutionError: if the query states another basis or definition.
         """
-        basis, definition = entry.mass_basis, entry.pour_time_definition
+        basis, definition = entry.checked_mass_basis, entry.pour_time_definition
         return cls._basis_warnings(
             parameter_id,
             entry.entry_key,
@@ -2053,7 +2101,8 @@ class ProfileResolver:
         """``out_of_range`` for an entry with a mass key but no ``mass_basis`` (written before
         it was required, e.g. the fixture profiles at revision 2): the basis is not checked."""
         keys = _mass_keys(entry)
-        if not keys or entry.mass_basis is not None:
+        basis = entry.checked_mass_basis if isinstance(entry, Parameter) else entry.mass_basis
+        if not keys or basis is not None:
             return ()
         return (
             RuleWarning(
@@ -2089,35 +2138,27 @@ class ProfileResolver:
     def _override_basis_warnings(
         cls, parameter_id: str, override: ProjectOverride, query: ProfileQuery
     ) -> tuple[RuleWarning, ...]:
-        """Check an override's ``mass_basis`` and ``pour_time_definition`` against the query;
-        an override of s or mu without one warns that it was not checked.
+        """Check an override's ``mass_basis`` and ``pour_time_definition`` against the query
+        (an override of s or mu states both, :class:`ProjectOverride`).
 
         Raises:
             ProfileResolutionError: if the query states another basis or definition.
         """
-        checks = [
-            (name, () if stated is None else (stated,), given)
-            for name, stated, given in (
-                ("mass_basis", override.mass_basis, query.mass_basis),
-                ("pour_time_definition", override.pour_time_definition, query.pour_time_definition),
-            )
-        ]
-        found = list(cls._basis_warnings(parameter_id, "project override", checks))
-        if override.needs_pour_time_basis:
-            found.extend(
-                RuleWarning(
-                    code=WarningCode.OUT_OF_RANGE,
-                    quantity=parameter_id,
-                    message=(
-                        f"{parameter_id} is a project override of the pour time coefficient s "
-                        f"or the loss coefficient mu without {name}, so the {name} of the query "
-                        "was not checked"
+        return cls._basis_warnings(
+            parameter_id,
+            "project override",
+            (
+                (name, () if stated is None else (stated,), given)
+                for name, stated, given in (
+                    ("mass_basis", override.mass_basis, query.mass_basis),
+                    (
+                        "pour_time_definition",
+                        override.pour_time_definition,
+                        query.pour_time_definition,
                     ),
                 )
-                for name, stated, _ in checks
-                if not stated
-            )
-        return tuple(found)
+            ),
+        )
 
     def _missing_input_warnings(
         self, parameter_id: str, entries: Sequence[Parameter], query: ProfileQuery
@@ -2329,7 +2370,13 @@ class ProfileResolver:
 
     def presets(self, query: ProfileQuery) -> tuple[Preset, ...]:
         """The presets that apply to a query: the profile's, then public ones it does not
-        override by id."""
+        override by id.
+
+        A preset whose ``mass_basis`` differs from the query's is left out. The list carries no
+        warnings: one with ``mass_range_kg`` and no ``mass_basis``, or one with ``mass_basis``
+        listed for a query without one, is not flagged here. Resolve the chosen preset with
+        :meth:`preset` to get its warnings (rule 11).
+        """
         expanded = self.expand(query)
         own = self._profile.presets if self._profile is not None else ()
         own_ids = {preset.id for preset in own}

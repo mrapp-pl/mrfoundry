@@ -1686,6 +1686,28 @@ def test_mu_keeps_the_gross_poured_mass_whatever_its_pour_time_method(tmp_path: 
     ]
 
 
+@pytest.mark.parametrize(("basis", "fails"), [("gross_poured", True), ("casting", False)])
+def test_a_chart_table_states_the_mass_basis_of_its_methods(
+    tmp_path: Path, basis: str, fails: bool
+) -> None:
+    # A chart table with a mass range may state mass_basis; it is that of the pour time methods
+    # that name it, or every query that states a basis would fail.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'applies_to = { alloy_family = "cast_steel" }\ndescription = "FICTITIOUS mass-time chart',
+        'applies_to = { alloy_family = "cast_steel", mass_range_kg = { min = 0.0, max = inf } }\n'
+        f'mass_basis = "{basis}"\ndescription = "FICTITIOUS mass-time chart',
+    )
+    expected = (
+        f"{path}: a_chart_stopper_to_riser: chart table 'mass_time_chart' "
+        "(a_mass_time_chart_steel) states mass_basis 'gross_poured', but this method has "
+        "mass_basis 'casting'; a chart table states the mass_basis of its methods"
+    )
+    assert check(profile) == ([expected] if fails else [])
+
+
 def test_unexpected_profile_path_message_is_exported() -> None:
     """The shared message helper is public API of the checker (issue #982)."""
     exported = {name: getattr(profile_check, name) for name in profile_check.__all__}

@@ -40,7 +40,7 @@ The check fails (exit code 1) when:
 - a parameter in ``s/kg^0.5`` names a pour time method that is not ``sqrt_mass`` or that
   states another ``mass_basis`` (the mass of mu is the gross poured mass, whatever the method),
 - pour time methods that name one chart table state different ``mass_basis`` (a chart is
-  valid for one mass basis),
+  valid for one mass basis), or the chart table states another ``mass_basis`` than they do,
 - two entries of one id make resolution depend on file order (``applies_to`` conflicts and
   overlapping ``mass_range_kg``, ADR 0017 section 4),
 - a released profile does not match its ``content_hash``.
@@ -752,6 +752,12 @@ def _check_references(context: _Context) -> None:
         for table in parsed.tables
         if table.x_quantity != "mass_kg" or table.y_unit != POUR_TIME_UNIT
     }
+    table_bases = [
+        (table.id, table.entry_key, table.mass_basis)
+        for _, parsed in context.files
+        for table in parsed.tables
+        if table.mass_basis is not None
+    ]
     chart_methods: dict[str, PourTimeMethodRecord] = {}
     for path, parsed in context.files:
         for entry in parsed.entries:
@@ -789,6 +795,15 @@ def _check_references(context: _Context) -> None:
                         f"with mass_basis {first.mass_basis!r}, but this method has mass_basis "
                         f"{entry.mass_basis!r}; the methods of one chart need one mass_basis"
                     )
+                context.report.errors.extend(
+                    f"{where}: chart table {entry.table!r} ({key}) states mass_basis {basis!r}, "
+                    f"but this method has mass_basis {entry.mass_basis!r}; a chart table states "
+                    "the mass_basis of its methods"
+                    for table_id, key, basis in table_bases
+                    if table_id == entry.table
+                    and entry.mass_basis is not None
+                    and basis != entry.mass_basis
+                )
             elif isinstance(entry, PourRecord):
                 _check_material(context, where, entry.alloy_id, _ALLOY)
                 refs = (

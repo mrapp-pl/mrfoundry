@@ -1177,10 +1177,11 @@ def test_most_specific_entry_wins(profile_a: Profile) -> None:
     )
     assert resolved is not None
     assert resolved.result.value == 0.122
-    # Only that the r2 fixture entry states no mass_basis for its mass input_domain (#719).
+    # Only that the query does not say which mass it gives: the mass of mu is the gross poured
+    # mass, also for the r2 fixture entry that states no mass_basis (#719).
     assert [w.message for w in resolved.result.warnings] == [
-        f"loss_coefficient ({CALIBRATED}) has input_domain mass_kg but states no mass_basis "
-        "(casting or gross_poured), so the query's mass basis was not checked against it"
+        "loss_coefficient is valid only with mass_basis 'gross_poured'; mass_basis was not "
+        "given, so this was not checked"
     ]
     assert resolved.result.source_keys == (profile_a.source_key(CALIBRATED),)
     assert resolved.layer is ResolutionLayer.PROFILE
@@ -1247,7 +1248,7 @@ def test_input_domain_gives_out_of_range(profile_a: Profile) -> None:
     )
     assert outside is not None
     assert outside.result.value == 0.122
-    # The second warning: the r2 fixture entry states no mass_basis (#719).
+    # The second warning: the query does not give the mass basis of mu (#719).
     assert [w.code for w in outside.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
     assert outside.result.warnings[0].value == 90.0
     assert "input_domain" in outside.result.warnings[0].message
@@ -1408,15 +1409,25 @@ def test_an_r2_entry_without_mass_basis_loads_and_warns(profile_a: Profile) -> N
         "or gross_poured), so the query's mass basis was not checked against it"
     ]
     assert [w.code for w in margin.result.warnings] == [WarningCode.OUT_OF_RANGE]  # type: ignore[union-attr]
+    # The mass of mu is the gross poured mass, so an r2 mu without mass_basis is checked as
+    # one that states 'gross_poured', with no warning about a missing basis.
+    mu_query = steel_query(mass_kg=60.0, h_eff_m=0.25)
     mu = resolver.parameter(
-        "loss_coefficient",
-        steel_query(mass_kg=60.0, h_eff_m=0.25).model_copy(update={"mass_basis": "gross_poured"}),
-        unit="1",
+        "loss_coefficient", mu_query.model_copy(update={"mass_basis": "gross_poured"}), unit="1"
     )
-    assert basis_warnings(mu) == [
-        f"loss_coefficient ({CALIBRATED}) has input_domain mass_kg but states no mass_basis "
-        "(casting or gross_poured), so the query's mass basis was not checked against it"
-    ]
+    assert mu is not None
+    assert mu.result.value == 0.122
+    assert mu.result.warnings == ()
+    with pytest.raises(
+        ProfileResolutionError,
+        match=re.escape(
+            f"loss_coefficient ({CALIBRATED}) is valid only with mass_basis 'gross_poured', but "
+            "the query has 'casting'"
+        ),
+    ):
+        resolver.parameter(
+            "loss_coefficient", mu_query.model_copy(update={"mass_basis": "casting"}), unit="1"
+        )
 
 
 def test_mass_basis_is_accepted_with_a_mass_range_or_a_mass_input_domain() -> None:
@@ -1544,17 +1555,18 @@ def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
 ) -> None:
     steel = ProfileQuery(alloy_id=STEEL_A, pour_time_definition=METHOD_A)
     casting = steel.model_copy(update={"mass_basis": "casting"})
-    # Without a stated basis and definition, the override says that it was not checked.
-    bare = ProfileResolver(profile_a, overrides=[s_override()]).parameter(
-        S_ID, casting, unit=S_UNIT
-    )
-    assert bare is not None
-    assert bare.layer is ResolutionLayer.PROJECT_OVERRIDE
-    assert [w.message for w in bare.result.warnings] == [
-        f"{S_ID} is a project override of the pour time coefficient s or the loss coefficient "
-        f"mu without {name}, so the {name} of the query was not checked"
-        for name in ("mass_basis", "pour_time_definition")
-    ]
+    # An override of s states its mass basis and pour time definition.
+    for missing in ("mass_basis", "pour_time_definition"):
+        with pytest.raises(
+            ValueError,
+            match=re.escape(
+                "a project override of the pour time coefficient s (a value in 's/kg^0.5') "
+                f"states mass_basis and pour_time_definition; {missing} is missing"
+            ),
+        ):
+            s_override(
+                **{"mass_basis": "gross_poured", "pour_time_definition": METHOD_A} | {missing: None}
+            )
     stated = s_override(mass_basis="gross_poured", pour_time_definition=METHOD_A)
     resolver = ProfileResolver(profile_a, overrides=[stated])
     with pytest.raises(
@@ -1579,25 +1591,45 @@ def test_an_override_of_s_or_mu_is_checked_like_the_value_it_replaces(
     assert fine is not None
     assert fine.result.value == 1.15
     assert fine.result.warnings == ()
-    mu = ProjectOverride(
+    # So does an override of the loss coefficient mu.
+    with pytest.raises(
+        ValueError,
+        match=re.escape(
+            "a project override of the loss coefficient mu (loss_coefficient) states mass_basis "
+            "and pour_time_definition; mass_basis is missing"
+        ),
+    ):
+        s_override(
+            parameter_id="loss_coefficient", unit="1", value=0.15, pour_time_definition=METHOD_A
+        )
+    mu = s_override(
         parameter_id="loss_coefficient",
-        value=0.15,
         unit="1",
-        reason="FICTITIOUS.",
-        author="FX",
-        date="2026-12-08",
-        confidence=Confidence.MEDIUM,
-        source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
+        value=0.15,
+        mass_basis="gross_poured",
+        pour_time_definition=METHOD_A,
     )
     unchecked = ProfileResolver(profile_a, overrides=[mu]).parameter(
         "loss_coefficient", steel_query(), unit="1"
     )
     assert unchecked is not None
     assert [w.message for w in unchecked.result.warnings] == [
-        "loss_coefficient is a project override of the pour time coefficient s or the loss "
-        f"coefficient mu without {name}, so the {name} of the query was not checked"
-        for name in ("mass_basis", "pour_time_definition")
+        "loss_coefficient is valid only with mass_basis 'gross_poured'; mass_basis was not "
+        "given, so this was not checked"
     ]
+    # The pour time definition of an override is a pour time method record of the profile, as
+    # that of a query is.
+    with pytest.raises(
+        ProfileResolutionError,
+        match=re.escape(
+            "the project override of loss_coefficient has pour_time_definition 'a_no_such_method', "
+            "which is not a pour time method record of foundry profile 'fictitious_foundry_a' r2"
+        ),
+    ):
+        ProfileResolver(
+            profile_a,
+            overrides=[mu.model_copy(update={"pour_time_definition": "a_no_such_method"})],
+        )
     # The mass of mu is the gross poured mass.
     with pytest.raises(ValueError, match="the mass of the loss coefficient mu"):
         s_override(parameter_id="loss_coefficient", unit="1", value=0.15, mass_basis="casting")
@@ -1646,13 +1678,15 @@ def test_override_with_source_and_duplicate_overrides() -> None:
         date="2026-12-08",
         confidence=Confidence.MEDIUM,
         source={"bibtex_key": "Fixture2000", "page": "2"},  # type: ignore[arg-type]
+        mass_basis="gross_poured",
+        pour_time_definition=METHOD_A,
     )
     resolved = ProfileResolver(None, overrides=[override]).parameter(
         "loss_coefficient", ProfileQuery(), unit="1"
     )
     assert resolved is not None
-    # No missing_source; an override of mu without mass_basis and pour_time_definition says
-    # that they were not checked (#719).
+    # No missing_source; the query gives neither the mass basis nor the pour time definition
+    # the override of mu states, so they were not checked (#719).
     assert [w.code for w in resolved.result.warnings] == [WarningCode.OUT_OF_RANGE] * 2
     assert all("was not checked" in w.message for w in resolved.result.warnings)
     assert resolved.result.source_keys == ("Fixture2000",)
