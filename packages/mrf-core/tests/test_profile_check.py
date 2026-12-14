@@ -1642,6 +1642,72 @@ def test_a_coefficient_s_needs_a_method_with_a_mass_basis(tmp_path: Path) -> Non
     ]
 
 
+# ---------------------------------------------------------------------------
+# The mass basis of mass ranges and mass input domains (issue #719)
+# ---------------------------------------------------------------------------
+
+RISER = Path("process") / "riser_practice.toml"
+MU_WHERE = "a_loss_coefficient_steel_green_sand_filtered"
+
+
+def test_mass_ranges_and_mass_domains_state_their_mass_basis(tmp_path: Path) -> None:
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    for entry in ("a_riser_margin_light", "a_riser_margin_heavy"):
+        edit(
+            profile / RISER,
+            f'entry_id = "{entry}"\n',
+            f'entry_id = "{entry}"\nmass_basis = "casting"\n',
+        )
+    loss = profile / LOSS
+    edit(loss, "sample_count = 2\n", 'sample_count = 2\nmass_basis = "gross_poured"\n')
+    assert check(profile) == []
+    # The mass of mu is the gross poured mass (ADR 0017 section 6).
+    edit(loss, 'mass_basis = "gross_poured"', 'mass_basis = "casting"')
+    errors = check(profile)
+    assert len(errors) == 1
+    assert str(loss) in errors[0]
+    assert "the mass of the loss coefficient mu (loss_coefficient) is the gross poured" in errors[0]
+
+
+def test_mu_keeps_the_gross_poured_mass_whatever_its_pour_time_method(tmp_path: Path) -> None:
+    # Only s takes the mass basis of its sqrt_mass method; mu, timed with the same method,
+    # stays on the gross poured mass.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(profile / LOSS, "sample_count = 2\n", 'sample_count = 2\nmass_basis = "gross_poured"\n')
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'mass_basis = "gross_poured"\ndescription = "FICTITIOUS pour time method',
+        'mass_basis = "casting"\ndescription = "FICTITIOUS pour time method',
+    )
+    assert check(profile) == [
+        f"{path}: {S_WHERE}: mass_basis is 'gross_poured', but its pour_time_definition "
+        "'a_sqrt_mass_stopper_to_riser' has mass_basis 'casting'"
+    ]
+
+
+@pytest.mark.parametrize(("basis", "fails"), [("gross_poured", True), ("casting", False)])
+def test_a_chart_table_states_the_mass_basis_of_its_methods(
+    tmp_path: Path, basis: str, fails: bool
+) -> None:
+    # A chart table with a mass range may state mass_basis; it is that of the pour time methods
+    # that name it, or every query that states a basis would fail.
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    path = profile / POUR_TIME
+    edit(
+        path,
+        'applies_to = { alloy_family = "cast_steel" }\ndescription = "FICTITIOUS mass-time chart',
+        'applies_to = { alloy_family = "cast_steel", mass_range_kg = { min = 0.0, max = inf } }\n'
+        f'mass_basis = "{basis}"\ndescription = "FICTITIOUS mass-time chart',
+    )
+    expected = (
+        f"{path}: a_chart_stopper_to_riser: chart table 'mass_time_chart' "
+        "(a_mass_time_chart_steel) states mass_basis 'gross_poured', but this method has "
+        "mass_basis 'casting'; a chart table states the mass_basis of its methods"
+    )
+    assert check(profile) == ([expected] if fails else [])
+
+
 def test_unexpected_profile_path_message_is_exported() -> None:
     """The shared message helper is public API of the checker (issue #982)."""
     exported = {name: getattr(profile_check, name) for name in profile_check.__all__}
