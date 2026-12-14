@@ -322,9 +322,9 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
     ``window`` may be any integer type (e.g. a NumPy integer) except ``bool``.
 
     Raises:
-        ValueError: if ``window`` is not an odd integer of at least 3 and at most ``len(values)``,
-            if a value is not finite, or if an average is not finite (values so large that
-            the sum of a window overflows).
+        ValueError: if ``values`` is not one-dimensional, if ``window`` is not an odd integer of
+            at least 3 and at most ``len(values)``, if a value is not finite, or if an average
+            is not finite (values so large that the sum of a window overflows).
     """
     data = np.asarray(values, dtype=np.float64)
     # An overflow gives inf or NaN; it is reported below as an error, not as a warning.
@@ -345,6 +345,8 @@ def moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArra
 def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArray[np.float64]:
     """``moving_average`` without the check for non-finite values and averages."""
     data = np.asarray(values, dtype=np.float64)
+    if data.ndim != 1:
+        raise ValueError("values must be one-dimensional")
     window = _window_points(window)
     if window < 3 or window % 2 == 0:
         raise ValueError(f"the smoothing window must be an odd number of at least 3, not {window}")
@@ -355,11 +357,21 @@ def _moving_average(values: NDArray[np.float64], window: SupportsIndex) -> NDArr
     # Each window is summed on its own, never as the difference of two running sums: such a
     # difference lets a huge value outside the window cancel the small ones inside it (#989).
     sums = np.empty(count, dtype=np.float64)
-    # Points with a full window: add the window's values one offset at a time, left to right.
-    full = count - 2 * half
-    interior = data[:full].copy()
-    for offset in range(1, window):
-        interior += data[offset : offset + full]
+    # Points with a full window. The curve is cut into blocks of ``window`` points, and each
+    # block gets its partial sums from the left and from the right. A full window either is
+    # one block or reaches from inside one block into the next, so its sum is the sum from its
+    # start to the end of the first block plus the sum from the start of the next block to its
+    # end. Both hold only values inside the window, and the cost does not grow with the window.
+    blocks = -(-count // window)
+    padded = np.zeros(blocks * window, dtype=np.float64)
+    padded[:count] = data
+    grid = padded.reshape(blocks, window)
+    from_left = np.cumsum(grid, axis=1).ravel()
+    from_right = np.cumsum(grid[:, ::-1], axis=1)[:, ::-1].ravel()
+    start = np.arange(count - 2 * half)
+    interior = from_right[start]
+    split = start % window != 0
+    interior[split] += from_left[start[split] + window - 1]
     sums[half : count - half] = interior
     # Near the ends the window shrinks symmetrically, so it always starts at the first point
     # (or ends at the last one): its sum is a partial sum of that end, of an odd length.

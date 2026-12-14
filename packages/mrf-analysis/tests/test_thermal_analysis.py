@@ -118,6 +118,28 @@ def test_moving_average_matches_a_direct_mean(count: int, window: int) -> None:
     np.testing.assert_allclose(moving_average(values, window), expected, rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.parametrize(("count", "window"), [(10_000, 9_999), (10_001, 5_001), (100, 99)])
+def test_a_long_window_matches_a_direct_mean(count: int, window: int) -> None:
+    # Issue #989: windows of about half the curve or longer (the case where summing every
+    # window point by point would be slowest) still give the mean of each window.
+    values = np.random.default_rng(count + window).uniform(1400.0, 1500.0, size=count)
+    half = window // 2
+    smoothed = moving_average(values, window)
+    for point in (0, 1, half - 1, half, count // 2, count - 1 - half, count - 2, count - 1):
+        reach = min(point, count - 1 - point, half)
+        expected = np.mean(values[point - reach : point + reach + 1])
+        np.testing.assert_allclose(smoothed[point], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("shape", [(6, 2), (2, 3, 2), ()])
+def test_a_moving_average_needs_one_dimensional_values(shape: tuple[int, ...]) -> None:
+    # A curve is one-dimensional, as in CoolingCurve. Rows of a table are not flattened into
+    # one curve (the averages would run across rows), and a single number is not a curve.
+    values = np.arange(float(np.prod(shape, dtype=int))).reshape(shape)
+    with pytest.raises(ValueError, match=r"^values must be one-dimensional$"):
+        moving_average(values, 3)
+
+
 @pytest.mark.parametrize("window", [1, 2, 4, 0, -3, 9])
 def test_invalid_windows_are_rejected(window: int) -> None:
     with pytest.raises(ValueError, match="smoothing window"):
