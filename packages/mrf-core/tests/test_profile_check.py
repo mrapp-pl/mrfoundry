@@ -207,6 +207,20 @@ def test_broken_profiles_fail(tmp_path: Path, file: Path, old: str, new: str, me
     assert any(message in error for error in errors), errors
 
 
+def test_a_calibrated_parameter_with_high_confidence_fails(tmp_path: Path) -> None:
+    # The ceiling of foundry_calibration is medium until a criterion on sample count and
+    # spread is set (issue #1056).
+    profile = copy_profile(PROFILE_A, tmp_path / "a")
+    edit(
+        profile / LOSS,
+        'confidence = "medium"\norigin = "foundry_calibration"',
+        'confidence = "high"\norigin = "foundry_calibration"',
+    )
+    message = "confidence 'high' is above the ceiling 'medium' for origin 'foundry_calibration'"
+    errors = check(profile)
+    assert any(message in error for error in errors), errors
+
+
 SECOND_CHART = """
 [[tables]]
 id = "mass_time_chart"

@@ -64,7 +64,7 @@ Required metadata per origin is `REQUIRED_METADATA` (`materials.py:253`), checke
 | `foundry_measurement` | `method`, `instrument`, `date`, `sample_reference` | `high` |
 | `literature` | `source` | `high` |
 | `default` | `source`, `reason` | `low` |
-| `foundry_calibration` | `method`, `date`, `author`, `dataset`, `sample_count`, `spread`, `input_domain`, `pour_time_definition` | `high` |
+| `foundry_calibration` | `method`, `date`, `author`, `dataset`, `sample_count`, `spread`, `input_domain`, `pour_time_definition` | `medium` |
 | `vendor_document` | `manufacturer`, `document_title`, `source`, and `document_version` or `date` | `medium` |
 | `foundry_practice` | `author`, `date`, `reason` | `medium` |
 
