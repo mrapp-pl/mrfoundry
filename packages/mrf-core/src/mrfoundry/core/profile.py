@@ -676,6 +676,9 @@ _SYSTEM_CHOKE: Final[Mapping[str, ChokeElement]] = {
 class Preset(_Entry):
     """A gating ratio preset in the schema of ADR 0016: ``ratio = [sprue_bottom, runner, ingate]``.
 
+    An unpressurized preset also needs runner and ingate numbers both strictly larger than
+    the sprue bottom, so ``[1, 1, 1]`` can only be naturally pressurized.
+
     The choke of the ratio must agree with ``system_type``: the sprue bottom for unpressurized
     and naturally pressurized systems, the ingates for pressurized ones; otherwise the preset
     fails validation. ``applies_to`` takes no ``system`` key: a query's ``system`` is matched
@@ -700,6 +703,15 @@ class Preset(_Entry):
                 f"the choke of ratio {list(self.ratio)} is the {choke.replace('_', ' ')}, but a "
                 f"{self.system_type.replace('_', ' ')} system needs it at the "
                 f"{expected.replace('_', ' ')} (ADR 0016)"
+            )
+        sprue_bottom, runner, ingate = self.ratio
+        if self.system_type == "unpressurized" and not (
+            runner > sprue_bottom and ingate > sprue_bottom
+        ):
+            raise ValueError(
+                f"ratio {list(self.ratio)} does not grow downstream of the sprue bottom, but an "
+                "unpressurized system needs a runner and an ingate both larger than the sprue "
+                "bottom"
             )
         return self
 
@@ -781,6 +793,7 @@ class PourRecord(_Record):
 
     The head is given either as ``sprue_height_m`` (H), ``height_above_ingate_m`` (P) and
     ``casting_height_m`` (C), or as ``h_eff_m`` with ``h_eff_method`` (how it was obtained).
+    The metal level must reach the top of the casting: H must not be below P.
     ``pour_time_definition`` names the pour time method record whose definition the time uses;
     ``ladle``, ``basin``, ``mold_type`` and ``filter`` name records of this profile (no
     ``filter`` means no filter was used). ``casting_reference`` is pseudonymous.
@@ -831,11 +844,18 @@ class PourRecord(_Record):
             and self.height_above_ingate_m > self.casting_height_m
         ):
             raise ValueError("height_above_ingate_m must not exceed casting_height_m")
-        if self.effective_head_m is not None and not self.effective_head_m > 0.0:
+        if (
+            self.sprue_height_m is not None
+            and self.height_above_ingate_m is not None
+            and self.sprue_height_m < self.height_above_ingate_m
+        ):
             raise ValueError(
-                "the effective head H - P^2/(2*C) of sprue_height_m, height_above_ingate_m and "
-                f"casting_height_m is {self.effective_head_m} m; it must be above 0 (ADR 0016)"
+                f"sprue_height_m (H = {self.sprue_height_m} m) is below height_above_ingate_m "
+                f"(P = {self.height_above_ingate_m} m): the metal level is below the top of the "
+                "casting, so it cannot fill"
             )
+        # No separate check that H - P^2/(2*C) is above 0: with P <= C and P <= H it is at
+        # least H / 2, and h_eff_m is a positive number.
         return self
 
     @property

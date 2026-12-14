@@ -786,6 +786,10 @@ def preset(**changes: object) -> dict[str, object]:
         ({"applies_to": {"system": "unpressurized"}}, "states its system in system_type"),
         ({"system_type": "semi_pressurized"}, "system_type"),
         ({"origin": "foundry_calibration"}, "accepted on parameters only"),
+        # An unpressurized ratio must grow downstream of the sprue bottom (issue #718).
+        ({"ratio": [1.0, 1.0, 1.0]}, "an unpressurized system needs a runner and an ingate"),
+        ({"ratio": [1.0, 1.0, 2.0]}, "an unpressurized system needs a runner and an ingate"),
+        ({"ratio": [1.0, 2.0, 1.0]}, "an unpressurized system needs a runner and an ingate"),
     ],
 )
 def test_invalid_presets_are_rejected(changes: dict[str, object], message: str) -> None:
@@ -796,6 +800,7 @@ def test_invalid_presets_are_rejected(changes: dict[str, object], message: str) 
 def test_presets_of_every_system_type() -> None:
     assert Preset.model_validate(preset()).ratio == (1.0, 1.1, 1.2)
     assert Preset.model_validate(preset(system_type="naturally_pressurized", ratio=[1, 1, 1]))
+    assert Preset.model_validate(preset(system_type="naturally_pressurized", ratio=[1, 1, 2]))
     assert Preset.model_validate(preset(system_type="pressurized", ratio=[1.6, 1.3, 1.0]))
 
 
@@ -840,13 +845,33 @@ def record(base: dict[str, object], **changes: object) -> dict[str, object]:
         ({"casting_height_m": None}, "give either"),
         ({"h_eff_m": 0.2, "h_eff_method": "x"}, "give either"),
         ({"height_above_ingate_m": 0.3}, "must not exceed casting_height_m"),
+        # The metal level below the top of the casting, H < P (issue #718): H_eff <= 0 ...
         (
             {"sprue_height_m": 0.001, "height_above_ingate_m": 0.05, "casting_height_m": 0.1},
-            "the effective head H - P^2/(2*C)",
+            "is below height_above_ingate_m",
         ),
         (
             {"sprue_height_m": 0.05, "height_above_ingate_m": 0.1, "casting_height_m": 0.1},
-            "it must be above 0",
+            "is below height_above_ingate_m",
+        ),
+        # ... H just below P ...
+        (
+            {"sprue_height_m": math.nextafter(0.1, 0.0), "height_above_ingate_m": 0.1},
+            "the metal level is below the top of the casting",
+        ),
+        # ... a positive H_eff with P^2 / (2 C) < H < P ...
+        (
+            {"sprue_height_m": 0.15, "height_above_ingate_m": 0.2, "casting_height_m": 0.2},
+            "is below height_above_ingate_m",
+        ),
+        # ... and an H_eff of about 1e-17 m by cancellation near H = P^2 / (2 C).
+        (
+            {
+                "sprue_height_m": math.nextafter(0.1, 1.0),
+                "height_above_ingate_m": 0.2,
+                "casting_height_m": 0.2,
+            },
+            "is below height_above_ingate_m",
         ),
         ({"pour_time_s": 0.0}, "must be above 0"),
         ({"bogus_m": 1.0}, "bogus_m"),
@@ -865,6 +890,14 @@ def test_effective_head_of_a_pour() -> None:
     assert top.effective_head_m == 0.3
     bottom = PourRecord.model_validate({**POUR, "height_above_ingate_m": 0.2})
     assert bottom.effective_head_m == pytest.approx(0.3 - 0.2 / 2)
+
+
+def test_a_pour_with_the_metal_level_at_the_casting_top_is_valid() -> None:
+    # H = P = C: the metal level just reaches the top of the casting; H_eff = H - C / 2.
+    pour = PourRecord.model_validate(
+        {**POUR, "sprue_height_m": 0.2, "height_above_ingate_m": 0.2, "casting_height_m": 0.2}
+    )
+    assert pour.effective_head_m == pytest.approx(0.1)
 
 
 def test_pour_with_effective_head() -> None:

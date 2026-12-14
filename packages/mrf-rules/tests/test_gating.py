@@ -6,6 +6,7 @@ not literature or foundry values. The source keys are made up and are not real r
 """
 
 import math
+import re
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
@@ -235,11 +236,80 @@ def test_effective_head_clamps_p_with_a_warning(above_m: float, clamped_m: float
     assert warning.valid_range == ValidityRange(min=0.0, max=0.2, unit="m")
 
 
-@pytest.mark.parametrize("head_m", [0.1, 0.05])
-def test_effective_head_not_positive_is_an_error(head_m: float) -> None:
-    # H - C / 2 = 0.1 - 0.1 = 0 and 0.05 - 0.1 < 0.
-    with pytest.raises(ValueError, match="too low"):
-        effective_head_m(head_m, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+@pytest.mark.parametrize(
+    ("head_m", "above_m", "height_m"),
+    [
+        # H - C / 2 = 0.1 - 0.1 = 0 and 0.05 - 0.1 < 0: H_eff <= 0 needs H < P.
+        (0.1, 0.2, 0.2),
+        (0.05, 0.2, 0.2),
+        # H just below P.
+        (math.nextafter(0.2, 0.0), 0.2, 0.2),
+        (math.nextafter(0.1, 0.0), 0.1, 1.0),
+        # P^2 / (2 C) < H < P: H_eff = 0.05 m and 0.055 m would be positive (issue #718).
+        (0.15, 0.2, 0.2),
+        (0.06, 0.1, 1.0),
+        # Near H = P^2 / (2 C), H_eff would be about 1e-17 m by cancellation (issue #718).
+        (math.nextafter(0.1, 1.0), 0.2, 0.2),
+    ],
+)
+def test_a_metal_level_below_the_casting_top_is_an_error(
+    head_m: float, above_m: float, height_m: float
+) -> None:
+    with pytest.raises(ValueError, match="below the top of the casting"):
+        effective_head_m(head_m, casting_height_above_gate_m=above_m, casting_height_m=height_m)
+
+
+def test_a_metal_level_at_the_casting_top_is_allowed() -> None:
+    # H = P = C: H_eff = H - C / 2.
+    result = effective_head_m(0.2, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+    assert result.value == pytest.approx(0.1, rel=1e-15)
+    assert result.warnings == ()
+
+
+def test_the_metal_level_is_checked_against_the_clamped_p() -> None:
+    # P = 0.25 m is clamped to C = 0.2 m; H = 0.21 m is below the given P but not the clamped.
+    result = effective_head_m(0.21, casting_height_above_gate_m=0.25, casting_height_m=0.2)
+    assert result.value == pytest.approx(0.21 - 0.1, rel=1e-15)
+    (warning,) = result.warnings
+    assert warning.quantity == CASTING_HEIGHT_ABOVE_GATE_QUANTITY
+    # The error names the given P next to the clamped one, as the warning is lost with it.
+    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (clamped from 0.25 m)")):
+        effective_head_m(0.15, casting_height_above_gate_m=0.25, casting_height_m=0.2)
+    with pytest.raises(ValueError, match=re.escape("P = 0.2 m (C = 0.2 m)")):
+        effective_head_m(0.15, casting_height_above_gate_m=0.2, casting_height_m=0.2)
+
+
+@pytest.mark.parametrize("riser_top_m", [0.35, 0.3, math.nextafter(0.3, 1.0)])
+def test_a_metal_level_not_above_the_highest_riser_top_is_an_error(riser_top_m: float) -> None:
+    # H = 0.3 m must exceed the riser top; equal is not enough.
+    with pytest.raises(ValueError, match="highest riser top"):
+        effective_head_m(
+            0.3,
+            casting_height_above_gate_m=0.1,
+            casting_height_m=0.2,
+            riser_top_height_above_gate_m=riser_top_m,
+        )
+
+
+@pytest.mark.parametrize("riser_top_m", [0.25, math.nextafter(0.3, 0.0)])
+def test_a_riser_top_below_the_metal_level_leaves_the_head_unchanged(riser_top_m: float) -> None:
+    result = effective_head_m(
+        0.3,
+        casting_height_above_gate_m=0.1,
+        casting_height_m=0.2,
+        riser_top_height_above_gate_m=riser_top_m,
+    )
+    assert result == effective_head_m(0.3, casting_height_above_gate_m=0.1, casting_height_m=0.2)
+
+
+def test_a_riser_top_that_is_not_a_number_is_a_type_error() -> None:
+    with pytest.raises(TypeError, match="must be a number"):
+        effective_head_m(
+            0.3,
+            casting_height_above_gate_m=0.1,
+            casting_height_m=0.2,
+            riser_top_height_above_gate_m="0.25",  # type: ignore[arg-type]
+        )
 
 
 @given(head=positive, fraction=st.floats(min_value=0.0, max_value=1.0), height=positive)
@@ -247,12 +317,17 @@ def test_effective_head_lies_between_h_minus_c_over_2_and_h(
     head: float, fraction: float, height: float
 ) -> None:
     above = fraction * height
-    if head - above * above / (2.0 * height) <= 0.0:
-        return
     if 0.0 < above < sys.float_info.min:
         return  # a subnormal P is rejected (issue #504)
+    if head < above:
+        # The metal level is below the top of the casting (issue #718).
+        with pytest.raises(ValueError, match="below the top of the casting"):
+            effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height)
+        return
     value = effective_head_m(head, casting_height_above_gate_m=above, casting_height_m=height).value
     assert head - height / 2.0 - 1e-12 * head <= value <= head
+    # With P <= H and P <= C, H_eff >= H / 2 (up to rounding).
+    assert value >= head / 2.0 * (1.0 - 1e-15)
 
 
 # ---------------------------------------------------------------------------
@@ -496,7 +571,7 @@ def test_choke_rejects_an_unknown_mold_class() -> None:
         ((1.0, 1.1, 1.2), SystemType.UNPRESSURIZED, GatingElement.SPRUE_BOTTOM),
         ((1.0, 4.0, 4.0), "unpressurized", GatingElement.SPRUE_BOTTOM),
         ((1.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, GatingElement.SPRUE_BOTTOM),
-        ((1.0, 1.0, 1.0), SystemType.UNPRESSURIZED, GatingElement.SPRUE_BOTTOM),
+        ((1.0, 1.0, 2.0), SystemType.NATURALLY_PRESSURIZED, GatingElement.SPRUE_BOTTOM),
         ((1.6, 1.3, 1.0), SystemType.PRESSURIZED, GatingElement.INGATE),
         # A tie of the runner and the ingates: the ingates, the pressurized choke.
         ((2.0, 1.0, 1.0), SystemType.PRESSURIZED, GatingElement.INGATE),
@@ -523,6 +598,12 @@ def test_choke_location(
         ((2.0, 1.0, 1.5), SystemType.NATURALLY_PRESSURIZED, "chokes at the runner"),
         ((2.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "chokes at the ingate"),
         ((2.0, 1.0, 1.0), SystemType.NATURALLY_PRESSURIZED, "chokes at the ingate"),
+        # An unpressurized system grows downstream of the sprue: the runner and the ingates
+        # are both strictly larger than the sprue bottom (issue #718).
+        ((1.0, 1.0, 1.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
+        ((1.0, 1.0, 2.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
+        ((1.0, 2.0, 1.0), SystemType.UNPRESSURIZED, "does not grow downstream"),
+        ((1.0, 1.0, 1.0), "unpressurized", "an unpressurized system has"),
     ],
 )
 def test_a_ratio_that_disagrees_with_its_system_type_fails(
@@ -542,7 +623,7 @@ def test_a_bad_ratio_is_rejected(ratio: tuple[float, ...]) -> None:
 
 @given(
     sprue=st.floats(min_value=0.1, max_value=1.0),
-    runner_extra=st.floats(min_value=0.0, max_value=5.0),
+    runner_extra=st.floats(min_value=0.01, max_value=5.0),
     ingate_extra=st.floats(min_value=0.01, max_value=5.0),
     choke_area=positive,
     count=st.integers(min_value=1, max_value=8),
@@ -1522,6 +1603,15 @@ def _scalar_calls() -> list[tuple[str, Callable[[float], object]]]:
             lambda x: effective_head_m(0.3, casting_height_above_gate_m=0.0, casting_height_m=x),
         ),
         (
+            "riser_top_height_above_gate_m",
+            lambda x: effective_head_m(
+                0.3,
+                casting_height_above_gate_m=0.0,
+                casting_height_m=0.1,
+                riser_top_height_above_gate_m=x,
+            ),
+        ),
+        (
             "mass_kg",
             lambda x: pour_time_sqrt_mass_s(
                 x,
@@ -1702,10 +1792,9 @@ def _subnormal_calls() -> list[tuple[str, Callable[[], object]]]:
     return [
         (
             "effective_head_m",
+            # H = P = C = 3e-308 is normal, and H_eff = H / 2 = 1.5e-308 is subnormal.
             lambda: effective_head_m(
-                1e-300,
-                casting_height_above_gate_m=math.nextafter(2e-300, 0.0),
-                casting_height_m=math.nextafter(2e-300, 0.0),
+                3e-308, casting_height_above_gate_m=3e-308, casting_height_m=3e-308
             ),
         ),
         (
@@ -1853,12 +1942,12 @@ def test_a_zero_casting_height_above_gate_is_still_allowed() -> None:
     assert result.warnings == ()
 
 
-def test_a_subnormal_p_over_c_keeps_the_effective_head_accurate() -> None:
-    # P / C = 1e-308 is subnormal, and H_eff = 1e-307 - 1 / (2e308) = 9.5e-308 is normal.
-    # C is at most the largest float, so a subnormal P / C needs P < 4 and its absolute
-    # error is then at most one step of the smallest normal float: H_eff stays accurate.
-    result = effective_head_m(1e-307, casting_height_above_gate_m=1.0, casting_height_m=1e308)
-    assert result.value == pytest.approx(9.5e-308, rel=1e-15)
+def test_a_subnormal_p_over_c_is_accepted() -> None:
+    # P / C = 1e-308 is subnormal and may underflow without an error. With H >= P required
+    # (issue #718) the term P (P / C) / 2, about 5e-309, is far below one step of H, so this
+    # only checks that the underflow is accepted and H_eff equals H.
+    result = effective_head_m(1.0, casting_height_above_gate_m=1.0, casting_height_m=1e308)
+    assert result.value == pytest.approx(1.0, rel=1e-15)
 
 
 @pytest.mark.parametrize("subnormal", SUBNORMALS)
