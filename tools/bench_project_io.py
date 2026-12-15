@@ -51,8 +51,9 @@ and runs ``mrf analyze`` on a small project.
 sizes. ``--out`` writes the raw JSON of whichever mode ran.
 
 Sizes and counts are checked before any run: ``--edge-voxels``, ``--repeat`` and
-``--blob-mib`` must be at least 1, the ``--estimate-*`` values positive and finite, and the
-directory of ``--out`` must exist.
+``--blob-mib`` must be at least 1, the ``--estimate-*`` values and ``--timeout-s`` positive
+and finite, and the directory of ``--out`` must exist while ``--out`` itself is not a
+directory.
 
 The large sizes are a measurement of the machine they run on, not part of CI. Keep the peak
 below the free memory of the machine: check it before each large size.
@@ -555,7 +556,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--repeat", type=_positive_int, default=3, help="runs per phase (median time)"
     )
-    parser.add_argument("--timeout-s", type=float, default=3600.0)
+    parser.add_argument("--timeout-s", type=_positive, default=3600.0)
     parser.add_argument("--out", type=Path, help="write the raw results of any mode as JSON")
     parser.add_argument(
         "--estimate-bbox-mm", type=_positive, nargs=3, default=list(DEFAULT_BBOX_MM)
@@ -586,9 +587,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the tool and return its exit code."""
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.out is not None and not args.out.parent.is_dir():
+    if args.out is not None:
         # Checked before any run, so a long benchmark is not lost to a bad path at the end.
-        parser.error(f"--out: directory {str(args.out.parent)!r} does not exist")
+        if not args.out.parent.is_dir():
+            parser.error(f"--out: directory {str(args.out.parent)!r} does not exist")
+        if args.out.is_dir():
+            parser.error(f"--out: {str(args.out)!r} is a directory, not a file")
     if args.worker is not None:
         result = _worker(
             args.worker, args.worker_project, args.worker_scratch, args.worker_spacing_mm
