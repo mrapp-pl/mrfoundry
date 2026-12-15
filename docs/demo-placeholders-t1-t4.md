@@ -16,10 +16,11 @@ STEP, all with the [`mrf` command-line tool](cli.md). It needs no CAD files and 
 The command blocks are run by `test_commands_of_the_placeholder_demo_run` in
 `tools/tests/test_demo_placeholders.py`, a slow test. The pull request CI skips slow tests
 (`pytest -m "not slow"`); the nightly test run (`.github/workflows/nightly.yml`) runs them, so
-a command that stops working fails the nightly run, not the pull request. To check the
-document before changing it, run `uv run pytest tools/tests/test_demo_placeholders.py`. Every
-`$ ` line of a `console` block is one command. A `text` block right after a `console` block shows output from a real
-run: the test checks that each of its lines appears in the actual output of the commands
+a command that stops working is caught by the nightly run on `main`, usually after the change
+has been merged. To check the document before changing it, run
+`uv run pytest tools/tests/test_demo_placeholders.py`. Every `$ ` line of a `console` block is
+one command. A `text` block right after a `console` block shows output from a real run: the
+test checks that each of its lines appears in the actual output of the commands
 above it, except for the lines that change from run to run (dates, timings).
 
 ## What the numbers mean (read this before the demo)

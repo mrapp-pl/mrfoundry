@@ -7,11 +7,12 @@ report and exported to STEP, all with the [`mrf` command-line tool](cli.md).
 
 The command blocks below are run by `test_commands_of_the_demo_document_run` in
 `tools/tests/test_demo_t0.py`, a slow test. The pull request CI skips slow tests
-(`pytest -m "not slow"`); the nightly test run (`.github/workflows/nightly.yml`) runs them, so a
-command that stops working fails the nightly run, not the pull request. To check the document
-before changing it, run `uv run pytest tools/tests/test_demo_t0.py`. Every `$ ` line of a
-`console` block is one command. A `text` block right after a `console` block shows output from a real run:
-the test checks that each of its lines appears in the actual output of the commands above it.
+(`pytest -m "not slow"`); the nightly test run (`.github/workflows/nightly.yml`) runs them, so
+a command that stops working is caught by the nightly run on `main`, usually after the change
+has been merged. To check the document before changing it, run
+`uv run pytest tools/tests/test_demo_t0.py`. Every `$ ` line of a `console` block is one
+command. A `text` block right after a `console` block shows output from a real run: the test
+checks that each of its lines appears in the actual output of the commands above it.
 
 **Parts T1 and T3 are not here.** Their real geometry is not available yet (PLAN.md line 283:
 the T1-T5 geometries come from the casting engineer's manual design). T1 and T4 as
@@ -147,7 +148,8 @@ Import the exact solid from STEP instead. Its `volume:` line is a mesh volume to
 import` always reports the volume of the triangle mesh it stores in the project, and for a
 STEP file that is the mesh tessellated from the solid (here with fewer triangles than the
 STL). The volume of the exact solid is the `volume:` line that `mrf export-step` prints: the
-export reads the written STEP file back and measures the solid.
+volume of the solid stored in the project, which the export checks against the STEP file it
+reads back.
 
 ```console
 $ uv run mrf import demo-t0/cylinder.step -o demo-t0/cylinder.mrcast
